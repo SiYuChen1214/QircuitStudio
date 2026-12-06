@@ -1,0 +1,88 @@
+"""存檔格式的升級。
+
+鐵則（CONVENTIONS.md 第 8 條）：所有存檔格式都帶 `format_version`。要改格式時：
+1. 把 CURRENT_VERSION 加 1；
+2. 在 MIGRATIONS 加一個「從舊版升到新版」的函式（輸入輸出都是 dict）；
+3. 把舊版的範例檔放進 tests/data/projects/，並確認它還能開啟。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from qcs.core.messages import lmsg
+
+CURRENT_VERSION = 5
+
+Migration = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+def _v1_to_v2(data: dict[str, Any]) -> dict[str, Any]:
+    """第 2 版新增：電路的閘可以有 clbits（測量寫入的古典位元）與 if（條件）。
+
+    舊檔案沒有這兩個欄位，意思就是「沒有」，所以內容不必改；升版的目的是讓舊版程式
+    開到含測量的新檔案時，明確地說「請更新」，而不是默默讀錯。
+    """
+    return data
+
+
+def _v2_to_v3(data: dict[str, Any]) -> dict[str, Any]:
+    """第 3 版新增：閘可以有 col（最小欄位），讓使用者能在電路中留空欄。
+
+    舊檔案沒有 col，意思是 0（純靠左排版），所以內容不必改。
+    """
+    return data
+
+
+def _v3_to_v4(data: dict[str, Any]) -> dict[str, Any]:
+    """第 4 版新增：電路可以有 definitions（自訂閘定義），閘代號可以是 custom:名稱。
+
+    舊檔案沒有這個欄位，意思是「沒有自訂閘」，所以內容不必改。
+    """
+    return data
+
+
+def _v4_to_v5(data: dict[str, Any]) -> dict[str, Any]:
+    """第 5 版新增：實驗的雜訊（experiment.noise）可以有 rules（進階雜訊規則）、name、source。
+
+    舊檔案沒有這些欄位，意思是「只有快速設定 p1、p2、readout」，所以內容不必改。
+    """
+    return data
+
+
+# 鍵是「舊版本」：MIGRATIONS[1] 把 1 版升到 2 版，依此類推。
+MIGRATIONS: dict[int, Migration] = {
+    1: _v1_to_v2,
+    2: _v2_to_v3,
+    3: _v3_to_v4,
+    4: _v4_to_v5,
+}
+
+
+class FormatError(ValueError):
+    """檔案打不開。訊息是給使用者看的白話文。"""
+
+
+def migrate(
+    data: dict[str, Any],
+    *,
+    current: int = CURRENT_VERSION,
+    migrations: Mapping[int, Migration] | None = None,
+) -> dict[str, Any]:
+    """把任何舊版的存檔 dict 升級到目前的格式。"""
+    table = MIGRATIONS if migrations is None else migrations
+    version = data.get("format_version")
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise FormatError(lmsg("core.io.migrations.01"))
+    if version > current:
+        raise FormatError(lmsg("core.io.migrations.02", version=version, current=current))
+    data = dict(data)
+    while version < current:
+        step = table.get(version)
+        if step is None:
+            raise FormatError(lmsg("core.io.migrations.03", version=version))
+        data = step(data)
+        version += 1
+        data["format_version"] = version
+    return data

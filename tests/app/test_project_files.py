@@ -1,0 +1,140 @@
+"""專案檔的操作（Qt-free）：新增、開啟、儲存、匯入 QASM、最近開啟。"""
+
+from __future__ import annotations
+
+import pytest
+
+from qcs.app.edits import AddOperation
+from qcs.app.project import (
+    ensure_extension,
+    import_qasm_text,
+    new_project,
+    open_project_from,
+    save_project_to,
+)
+from qcs.core.io.migrations import FormatError
+from qcs.core.io.qasm import QasmError
+
+BELL_QASM = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q;\nh q[0];\ncx q[0], q[1];\n'
+
+
+def gate_names(ctx) -> list[str]:
+    return [op.gate for op in ctx.document.model.operations]
+
+
+def test_save_marks_clean_remembers_path_and_recent(ctx, tmp_path) -> None:
+    ctx.document.execute(AddOperation("h", (0,)))
+    assert ctx.document.dirty
+    saved = save_project_to(ctx, tmp_path / "bell")  # 沒寫副檔名會自動補 .qcs
+    assert saved.name == "bell.qcs" and saved.exists()
+    assert not ctx.document.dirty
+    assert ctx.project_path == saved
+    assert str(saved) in ctx.recent_files
+    ctx.document.execute(AddOperation("x", (1,)))
+    assert ctx.document.dirty  # 存檔之後再改，又變成「有未存檔的變更」
+
+
+def test_open_restores_circuit_experiment_and_clears_history(ctx, tmp_path) -> None:
+    ctx.document.execute(AddOperation("h", (0,)))
+    ctx.document.execute(AddOperation("ry", (1,), params=("pi/3",)))
+    ctx.settings.set("sim.shots", 777)
+    ctx.settings.set("sim.seed", 5)
+    saved = save_project_to(ctx, tmp_path / "a.qcs")
+    new_project(ctx)
+    ctx.settings.set("sim.shots", 1)
+    assert gate_names(ctx) == []
+    open_project_from(ctx, saved)
+    assert gate_names(ctx) == ["h", "ry"]
+    assert ctx.document.model.operations[1].params == ("pi/3",)
+    assert ctx.settings.get("sim.shots") == 777 and ctx.settings.get("sim.seed") == 5
+    assert not ctx.document.dirty and not ctx.document.can_undo  # 乾淨、沒有復原歷史
+    assert ctx.project_path == saved
+
+
+def test_failed_open_leaves_current_circuit_untouched(ctx, tmp_path) -> None:
+    ctx.document.execute(AddOperation("h", (0,)))
+    before, revision = ctx.document.model.snapshot(), ctx.document.revision
+    bad = tmp_path / "bad.qcs"
+    bad.write_text("不是 JSON", encoding="utf-8")
+    with pytest.raises(FormatError):
+        open_project_from(ctx, bad)
+    with pytest.raises(FormatError):
+        open_project_from(ctx, tmp_path / "missing.qcs")
+    assert ctx.document.model.snapshot() == before
+    assert ctx.document.revision == revision
+    assert ctx.project_path is None
+
+
+def test_new_project_resets_everything(ctx, tmp_path) -> None:
+    ctx.document.execute(AddOperation("h", (0,)))
+    save_project_to(ctx, tmp_path / "a.qcs")
+    new_project(ctx)
+    assert gate_names(ctx) == [] and ctx.document.model.num_qubits == 2
+    assert ctx.project_path is None and not ctx.document.dirty
+
+
+def test_import_qasm_replaces_circuit_and_is_undoable(ctx) -> None:
+    ctx.document.execute(AddOperation("z", (0,)))
+    before = ctx.document.model.snapshot()
+    warnings = import_qasm_text(ctx, BELL_QASM)
+    assert gate_names(ctx) == ["h", "cx"] and warnings == []
+    ctx.document.undo()
+    assert ctx.document.model.snapshot() == before
+    ctx.document.redo()
+    assert gate_names(ctx) == ["h", "cx"]
+
+
+def test_bad_qasm_does_not_touch_the_circuit(ctx) -> None:
+    ctx.document.execute(AddOperation("z", (0,)))
+    before, revision = ctx.document.model.snapshot(), ctx.document.revision
+    with pytest.raises(QasmError):
+        import_qasm_text(ctx, "OPENQASM 3.0;\nqubit[1] q;\nnonsense q[0];")
+    assert ctx.document.model.snapshot() == before and ctx.document.revision == revision
+
+
+def test_import_keeps_named_parameters(ctx) -> None:
+    from qcs.app.edits import SetVariable
+
+    ctx.document.execute(SetVariable("theta", 0.5))
+    import_qasm_text(ctx, BELL_QASM)
+    assert ctx.document.model.variables == {"theta": 0.5}
+
+
+def test_ensure_extension() -> None:
+    from pathlib import Path
+
+    assert ensure_extension(Path("a")) == Path("a.qcs")
+    assert ensure_extension(Path("a.QCS")) == Path("a.QCS")
+    assert ensure_extension(Path("a.txt")) == Path("a.txt.qcs")
+
+
+def test_recent_files_persist_and_are_ordered(ctx, tmp_path) -> None:
+    from qcs.app.recent import RecentList
+
+    first = save_project_to(ctx, tmp_path / "one.qcs")
+    second = save_project_to(ctx, tmp_path / "two.qcs")
+    again = RecentList(ctx.paths.recent_files_file)
+    again.load()
+    assert again.items[:2] == [str(second), str(first)]
+    save_project_to(ctx, tmp_path / "one.qcs")  # 再存 one：移到最前面，不重複
+    again.load()
+    assert again.items[0] == str(first) and len(again.items) == 2
+
+
+@pytest.mark.parametrize(("key", "value"), [("seed", -1), ("shots", 1_000_001)])
+def test_failed_experiment_load_preserves_unsaved_document(ctx, tmp_path, key, value) -> None:
+    import json
+
+    saved = save_project_to(ctx, tmp_path / "original.qcs")
+    data = json.loads(saved.read_text(encoding="utf-8"))
+    data["experiment"].update({"bases": ["X"], "shots": 123, key: value})
+    other = tmp_path / "other.qcs"
+    other.write_text(json.dumps(data), encoding="utf-8")
+    ctx.document.execute(AddOperation("h", (0,)))
+    before = ctx.document.model.snapshot(), ctx.document.revision
+    with pytest.raises(ValueError):
+        open_project_from(ctx, other)
+    assert (ctx.document.model.snapshot(), ctx.document.revision) == before
+    assert ctx.document.dirty and ctx.document.can_undo and ctx.project_path == saved
+    assert ctx.settings.get("sim.run_both_bases") and ctx.settings.get("sim.basis") == "Z"
+    assert ctx.settings.get("sim.shots") == 4096

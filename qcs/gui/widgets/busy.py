@@ -1,0 +1,103 @@
+"""進行中指示：背景還在算東西（模擬、掃描、轉譯、IBM 排隊）時，一排會起伏的小長條或圓點。
+
+只在「真的有工作在做」的時候動：呼叫 set_active(True) 才開計時器，False、隱藏、被銷毀都會停。
+動態設定不是「開」的時候不動（畫成靜止的一排），但還是看得出「進行中」。
+
+兩種畫法（style）：
+- "bars"：電平，幾根高低不同的長條依序起伏（預設）；
+- "dots"：點陣波，一排圓點依序放大縮小。
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from typing import Any
+
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QWidget
+
+from qcs.gui.widgets.anim import animation_allowed, tokens_of
+
+STYLES = ("bars", "dots")
+COUNT = 5
+PERIOD = 1.1  # 一個起伏循環（秒）
+TICK_MS = 40  # 25 Hz 就夠順
+
+
+class BusyIndicator(QWidget):
+    def __init__(self, ctx: Any = None, *, style: str = "bars", parent: QWidget | None = None):
+        super().__init__(parent)
+        if style not in STYLES:
+            raise ValueError(style)
+        self.setObjectName("BusyIndicator")
+        self.setProperty("qcsRole", "busy")
+        self._ctx = ctx
+        self.style_name = style
+        self._active = False
+        self._t0 = time.monotonic()
+        self._timer = QTimer(self)
+        self._timer.setInterval(TICK_MS)
+        self._timer.timeout.connect(self.update)
+        self.setFixedSize(QSize(30, 16))
+
+    def active(self) -> bool:
+        return self._active
+
+    def animating(self) -> bool:
+        """計時器正在跑（只有「進行中」而且動態是「開」才會）。"""
+        return self._timer.isActive()
+
+    def set_active(self, active: bool) -> None:
+        if active == self._active:
+            return
+        self._active = active
+        self._sync_timer()
+        self.update()
+
+    def _sync_timer(self) -> None:
+        should = self._active and self.isVisible() and animation_allowed(self._ctx)
+        if should and not self._timer.isActive():
+            self._t0 = time.monotonic()
+            self._timer.start()
+        elif not should and self._timer.isActive():
+            self._timer.stop()
+
+    def showEvent(self, event) -> None:
+        self._sync_timer()
+        super().showEvent(event)
+
+    def hideEvent(self, event) -> None:
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def _level(self, i: int) -> float:
+        """第 i 個元素現在的高度（0.25～1）。靜止時是固定的高低。"""
+        if not self._active:
+            return 0.25
+        if not animation_allowed(self._ctx):
+            return (0.45, 0.8, 1.0, 0.8, 0.45)[i % COUNT]
+        phase = (time.monotonic() - self._t0) / PERIOD * 2 * math.pi - i * 0.7
+        return 0.25 + 0.75 * (0.5 + 0.5 * math.sin(phase))
+
+    def paintEvent(self, _event) -> None:
+        t = tokens_of(self._ctx)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(t["color.accent"] if self._active else t["color.border-strong"])
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        w, h = self.width(), self.height()
+        step = w / COUNT
+        for i in range(COUNT):
+            level = self._level(i)
+            cx = step * (i + 0.5)
+            if self.style_name == "bars":
+                bar_w = step * 0.52
+                bar_h = max(3.0, h * level)
+                p.drawRoundedRect(QRectF(cx - bar_w / 2, (h - bar_h) / 2, bar_w, bar_h), 1.5, 1.5)
+            else:
+                r = 1.6 + 2.2 * level
+                p.drawEllipse(QRectF(cx - r, h / 2 - r, 2 * r, 2 * r))
+        p.end()

@@ -1,0 +1,60 @@
+# Qircuit Studio
+
+Windows 桌面的量子電路編輯與模擬程式，類似 IBM Quantum Composer，但功能更完整，而且高度可自訂：可停靠的工作區、主題與樣式片段、外掛。模擬一律用 Qiskit 與 Aer，本專案只寫轉換、分析的包裝和介面。
+
+English summary: [README.en.md](README.en.md)
+
+## 主要功能
+
+- **電路編輯**：拖放放置各種閘（單位元、雙位元、多位元、參數化、自訂閘）、Measure／Reset／Barrier／`if_test`、暫存器、Undo／Redo、專案檔（`.qcs`）。
+- **匯入匯出**：OpenQASM 2／3、LaTeX、圖片與 CSV；Qiskit 程式碼檢視；範本庫（含 Bell 態）。
+- **模擬與視覺化**：直方圖、狀態向量、布洛赫球、Q-sphere 等進階圖表、量子資訊（保真度、純度、concurrence…）、逐步檢視、參數掃描。
+- **雜訊與實驗**：八種雜訊通道與規則、假後端（用 IBM 真機的校正資料）、讀取錯誤緩解、比較模式、轉譯檢視。
+- **IBM Quantum 真機**（外掛）：API token 只存在 Windows 認證管理員，不寫進任何檔案。
+- **個人化**：命令面板（`Ctrl+P`）、快捷鍵、工作區、主題、樣式片段、英文介面、外掛。
+- **自動儲存與當機復原**：程式當掉或斷電後，下次開啟會問要不要復原沒存的電路。
+
+每一項怎麼用，見 [使用說明](docs/使用說明.md)。
+
+## 快速開始
+
+### 使用打包版（不需要安裝 Python）
+
+1. 取得整個 `QircuitStudio` 資料夾（不要只複製 exe），放在任何位置。
+2. 雙擊 `QircuitStudio.exe`。想要桌面捷徑，雙擊資料夾裡的 `建立桌面捷徑.bat`。
+3. 你的設定、工作區、主題都放在資料夾旁的 `data\`（可攜模式）；整個資料夾複製到別台電腦，設定也會跟著走。
+
+沒有簽章，Windows 第一次可能提示「未知的發行者」，選「其他資訊 → 仍要執行」。
+
+### 從原始碼執行
+
+需要 Python 3.12。在專案資料夾：
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
+.venv\Scripts\python.exe main.py
+```
+
+套件版本都鎖定在 `requirements.txt`（執行用）與 `requirements-dev.txt`（開發用）。日常啟動可以用 `tools\建立捷徑.bat` 在桌面建立捷徑。
+
+## 開發
+
+| 用途 | 指令 |
+| --- | --- |
+| 全部測試 | `.venv\Scripts\python.exe -m pytest` |
+| 日常開發（跳過最慢的 10 個測試） | `.venv\Scripts\python.exe -m pytest -m "not slow"` |
+| Bell 態參考驗收測試（永遠不能壞） | `.venv\Scripts\python.exe -m pytest -m acceptance -v` |
+| 格式化與檢查 | `.venv\Scripts\python.exe -m ruff format .`、`.venv\Scripts\python.exe -m ruff check .` |
+| 打包成 exe（先關閉程式） | `.venv\Scripts\python.exe tools\build_exe.py` |
+| 檢查打包版是否完整 | `dist\QircuitStudio\QircuitStudio.exe --smoke --smoke-out 結果.json` |
+
+專案慣例、架構鐵則與工作流程在 [CONVENTIONS.md](CONVENTIONS.md)；架構與資料格式見 [ARCHITECTURE.md](ARCHITECTURE.md)；各階段的內容與驗收標準見 [ROADMAP.md](ROADMAP.md)；怎麼測、容許誤差見 [TESTING.md](TESTING.md)；每次修改見 [CHANGELOG.md](CHANGELOG.md)。
+
+想寫外掛或調整外觀：[外掛開發指南](docs/外掛開發指南.md)、[樣式片段指南](docs/樣式片段指南.md)。
+
+## 授權
+
+本專案以 [MIT 授權](LICENSE) 發佈。
+
+專案使用的第三方套件各有自己的授權（清單見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)），例如 Qiskit 與 Qiskit Aer 是 Apache-2.0，PySide6（Qt for Python）是 LGPL 等。打包版是資料夾形式（`_internal\` 裡的函式庫都是獨立的檔案）。完整的套件清單與版本見 `requirements.txt`。

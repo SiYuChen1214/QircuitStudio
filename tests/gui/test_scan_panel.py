@@ -1,0 +1,239 @@
+"""「掃描」面板：選掃描對象、範圍輸入（算式與角度單位）、執行、曲線、CSV、錯誤說明。"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+from PySide6.QtWidgets import QApplication
+
+from qcs.app.edits import AddOperation, SetVariable
+from qcs.core.model.experiment import NoiseRule
+from qcs.gui.panels import noise_panel
+from qcs.gui.panels.scan_panel import ScanPanel
+
+pytestmark = pytest.mark.gui
+
+PANEL = "results.scan"
+
+
+@pytest.fixture(autouse=True)
+def threads_not_processes(monkeypatch):
+    """大部分測試用執行緒算（快）；行程版有自己的測試。"""
+    monkeypatch.setattr(ScanPanel, "USE_PROCESS", False)
+
+
+def panel_of(gui):
+    dock = gui.window.docking.docks[PANEL]
+    dock.toggleView(True)
+    dock.raise_()
+    QApplication.processEvents()
+    return dock.widget()
+
+
+def bell(gui) -> None:
+    gui.ctx.document.execute(AddOperation("h", (0,)))
+    gui.ctx.document.execute(AddOperation("cx", (0, 1)))
+
+
+def ry(gui) -> None:
+    gui.ctx.document.execute(SetVariable("theta", 0.0))
+    gui.ctx.document.execute(AddOperation("ry", (0,), params=("theta",)))
+
+
+def pick(panel, kind: str, name: str) -> None:
+    panel.axis_box.setCurrentIndex(panel._axes.index((kind, name)))
+
+
+def run_and_wait(panel, qtbot) -> None:
+    before = panel._result
+    assert panel.run(), panel.note.text()
+    qtbot.waitUntil(lambda: not panel.running and panel._result is not before, timeout=120000)
+
+
+def test_the_panel_is_registered_and_starts_empty(gui) -> None:
+    from qcs.app.workspaces import ALL_PANELS, BUILTINS
+
+    assert PANEL in gui.window.docking.docks and PANEL in ALL_PANELS
+    assert gui.ctx.commands.get(f"view.show_panel.{PANEL}") is not None
+    for command in ("scan.run", "scan.export_csv"):
+        assert gui.ctx.commands.get(command) is not None
+        assert gui.ctx.tr(f"cmd.{command}") != f"cmd.{command}"
+    assert PANEL in next(b for b in BUILTINS if b.id == "builtin.analysis").panels
+    panel = panel_of(gui)
+    assert panel.stack.currentWidget() is panel.empty and not panel.export_button.isEnabled()
+
+
+def test_the_axis_list_follows_the_circuit_and_the_noise(gui) -> None:
+    panel = panel_of(gui)
+    assert [a for a in panel._axes if a[0] == "parameter"] == []
+    assert ("noise", "p2") in panel._axes and ("noise", "readout") in panel._axes
+    ry(gui)
+    assert ("parameter", "theta") in panel._axes
+    noise_panel.set_rules(gui.ctx, [NoiseRule.make("amplitude_damping", gamma=0.1)])
+    assert ("noise", "rule:0:gamma") in panel._axes
+    gui.ctx.settings.set("sim.noise_enabled", False)
+    assert not any(kind == "noise" for kind, _ in panel._axes)
+    gui.ctx.settings.set("sim.noise_enabled", True)
+    noise_panel.use_fake_backend(gui.ctx, "FakeManilaV2")  # 假後端：雜訊強度不能掃
+    assert not any(kind == "noise" for kind, _ in panel._axes)
+
+
+def test_a_noise_sweep_draws_the_analytic_fidelity_curve(gui, qtbot) -> None:
+    bell(gui)
+    gui.ctx.settings.set("sim.p1", 0.01)
+    panel = panel_of(gui)
+    pick(panel, "noise", "p2")
+    assert panel.start.text() == "0" and panel.stop.text() == "0.2"
+    panel.points.setValue(11)
+    run_and_wait(panel, qtbot)
+    result = panel._result
+    analytic = (1 - result.x) * (1 - 0.01 / 2) + result.x / 4
+    assert np.max(np.abs(result.series["fidelity"] - analytic)) < 1e-10
+    assert panel.stack.currentWidget() is panel.figure and panel.export_button.isEnabled()
+    assert len(panel.figure.figure.axes[0].lines) == 1  # 保真度一條線
+    panel._set_metric("expval")  # 預設的 Pauli 算式是 ZZ
+    labels = [t.get_text() for t in panel.figure.figure.axes[0].get_legend().get_texts()]
+    assert any("〈ZZ〉" in text for text in labels) and len(labels) == 2
+
+
+def ry_degrees(gui) -> None:
+    """在「角度單位：度」下輸入 theta：電路裡存成 (theta)*pi/180，theta 就是度。"""
+    gui.ctx.document.execute(SetVariable("theta", 0.0))
+    gui.ctx.document.execute(AddOperation("ry", (0,), params=("(theta)*pi/180",)))
+
+
+def test_a_radian_parameter_defaults_to_zero_to_two_pi(gui, qtbot) -> None:
+    ry(gui)
+    panel = panel_of(gui)
+    pick(panel, "parameter", "theta")
+    assert (panel.start.text(), panel.stop.text()) == ("0", "2*pi")
+    panel.stop.setText("pi")  # 範圍可以寫算式
+    panel.points.setValue(9)
+    run_and_wait(panel, qtbot)
+    assert panel._result.x[-1] == pytest.approx(math.pi)
+    assert panel._x_label(panel._result) == "theta (rad)"
+
+
+def test_a_degree_parameter_is_scanned_in_degrees(gui, qtbot) -> None:
+    """回歸：閘裡寫 (theta)*pi/180 時 theta 是度。以前把 0～2π 當弧度填進去，角度只有約 0.1 弧度，
+    曲線是平的（使用者回報「機率曲線沒有正弦」）。"""
+    ry_degrees(gui)
+    gui.ctx.settings.set("sim.noise_enabled", False)
+    panel = panel_of(gui)
+    pick(panel, "parameter", "theta")
+    assert (panel.start.text(), panel.stop.text()) == ("0", "360")
+    assert "度" in panel.range_hint.text()
+    panel.points.setValue(37)
+    run_and_wait(panel, qtbot)
+    r = panel._result
+    assert r.x[-1] == pytest.approx(360.0) and panel._x_label(r) == "theta (deg)"
+    expected = np.sin(np.radians(r.x) / 2) ** 2  # RY(θ°)|0⟩ 的 P(1)
+    assert np.max(np.abs(r.series["p_ideal:01"] - expected)) < 1e-12
+    assert np.max(r.series["p_ideal:01"]) > 0.99  # 真的掃過一整圈，不是平的
+
+
+def test_the_default_range_follows_how_the_gate_writes_theta(gui) -> None:
+    ry(gui)
+    panel = panel_of(gui)
+    pick(panel, "parameter", "theta")
+    assert panel.stop.text() == "2*pi"
+    gui.ctx.document.execute(AddOperation("ry", (1,), params=("(theta)*pi/180",)))  # 又加一個用度的
+    assert "弧度" in panel.range_hint.text() and "度" in panel.range_hint.text()  # 兩種都有
+
+
+def test_bad_input_is_explained_on_the_panel(gui, qtbot) -> None:
+    bell(gui)
+    panel = panel_of(gui)
+    pick(panel, "noise", "p2")
+    panel.stop.setText("abc")
+    assert panel.run() is False and panel.note.text()
+    panel.stop.setText("")
+    assert panel.run() is False and "不能是空的" in panel.note.text()
+    panel.stop.setText("1.5")  # 機率不能超過 1：在工作裡檢查，白話說明寫在面板上
+    assert panel.run() is True
+    qtbot.waitUntil(lambda: not panel.running, timeout=60000)
+    assert "必須介於 0 到 1" in panel.note.text() and panel._result is None
+    panel.stop.setText("0.2")
+    panel.pauli.setText("ZZZ")  # 位元數不對
+    assert panel.run() is True
+    qtbot.waitUntil(lambda: not panel.running, timeout=60000)
+    assert panel.note.text() and panel._result is None
+
+
+def test_probability_and_expectation_curves_for_a_parameter(gui, qtbot) -> None:
+    ry(gui)
+    gui.ctx.settings.set("sim.noise_enabled", False)
+    panel = panel_of(gui)
+    pick(panel, "parameter", "theta")
+    panel.pauli.setText("IZ")  # q0 的 Z
+    panel.points.setValue(21)
+    run_and_wait(panel, qtbot)
+    r = panel._result
+    assert not r.noisy and set(panel.metric_control.value for _ in [0]) <= {
+        "fidelity",
+        "prob",
+        "expval",
+    }
+    # 理想的曲線：沒有保真度，預設落在機率或期望值
+    assert panel._metric in ("prob", "expval")
+    panel._set_metric("expval")
+    assert np.max(np.abs(r.series["expval_ideal"] - np.cos(r.x))) < 1e-12
+    panel._set_metric("prob")
+    assert len(panel.figure.figure.axes[0].lines) == 4  # 2 個位元：|00⟩…|11⟩ 各一條（理想）
+
+
+def test_csv_export(gui, qtbot, tmp_path) -> None:
+    bell(gui)
+    panel = panel_of(gui)
+    pick(panel, "noise", "p2")
+    panel.points.setValue(5)
+    run_and_wait(panel, qtbot)
+    out = panel.export_csv(tmp_path / "scan.csv")
+    assert out is not None
+    raw = out.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")  # utf-8-sig：Excel 直接開得起來
+    lines = raw.decode("utf-8-sig").splitlines()
+    assert lines[0].split(",")[0] == "p2" and "fidelity" in lines[0] and len(lines) == 6
+    assert float(lines[-1].split(",")[0]) == pytest.approx(0.2)
+
+
+def test_csv_header_names_the_unit_of_the_scanned_value(gui, qtbot, tmp_path) -> None:
+    ry_degrees(gui)
+    panel = panel_of(gui)
+    pick(panel, "parameter", "theta")
+    panel.points.setValue(3)
+    run_and_wait(panel, qtbot)
+    lines = panel.export_csv(tmp_path / "a.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert lines[0].split(",")[0] == "theta (deg)"
+    assert [float(line.split(",")[0]) for line in lines[1:]] == pytest.approx([0, 180, 360])
+
+
+def test_a_result_goes_stale_when_the_circuit_changes(gui, qtbot) -> None:
+    bell(gui)
+    panel = panel_of(gui)
+    pick(panel, "noise", "p2")
+    run_and_wait(panel, qtbot)
+    assert not panel.is_stale()
+    gui.ctx.document.execute(AddOperation("x", (0,)))
+    assert panel.is_stale() and "舊的結果" in panel.note.text()
+
+
+def test_the_scan_runs_in_the_worker_process_and_can_be_cancelled(gui, qtbot, monkeypatch) -> None:
+    monkeypatch.setattr(ScanPanel, "USE_PROCESS", True)
+    bell(gui)
+    panel = panel_of(gui)
+    pick(panel, "noise", "p2")
+    panel.prestart_worker()
+    qtbot.waitUntil(lambda: panel._worker is not None and panel._worker.alive, timeout=30000)
+    panel.points.setValue(2000)  # 夠多，一定來得及取消
+    assert panel.run()
+    qtbot.waitUntil(lambda: panel.cancel_button.isVisibleTo(panel), timeout=5000)
+    panel.cancel()
+    qtbot.waitUntil(lambda: not panel.running, timeout=30000)
+    assert panel.note.text() == gui.ctx.tr("scan.cancelled") and panel._result is None
+    panel.points.setValue(5)
+    run_and_wait(panel, qtbot)  # 行程被結束後，下一次自動重開
+    assert panel._result is not None
+    panel._worker.stop()

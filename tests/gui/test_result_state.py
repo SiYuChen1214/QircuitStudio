@@ -1,0 +1,142 @@
+"""模擬結果的狀態（有效／過期／執行中）、雙基底、X 基底不改動使用者的電路、底部摘要。"""
+
+from __future__ import annotations
+
+import pytest
+
+from qcs.gui.canvas.view import CircuitView
+from qcs.gui.panels.code_panel import qasm2_code, qasm_code
+from tests.preset import apply_bell_noise_preset
+
+pytestmark = pytest.mark.gui
+
+
+def panel(gui, panel_id):
+    return gui.window.docking.docks[panel_id].widget()
+
+
+def canvas(gui) -> CircuitView:
+    return panel(gui, "circuit.canvas").findChild(CircuitView)
+
+
+def run_and_wait(gui, qtbot) -> None:
+    before = gui.ctx.results.result
+    assert gui.ctx.run_command("sim.run")
+    qtbot.waitUntil(
+        lambda: (
+            gui.ctx.results.result is not None
+            and gui.ctx.results.result is not before
+            and not gui.ctx.results.running
+        ),
+        timeout=120000,
+    )
+
+
+@pytest.fixture
+def ran(gui, qtbot):
+    apply_bell_noise_preset(gui.ctx)
+    run_and_wait(gui, qtbot)
+    return gui
+
+
+def faded(widget) -> bool:
+    effect = widget.graphicsEffect()
+    return effect is not None and effect.opacity() == pytest.approx(0.6)
+
+
+# (a) 執行 → 修改電路 → 過期、圖表變暗；(b) Undo 回原狀 → 自動恢復有效
+def test_edit_makes_result_stale_and_undo_restores_valid(ran) -> None:
+    hist = panel(ran, "results.histogram")
+    assert ran.ctx.result_state() == "valid" and hist.status_bar.state == "valid"
+    assert not faded(hist._fade_target)
+
+    canvas(ran).drop_gate("z", 3, 0)
+    assert ran.ctx.result_state() == "stale"
+    assert hist.status_bar.state == "stale" and hist.status_bar.rerun.isVisibleTo(hist.status_bar)
+    assert faded(hist._fade_target)
+
+    assert ran.ctx.document.undo()  # 回到原狀：電路與設定都和執行時一樣
+    assert ran.ctx.result_state() == "valid"
+    assert hist.status_bar.state == "valid" and not faded(hist._fade_target)
+
+
+# (c) 只改 shots → 過期；改回去 → 有效
+def test_changing_only_shots_makes_result_stale(ran) -> None:
+    hist = panel(ran, "results.histogram")
+    shots = ran.ctx.settings.get("sim.shots")
+    ran.ctx.settings.set("sim.shots", shots * 2)
+    assert ran.ctx.result_state() == "stale" and faded(hist._fade_target)
+    ran.ctx.settings.set("sim.shots", shots)
+    assert ran.ctx.result_state() == "valid"
+
+
+def test_run_button_is_disabled_while_running(gui) -> None:
+    gui.ctx.results.set_running(True)
+    assert gui.ctx.result_state() == "running"
+    assert not gui.ctx.commands.get("sim.run").when(type("C", (), {"app": gui.ctx})())
+    gui.ctx.results.set_running(False)
+
+
+def test_bottom_status_shows_summary_and_marks_stale(ran) -> None:
+    text = ran.window.run_label.full_text()
+    for part in ("2 位元", "深度", "4096 shots", "含雜訊模擬", "seed 42", "完成"):
+        assert part in text, text
+    canvas(ran).drop_gate("z", 3, 0)
+    assert "已過期" in ran.window.run_label.full_text()
+
+
+# (d) 兩種基底都算：一次執行同時有 Z 與 X；在圖表上切換 Z／X 不重新執行
+def test_switching_basis_in_chart_does_not_rerun(ran) -> None:
+    ctx = ran.ctx
+    assert set(ctx.results.result.bases) == {"Z", "X"}
+    result_before = ctx.results.result
+    runs = []
+    ctx.results.run_state_changed.connect(lambda: runs.append(1))
+    hist = panel(ran, "results.histogram")
+    hist.basis_control.set_value("X")
+    hist._set_basis("X")
+    hist._set_basis("Z")
+    assert ctx.results.result is result_before and not ctx.results.running and runs == []
+
+
+# (e) X 基底測量：H 只加在模擬用的電路複本上，使用者的電路與 QASM 不會多出 H
+def test_x_basis_measurement_does_not_modify_user_circuit_or_qasm(gui, qtbot) -> None:
+    canvas(gui).drop_gate("x", 0, 0)
+    gui.ctx.settings.set("sim.run_both_bases", False)
+    gui.ctx.settings.set("sim.basis", "X")
+    ops_before = [(op.gate, op.qubits) for op in gui.ctx.document.model.operations]
+    qasm3_before, qasm2_before = qasm_code(gui.ctx), qasm2_code(gui.ctx)
+    run_and_wait(gui, qtbot)
+    assert set(gui.ctx.results.result.bases) == {"X"}
+    assert [(op.gate, op.qubits) for op in gui.ctx.document.model.operations] == ops_before
+    assert (qasm_code(gui.ctx), qasm2_code(gui.ctx)) == (qasm3_before, qasm2_before)
+    assert not any(line.strip().startswith("h ") for line in qasm_code(gui.ctx).split("\n"))
+    assert gui.ctx.result_state() == "valid"  # 執行本身沒有動到電路，所以不會自己變成過期
+
+
+def test_no_result_widget_becomes_a_stray_top_level_window(ran) -> None:
+    """回歸：狀態列沒放進版面時，一有結果就會變成獨立的小視窗跳出來。"""
+    from PySide6.QtWidgets import QApplication
+
+    strays = [
+        w
+        for w in QApplication.topLevelWidgets()
+        if w.isVisible()
+        and w.objectName() in {"ResultStatusBar", "ResultStatusIcon", "ResultStatusText"}
+    ]
+    assert strays == []
+
+
+def test_status_bar_has_three_groups_and_elides_long_text_with_tooltip(ran) -> None:
+    window = ran.window
+    window.resize(500, 700)  # 很窄：中間的摘要要縮略，完整內容留在提示
+    window.show()
+    from PySide6.QtWidgets import QApplication
+
+    QApplication.processEvents()
+    assert window.run_label.toolTip() == window.run_label.full_text() != ""
+    assert window.run_label.width() < window.run_label.fontMetrics().horizontalAdvance(
+        window.run_label.full_text()
+    )
+    for label in (window.qubits_label, window.depth_label, window.qiskit_label, window.ready_label):
+        assert label.isVisibleTo(window)  # 重要的狀態不會被擠掉

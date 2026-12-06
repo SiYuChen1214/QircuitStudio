@@ -1,0 +1,7 @@
+id = "com.qcircuitstudio.ibm-quantum"
+name = "IBM Quantum 真機 / IBM Quantum hardware"
+version = "0.1.0"
+api_version = "1"
+author = "Qircuit Studio"
+description = "把目前的電路送到 IBM Quantum 的真實量子電腦（Open Plan），查看排隊與執行狀態、取回結果，並和理想模擬、假後端雜訊模擬並排比較。API token 只存在 Windows 認證管理員，不寫進任何檔案。也有不需要帳號的示範模式（假後端，本機）。 / Send the current circuit to IBM Quantum real quantum computers (Open Plan), watch the queue and run status, retrieve results and compare them side by side with the ideal simulation and a fake-backend noisy simulation. The API token is stored only in the Windows Credential Manager, never in any file. There is also a demo mode that needs no account (fake backend, local)."
+gui = true

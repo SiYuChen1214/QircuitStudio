@@ -1,0 +1,467 @@
+"""電路畫布的場景：把 CircuitModel 畫成圖。顏色、圓角全部讀設計權杖。
+
+畫布與「匯出電路圖（本程式樣式）」共用這份程式：匯出時換成紙本權杖，建立一個獨立的場景再輸出。
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Mapping
+from typing import Any
+
+import shiboken6
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QGraphicsEllipseItem,
+    QGraphicsItem,
+    QGraphicsLineItem,
+    QGraphicsPathItem,
+    QGraphicsRectItem,
+    QGraphicsScene,
+    QGraphicsSimpleTextItem,
+)
+
+from qcs.core.expr import pretty
+from qcs.core.model import CircuitModel, Operation
+from qcs.core.model.layout import compute_columns
+
+ROW_H = 56  # 量子線的間距
+COL_W = 64  # 欄寬
+LEFT = 78  # 左邊留給 q[i] 標籤
+TOP = 32
+TILE = 40  # 單位元閘方塊大小
+MIN_COLS = 8  # 空電路也畫出這麼多欄寬的線，才看得出「可以放在哪」
+
+OP_ID = 0  # QGraphicsItem.data 的鍵：這個圖形屬於哪個閘
+ROLE = 1  # QGraphicsItem.data 的鍵：和「選取」有關的圖形（tile／frame／barrier），只改選取時用
+FRAME_Z = 1.99  # 多位元閘的選取框：比其他圖形（2）低一點，之後才加上的框也不會蓋住條件標籤
+
+
+def short_params(params: tuple[str, ...]) -> str:
+    """方塊裡的參數小字：pi 換成 π，太長就截斷（完整內容在提示與屬性面板）。"""
+    text = ",".join(pretty(p) for p in params)
+    return text if len(text) <= 6 else text[:5] + "…"
+
+
+def wire_y(qubit: int) -> float:
+    return TOP + qubit * ROW_H + ROW_H / 2
+
+
+def column_x(column: int) -> float:
+    return LEFT + column * COL_W + COL_W / 2
+
+
+def qubit_at(y: float, num_qubits: int) -> int:
+    return min(max(int((y - TOP) // ROW_H), 0), num_qubits - 1)
+
+
+def column_at(x: float) -> int:
+    return max(int((x - LEFT) // COL_W), 0)
+
+
+class CircuitScene(QGraphicsScene):
+    def __init__(self) -> None:
+        super().__init__()
+        self.drop_hint: QGraphicsRectItem | None = None
+        self._wires: list[QGraphicsLineItem] = []
+        self._base_wire_right = 0.0
+        self._base_width = 0.0
+        self.op_items: dict[int, list[QGraphicsItem]] = {}
+        self._ops: dict[int, tuple[Operation, int]] = {}  # 閘 → （閘, 欄）：只改選取時重畫框用
+        self._tokens: Mapping[str, Any] | None = None
+        self._selected: set[int] = set()
+        self._step_marker: QGraphicsLineItem | None = None
+        self._step_extras: list[QGraphicsItem] = []  # 逐步播放時亮起的量子線
+
+    # ── 畫 ─────────────────────────────────────────────
+    def populate(
+        self,
+        model: CircuitModel,
+        tokens: Mapping[str, Any],
+        selected: set[int],
+        *,
+        hint_text: str = "",
+        label_prefix: str = "q",
+    ) -> None:
+        self._wires = []  # clear() 會刪掉舊的線；視窗大小事件可能在中間進來，不能還拿著已刪掉的線
+        self._step_marker = None  # clear() 期間可能重入逐步檢視的更新，先斷開舊圖形參照
+        self._step_extras = []
+        self.clear()
+        self._badge_rects: list[QRectF] = []  # 條件標籤已占的位置（相鄰的標籤才不會疊在一起）
+        self.drop_hint = None
+        self.op_items = {}
+        self._wires: list[QGraphicsLineItem] = []  # 量子線：視窗變寬時要跟著延伸
+        self._base_wire_right = 0.0
+        self._ops = {}
+        self._tokens = tokens
+        self._selected = set(selected)
+        self._spec_of = model.spec  # 自訂閘的規格要查這份電路的定義
+        self._model = model  # 暫存器名稱
+        self.setBackgroundBrush(QBrush(QColor(tokens["color.card"])))
+        columns = compute_columns(model.operations)
+        ncols = max(max(columns, default=-1) + 1, MIN_COLS)
+        width = LEFT + ncols * COL_W + COL_W
+        height = TOP * 2 + model.num_qubits * ROW_H
+        self.setSceneRect(QRectF(0, 0, width, height))
+
+        wire_pen = QPen(QColor(tokens["color.border-strong"]), 1.5)
+        self._base_wire_right = width - COL_W / 2
+        self._base_width = width
+        label_font = QFont(tokens["font.mono"])
+        label_font.setPixelSize(int(tokens["font.size.base"]))
+        label_font.setWeight(QFont.Weight.Medium)
+        for q in range(model.num_qubits):
+            line = self.addLine(LEFT - 8, wire_y(q), width - COL_W / 2, wire_y(q), wire_pen)
+            self._wires.append(line)
+            line.setZValue(0)
+            label = QGraphicsSimpleTextItem(
+                model.qubit_label(q) if label_prefix == "q" else f"{label_prefix}[{q}]"
+            )
+            label.setFont(label_font)
+            label.setBrush(QBrush(QColor(tokens["color.text-muted"])))
+            label.setPos(10, wire_y(q) - label.boundingRect().height() / 2)
+            self.addItem(label)
+
+        if not model.operations and hint_text:
+            hint = QGraphicsSimpleTextItem(hint_text)
+            hint.setBrush(QBrush(QColor(tokens["color.text-muted"])))
+            hint.setPos(LEFT + COL_W, wire_y(0) - ROW_H / 2 - 22)
+            self.addItem(hint)
+
+        for op, col in zip(model.operations, columns, strict=True):
+            items = self._draw_operation(op, col, tokens, op.id in selected)
+            for item in items:
+                item.setData(OP_ID, op.id)
+                item.setZValue(FRAME_Z if item.data(ROLE) == "frame" else 2)
+            self.op_items[op.id] = items
+            self._ops[op.id] = (op, col)
+
+    def fit_width(self, view_width: float) -> None:
+        """畫布比電路寬時，量子線一路延伸到畫布右邊（畫布變寬，線就跟著變長，不會停在原地）。
+
+        只動線的右端點與場景寬度，不重畫整個場景；匯出圖不呼叫它，所以匯出的長度不變。"""
+        if not self._wires:
+            return
+        right = max(self._base_wire_right, view_width - COL_W / 2)
+        for q, line in enumerate(self._wires):
+            if not shiboken6.isValid(line):  # 已經隨重畫被刪掉了
+                continue
+            line.setLine(LEFT - 8, wire_y(q), right, wire_y(q))
+        rect = self.sceneRect()
+        self.setSceneRect(QRectF(0, 0, max(self._base_width, view_width), rect.height()))
+
+    # ── 逐步檢視的游標標線 ──────────────────────────────
+    def show_step_marker(
+        self, column: int | None, tokens: Mapping[str, Any], partial: bool = False
+    ) -> None:
+        """在「執行完第 column 欄」的位置畫一條虛線（column=-1 是最左邊，None 是拿掉）。
+
+        這條線只是游標：不屬於任何閘（沒有 OP_ID），所以不會被選取、拖曳或框選到。"""
+        self._clear_step_glow()
+        # 舊版重建期間可能遺留已失去參照的游標。z=3 只給步驟標記使用；
+        # 每次更新時掃掉孤兒圖形，避免逐步播放留下數條跨越整個電路的虛線。
+        for item in self.items():
+            if (
+                isinstance(item, QGraphicsLineItem)
+                and item.zValue() == 3
+                and item.data(OP_ID) is None
+                and (column is None or item is not self._step_marker)
+            ):
+                self.removeItem(item)
+        if column is None:
+            marker, self._step_marker = self._step_marker, None
+            if marker is not None and shiboken6.isValid(marker) and marker.scene() is self:
+                self.removeItem(marker)
+            return
+        # 整欄做完：標在右邊界；只做了一部分：標在欄中心，用點線區分。
+        x = column_x(column) if partial else LEFT + (column + 1) * COL_W
+        style = Qt.PenStyle.DotLine if partial else Qt.PenStyle.DashLine
+        pen = QPen(QColor(tokens["color.accent"]), 2, style)
+        top, bottom = TOP / 2, self.sceneRect().height() - TOP / 2
+        marker = self._step_marker
+        if marker is None or not shiboken6.isValid(marker) or marker.scene() is not self:
+            marker = self.addLine(x, top, x, bottom, pen)
+            marker.setZValue(3)
+            self._step_marker = marker
+        else:
+            marker.setPen(pen)
+            marker.setLine(x, top, x, bottom)
+        self._show_step_glow(x, tokens)
+
+    def _clear_step_glow(self) -> None:
+        old_extras, self._step_extras = self._step_extras, []
+        for item in old_extras:
+            with contextlib.suppress(RuntimeError):  # 已經隨重畫被刪掉了
+                if shiboken6.isValid(item) and item.scene() is self:
+                    self.removeItem(item)
+
+    def _show_step_glow(self, marker_x: float, tokens: Mapping[str, Any]) -> None:
+        """以量子線的亮色表示已執行區間，避免大片底色遮住閘與控制線。"""
+        accent = QColor(tokens["color.accent"])
+        wire_pen = QPen(QColor(accent.red(), accent.green(), accent.blue(), 150), 2.4)
+        wire_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        for q in range(len(self._wires)):
+            y = wire_y(q)
+            lit = self.addLine(LEFT, y, marker_x, y, wire_pen)
+            lit.setZValue(0.9)
+            self._step_extras.append(lit)
+
+    # ── 只改選取：不重建整個場景 ─────────────────────────
+    def set_selection(self, selected: set[int]) -> None:
+        """只有選取改變時用：只調整受影響的閘的外框，不重建整個場景。
+
+        實測整個重建：20 位元／300 閘約 65 ms（點一下閘、放一個閘之後的自動選取都會觸發）。
+        結果和用 populate 重建的畫面逐像素相同（tests/gui/test_canvas_selection.py）。"""
+        selected = set(selected)
+        for op_id in (self._selected ^ selected) & set(self.op_items):
+            self._apply_selected(op_id, op_id in selected)
+        self._selected = selected
+
+    def _apply_selected(self, op_id: int, on: bool) -> None:
+        tokens = self._tokens
+        op, col = self._ops[op_id]
+        focus = QColor(tokens["color.focus-ring"])
+        items = self.op_items[op_id]
+        for item in list(items):
+            role = item.data(ROLE)
+            if role == "tile":
+                item.setPen(QPen(focus, 3) if on else QPen(Qt.PenStyle.NoPen))
+            elif role == "barrier":
+                base = QColor(item.data(ROLE + 1))
+                item.setPen(QPen(focus if on else base, 2 if on else 1.5, Qt.PenStyle.DashLine))
+            elif role == "frame" and not on:
+                self.removeItem(item)
+                items.remove(item)
+        if on and op.gate != "barrier" and len(op.qubits) > 1:
+            frame = self._selection_frame(column_x(col), op.qubits, tokens)
+            frame.setData(OP_ID, op_id)
+            frame.setZValue(FRAME_Z)
+            items.append(frame)
+
+    def _selection_frame(self, x: float, qubits, tokens: Mapping[str, Any]) -> QGraphicsRectItem:
+        """多位元閘的選取框：包住整個閘。"""
+        top, bottom = min(qubits), max(qubits)
+        frame = QGraphicsRectItem(
+            x - TILE / 2 - 4,
+            wire_y(top) - TILE / 2 - 4,
+            TILE + 8,
+            wire_y(bottom) - wire_y(top) + TILE + 8,
+        )
+        frame.setPen(QPen(QColor(tokens["color.focus-ring"]), 2, Qt.PenStyle.DashLine))
+        frame.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+        frame.setData(ROLE, "frame")
+        self.addItem(frame)
+        return frame
+
+    def _draw_operation(
+        self,
+        op: Operation,
+        col: int,
+        tokens: Mapping[str, Any],
+        selected: bool,
+    ) -> list[QGraphicsItem]:
+        spec = self._spec_of(op.gate)
+        category = spec.category if spec else "custom"
+        fill = QColor(tokens[f"gate.{category}"])
+        on = QColor(tokens[f"gate.{category}.on"])
+        x = column_x(col)
+        ring = QPen(QColor(tokens["color.focus-ring"]), 3) if selected else QPen(Qt.PenStyle.NoPen)
+        qubits = op.qubits
+        controls = spec.control_count(len(qubits)) if spec else 0
+        style = spec.style if spec else "tile"
+        text = (spec.tile_label or spec.label) if spec else op.gate
+        sub = short_params(op.params) if op.params else ""
+        if op.gate == "measure":
+            sub = f"→{self._model.clbit_label(op.clbits[0])}"  # 寫進哪個古典位元
+        items: list[QGraphicsItem] = []
+
+        if op.gate == "barrier":  # 隔板：一條虛線帶，涵蓋它所在的各條線
+            items.append(self._barrier(x, qubits, fill, selected, tokens))
+            self._condition_badge(items, op, x, tokens)
+            return items
+
+        if len(qubits) > 1:  # 連接線畫在最底下，被方塊蓋住
+            top, bottom = min(qubits), max(qubits)
+            connector = QGraphicsLineItem(x, wire_y(top), x, wire_y(bottom))
+            connector.setPen(QPen(fill, 3))
+            self.addItem(connector)
+            items.append(connector)
+            if selected:  # 選取框：包住整個閘
+                items.append(self._selection_frame(x, qubits, tokens))
+
+        for q in qubits[:controls]:
+            items.append(self._dot(x, wire_y(q), fill))
+        for q in qubits[controls:]:
+            y = wire_y(q)
+            if style == "x":
+                items.append(self._plus_target(x, y, fill, tokens))
+            elif style == "dot":
+                items.append(self._dot(x, y, fill))
+            elif style == "swap":
+                items.append(self._cross(x, y, fill))
+            else:
+                items.extend(self._tile(text, sub, x, y, fill, on, ring, tokens))
+        self._condition_badge(items, op, x, tokens)
+        return items
+
+    def _barrier(
+        self,
+        x: float,
+        qubits: tuple[int, ...],
+        color: QColor,
+        selected: bool,
+        tokens: Mapping[str, Any],
+    ) -> QGraphicsRectItem:
+        top = wire_y(min(qubits)) - TILE / 2
+        bottom = wire_y(max(qubits)) + TILE / 2
+        band = QGraphicsRectItem(x - 7, top, 14, bottom - top)
+        fill = QColor(color)
+        fill.setAlpha(70)
+        band.setBrush(QBrush(fill))
+        pen_color = QColor(tokens["color.focus-ring"]) if selected else color
+        band.setPen(QPen(pen_color, 2 if selected else 1.5, Qt.PenStyle.DashLine))
+        band.setData(ROLE, "barrier")
+        band.setData(ROLE + 1, QColor(color).name(QColor.NameFormat.HexArgb))  # 沒選取時的框色
+        self.addItem(band)
+        return band
+
+    def _condition_badge(
+        self, items: list[QGraphicsItem], op: Operation, x: float, tokens: Mapping[str, Any]
+    ) -> None:
+        """有條件的閘：在最上面那條線的上方標出「if c0=1」。"""
+        if op.condition is None:
+            return
+        bit, value = op.condition
+        badge = QGraphicsSimpleTextItem(f"if {self._model.clbit_label(bit)}={value}")
+        font = QFont(tokens["font.mono"])
+        font.setPixelSize(max(12, int(tokens["font.size.base"]) - 2))  # 條件標籤：12–13 px Medium
+        font.setWeight(QFont.Weight.Medium)
+        badge.setFont(font)
+        badge.setBrush(QBrush(QColor(tokens["color.accent-text"])))  # 有通過對比度檢查的主色文字
+        box = badge.boundingRect()
+        left = x - box.width() / 2  # 水平置中在閘的正上方，和閘本體對齊
+        top = wire_y(min(op.qubits)) - TILE / 2 - box.height() - 1
+        # 相鄰的條件閘標籤如果會碰在一起，就往上錯開一層（最多三層）
+        for _level in range(3):
+            rect = QRectF(left, top, box.width(), box.height()).adjusted(-3, 0, 3, 0)
+            if not any(rect.intersects(other) for other in self._badge_rects):
+                break
+            top -= box.height() + 1
+        self._badge_rects.append(QRectF(left, top, box.width(), box.height()).adjusted(-3, 0, 3, 0))
+        badge.setPos(left, top)
+        self.addItem(badge)
+        items.append(badge)
+
+    def _tile(
+        self,
+        text: str,
+        sub: str,
+        x: float,
+        y: float,
+        fill: QColor,
+        on: QColor,
+        ring: QPen,
+        tokens: Mapping[str, Any],
+    ) -> list[QGraphicsItem]:
+        radius = float(tokens["radius.md"])
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(x - TILE / 2, y - TILE / 2, TILE, TILE), radius, radius)
+        tile = QGraphicsPathItem(path)
+        tile.setBrush(QBrush(fill))
+        tile.setPen(ring)
+        tile.setData(ROLE, "tile")
+        self.addItem(tile)
+        items: list[QGraphicsItem] = [tile]
+        if sub:  # 有參數（或測量的古典位元）：文字上移，下面用小字顯示
+            items.append(self._tile_text(text, x, y - 6, on, tokens))
+            font = QFont(tokens["font.mono"])
+            font.setPixelSize(max(12, int(tokens["font.size.base"]) - 2))
+            font.setWeight(QFont.Weight.Medium)
+            # 依實際像素寬度省略（等寬字型 6 個字也會超出 40 px 的方塊；實測 -theta 凸出方塊）
+            sub = QFontMetricsF(font).elidedText(sub, Qt.TextElideMode.ElideRight, TILE - 4)
+            small = QGraphicsSimpleTextItem(sub)
+            small.setFont(font)
+            small.setBrush(QBrush(on))
+            box = small.boundingRect()
+            small.setPos(x - box.width() / 2, y + 4)
+            self.addItem(small)
+            items.append(small)
+        else:
+            items.append(self._tile_text(text, x, y, on, tokens))
+        return items
+
+    # ── 小元件 ─────────────────────────────────────────
+    def _tile_text(
+        self, text: str, x: float, y: float, color: QColor, tokens: Mapping[str, Any]
+    ) -> QGraphicsSimpleTextItem:
+        item = QGraphicsSimpleTextItem(text)
+        font = QFont(tokens["font.mono"])
+        font.setPixelSize(int(tokens["font.size.base"]) + 1)  # 閘文字：15 px Medium
+        font.setWeight(QFont.Weight.Medium)
+        item.setFont(font)
+        item.setBrush(QBrush(color))
+        box = item.boundingRect()
+        item.setPos(x - box.width() / 2, y - box.height() / 2)
+        self.addItem(item)
+        return item
+
+    def _dot(self, x: float, y: float, color: QColor) -> QGraphicsEllipseItem:
+        dot = QGraphicsEllipseItem(x - 6, y - 6, 12, 12)
+        dot.setBrush(QBrush(color))
+        dot.setPen(QPen(Qt.PenStyle.NoPen))
+        self.addItem(dot)
+        return dot
+
+    def _plus_target(
+        self, x: float, y: float, color: QColor, tokens: Mapping[str, Any]
+    ) -> QGraphicsPathItem:
+        r = 15
+        path = QPainterPath()
+        path.addEllipse(QPointF(x, y), r, r)
+        path.moveTo(x - r, y)
+        path.lineTo(x + r, y)
+        path.moveTo(x, y - r)
+        path.lineTo(x, y + r)
+        item = QGraphicsPathItem(path)
+        item.setPen(QPen(color, 3))
+        item.setBrush(QBrush(QColor(tokens["color.card"])))
+        self.addItem(item)
+        return item
+
+    def _cross(self, x: float, y: float, color: QColor) -> QGraphicsPathItem:
+        r = 9
+        path = QPainterPath()
+        path.moveTo(x - r, y - r)
+        path.lineTo(x + r, y + r)
+        path.moveTo(x - r, y + r)
+        path.lineTo(x + r, y - r)
+        item = QGraphicsPathItem(path)
+        item.setPen(QPen(color, 3))
+        self.addItem(item)
+        return item
+
+    # ── 放置提示 ───────────────────────────────────────
+    def show_drop_hint(
+        self, column: int, qubit: int, tokens: Mapping[str, Any], *, valid: bool = True
+    ) -> None:
+        if self.drop_hint is None:
+            self.drop_hint = QGraphicsRectItem()
+            self.drop_hint.setZValue(1)
+            self.addItem(self.drop_hint)
+        color = QColor(tokens["color.accent" if valid else "color.error"])
+        color.setAlpha(60)
+        self.drop_hint.setBrush(QBrush(color))
+        self.drop_hint.setPen(
+            QPen(
+                QColor(tokens["color.accent" if valid else "color.error"]), 2, Qt.PenStyle.DashLine
+            )
+        )
+        self.drop_hint.setRect(
+            column_x(column) - TILE / 2 - 4, wire_y(qubit) - TILE / 2 - 4, TILE + 8, TILE + 8
+        )
+
+    def hide_drop_hint(self) -> None:
+        if self.drop_hint is not None:
+            self.removeItem(self.drop_hint)
+            self.drop_hint = None

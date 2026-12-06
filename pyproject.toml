@@ -1,0 +1,38 @@
+[project]
+name = "qcircuitstudio"
+version = "0.1.0"
+description = "Windows 桌面量子電路編輯與模擬程式"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "reference: 和 Qiskit 原生結果比對",
+    "acceptance: 作業驗收標準（從第 1 階段起永遠不能壞）",
+    "slow: 執行較久的測試",
+    "gui: 需要 Qt 的介面測試（無視窗模式）",
+    "packaged: 打包版（dist 資料夾）的冒煙測試；沒打包就跳過",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = [".venv", "build", "dist", "*.md"]  # 不要讓 ruff 重排文件裡的程式碼區塊
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "N", "SIM", "RUF"]
+ignore = [
+    "E501",    # 行寬由 ruff format 處理
+    "RUF001",  # 中文全形標點是刻意的
+    "RUF002",
+    "RUF003",
+    "N802",    # Qt 的方法名稱（closeEvent 等）是 camelCase
+    "N818",    # SimCancelled 是控制流程用的例外，不是錯誤，不加 Error 後綴
+    "RUF046",
+    "UP046",   # Registry 刻意用 Generic[T]，保持與 Python 3.11 相容
+]
+
+[tool.ruff.format]
+quote-style = "double"

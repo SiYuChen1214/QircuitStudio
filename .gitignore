@@ -1,0 +1,33 @@
+# 虛擬環境
+.venv/
+
+# Python 快取
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+
+# 可攜模式的個人設定（設定、工作區、片段、外掛開關…）
+/data/
+
+# 匯出與打包產物
+output/
+build/
+dist/
+*.spec
+
+# 編輯器
+.vscode/
+.idea/
+
+# 機密（保險起見；token 本來就不該寫進檔案）
+*.token
+.env
+
+# 打包設定要進版本控制（上面的 *.spec 是 PyInstaller 自己產生的暫存）
+!tools/*.spec
+
+# 給 AI 助理的個人工作說明（含個人資訊，不公開；公開的慣例在 CONVENTIONS.md）
+CLAUDE.md
+.claude/

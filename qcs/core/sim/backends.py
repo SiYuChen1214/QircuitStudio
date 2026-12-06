@@ -1,0 +1,96 @@
+"""取樣後端：模擬時「把測量過的電路跑 shots 次、回傳計數」這一步，可以由外掛換掉。
+
+只換**取樣**這一步。精確的狀態向量、含雜訊的密度矩陣與保真度、比較、掃描、讀取錯誤緩解都不動
+（它們一律用 Qiskit／Aer），所以內建的 Aer 路徑完全不受外掛影響。
+
+後端的合約（外掛要遵守的）：
+- 收到的電路已經加好測量（`measure_all` 或使用者畫的測量），也已經套好雜訊前的整理；
+- 回傳 Qiskit 慣例的原始計數 `{位元字串: 次數}`（最右邊是 q0）。**不用**自己處理 `marginal_counts` 或空格，
+  那些由 `service` 統一處理，後端才不會把位元順序或暫存器弄錯；
+- 要轉譯就用 `optimization_level=0`（鐵則 9：最佳化會改變雜訊套用的位置，也會刪掉閘）；
+- 同樣的電路、shots、seed 要得到同樣的計數（可重現）；
+- 不支援的電路（例如含條件）丟 `ValueError`，訊息要是白話。
+
+外掛的模組在工作行程（spawn）裡沒有載入，所以選了外掛後端時，模擬一律在主行程的背景執行緒裡跑
+（見 `qcs.gui.jobs.runner`）；比較模式固定用內建的 Aer。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from qcs.core.messages import lmsg
+from qcs.core.registry import Registry
+
+DEFAULT_BACKEND = "aer"
+
+# run_counts(電路, shots, seed, 雜訊模型或 None) → 原始計數
+RunCounts = Callable[[Any, int, int, Any], dict[str, int]]
+
+
+@dataclass(frozen=True)
+class SamplingBackend:
+    id: str
+    title_key: str  # 介面顯示名稱的字串鍵
+    run_counts: RunCounts
+    supports_noise: bool = False  # 能不能套用 Aer 的雜訊模型；不能的話，雜訊開著就拒絕執行
+    owner: str = "builtin"
+    title_literal: str | None = None  # 外掛不想提供字串表時，直接給文字
+    max_qubits: int | None = None  # 位元數上限（None＝不限）；超過就用白話拒絕
+
+
+class BackendError(ValueError):
+    """選的後端不能用在目前的實驗（雜訊、位元數…）。訊息是白話。"""
+
+
+def _aer_counts(qc: Any, noise_model: Any, shots: int, seed: int) -> dict[str, int]:
+    from qiskit import transpile
+    from qiskit_aer import AerSimulator
+
+    sim = AerSimulator(noise_model=noise_model) if noise_model is not None else AerSimulator()
+    compiled = transpile(qc, sim, optimization_level=0)
+    return sim.run(compiled, shots=shots, seed_simulator=seed).result().get_counts()
+
+
+def _run_aer(qc: Any, shots: int, seed: int, noise_model: Any) -> dict[str, int]:
+    return _aer_counts(qc, noise_model, shots, seed)
+
+
+SAMPLING_BACKENDS: Registry[SamplingBackend] = Registry("kind.backend")
+SAMPLING_BACKENDS.register(
+    SamplingBackend(
+        DEFAULT_BACKEND, "backend.aer", _run_aer, supports_noise=True, title_literal="Aer"
+    )
+)
+
+
+def resolve_backend(backend_id: str) -> SamplingBackend:
+    """依代號找後端；找不到（例如外掛停用了、或在沒有載入外掛的工作行程裡）就丟白話的錯誤。"""
+    backend = SAMPLING_BACKENDS.get(backend_id)
+    if backend is None:
+        raise BackendError(lmsg("core.sim.backends.01", backend=backend_id))
+    return backend
+
+
+def effective_backend_id(backend_id: str) -> str:
+    """設定裡存的後端代號，現在能不能用：不能（外掛停用了）就用內建的 Aer；設定的值不動，
+    重新啟用外掛後自動回來。"""
+    return backend_id if backend_id in SAMPLING_BACKENDS else DEFAULT_BACKEND
+
+
+def check_supported(
+    backend_id: str, *, noise_enabled: bool, num_qubits: int, title: str | None = None
+) -> None:
+    """在工作開始前檢查：後端能不能處理這個實驗。不能就丟 `BackendError`（白話）。
+
+    title：訊息裡顯示的後端名稱（呼叫端依介面語言查好）；沒給就退回 title_literal 或代號。"""
+    backend = resolve_backend(backend_id)
+    title = title or backend.title_literal or backend.id
+    if noise_enabled and not backend.supports_noise:
+        raise BackendError(lmsg("core.sim.backends.02", backend=title))
+    if backend.max_qubits is not None and num_qubits > backend.max_qubits:
+        raise BackendError(
+            lmsg("core.sim.backends.03", backend=title, limit=backend.max_qubits, n=num_qubits)
+        )

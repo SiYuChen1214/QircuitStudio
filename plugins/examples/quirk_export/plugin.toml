@@ -1,0 +1,7 @@
+id = "com.qcircuitstudio.example-quirk-export"
+name = "範例外掛：匯出 Quirk JSON / Example: Quirk JSON export"
+version = "0.1.0"
+api_version = "1"
+author = "Qircuit Studio"
+description = "示範怎麼加一個匯出格式：把電路存成 Quirk（網頁量子電路模擬器）的 Circuit JSON。啟用後，「檔案」選單與命令面板多一個「匯出：Quirk JSON…」。 / Shows how to add an export format: save the circuit as Quirk (the web quantum circuit simulator) Circuit JSON. When enabled, the File menu and the command palette gain \"Export: Quirk JSON…\"."
+gui = false

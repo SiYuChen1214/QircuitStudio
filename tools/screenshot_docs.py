@@ -1,0 +1,351 @@
+r"""補文件（docs\使用說明.md）裡「待補」的截圖，存到 docs\screenshots。
+
+用法（在專案資料夾；會短暫在螢幕上出現視窗，因為要用真實平台才有中文字型）：
+
+    .venv\Scripts\python.exe tools\screenshot_docs.py            # 全部
+    .venv\Scripts\python.exe tools\screenshot_docs.py advanced info   # 只做這幾張
+
+和 tools\screenshot.py（一次一個階段）不同：這支一個畫面一個函式，個別失敗不影響其他張。
+用「暫存的 data\」（不碰你的設定），外掛從專案的 plugins\ 找；IBM 的 keyring 換成記憶體版
+（示範模式不需要帳號，也不該去讀你真正的認證管理員）。
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import time
+import traceback
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+OUT = ROOT / "docs" / "screenshots"
+
+IBM = "com.qcircuitstudio.ibm-quantum"
+SAMPLER = "com.qcircuitstudio.example-basic-sampler"
+QUIRK = "com.qcircuitstudio.example-quirk-export"
+
+
+class MemoryKeyring:
+    """記憶體版的 keyring（和測試用的一樣）：截圖時不碰真正的 Windows 認證管理員。"""
+
+    class PasswordDeleteError(Exception):
+        pass
+
+    def __init__(self) -> None:
+        self.data: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service, account):
+        return self.data.get((service, account))
+
+    def set_password(self, service, account, password):
+        self.data[(service, account)] = password
+
+    def delete_password(self, service, account):
+        if (service, account) not in self.data:
+            raise self.PasswordDeleteError("not found")
+        del self.data[(service, account)]
+
+
+@dataclass
+class Env:
+    app: QApplication
+    ctx: Any
+    host: Any
+    window: Any
+
+
+def pump(app: QApplication, seconds: float = 0.4) -> None:
+    end = time.time() + seconds
+    while time.time() < end:
+        app.processEvents()
+        time.sleep(0.02)
+
+
+def wait_until(env: Env, cond: Callable[[], bool], timeout: float = 120.0, what: str = "") -> None:
+    end = time.time() + timeout
+    while not cond():
+        if time.time() > end:
+            raise TimeoutError(f"等太久了：{what}")
+        env.app.processEvents()
+        time.sleep(0.03)
+
+
+def boot() -> Env:
+    from qcs.app.paths import AppPaths
+    from qcs.app.startup import load_user_data
+    from qcs.gui.app import build_context
+    from qcs.gui.main_window import MainWindow
+    from qcs.gui.theme.engine import ThemeEngine
+
+    sys.modules["keyring"] = MemoryKeyring()  # type: ignore[assignment]
+    data = Path(tempfile.mkdtemp(prefix="qcs-shots-")) / "data"
+    paths = AppPaths(ROOT, data, used_fallback=False)  # 外掛用專案的 plugins\，設定放暫存
+    paths.ensure_dirs()
+    app = QApplication.instance() or QApplication([])
+    app.setStyle("Fusion")
+    ctx, host = build_context(paths, gui=True)
+    load_user_data(ctx)
+    ThemeEngine(app, ctx, watch=False).apply()
+    host.discover()
+    host.load_all()
+    window = MainWindow(ctx, restore_layout=False)
+    window.resize(1360, 820)
+    window.show()
+    window.start_background_loading()
+    env = Env(app, ctx, host, window)
+    wait_until(env, lambda: ctx.qiskit_ready, 90, "Qiskit 載入")
+    ctx.run_command("template.load.bell.phi_plus")
+    ctx.run_command("experiment.homework_preset")
+    ctx.run_command("sim.run")
+    wait_until(env, lambda: ctx.results.result is not None, 120, "第一次模擬")
+    pump(app, 1.0)
+    return env
+
+
+def show_panel(env: Env, panel_id: str) -> Any:
+    dock = env.window.docking.docks[panel_id]
+    dock.toggleView(True)
+    dock.raise_()
+    pump(env.app, 0.5)
+    return dock.widget()
+
+
+def float_panel(env: Env, panel_id: str, size: tuple[int, int] = (1100, 720)) -> Any:
+    """把面板浮動出來、放大到舒適的尺寸，回傳面板本身的 widget。
+
+    只截面板、不截整個主視窗：主視窗的版面（功能區多高、結果區多大）會隨介面改版而變，
+    整個視窗的截圖很快就過時；面板自己的樣子才是文件要講的。"""
+    dock = env.window.docking.docks[panel_id]
+    dock.toggleView(True)
+    dock.setFloating()
+    container = dock.floatingDockContainer()
+    container.resize(*size)
+    container.move(40, 40)
+    container.show()
+    pump(env.app, 0.8)
+    return dock.widget()
+
+
+def save(widget: Any, name: str) -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    pixmap = widget.grab()
+    if pixmap.isNull() or pixmap.width() < 50:
+        raise RuntimeError(f"{name} 抓到空白")
+    pixmap.save(str(OUT / name))
+    print(f"  已存：{name}（{pixmap.width()}×{pixmap.height()}）")
+
+
+# ── 每一張圖 ───────────────────────────────────────────────
+def advanced(env: Env) -> None:
+    panel = float_panel(env, "results.advanced")
+    for kind, name in (("qsphere", "phase4-advanced.png"), ("city", "phase4-advanced-city.png")):
+        panel.set_kind(kind)
+        pump(env.app, 2.0)
+        save(panel, name)
+
+
+def info(env: Env) -> None:
+    panel = float_panel(env, "results.info", (900, 900))
+    panel.source.set_value("noisy")  # 文件講的是作業雜訊的數字（含雜訊的態）
+    panel.refresh()  # 用程式切換不會觸發重畫（只有使用者按按鈕才會）
+    pump(env.app, 3.0)
+    save(panel, "phase4-info.png")
+
+
+def noise_panel_shot(env: Env) -> None:
+    from qcs.core.model.experiment import NoiseRule
+    from qcs.gui.panels import noise_panel
+
+    noise_panel.set_rules(
+        env.ctx,
+        [
+            NoiseRule.make("amplitude_damping", gamma=0.1),
+            NoiseRule.make("bit_flip", p=0.02),
+        ],
+    )
+    panel = float_panel(env, "noise.editor", (700, 900))
+    pump(env.app, 1.0)
+    save(panel, "phase5-noise-panel.png")
+    noise_panel.set_rules(env.ctx, [])
+
+
+def fake_backend(env: Env) -> None:
+    from qcs.gui.panels import noise_panel
+
+    show_panel(env, "noise.editor")
+    dialog = noise_panel.pick_fake_backend(env.ctx, env.window)
+    pump(env.app, 1.0)
+    dialog.search.setText("manila")
+    dialog.list.setCurrentRow(dialog.names.index("FakeManilaV2"))
+    pump(env.app, 0.6)
+    save(dialog, "phase5-fake-backend.png")
+    dialog.reject()
+
+
+def mitigation(env: Env) -> None:
+    env.ctx.settings.set("sim.mitigate_readout", True)
+    panel = float_panel(env, "results.histogram", (1000, 700))
+    pump(env.app, 3.0)
+    save(panel, "phase5-mitigation.png")
+    env.ctx.settings.set("sim.mitigate_readout", False)
+
+
+def compare(env: Env) -> None:
+    panel = float_panel(env, "results.compare", (1100, 800))
+    before = panel._result
+    if not panel.run():
+        raise RuntimeError("比較面板不能執行")
+    wait_until(env, lambda: not panel.running and panel._result is not before, 120, "比較")
+    pump(env.app, 1.5)
+    save(panel, "phase5-compare.png")
+
+
+def scan(env: Env) -> None:
+    panel = float_panel(env, "results.scan", (1100, 800))
+    panel.axis_box.setCurrentIndex(panel._axes.index(("noise", "p2")))
+    panel.points.setValue(11)
+    before = panel._result
+    if not panel.run():
+        raise RuntimeError(panel.note.text())
+    wait_until(env, lambda: not panel.running and panel._result is not before, 120, "掃描")
+    pump(env.app, 1.5)
+    save(panel, "phase5-scan.png")
+
+
+def transpile(env: Env) -> None:
+    panel = float_panel(env, "results.transpile", (1200, 850))
+    panel.use_backend("FakeManilaV2")
+    pump(env.app, 0.5)
+    wait_until(env, lambda: not panel.running, 60, "轉譯")
+    pump(env.app, 1.5)
+    save(panel, "phase6-transpile.png")
+
+
+def export_dialog(env: Env) -> None:
+    from qcs.gui.dialogs.export_dialog import ExportDialog
+
+    dialog = ExportDialog(env.ctx, env.window)
+    # 預設位置是使用者的桌面。這裡不顯示這台電腦真正的路徑（也不是桌面），換成一般的樣子
+    dialog.folder.setText(r"C:\Users\你的名字\Desktop")
+    dialog.show()
+    pump(env.app, 1.0)
+    save(dialog, "phase1-export.png")
+    dialog.close()
+
+
+def plugin_backend(env: Env) -> None:
+    if env.host.enable(SAMPLER).status != "enabled":
+        raise RuntimeError("取樣後端範例外掛沒有啟用成功")
+    card = show_panel(env, "experiment.card")
+    pump(env.app, 1.0)
+    save(card, "phase6-plugin-backend.png")
+    env.host.disable(SAMPLER)
+
+
+def plugin_export(env: Env) -> None:
+    if env.host.enable(QUIRK).status != "enabled":
+        raise RuntimeError("Quirk 匯出範例外掛沒有啟用成功")
+    env.ctx.run_command("view.command_palette")
+    pump(env.app, 0.4)
+    palette = env.window._palette
+    palette.input.setText("匯出")
+    pump(env.app, 0.6)
+    save(palette, "phase6-plugin-export.png")
+    palette.close()
+    env.host.disable(QUIRK)
+
+
+def ibm_demo(env: Env) -> None:
+    if env.host.enable(IBM).status != "enabled":
+        raise RuntimeError("IBM Quantum 外掛沒有啟用成功")
+    panel = float_panel(env, f"{IBM}.panel", (1100, 900))
+    panel.demo.setChecked(True)
+    if not panel.load_backends():
+        raise RuntimeError("示範模式載入後端清單失敗")
+    wait_until(env, lambda: not panel.busy, 60, "載入後端")
+    panel.backend.setCurrentIndex(panel.backend.findData("FakeManilaV2"))
+    pump(env.app, 0.4)
+    if not panel.submit():
+        raise RuntimeError(panel.note.text())
+    wait_until(env, lambda: panel.table.rowCount() >= 1 and not panel.busy, 90, "示範送出")
+    panel.table.selectRow(0)
+    wait_until(env, lambda: not panel.busy, 90, "比較")
+    pump(env.app, 2.5)
+    save(panel, "phase7-ibm-demo.png")
+    env.host.disable(IBM)
+
+
+def autosave_restore(env: Env) -> None:
+    """啟動時的「找到自動儲存的電路」視窗。它平常是 exec() 阻塞的，這裡改成只截圖不顯示。"""
+    from qcs.app.recovery import RecoveryStore
+    from qcs.gui.autosave import AutosaveController
+
+    store = RecoveryStore(Path(tempfile.mkdtemp(prefix="qcs-shots-recovery-")))
+    store.write(env.ctx)
+    info = store.read()
+    controller = AutosaveController(env.window, env.ctx, store)
+    shown: list[Any] = []
+    original = QMessageBox.exec
+
+    def capture(box: QMessageBox) -> int:
+        box.show()
+        pump(env.app, 0.5)
+        save(box, "autosave-restore.png")
+        shown.append(box)
+        return 0
+
+    QMessageBox.exec = capture  # type: ignore[method-assign]
+    try:
+        controller.prompt_restore(info)
+    finally:
+        QMessageBox.exec = original  # type: ignore[method-assign]
+    for box in shown:
+        box.close()
+
+
+SHOTS: dict[str, Callable[[Env], None]] = {
+    "advanced": advanced,
+    "info": info,
+    "noise": noise_panel_shot,
+    "fake_backend": fake_backend,
+    "mitigation": mitigation,
+    "compare": compare,
+    "scan": scan,
+    "transpile": transpile,
+    "export": export_dialog,
+    "plugin_backend": plugin_backend,
+    "plugin_export": plugin_export,
+    "ibm_demo": ibm_demo,
+    "autosave": autosave_restore,
+}
+
+
+def main(names: list[str]) -> int:
+    unknown = [n for n in names if n not in SHOTS]
+    if unknown:
+        print("不認得的名稱：", unknown, "；可用：", ", ".join(SHOTS))
+        return 2
+    env = boot()
+    failed: list[str] = []
+    for name in names or list(SHOTS):
+        print(f"[{name}]")
+        try:
+            SHOTS[name](env)
+        except BaseException:  # 一張失敗不能擋住其他張
+            failed.append(name)
+            traceback.print_exc()
+    env.window.files.prompt_unsaved = lambda: "discard"
+    env.window.close()
+    print("失敗：", failed or "無")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

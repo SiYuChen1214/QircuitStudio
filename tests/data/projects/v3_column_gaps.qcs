@@ -1,0 +1,20 @@
+{
+  "format_version": 3,
+  "app": "QCircuitStudio",
+  "app_version": "階段2-留空欄",
+  "circuit": {
+    "num_qubits": 2,
+    "operations": [
+      {"id": 1, "gate": "h", "qubits": [0], "col": 3},
+      {"id": 2, "gate": "cx", "qubits": [0, 1]}
+    ],
+    "next_id": 3,
+    "variables": {}
+  },
+  "experiment": {
+    "bases": ["Z"],
+    "shots": 1024,
+    "seed": 7,
+    "noise": {"enabled": false, "p1": 0.0, "p2": 0.0, "readout": 0.0}
+  }
+}

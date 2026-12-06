@@ -1,0 +1,275 @@
+"""由電路模型與實驗設定，產生「可以獨立執行」的 Qiskit 程式碼。
+
+產生的程式碼只依賴 qiskit 與 qiskit-aer，不依賴 Qircuit Studio。
+用同一個 seed 與同樣的轉譯設定（optimization_level=0）時，數字和程式內的結果完全相同。
+最後會印出一行 RESULT_JSON，方便自動測試比對。
+"""
+
+from __future__ import annotations
+
+import re
+
+from qcs.core.convert.to_qiskit import aer_unsupported_gates
+from qcs.core.expr import to_python
+from qcs.core.gates.custom import custom_name, is_custom
+from qcs.core.messages import lmsg
+from qcs.core.model.circuit import CircuitModel, Operation
+from qcs.core.model.experiment import Experiment
+from qcs.core.model.registers import DEFAULT_QNAME, is_default
+from qcs.core.noise.build import basis_gate_names, noisy_gate_names
+from qcs.core.sim.service import MAX_STATEVECTOR_QUBITS
+
+
+def _template() -> str:
+    """產生的程式碼的樣板（含註解與 print 的文字，依介面語言；用 str.format 代入）。"""
+    return lmsg("core.io.codegen.template")
+
+
+def _gate_line(op: Operation, model: CircuitModel, var: str = "qc") -> str:
+    spec = model.spec(op.gate)
+    if spec is None:
+        raise ValueError(lmsg("core.convert.to_qiskit.01", gate=op.gate))
+    qubits = op.qubits
+    if is_custom(op.gate):
+        line = f"qc.append(gate_{custom_name(op.gate)}, [{', '.join(str(q) for q in qubits)}])"
+    elif op.gate == "barrier":
+        line = f"qc.barrier({', '.join(str(q) for q in qubits)})"
+    elif op.gate == "mcx":
+        line = f"qc.mcx([{', '.join(str(q) for q in qubits[:-1])}], {qubits[-1]})"
+    elif op.gate == "measure":
+        line = f"qc.measure({qubits[0]}, {op.clbits[0]})"
+    else:
+        line = spec.code_line([to_python(p) for p in op.params], qubits)
+    return var + line[2:]  # 程式碼一律以 "qc." 開頭，換成要用的變數名稱
+
+
+def _definition_lines(model: CircuitModel) -> list[str]:
+    """自訂閘的定義：複合閘寫成子電路再 to_gate，矩陣閘寫成 UnitaryGate。"""
+    from qcs.core.gates.custom import matrix_from_definition
+
+    lines: list[str] = []
+    for name, d in model.definitions.items():
+        if d["kind"] == "matrix":
+            rows = ", ".join(
+                "[" + ", ".join(f"complex({z.real!r}, {z.imag!r})" for z in row) + "]"
+                for row in matrix_from_definition(d)
+            )
+            lines += [
+                "import numpy as np  # noqa: E402",
+                "from qiskit.circuit.library import UnitaryGate  # noqa: E402",
+                lmsg("core.io.codegen.01", name=name, rows=rows),
+            ]
+            continue
+        lines.append(f"body_{name} = QuantumCircuit({d['num_qubits']}, name={name!r})")
+        for item in d["operations"]:
+            spec = model.spec(str(item["gate"]))
+            params = [to_python(str(p)) for p in item.get("params", ())]
+            qubits = [int(q) for q in item["qubits"]]
+            line = _spec_line(spec, item["gate"], params, qubits)
+            lines.append(f"body_{name}" + line[2:])
+        lines.append(lmsg("core.io.codegen.02", name=name))
+    return lines
+
+
+def _spec_line(spec, gate: str, params: list[str], qubits: list[int]) -> str:
+    if gate == "mcx":
+        return f"qc.mcx([{', '.join(str(q) for q in qubits[:-1])}], {qubits[-1]})"
+    return spec.code_line(params, qubits)
+
+
+def _circuit_lines(model: CircuitModel, var: str, mode: str) -> list[str]:
+    """產生建立電路的程式碼。mode：z（一般）、x（結尾的測量前加 H）、state（拿掉結尾的測量）。"""
+    classical = model.uses_classical and mode != "state"
+    named = not is_default(model.qregs, DEFAULT_QNAME)
+    if named:  # 有自訂的量子暫存器：名稱保留（古典位元維持單一暫存器 c，計數字串才不會多出空格）
+        args = ", ".join(
+            f"QuantumRegister({size}, {name!r})" for name, size in model.effective_qregs()
+        )
+        if classical:
+            args += f", ClassicalRegister({model.num_clbits}, 'c')"
+        head = f"{var} = QuantumCircuit({args})"
+    elif classical:
+        head = f"{var} = QuantumCircuit({model.num_qubits}, {model.num_clbits})"
+    else:
+        head = f"{var} = QuantumCircuit({model.num_qubits})"
+    lines = [head]
+    tail = model.terminal_measure_ids()
+    for op in model.operations:
+        if mode == "state" and op.id in tail:
+            continue
+        if op.gate == "measure" and mode == "x" and op.id in tail:
+            lines.append(f"{var}.h({op.qubits[0]})")
+        line = _gate_line(op, model, var)
+        if op.condition is not None:
+            bit, value = op.condition
+            lines += [f"with {var}.if_test(({var}.clbits[{bit}], {value})):", f"    {line}"]
+        else:
+            lines.append(line)
+    if len(lines) == 1:
+        lines.append(lmsg("core.io.codegen.03"))
+    return lines
+
+
+def generate_qiskit_circuit_code(model: CircuitModel) -> str:
+    """只有「建立電路」的簡短程式碼（匯入＋自訂閘定義＋電路），方便快速核對自己放的閘。
+    不含模擬、雜訊與分析；要能直接執行的完整腳本用 generate_qiskit_code。"""
+    head = "from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister  # noqa: F401"
+    return "\n".join([head, "", *_definition_lines(model), *_circuit_lines(model, "qc", "z")])
+
+
+def generate_qiskit_code(model: CircuitModel, experiment: Experiment) -> str:
+    explicit = model.has_explicit_measure()
+    reason = model.state_blocker()
+    within_state_limit = model.num_qubits <= MAX_STATEVECTOR_QUBITS
+    if explicit:
+        blocks = [
+            *_definition_lines(model),
+            lmsg("core.io.codegen.04"),
+            *_circuit_lines(model, "qc", "z"),
+            lmsg("core.io.codegen.05"),
+            *_circuit_lines(model, "qc_x", "x"),
+        ]
+        if reason is None and within_state_limit:
+            blocks += [
+                lmsg("core.io.codegen.06"),
+                *_circuit_lines(model, "qc_state", "state"),
+            ]
+        blocks.append('circuits = {"Z": qc, "X": qc_x}')
+        circuit_block = "\n".join(blocks)
+        ideal_expr, noisy_expr = "circuits[basis]", "lower(circuits[basis])"
+        state_circuit = "qc_state"
+    else:
+        circuit_block = "\n".join([*_definition_lines(model), *_circuit_lines(model, "qc", "z")])
+        ideal_expr, noisy_expr = "measured(qc, basis)", "measured(lower(qc), basis)"
+        state_circuit = "qc"
+    if not within_state_limit:
+        state_block = lmsg("core.io.codegen.07", MAX_STATEVECTOR_QUBITS=MAX_STATEVECTOR_QUBITS)
+    elif reason is not None:
+        state_block = lmsg("core.io.codegen.08")
+    else:
+        state_block = lmsg("core.io.codegen.09", state_circuit=state_circuit)
+    variable_lines = "".join(
+        lmsg("core.io.codegen.10", name=name, value=value)
+        for name, value in model.variables.items()
+    )
+    one, two = noisy_gate_names()
+    noise = experiment.noise
+    return _template().format(
+        shots=experiment.shots,
+        seed=experiment.seed,
+        bases=list(experiment.bases),
+        noise_enabled=noise.enabled,
+        **_noise_parts(noise),
+        circuit_block=circuit_block,
+        state_block=state_block,
+        ideal_expr=ideal_expr,
+        noisy_expr=noisy_expr,
+        state_circuit=state_circuit,
+        result_bits=model.num_clbits if explicit else model.num_qubits,
+        variable_lines=variable_lines,
+        one_qubit_names=one,
+        two_qubit_names=two,
+        aer_unsupported=aer_unsupported_gates("automatic"),
+        aer_unsupported_text=lmsg("app.style.themes.05").join(
+            n.upper().replace("ISWAP", "iSWAP") for n in aer_unsupported_gates("automatic")
+        ),
+        density_unsupported=aer_unsupported_gates("density_matrix"),
+    )
+
+
+_QUICK_BODY = """    if P1 > 0:
+        noise.add_all_qubit_quantum_error(depolarizing_error(P1, 1), {one})
+    if P2 > 0:
+        noise.add_all_qubit_quantum_error(depolarizing_error(P2, 2), {two})
+    if P_RO > 0:
+        noise.add_all_qubit_readout_error(ReadoutError([[1 - P_RO, P_RO], [P_RO, 1 - P_RO]]))"""
+
+
+def _rules_build(body: str) -> str:
+    return lmsg("core.io.codegen.11", basis_gate_names=basis_gate_names(), body=body)
+
+
+def _noise_parts(noise) -> dict[str, str]:
+    """模板裡雜訊那幾段的文字。沒有進階規則時維持原本的寫法（P1、P2、P_RO 三個常數）；
+    有進階規則時，把每一次要加進 Aer 的誤差一條一條寫出來（和模擬用同一份規劃，所以結果一致）。
+    來源是假後端時，直接用 NoiseModel.from_backend。"""
+    from qcs.core.noise.fake import fake_backend_name
+
+    backend = fake_backend_name(noise.source)
+    if backend is not None:
+        return {
+            "noise_imports": (
+                "from qiskit_aer.noise import NoiseModel\n"
+                f"from qiskit_ibm_runtime.fake_provider import {backend}"
+            ),
+            "noise_constants": lmsg("core.io.codegen.12", backend=backend),
+            "noise_comment": (lmsg("core.io.codegen.13")),
+            "noise_build": f"    noise = NoiseModel.from_backend({backend}())",
+        }
+    one, two = noisy_gate_names()
+    if not noise.rules:
+        return {
+            "noise_imports": "from qiskit_aer.noise import NoiseModel, ReadoutError, depolarizing_error",
+            "noise_constants": (
+                lmsg("core.io.codegen.14", p1=noise.p1, p2=noise.p2, readout=noise.readout)
+            ),
+            "noise_comment": lmsg("core.io.codegen.15"),
+            "noise_build": _rules_build(_QUICK_BODY.format(one=one, two=two)),
+        }
+    from qcs.core.noise.plan import error_source, plan_gate_errors, plan_readout
+
+    lines: list[str] = []
+    names: set[str] = set()
+    for item in plan_gate_errors(noise):
+        text = error_source(item)
+        names.update(re.findall(r"[a-z_]+_error", text))
+        if item.qubits is None:
+            lines.append(f"    noise.add_all_qubit_quantum_error({text}, {list(item.gates)})")
+        else:
+            lines.append(
+                f"    noise.add_quantum_error({text}, {list(item.gates)}, {list(item.qubits)})"
+            )
+    for item in plan_readout(noise):
+        matrix = (
+            f"ReadoutError([[{1 - item.p01!r}, {item.p01!r}], [{item.p10!r}, {1 - item.p10!r}]])"
+        )
+        if item.qubits is None:
+            lines.append(f"    noise.add_all_qubit_readout_error({matrix})")
+        else:
+            lines.append(f"    noise.add_readout_error({matrix}, {list(item.qubits)})")
+    imports = ", ".join(["NoiseModel", "ReadoutError", *sorted(names)])
+    return {
+        "noise_imports": f"from qiskit_aer.noise import {imports}",
+        "noise_constants": lmsg("core.io.codegen.16"),
+        "noise_comment": (lmsg("core.io.codegen.17")),
+        "noise_build": _rules_build("\n".join(lines) if lines else lmsg("core.io.codegen.18")),
+    }
+
+
+def operation_lines(model: CircuitModel, text: str) -> dict[int, tuple[int, ...]]:
+    """每個閘在 Qiskit 程式碼文字裡對應的行號（從 0 算起；有條件的閘包含上面的 with 那一行）。
+
+    只找建立 `qc` 的那一段，依電路順序往下比對「這個閘會產生的那一行」；
+    找不到的閘不收（寧可不標，也不要標錯）。"""
+    lines = [raw.strip() for raw in text.split("\n")]
+    try:
+        start = next(i for i, line in enumerate(lines) if line.startswith("qc = QuantumCircuit("))
+    except StopIteration:
+        return {}
+    found: dict[int, tuple[int, ...]] = {}
+    cursor = start + 1
+    for op in model.operations:
+        try:
+            target = _gate_line(op, model, "qc").strip()
+        except ValueError:
+            continue
+        for i in range(cursor, len(lines)):
+            if lines[i] == target:
+                above = lines[i - 1] if i > 0 else ""
+                if op.condition is not None and above.startswith("with qc.if_test("):
+                    found[op.id] = (i - 1, i)
+                else:
+                    found[op.id] = (i,)
+                cursor = i + 1
+                break
+    return found

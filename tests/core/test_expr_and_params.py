@@ -1,0 +1,235 @@
+"""參數算式（白名單、不用 eval）、含參數的閘、所有閘的程式碼與雜訊。"""
+
+from __future__ import annotations
+
+import contextlib
+import math
+
+import numpy as np
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from qiskit.quantum_info import Operator
+
+from qcs.core.convert import to_qiskit
+from qcs.core.expr import ExprError, evaluate, free_names, validate_variable_name
+from qcs.core.gates import GATES
+from qcs.core.io.codegen import generate_qiskit_code
+from qcs.core.model import CircuitModel
+from qcs.core.model.experiment import Experiment, NoiseProfile
+from qcs.core.sim import SimRequest, run_simulation
+
+
+# ── 算式 ─────────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("pi/4", math.pi / 4),
+        ("2*pi/3", 2 * math.pi / 3),
+        ("-pi", -math.pi),
+        ("π/2", math.pi / 2),
+        ("2^3", 8.0),
+        ("sqrt(2)/2", math.sqrt(2) / 2),
+        ("sin(pi/2) + cos(0)", 2.0),
+        ("tau", math.tau),
+        ("(1+2)*3 - 4/8", 8.5),
+    ],
+)
+def test_expressions_evaluate(text, expected) -> None:
+    assert evaluate(text) == pytest.approx(expected, abs=1e-12)
+
+
+def test_variables_are_substituted_and_listed() -> None:
+    assert evaluate("theta*2", {"theta": 0.25}) == pytest.approx(0.5)
+    assert free_names("a*sin(b)+pi") == {"a", "b"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "   ",
+        "__import__('os').system('echo hi')",  # 不能呼叫任意函式
+        "open('x')",
+        "pi.real",  # 不能取屬性
+        "[1, 2][0]",  # 不能用清單
+        "'abc'",
+        "1 if 1 else 2",
+        "lambda: 1",
+        "9**9**9",  # 次方太大
+        "1/0",
+        "sqrt(-1)",
+        "log(0)",
+        "unknown_name",
+        "pi +",
+        "1" * 300,
+        "True",
+        "1e999*1e999",
+    ],
+)
+def test_dangerous_or_invalid_expressions_are_rejected_with_friendly_errors(text) -> None:
+    with pytest.raises(ExprError):
+        evaluate(text)
+
+
+def test_evaluate_never_uses_eval() -> None:
+    import inspect
+
+    import qcs.core.expr as module
+
+    source = inspect.getsource(module)
+    assert "eval(" not in source.replace("evaluate(", "").replace("ast.parse", "")
+    assert "exec(" not in source
+
+
+@settings(max_examples=100, deadline=None)
+@given(st.text(max_size=40))
+def test_random_text_never_crashes_only_raises_expr_error(text) -> None:
+    with contextlib.suppress(ExprError):
+        evaluate(text)
+
+
+@pytest.mark.parametrize("name", ["theta", "θ", "a1", "_x"])
+def test_valid_variable_names(name) -> None:
+    validate_variable_name(name)
+
+
+@pytest.mark.parametrize("name", ["", "1a", "a b", "pi", "qc", "for", "__x", "sin", "SHOTS"])
+def test_invalid_variable_names(name) -> None:
+    with pytest.raises(ExprError):
+        validate_variable_name(name)
+
+
+# ── 含參數的閘 ───────────────────────────────────────
+def test_parameter_count_and_defaults() -> None:
+    model = CircuitModel(num_qubits=2)
+    op = model.new_operation("rx", (0,))
+    assert op.params == ("pi/2",)
+    assert model.new_operation("u", (0,)).params == ("pi/2", "0", "pi")
+    assert model.new_operation("h", (0,)).params == ()
+    with pytest.raises(ValueError, match="參數"):
+        model.new_operation("rx", (0,), ("1", "2"))
+    with pytest.raises(ValueError, match="沒有定義"):
+        model.new_operation("rx", (0,), ("theta",))
+
+
+def test_named_parameter_drives_the_circuit_and_snapshot_roundtrips() -> None:
+    model = CircuitModel(num_qubits=1)
+    model.set_variable("theta", 0.9)
+    model.operations.append(model.new_operation("ry", (0,), ("theta*2",)))
+    expected = Operator.from_label("X").data * 0  # 佔位，下面直接比對 RY(1.8)
+    from qiskit import QuantumCircuit
+
+    native = QuantumCircuit(1)
+    native.ry(1.8, 0)
+    assert np.allclose(Operator(to_qiskit(model)).data, Operator(native).data)
+    assert expected.shape == (2, 2)
+    clone = CircuitModel.from_snapshot(model.snapshot())
+    assert clone.snapshot() == model.snapshot()
+    assert clone.variables == {"theta": 0.9}
+    assert clone.operations[0].params == ("theta*2",)
+    assert model.variable_in_use("theta")
+    assert not model.variable_in_use("phi")
+
+
+def test_old_snapshots_without_params_or_variables_still_load() -> None:
+    old = {
+        "num_qubits": 2,
+        "operations": [{"id": 1, "gate": "h", "qubits": [0]}],
+        "next_id": 2,
+    }
+    model = CircuitModel.from_snapshot(old)
+    assert model.operations[0].params == ()
+    assert model.variables == {}
+
+
+# ── 程式碼：每一種閘都能獨立執行，Operator 一致 ─────────
+UNITARY = [s for s in GATES if s.category != "measure"]  # 測量、重置、隔板另外測
+
+
+@pytest.mark.parametrize("spec", UNITARY, ids=lambda s: s.id)
+def test_generated_code_line_for_every_gate_runs_and_matches(spec) -> None:
+    from qiskit import QuantumCircuit
+
+    n = spec.num_qubits + 1
+    qubits = tuple(reversed(range(spec.num_qubits)))
+    model = CircuitModel(num_qubits=n)
+    model.set_variable("theta", 0.3)
+    exprs = ("theta*2", "pi/3", "-0.5")[: spec.num_params]
+    model.operations.append(model.new_operation(spec.id, qubits, exprs))
+    code = generate_qiskit_code(model, Experiment(bases=("Z",), shots=8))
+    scope: dict = {}
+    header = code.split("psi = Statevector")[0]  # 到「建立電路」為止
+    exec(compile(header, "<generated>", "exec"), scope)
+    assert np.allclose(Operator(scope["qc"]).data, Operator(to_qiskit(model)).data, atol=1e-12)
+    assert isinstance(scope["qc"], QuantumCircuit)
+
+
+# ── 雜訊真的套在每一種閘上（包含被拆開的 3 位元以上閘）──
+@pytest.mark.parametrize("spec", [s for s in UNITARY if s.id != "id"], ids=lambda s: s.id)
+def test_noise_is_actually_applied_to_every_gate(spec) -> None:
+    n = spec.num_qubits
+    model = CircuitModel(num_qubits=n)
+    # 先把位元帶到非平凡的狀態，再放上要測的閘
+    for q in range(n):
+        model.operations.append(model.new_operation("h", (q,)))
+    model.operations.append(model.new_operation(spec.id, tuple(range(n))))
+    exp = Experiment(bases=("Z",), shots=64, noise=NoiseProfile(True, 0.1, 0.1, 0.0))
+    result = run_simulation(SimRequest(model.snapshot(), exp))
+    assert result.fidelity is not None
+    assert result.fidelity < 0.999, f"{spec.id} 的雜訊似乎沒有套上"
+
+
+# ── LaTeX 寫法 ───────────────────────────────────────
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (r"\frac{\pi}{4}", math.pi / 4),
+        (r"2\pi", 2 * math.pi),
+        (r"\frac{1}{2}\pi", math.pi / 2),
+        (r"\sqrt{2}/2", math.sqrt(2) / 2),
+        (r"\frac{\sqrt{3}}{2}", math.sqrt(3) / 2),
+        (r"-\pi/3", -math.pi / 3),
+        (r"\cos(\pi/3)", 0.5),
+        (r"2\cdot\pi", 2 * math.pi),
+        (r"\left(1+2\right)\pi", 3 * math.pi),
+        (r"\theta^{2}", 4.0),
+        (r"\frac{\theta}{2}", 1.0),
+        (r"2^{3}", 8.0),
+    ],
+)
+def test_latex_expressions_evaluate(text, expected) -> None:
+    assert evaluate(text, {"theta": 2.0}) == pytest.approx(expected, abs=1e-12)
+
+
+def test_latex_greek_names_map_to_variable_names() -> None:
+    assert evaluate(r"\lambda + \phi", {"lam": 0.5, "phi": 0.25}) == pytest.approx(0.75)
+    assert free_names(r"\theta + \lambda") == {"theta", "lam"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [r"\frac12", r"\foo", r"\frac{1}{", "}", r"\input{x}", "\\", r"\frac{1}{0}", r"\write18{x}"],
+)
+def test_bad_latex_is_rejected_with_friendly_errors(text) -> None:
+    with pytest.raises(ExprError):
+        evaluate(text)
+
+
+def test_pretty_display_is_compact() -> None:
+    from qcs.core.expr import pretty
+
+    assert pretty(r"\frac{\pi}{4}") == "π/4"
+    assert pretty("pi/2") == "π/2"
+    assert pretty(r"2\pi") == "2π"
+    assert pretty("theta*2") == "theta*2"
+    assert pretty(r"\theta^{2}") == "theta^2"
+    assert pretty("sqrt(2)") == "sqrt(2)"
+
+
+def test_latex_param_generates_plain_python_in_code_and_matches_circuit() -> None:
+    model = CircuitModel(num_qubits=1)
+    model.operations.append(model.new_operation("rx", (0,), (r"\frac{\pi}{4}",)))
+    code = generate_qiskit_code(model, Experiment(bases=("Z",), shots=8))
+    assert "qc.rx(((pi)/(4)), 0)" in code
+    assert "\\" not in code.split("qc = QuantumCircuit")[1].split("psi")[0]

@@ -1,0 +1,9 @@
+# 全部用 LF 存放，避免 Windows 與 git 之間的換行警告
+* text=auto eol=lf
+# 批次檔必須是 CRLF，cmd.exe 才能正確解析
+*.bat text eol=crlf
+*.cmd text eol=crlf
+# 二進位檔
+*.png binary
+*.ico binary
+*.pdf binary

@@ -1,0 +1,21 @@
+{
+  "format_version": 1,
+  "app": "QCircuitStudio",
+  "app_version": "階段2",
+  "circuit": {
+    "num_qubits": 2,
+    "operations": [
+      {"id": 1, "gate": "h", "qubits": [0]},
+      {"id": 2, "gate": "cx", "qubits": [0, 1]},
+      {"id": 3, "gate": "ry", "qubits": [1], "params": ["theta*2"]}
+    ],
+    "next_id": 4,
+    "variables": {"theta": 0.25}
+  },
+  "experiment": {
+    "bases": ["Z", "X"],
+    "shots": 4096,
+    "seed": 42,
+    "noise": {"enabled": true, "p1": 0.01, "p2": 0.05, "readout": 0.03}
+  }
+}

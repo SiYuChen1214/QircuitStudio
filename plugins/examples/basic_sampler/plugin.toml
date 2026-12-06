@@ -1,0 +1,7 @@
+id = "com.qcircuitstudio.example-basic-sampler"
+name = "範例外掛：BasicSimulator 取樣後端 / Example: BasicSimulator sampling backend"
+version = "0.1.0"
+api_version = "1"
+author = "Qircuit Studio"
+description = "示範怎麼加一個取樣後端：用 Qiskit 自帶的純 Python 參考模擬器（BasicSimulator）取樣。啟用後，實驗設定卡片多一個「取樣後端」選單。這個後端不支援雜訊與條件（if）。 / Shows how to add a sampling backend: sample with Qiskit's built-in pure-Python reference simulator (BasicSimulator). When enabled, the Experiment settings card gains a \"Sampling backend\" menu. This backend supports neither noise nor conditions (if)."
+gui = false

@@ -1,0 +1,32 @@
+{
+  "format": "qcsprofile",
+  "format_version": 1,
+  "app_version": "0.0.1",
+  "created": "2026-11-21T16:00:00+08:00",
+  "enabled_plugins": ["com.qcircuitstudio.example-hello"],
+  "settings": {
+    "sim.shots": 2048,
+    "sim.p2": 0.07,
+    "appearance.radius": 8,
+    "com.example.plugin.depth": 5
+  },
+  "keymap": {
+    "edit.undo": ["Ctrl+Alt+U"]
+  },
+  "workspaces": {
+    "我的版面": {
+      "layout": {"format_version": 1, "all_panels": ["circuit.canvas"], "dock_state": "AAAA"},
+      "overrides": {"appearance.theme": "paper"}
+    }
+  },
+  "themes": {
+    "my-theme.json": "{\"id\": \"my-theme\", \"title\": \"我的主題\", \"base\": \"dark\", \"tokens\": {\"gate.pauli\": \"#e05a47\"}}"
+  },
+  "snippets": {
+    "10-round.qss": "QPushButton { border-radius: 2px; }\n",
+    "20-gates.tokens.json": "{\"gate.pauli\": \"#e05a47\"}"
+  },
+  "templates": {
+    "我的範本.qcs.json": "{\"format_version\": 1, \"name\": \"我的範本\", \"circuit\": {\"num_qubits\": 2, \"operations\": [], \"next_id\": 1, \"variables\": {}}}"
+  }
+}

@@ -1,0 +1,1041 @@
+"""結果圖（matplotlib）。介面面板與匯出用同一份程式，所以畫面和報告上的圖一致。
+
+只用 matplotlib 的 Figure（不用 pyplot），所以不需要 Qt，也沒有全域狀態。
+顏色全部來自設計權杖，匯出時換成「紙本」權杖就是白底的報告用圖。
+"""
+
+from __future__ import annotations
+
+import colorsys
+import math
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import matplotlib
+import matplotlib.colors
+import matplotlib.ticker
+import numpy as np
+from matplotlib.collections import PolyCollection
+from matplotlib.figure import Figure
+from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
+
+from qcs.core.messages import lmsg
+
+matplotlib.rcParams["axes.unicode_minus"] = False
+# 圖上的字型順序。要「靜態」字型（Regular、Medium、Bold 各一個檔）：matplotlib 不支援可變字型（VF）
+# 選粗細，會一律用預設實例，而且把 Noto Sans TC 的可變字型當成最細的 100（Thin），結果所有圖上的字
+# 都又細又淡，連「粗體」都沒有效果。所以可變字型的 Noto Sans TC 排在最後面才用。
+# IBM Plex Sans TC 與介面字型一致；微軟正黑體是 Windows 內建的靜態字型（有 Regular 與 Bold）。
+CJK_FONTS = [
+    "IBM Plex Sans TC",
+    "Microsoft JhengHei",
+    "Microsoft JhengHei UI",
+    "Noto Sans CJK TC",
+    "DejaVu Sans",
+    "Noto Sans TC",
+]
+PLEX_FILES = ("Regular", "Medium", "SemiBold", "Bold")
+
+
+def _register_plex_fonts() -> None:
+    """把安裝在使用者字型資料夾的 IBM Plex Sans TC 告訴 matplotlib。
+
+    matplotlib 的字型快取只在第一次（或快取被清掉時）掃描；之後才安裝的字型不會自動出現，
+    所以每次啟動都明確加進去（檔案不存在就略過；已經在快取裡也不會重複）。
+    """
+    import os
+
+    from matplotlib import font_manager
+
+    known = {f.fname for f in font_manager.fontManager.ttflist}
+    roots = [
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Windows" / "Fonts",
+        Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts",
+    ]
+    for root in roots:
+        for style in PLEX_FILES:
+            path = root / f"IBMPlexSansTC-{style}.ttf"
+            if path.is_file() and str(path) not in known:
+                try:
+                    font_manager.fontManager.addfont(str(path))
+                except (OSError, RuntimeError):
+                    continue  # 壞掉的字型檔：略過，用清單裡的下一個
+
+
+_register_plex_fonts()
+# 字型清單要設成全域：matplotlib 是在「繪製」時才依清單尋找字型，
+# 只放在建立圖形時的 rc_context 裡，繪製時已經失效，中文會變成方框。
+matplotlib.rcParams["font.family"] = "sans-serif"
+matplotlib.rcParams["font.sans-serif"] = [
+    *CJK_FONTS,
+    *[f for f in matplotlib.rcParams["font.sans-serif"] if f not in CJK_FONTS],
+]
+MAX_ALL_STATES_QUBITS = 6  # 位元數不多時，橫軸列出全部 2ⁿ 種狀態
+MAX_AMPLITUDE_BARS = 64
+MAX_ANGLE_LABELS = 16  # 長條不超過這麼多根，才在長條上方標出相位角度
+ANGLE_LABEL_MIN_AMPLITUDE = 1e-9
+
+# 圖表的座標與數值：等寬字型（SF Mono 沒裝就用後面的）
+MONO_FONTS = ["SF Mono", "JetBrains Mono", "Cascadia Mono", "Consolas", "DejaVu Sans Mono"]
+
+
+def mpl_rc(tokens: Mapping[str, Any]) -> dict[str, Any]:
+    """由設計權杖產生 matplotlib 的 rcParams。"""
+    return {
+        "figure.facecolor": tokens["color.card"],
+        "axes.facecolor": tokens["color.card"],
+        "axes.edgecolor": tokens["color.border-strong"],
+        "axes.labelcolor": tokens["color.text"],
+        "axes.titlecolor": tokens["color.text"],
+        "text.color": tokens["color.text"],
+        "xtick.color": tokens["color.text-muted"],
+        "ytick.color": tokens["color.text-muted"],
+        "grid.color": tokens["color.border"],
+        "font.family": "sans-serif",
+        "font.sans-serif": CJK_FONTS,
+        "font.monospace": MONO_FONTS,
+        "axes.unicode_minus": False,
+    }
+
+
+def _all_states(num_qubits: int) -> list[str]:
+    return [format(i, f"0{num_qubits}b") for i in range(2**num_qubits)]
+
+
+def _slot(slots: Sequence[int] | None, k: int) -> int:
+    """系列 k 的調色盤位置：固定依「系列身分」（理想／含雜訊／緩解後），
+    關掉其中一組時，剩下的顏色不會跟著換，才和上方核取方塊的顏色一致。"""
+    return (slots[k] if slots else k) % 4
+
+
+def _fmt_prob(v: float) -> str:
+    """機率文字：不為 0 但小於 0.001 的值寫成 <0.001，不要讓它看起來像 0。"""
+    return "<0.001" if 0 < abs(v) < 0.0005 else f"{v:.3f}"
+
+
+def histogram_figure(
+    series: Mapping[str, Mapping[str, int]],
+    num_qubits: int,
+    tokens: Mapping[str, Any],
+    *,
+    title: str = "",
+    mode: str = "counts",
+    size: tuple[float, float] = (6.0, 3.6),
+    ylabel_counts: str | None = None,  # None＝依目前的語言
+    ylabel_prob: str | None = None,
+    xlabel: str | None = None,
+    value_labels: bool = True,
+    slots: Sequence[int] | None = None,  # 每個系列用調色盤的第幾格（沒給＝依順序）
+) -> Figure:
+    """直方圖。series：{圖例名稱: 計數}，例如 {"理想": …, "雜訊": …}，並排顯示，長條上標數值
+    （系列多、空間小時可以用 value_labels=False 關掉，數字會擠在一起）。"""
+    ylabel_counts = ylabel_counts or lmsg("core.viz.figures.04")
+    ylabel_prob = ylabel_prob or lmsg("core.viz.figures.05")
+    xlabel = xlabel or lmsg("core.viz.figures.06")
+    palette = [
+        tokens["color.accent"],
+        tokens["gate.multi"],
+        tokens["gate.phase"],
+        tokens["gate.rotation"],
+    ]
+    if num_qubits <= MAX_ALL_STATES_QUBITS:
+        states = _all_states(num_qubits)
+    else:
+        states = sorted({s for c in series.values() for s in c})
+    n_series = max(len(series), 1)
+    muted = tokens["color.text-muted"]
+    group = 0.72  # 一組（各系列並排）占的寬度：組與組之間留出呼吸空間
+    width = group / n_series
+    gap = 0.045 if n_series > 1 else 0.0  # 同組長條之間的細縫
+    x = np.arange(len(states))
+    dense = len(states) > 64
+    with matplotlib.rc_context(mpl_rc(tokens)):
+        fig = Figure(figsize=size)
+        ax = fig.subplots()
+        top = 0.0
+        for k, (label, counts) in enumerate(series.items()):
+            total = sum(counts.values()) or 1
+            values = [counts.get(s, 0) / (total if mode == "prob" else 1) for s in states]
+            top = max(top, max(values, default=0.0))
+            centers = x + (k - (n_series - 1) / 2) * width
+            if dense:
+                # 同一系列一次送給繪圖後端，仍保留每個結果的實際位置與高度。
+                vertices = np.empty((len(states), 4, 2))
+                vertices[:, :, 0] = centers[:, None] + width * np.array([-0.5, -0.5, 0.5, 0.5])
+                vertices[:, (0, 3), 1] = 0
+                vertices[:, (1, 2), 1] = np.asarray(values)[:, None]
+                ax.add_collection(
+                    PolyCollection(
+                        vertices,
+                        facecolors=palette[_slot(slots, k)],
+                        edgecolors="none",
+                        label=label,
+                    )
+                )
+                continue
+            # 半透明填色＋同色實線邊：比一整塊飽和色更輕盈，疊在深色或白色底都不刺眼
+            bars = ax.bar(
+                centers,
+                values,
+                width - gap,
+                label=label,
+                color=matplotlib.colors.to_rgba(palette[_slot(slots, k)], 0.78),
+                edgecolor=palette[_slot(slots, k)],
+                linewidth=1.2,
+                joinstyle="round",
+            )
+            for bar, v in zip(bars, values, strict=True):
+                if v > 0 and value_labels:
+                    text = _fmt_prob(v) if mode == "prob" else f"{round(v)}"
+                    ax.annotate(
+                        text,
+                        (bar.get_x() + bar.get_width() / 2, v),
+                        xytext=(0, 3),  # 離長條頂端留 3 點的空隙，數字不貼著邊
+                        textcoords="offset points",
+                        ha="center",
+                        va="bottom",
+                        fontsize=8.5,
+                        family="monospace",  # 數值：等寬字型
+                        color=tokens["color.text"],
+                    )
+        ax.tick_params(
+            labelfontfamily="monospace", labelsize=8.5, length=0, pad=6
+        )  # 座標刻度：等寬字型
+        if dense:
+            ticks = np.linspace(0, len(states) - 1, 8, dtype=int)
+            ax.set_xticks(ticks, [states[i] for i in ticks], rotation=60)
+            ax.set_xlim(-0.5, len(states) - 0.5)
+        else:
+            ax.set_xticks(x, states, rotation=0 if len(states) <= 8 else 60)
+        ax.set_ylabel(ylabel_prob if mode == "prob" else ylabel_counts, color=muted, fontsize=9)
+        ax.set_xlabel(xlabel, color=muted, fontsize=9, labelpad=6)
+        ax.set_ylim(0, top * 1.15 if top > 0 else 1)
+        # 格線：很淡的虛線，只當高度的參考；y 軸的線拿掉，數字自己就夠了
+        ax.grid(axis="y", alpha=0.45, linestyle=(0, (2, 4)), linewidth=0.8)
+        ax.set_axisbelow(True)
+        for side in ("top", "right", "left"):
+            ax.spines[side].set_visible(False)
+        ax.spines["bottom"].set_color(tokens["color.border"])
+        if title:
+            # 標題靠左、圖例放在圖外的右上角同一列：圖很矮時，圖例在圖裡面會蓋住長條與數字、
+            # 還會和置中的標題擠在一起（實測）
+            ax.set_title(
+                title, loc="left" if n_series > 1 else "center", pad=10, fontsize=11,
+                fontweight="semibold",
+            )  # fmt: skip
+        if n_series > 1:
+            ax.legend(
+                frameon=False,
+                loc="lower right",
+                bbox_to_anchor=(1.0, 1.0),
+                ncol=n_series,
+                borderaxespad=0.2,
+                fontsize=9,
+                handlelength=0.9,  # 色塊縮成小方塊（原本是一條粗扁的橫棒）
+                handleheight=0.9,
+                handletextpad=0.5,
+                columnspacing=1.4,
+            )
+        fig.set_layout_engine("tight")  # 視窗改變大小時，每次繪製都會重新排版
+    return fig
+
+
+MAX_DOT_STATES = 8  # 橫向點狀比較圖最多列幾個結果（每個結果一列）；再多就退回長條圖
+
+
+def histogram_dots_figure(
+    series: Mapping[str, Mapping[str, float]],
+    num_qubits: int,
+    tokens: Mapping[str, Any],
+    *,
+    title: str = "",
+    mode: str = "counts",
+    size: tuple[float, float] = (6.0, 3.6),
+    value_label: str | None = None,
+    state_label: str | None = None,
+    legend: bool = False,
+    summary: str = "",
+    slots: Sequence[int] | None = None,
+) -> Figure:
+    """橫向點狀比較圖：每個測量結果一列，各系列（理想／含雜訊／緩解後）是同一列上的點，
+    用短線連起來；右側直接寫出數值，兩組時另寫「雜訊使它變了多少」。
+
+    比雙柱圖更適合回答「雜訊讓哪個結果偏移了多少」：兩組高柱不再像兩堵牆，
+    機率很小的結果（01、10）也不會貼在底線上看不見，而且 X 軸從 0 開始，不會誤導。
+    預設 legend=False。互動直方圖在系列超過一組時會傳 legend=True，讓圖內仍有圖例
+    （核取方塊繼續負責開關系列；圖表單獨看也看得懂）。"""
+    state_label = state_label or lmsg("core.viz.figures.06")
+    value_label = value_label or (
+        lmsg("core.viz.figures.05") if mode == "prob" else lmsg("core.viz.figures.04")
+    )
+    palette = [
+        tokens["color.accent"],
+        tokens["gate.multi"],
+        tokens["gate.phase"],
+        tokens["gate.rotation"],
+    ]
+    states = (
+        _all_states(num_qubits)
+        if num_qubits <= MAX_ALL_STATES_QUBITS
+        else sorted({s for c in series.values() for s in c})
+    )
+    muted = tokens["color.text-muted"]
+    rows = np.arange(len(states))
+    data = []
+    for counts in series.values():
+        total = sum(counts.values()) or 1
+        data.append([counts.get(s, 0) / (total if mode == "prob" else 1) for s in states])
+    top = max((max(v, default=0.0) for v in data), default=0.0) or 1.0
+    with matplotlib.rc_context(mpl_rc(tokens)):
+        fig = Figure(figsize=size)
+        ax = fig.subplots()
+        for row in rows:  # 每一列的底軌：很淡的橫線，讓視線順著列走
+            ax.plot([0, top * 1.0], [row, row], color=tokens["color.border"], lw=0.6, alpha=0.2,
+                    zorder=0, solid_capstyle="round")  # fmt: skip
+        for row in rows:  # 同一列上的點之間的連線
+            ys = [v[row] for v in data]
+            if len(ys) > 1 and max(ys) > min(ys):
+                ax.plot([min(ys), max(ys)], [row, row], color=muted, lw=3.6, alpha=0.7,
+                        zorder=1, solid_capstyle="round")  # fmt: skip
+        for k, (label, values) in enumerate(zip(series, data, strict=True)):
+            # 點形也依系列身分固定（圓／方／菱）：顏色接近或色盲時仍分得出
+            ax.scatter(
+                values, rows, s=90, color=palette[_slot(slots, k)], edgecolors=tokens["color.card"],
+                linewidths=1.6, zorder=3, label=label, marker="osD^"[_slot(slots, k)],
+            )  # fmt: skip
+        fmt = _fmt_prob if mode == "prob" else (lambda v: f"{round(v):,}")
+        # 右側三欄：理想／含雜訊（各系列一欄）、變化（兩組時）。欄標題寫在最上面一列的上方，
+        # 數字靠右對齊，不必對照圖例就知道哪一欄是什麼
+        col_pt = 8.0 + 6.2 * max(len(fmt(top)), 5)  # 一欄的寬度（點）：最長的數字加空隙
+        offsets = [10 + col_pt * (k + 1) for k in range(len(data))]
+        if len(data) == 2:
+            offsets.append(offsets[-1] + col_pt * 0.95)
+        names = [*series, lmsg("core.viz.figures.08")] if len(data) == 2 else list(series)
+        colors = [palette[_slot(slots, k)] for k in range(len(data))] + [muted]
+        for off, name, color in zip(offsets, names, colors, strict=False):
+            ax.annotate(
+                name, (1.0, -0.5), xycoords=ax.get_yaxis_transform(), xytext=(off, 6),
+                textcoords="offset points", ha="right", va="bottom", fontsize=8.5,
+                color=color, fontweight="semibold", annotation_clip=False,
+            )  # fmt: skip
+        for row in rows:
+            ys = [v[row] for v in data]
+            cells = [fmt(v) for v in ys]
+            if len(ys) == 2:
+                delta = ys[1] - ys[0]
+                sign = "+" if delta > 0 else "−" if delta < 0 else "±"
+                cells.append(f"{sign}{fmt(abs(delta))}")
+            for off, cell in zip(offsets, cells, strict=False):
+                ax.annotate(
+                    cell, (1.0, row), xycoords=ax.get_yaxis_transform(), xytext=(off, 0),
+                    textcoords="offset points", ha="right", va="center", fontsize=8.5,
+                    family="monospace", color=tokens["color.text"], annotation_clip=False,
+                )  # fmt: skip
+        ax.set_yticks(rows, states)
+        ax.invert_yaxis()
+        ax.set_ylim(len(states) - 0.5, -0.5)
+        ax.set_xlim(-top * 0.035, top * 1.04)  # 左邊留出半個圓點，0 的點才不會被切掉
+        ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(4))  # 格線只留 3～4 條
+        ax.tick_params(labelfontfamily="monospace", labelsize=8.5, length=0, pad=6)
+        ax.tick_params(axis="y", labelcolor=tokens["color.text"])
+        ax.set_xlabel(value_label, color=muted, fontsize=9, labelpad=6)
+        ax.set_ylabel(state_label, color=muted, fontsize=9)
+        ax.grid(axis="x", alpha=0.16, linestyle=(0, (2, 4)), linewidth=0.7)
+        ax.set_axisbelow(True)
+        for side in ("top", "right", "left", "bottom"):
+            ax.spines[side].set_visible(False)
+        if title:
+            ax.set_title(title, loc="left", pad=22, fontsize=11, fontweight="semibold")
+        if summary:  # 小型摘要（例如總變差距離）：標題同一列的右側
+            ax.set_title(summary, loc="right", pad=22, fontsize=9, color=muted)
+        if legend and len(series) > 1:
+            ax.legend(frameon=False, loc="lower right", bbox_to_anchor=(1.0, 1.0),
+                      ncol=len(series), borderaxespad=0.2, fontsize=9)  # fmt: skip
+        fig.set_layout_engine("tight")
+    return fig
+
+
+def phase_base(tokens: Mapping[str, Any]) -> str:
+    """相位 0 的顏色：權杖 color.phase0（設定「相位配色」選「固定色環」時有值，所有主題一樣），
+    沒有就沿用主題的強調色。所有畫相位的地方（長條、色環、布洛赫球箭頭、Q-sphere…）都從這裡取，
+    才不會有的圖固定、有的圖跟著主題。"""
+    return tokens.get("color.phase0") or tokens["color.accent"]
+
+
+def phase_color(phase: float, accent: str) -> tuple[float, float, float]:
+    """相位（弧度）對應的顏色：相位 0（最常見的正實數振幅）就是主題的強調色，
+    其他相位沿著色相環轉。這樣狀態向量不會突然冒出一個和整個介面無關的紅色，
+    圖與相位色環（PhaseWheel）也用同一個函式，顏色一定一致。"""
+    h, light, sat = colorsys.rgb_to_hls(*matplotlib.colors.to_rgb(accent))
+    if sat < 0.25:  # 灰（白）色的強調色（高對比主題）：轉色相看不出差別，要換成有顏色、亮度適中的
+        sat = 0.65
+        light = min(max(light, 0.45), 0.7)
+    return colorsys.hls_to_rgb((h + phase / (2 * np.pi)) % 1.0, light, sat)
+
+
+def _draw_phase_legend(ax, tokens: Mapping[str, Any], title: str) -> None:
+    """相位色環圖例（極座標的一圈彩色小扇形）：0 在右邊、逆時針增加，和長條用同一個 phase_color。"""
+    steps = 72
+    width = 2 * np.pi / steps
+    theta = np.arange(steps) * width
+    colors = [phase_color(float(t + width / 2), phase_base(tokens)) for t in theta]
+    ax.bar(
+        theta, 0.4, width=width, bottom=0.6, align="edge", color=colors,
+        edgecolor=colors, linewidth=0.4,
+    )  # fmt: skip  # 邊線同色：扇形之間不留細縫
+    ax.set_ylim(0, 1)
+    ax.set_yticks([])
+    ax.set_xticks([0, np.pi / 2, np.pi, 3 * np.pi / 2], ["0", "π/2", "π", "3π/2"])
+    ax.tick_params(axis="x", labelsize=7, pad=1, labelcolor=tokens["color.text-muted"])
+    ax.grid(False)
+    ax.spines["polar"].set_visible(False)
+    ax.set_facecolor("none")
+    ax.text(0, 0, title, ha="center", va="center", fontsize=6.5, color=tokens["color.text-muted"])
+
+
+def statevector_figure(
+    vector: np.ndarray,
+    tokens: Mapping[str, Any],
+    *,
+    size: tuple[float, float] = (5.0, 3.2),
+    title: str = "",
+    ylabel: str | None = None,  # None＝依目前的語言
+    legend_title: str | None = None,
+    angle_text: Callable[[float], str] | None = None,
+) -> Figure:
+    """狀態向量：長條高度＝振幅大小 |aᵢ|（複數振幅的模長），顏色＝相位（見 phase_color）。
+
+    angle_text：把相位（弧度）轉成文字的函式（呼叫的人依「角度單位」設定做，core 不依賴 app 層）。
+    有給的話，長條不多（≤ MAX_ANGLE_LABELS 根）時在每根長條上方寫出角度，顏色就不再是唯一的線索
+    （色盲、換主題顏色改變時仍然讀得出相位）；長條太多會擠在一起，就不標（滑鼠移上去有提示）。
+
+    相位色環畫在圖的右上角當圖例（第二個座標軸），匯出成圖片時也跟著帶出去；
+    第一個座標軸（axes[0]）永遠是長條圖。
+    """
+    ylabel = ylabel or lmsg("core.viz.figures.07")
+    legend_title = legend_title or lmsg("core.viz.quantum_plots.03")
+    n = int(round(np.log2(len(vector))))
+    amps = np.abs(vector)
+    xlabel = lmsg("core.viz.figures.01")
+    if len(vector) > MAX_AMPLITUDE_BARS:
+        # 門檻上同高的長條優先保留小索引，最後仍按基底態排列。
+        cutoff = np.partition(amps, -MAX_AMPLITUDE_BARS)[-MAX_AMPLITUDE_BARS]
+        larger = np.flatnonzero(amps > cutoff)
+        tied = np.flatnonzero(amps == cutoff)[: MAX_AMPLITUDE_BARS - len(larger)]
+        indices = np.sort(np.concatenate((larger, tied)))
+        xlabel += lmsg(
+            "core.viz.figures.02", MAX_AMPLITUDE_BARS=MAX_AMPLITUDE_BARS, vector=len(vector)
+        )
+    else:
+        indices = np.arange(len(vector))
+    states = [format(i, f"0{n}b") for i in indices]
+    positions = np.arange(len(indices))
+    colors = [phase_color(float(np.angle(a)), phase_base(tokens)) for a in vector[indices]]
+    with matplotlib.rc_context(mpl_rc(tokens)):
+        fig = Figure(figsize=size)
+        grid = fig.add_gridspec(1, 2, width_ratios=[1, 0.17], wspace=0.04)
+        ax = fig.add_subplot(grid[0, 0])
+        # 色環佔整條右欄、靠上對齊（極座標軸會自己縮成正方形）。以前只給右欄的上半，
+        # 面板又寬又矮時色環縮成幾十像素，中間的「相位」兩個字比洞還大，蓋在圓環上
+        legend = fig.add_subplot(grid[0, 1], projection="polar")
+        legend.set_anchor("N")
+        _draw_phase_legend(legend, tokens, legend_title)
+        ax.bar(positions, amps[indices], color=colors)
+        labelled = angle_text is not None and len(indices) <= MAX_ANGLE_LABELS
+        if labelled:
+            for pos, amp, value in zip(positions, amps[indices], vector[indices], strict=True):
+                if amp <= ANGLE_LABEL_MIN_AMPLITUDE:  # 振幅是 0 的態沒有相位：不標
+                    continue
+                ax.annotate(
+                    angle_text(float(np.angle(value))),
+                    (pos, float(amp)),
+                    xytext=(0, 2),
+                    textcoords="offset points",
+                    ha="center",
+                    va="bottom",
+                    fontsize=7 if len(indices) > 8 else 8,
+                    color=tokens["color.text-muted"],
+                )
+        # 基底態很多時標籤直立、縮小：斜 60 度的 64 個七位數標籤會佔掉整片圖
+        many = len(states) > 8
+        ax.set_xticks(
+            positions, states, rotation=90 if many else 0, fontsize=6 if len(states) > 16 else None
+        )
+        ax.set_ylim(0, max(1.0, float(amps.max()) * (1.2 if labelled else 1.1)))  # 標籤要有空間
+        ax.set_ylabel(ylabel)
+        ax.set_xlabel(xlabel)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+        if title:
+            ax.set_title(title)
+        fig.set_layout_engine(
+            "constrained"
+        )  # 視窗改變大小時，每次繪製都會重新排版（含極座標圖例，tight 不支援）
+        fig._qcs_amplitudes = (indices, np.asarray(vector)[indices], n)  # 滑鼠提示用
+    return fig
+
+
+MAX_BLOCH_SPHERES = 6  # 最多同時畫幾顆球（再多就看不清楚了）
+BLOCH_BODY_ALPHA = 0.55  # 球體的不透明度
+# 球的細緻程度：越細越圓，但拖曳旋轉時每一格都要整張重畫，太細就會卡。
+# 實測（螢幕縮放 175%、兩顆球）：每條圓 97 點，一次重畫約 39 ms；65 點約 30 ms，球面格數則幾乎不影響速度。
+BLOCH_LINE_POINTS = 65  # 每條經緯線用幾個點（每 5.6 度一小段，大尺寸下仍看不出折線）
+BLOCH_BODY_FACETS = (48, 24)  # 實心球面的（經度, 緯度）格數；再少，半透明球的輪廓會看出稜角
+# 球旁邊的文字要清楚：一般文字用 Medium（500）、名稱用 SemiBold（600）。Regular（400）的細線條在深色背景上
+# 看起來會「糊掉」；字型沒有這個粗細時 matplotlib 會自動選最接近的。
+BLOCH_TEXT_WEIGHT = 500
+BLOCH_NAME_WEIGHT = 600
+BLOCH_ZOOM = 1.18  # 球在自己那一格裡的大小；再大 |0⟩、|1⟩、x、y 標籤會超出格子
+BLOCH_DEFAULT_VIEW = (30.0, -60.0)  # 預設視角（仰角, 方位角），所有球共用同一個，才好比較向量方向
+# 經緯線與大圓的不透明度（面向使用者的一半, 背面的一半）。背面淡很多，球才有立體感，
+# 而且「球是座標參考，向量才是主角」。視角改變時由 apply_depth_cue() 重算
+BLOCH_GRID_ALPHA = (0.30, 0.10)
+BLOCH_CIRCLE_ALPHA = (0.90, 0.30)
+BLOCH_EQUATOR_WIDTH = 1.6  # 赤道最明顯
+BLOCH_MERIDIAN_WIDTH = 0.9
+BLOCH_AXIS_WIDTH = 1.3  # 三個主軸
+BLOCH_GRID_WIDTH = 0.5
+BLOCH_ARROW_WIDTH = 2.4  # 箭頭的桿子（比頭細，頭才看得出來是尖的）
+BLOCH_HEAD_LENGTH = 0.26  # 箭頭的頭長（單位球半徑為 1）；不隨向量長度縮小
+BLOCH_HEAD_FACETS = 10  # 尖錐的邊數
+BLOCH_HEAD_HALF_ANGLE = 11.0  # 箭頭頭部的半角（度）：越小越尖；matplotlib 內建的 quiver 固定是 15
+
+# 排版（單位：點，1 點 = 1/72 吋）。文字全部放在球「外面」的上下兩條帶，不擠進 3D 區，
+# 而且用點而不是圖的比例定位，所以面板縮放時文字不會互相壓到
+_EDGE_PT = 6.0
+_HEADER_LINE_PT = 17.0
+_FOOTER_LINE_PT = 14.0
+_TITLE_PT = 18.0
+_MIN_FONT_SCALE = 0.62  # 欄位太窄時字最多縮到這個比例；再窄就只留名稱
+_MIN_LABEL_SIDE_PT = 62.0  # 球所在的格子比這個小，球上的標籤就收起來
+_MIN_SPHERE_PT = 74.0  # 球的高度比這個小就收起底下的數值，把空間讓給球
+_H_PAD_PT = 10.0
+
+BLOCH_TEXT = {
+    "qubit": "q[{k}]",
+    "radius": "|r| = {r}",
+    "theta": "θ = {v}",
+    "phi": "φ = {v}",
+    "undefined": "—",
+}
+
+
+@dataclass(frozen=True)
+class BlochOptions:
+    """要顯示什麼。預設只放最必要的，詳細數字在滑鼠懸停時才顯示。"""
+
+    grid: bool = True  # 經緯線
+    axes: bool = True  # 三個主軸
+    labels: bool = True  # |0⟩、|1⟩、x、y
+    values: bool = True  # 底下的 θ、φ
+
+
+@dataclass
+class _Sphere:
+    ax: Any
+    info: Any
+    name: Any  # 以下都是 matplotlib 的 Text
+    radius: Any
+    theta: Any
+    phi: Any
+    depth: list[tuple[Any, np.ndarray, tuple[float, float]]] = field(default_factory=list)
+    arrow: Any = None  # 布洛赫向量的箭頭（向量長度 0 時沒有）；原地更新時換掉它
+
+
+def _text_width_pt(text: str, size: float, weight: int = 400) -> float:
+    """估計一段文字的寬度（點）。中日韓字全形，其他約 0.58 個字高；越粗越寬一點。"""
+    wide = sum(1.0 if ord(c) >= 0x2E80 else 0.58 for c in text)
+    return wide * size * (1.08 if weight >= 600 else 1.04 if weight >= 500 else 1.0)
+
+
+def _polyline_segments(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """一條折線切成線段，以及每段中點的單位向量（球面上的法線，用來判斷面向哪一側）。"""
+    segments = np.stack([points[:-1], points[1:]], axis=1)
+    mid = segments.mean(axis=1)
+    norm = np.linalg.norm(mid, axis=1, keepdims=True)
+    return segments, mid / np.where(norm < 1e-12, 1.0, norm)
+
+
+def _sphere_lines() -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray]]:
+    """（緯線＋經線的折線, 赤道, 兩個子午圈）。經緯線每 30° 一條，赤道與 0°／90° 經線另外畫粗。"""
+    t = np.linspace(0, 2 * np.pi, BLOCH_LINE_POINTS)
+    grid = []
+    for lat in np.radians([30, 60, 120, 150]):  # 緯線（不含赤道）
+        grid.append(
+            np.stack([np.sin(lat) * np.cos(t), np.sin(lat) * np.sin(t), np.cos(lat) + 0 * t], 1)
+        )
+    s = np.linspace(0, 2 * np.pi, BLOCH_LINE_POINTS)
+    for lon in np.radians(np.arange(0, 180, 30)):  # 經線（整圈：每條涵蓋 lon 與 lon+180°）
+        grid.append(np.stack([np.cos(lon) * np.sin(s), np.sin(lon) * np.sin(s), np.cos(s)], 1))
+    equator = [np.stack([np.cos(t), np.sin(t), 0 * t], 1)]
+    meridians = [
+        np.stack([np.sin(s), 0 * s, np.cos(s)], 1),  # xz 平面
+        np.stack([0 * s, np.sin(s), np.cos(s)], 1),  # yz 平面
+    ]
+    return grid, equator, meridians
+
+
+def _add_lines(ax, polylines, color, width, alpha, zorder, depth) -> None:
+    from mpl_toolkits.mplot3d.art3d import Line3DCollection
+
+    segs, mids = zip(*(_polyline_segments(p) for p in polylines), strict=True)
+    collection = Line3DCollection(np.concatenate(segs), linewidths=width, zorder=zorder)
+    ax.add_collection3d(collection)
+    mid = np.concatenate(mids)
+    collection.set_color(matplotlib.colors.to_rgba(color))  # 先設色，之後由 depth cue 設不透明度
+    depth.append((collection, mid, alpha, matplotlib.colors.to_rgb(color)))
+
+
+def apply_depth_cue(fig: Figure) -> None:
+    """依目前視角，把面向使用者那一半的線條畫得較清楚、背面那一半畫得較淡。視角每改變一次要呼叫一次。"""
+    for ax in fig.axes:
+        elev, azim = np.radians(getattr(ax, "elev", 30.0)), np.radians(getattr(ax, "azim", -60.0))
+        camera = np.array(
+            [np.cos(elev) * np.cos(azim), np.cos(elev) * np.sin(azim), np.sin(elev)]
+        )  # 相機相對於球心的方向
+        fade = float(getattr(ax, "_qcs_fade", 1.0))  # 球剛出現時淡入（set_bloch_sphere_opacity）
+        for collection, mid, (front, back), rgb in getattr(ax, "_qcs_depth", []):
+            facing = mid @ camera  # > 0 面向使用者
+            t = np.clip((facing + 0.15) / 0.30, 0.0, 1.0)  # 在邊緣附近平滑過渡
+            t = t * t * (3 - 2 * t)
+            alpha = (back + (front - back) * t) * fade
+            collection.set_color(np.column_stack([np.tile(rgb, (len(alpha), 1)), alpha]))
+
+
+def set_bloch_view(fig: Figure, elev: float, azim: float, roll: float = 0.0) -> None:
+    """把所有球轉到同一個視角（不重畫，呼叫的人要 draw_idle）。
+
+    roll 是繞著視線方向的翻滾角。matplotlib 預設的拖曳旋轉（arcball）會一起改變仰角、方位角
+    與翻滾角；這裡如果只傳前兩個，view_init 會把翻滾角歸零，拖曳時就轉不出「繞著視線轉」的效果，
+    所以拖曳同步時一定要把 roll 一起帶過來。預設視角與四個預設視角的 roll 都是 0。
+    """
+    for ax in fig.axes:
+        if hasattr(ax, "view_init"):
+            ax.view_init(elev=elev, azim=azim, roll=roll)
+    apply_depth_cue(fig)
+
+
+def bloch_view(fig: Figure) -> tuple[float, float] | None:
+    """目前的視角（取第一顆球）；圖裡沒有 3D 球就回傳 None。"""
+    for ax in fig.axes:
+        if hasattr(ax, "elev"):
+            return float(ax.elev), float(ax.azim)
+    return None
+
+
+def bloch_roll(fig: Figure) -> float:
+    """目前的翻滾角（取第一顆球）；圖裡沒有 3D 球就是 0。"""
+    for ax in fig.axes:
+        if hasattr(ax, "roll"):
+            return float(ax.roll)
+    return 0.0
+
+
+def bloch_relayout(fig: Figure) -> None:
+    """依圖「現在」的大小重新排版：上方名稱與 |r|、中間是球、下方 θ φ。
+
+    圖的大小改變（視窗縮放）時要再呼叫一次。空間不夠時依序退讓，文字絕不會超出自己那一欄：
+    一行放不下就分成兩行或三行；還不夠就把字縮小（最多縮到六成）；再窄就收起 |r| 與下方數值，
+    只留名稱；球太小也會收起下方數值，把空間讓給球。
+    """
+    spheres: list[_Sphere] | None = getattr(fig, "_qcs_bloch", None)
+    if not spheres:
+        return
+    opts: BlochOptions = fig._qcs_bloch_options
+    w, h = (v * 72.0 for v in fig.get_size_inches())
+    n = len(spheres)
+    col = w / n
+    pad = max(2.0, min(_H_PAD_PT, col * 0.06))
+    avail = col - 2 * pad
+    title_pt = _TITLE_PT if fig._suptitle is not None else 0.0
+
+    # 字縮多少才放得下這一欄裡最寬的那段文字
+    base = {"name": (11.0, BLOCH_NAME_WEIGHT), "radius": (10.0, BLOCH_TEXT_WEIGHT),
+            "theta": (10.0, BLOCH_TEXT_WEIGHT), "phi": (10.0, BLOCH_TEXT_WEIGHT)}  # fmt: skip
+    widest = max(
+        _text_width_pt(getattr(s, key).get_text(), size, weight)
+        for s in spheres
+        for key, (size, weight) in base.items()
+    )
+    scale = min(1.0, avail / widest) if widest > 0 else 1.0
+    compact = scale >= _MIN_FONT_SCALE  # 縮到六成還放得下，就全部留著；否則只留名稱
+    scale = max(scale, _MIN_FONT_SCALE) if compact else 1.0
+
+    def size_of(key: str) -> float:
+        return base[key][0] * (scale if key != "name" or compact else 1.0)
+
+    for s in spheres:
+        for key in base:
+            getattr(s, key).set_fontsize(size_of(key))
+        s.radius.set_visible(compact)
+
+    # 上方：名稱靠左、|r| 靠右；一行放不下就疊成兩行
+    def width(s: _Sphere, key: str) -> float:
+        return _text_width_pt(getattr(s, key).get_text(), size_of(key), base[key][1])
+
+    head_one_line = (not compact) or all(
+        width(s, "name") + width(s, "radius") + 14 <= avail for s in spheres
+    )
+    header_lines = 1 if head_one_line else 2
+    header_h = _EDGE_PT + header_lines * _HEADER_LINE_PT
+
+    # 下方：只放 θ、φ（純度與完整向量在滑鼠懸停的卡片裡，平常不重複）。一行放不下就上下疊兩行
+    def footer_lines() -> int:
+        one = max(width(s, "theta") + width(s, "phi") + 16 for s in spheres)
+        return 1 if one <= avail else 2
+
+    show_values = opts.values and compact
+    lines = footer_lines() if show_values else 0
+    footer_h = _EDGE_PT + (lines * _FOOTER_LINE_PT if lines else 0.0)
+    if show_values and h - title_pt - header_h - footer_h < _MIN_SPHERE_PT:
+        show_values, lines, footer_h = False, 0, _EDGE_PT  # 球會太小：收起數值，把空間讓給球
+    sphere_h = max(h - title_pt - header_h - footer_h, 1.0)
+    # 球小到標籤（|0⟩、|1⟩、x、y）會互相壓到，就把球上的標籤也收起來，只留球的幾何
+    labels_fit = min(col, sphere_h) >= _MIN_LABEL_SIDE_PT
+    for s in spheres:
+        for t in s.ax.texts:
+            t.set_visible(labels_fit)
+
+    def fx(x: float) -> float:
+        return x / w
+
+    def fy(y: float) -> float:
+        return y / h
+
+    for k, s in enumerate(spheres):
+        x0 = k * col
+        s.ax.set_position([fx(x0), fy(footer_h), fx(col), fy(sphere_h)])
+        top = h - title_pt - _EDGE_PT
+        s.name.set_position((fx(x0 + pad), fy(top)))
+        s.name.set_ha("left")
+        s.name.set_va("top")
+        if header_lines == 1:
+            s.radius.set_position((fx(x0 + col - pad), fy(top - 1)))
+            s.radius.set_ha("right")
+        else:
+            s.radius.set_position((fx(x0 + pad), fy(top - _HEADER_LINE_PT)))
+            s.radius.set_ha("left")
+        s.radius.set_va("top")
+        for t in (s.theta, s.phi):
+            t.set_visible(show_values)
+            t.set_va("bottom")
+        if not show_values:
+            continue
+        left, right, center = x0 + pad, x0 + col - pad, x0 + col / 2
+        row = [_EDGE_PT + i * _FOOTER_LINE_PT for i in range(2)]  # 由下往上的兩條行基線
+        if lines == 1:
+            placed = [(s.theta, left, "left", row[0]), (s.phi, right, "right", row[0])]
+        else:
+            placed = [(s.theta, center, "center", row[1]), (s.phi, center, "center", row[0])]
+        for text, x, ha, y in placed:
+            text.set_position((fx(x), fy(y)))
+            text.set_ha(ha)
+    if fig._suptitle is not None:
+        fig._suptitle.set_position((0.5, fy(h - _EDGE_PT)))
+        fig._suptitle.set_va("top")
+
+
+class _Arrow:
+    """布洛赫向量的箭頭：一根桿子（線）加一個實心的尖錐（三角形）。remove() 一次拿掉兩個。"""
+
+    def __init__(self, parts: list) -> None:
+        self.parts = parts
+
+    def remove(self) -> None:
+        for part in self.parts:
+            part.remove()
+
+
+def _bloch_arrow(ax, info, color: str):
+    """布洛赫向量的箭頭；向量長度（幾乎）是 0 時不畫（最大混合態）。
+
+    不用 ax.quiver：它的頭是兩條夾角固定 15 度的細線，沒辦法變尖。這裡自己畫：
+    桿子＋實心的尖錐（BLOCH_HEAD_HALF_ANGLE 是錐的半角，越小越尖）。
+    頭長固定是 BLOCH_HEAD_LENGTH（向量變短時縮短的是桿子，頭維持原樣），整支最短就是一個頭。
+    """
+    if info.radius <= 1e-9:
+        return None
+    # 顏色＝向量的方位角 φ（|0⟩ 與 |1⟩ 的相對相位），和旁邊的相位色環、狀態向量圖用同一個 phase_color；
+    # 向量在 z 軸上（φ 沒有定義）就用相位 0 的顏色，也就是主題的強調色
+    color = phase_color(math.radians(info.phi_deg) if info.phi_deg is not None else 0.0, color)
+    tip = np.array([info.x, info.y, info.z], dtype=float)
+    direction = tip / info.radius
+    head = min(BLOCH_HEAD_LENGTH, info.radius)
+    helper = np.array([1.0, 0.0, 0.0]) if abs(direction[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    side1 = np.cross(direction, helper)
+    side1 /= np.linalg.norm(side1)
+    side2 = np.cross(direction, side1)  # 和 side1、direction 都垂直
+    half_width = head * np.tan(np.radians(BLOCH_HEAD_HALF_ANGLE))
+    base = tip - direction * head
+    angles = np.linspace(0.0, 2 * np.pi, BLOCH_HEAD_FACETS, endpoint=False)
+    ring = [base + half_width * (np.cos(a) * side1 + np.sin(a) * side2) for a in angles]
+    triangles = [[tip, ring[k], ring[(k + 1) % len(ring)]] for k in range(len(ring))]
+    shaft = Line3DCollection(
+        [[(0.0, 0.0, 0.0), tuple(base)]], colors=[color], linewidths=BLOCH_ARROW_WIDTH, zorder=8
+    )
+    cone = Poly3DCollection(
+        triangles, facecolors=[color], edgecolors=[color], linewidths=0.4, zorder=8
+    )
+    ax.add_collection3d(shaft)
+    ax.add_collection3d(cone)
+    return _Arrow([shaft, cone])
+
+
+def _bloch_key(count: int, tokens: Mapping[str, Any], text, opts, size, title) -> tuple:
+    """決定「圖的結構」的所有東西：球的數量、主題權杖、文字模板、顯示選項、大小、標題。
+    這些都沒變，就只有箭頭與數字會不一樣，可以原地更新（update_bloch_figure）。"""
+    return (
+        count,
+        tuple(sorted((k, str(v)) for k, v in tokens.items())),
+        tuple(sorted(text.items())),
+        opts,
+        tuple(size),
+        title,
+    )
+
+
+def update_bloch_figure(
+    fig: Figure,
+    vectors: list[tuple[float, float, float]],
+    tokens: Mapping[str, Any],
+    *,
+    size: tuple[float, float] = (6.0, 3.4),
+    title: str = "",
+    mixed_label: str | None = None,
+    labels: Mapping[str, str] | None = None,
+    options: BlochOptions | None = None,
+) -> bool:
+    """結構沒變時，只換箭頭與文字（|r|、θ、φ），不重建球面、經緯線與座標軸。
+
+    實測重建整張圖：2 位元 21 ms、20 位元（畫 6 顆）116 ms，而且每次編輯後都會發生；但會變的
+    只有箭頭與幾段文字。結構（見 _bloch_key）不同就回傳 False，呼叫的人改用 bloch_figure 重建。
+    結果和用 bloch_figure 重新畫的圖逐像素相同（tests/core/test_bloch_update.py）。"""
+    from qcs.core.analysis.bloch import bloch_info
+
+    spheres = getattr(fig, "_qcs_bloch", None)
+    opts = options or BlochOptions()
+    text = {**BLOCH_TEXT, **(labels or {})}
+    if mixed_label is not None:
+        text["radius"] = mixed_label
+    shown = vectors[:MAX_BLOCH_SPHERES]
+    if not spheres or len(spheres) != len(shown):
+        return False
+    if getattr(fig, "_qcs_bloch_key", None) != _bloch_key(
+        len(shown), tokens, text, opts, size, title
+    ):
+        return False
+
+    def fmt_angle(v: float | None) -> str:
+        return text["undefined"] if v is None else f"{v:.1f}°"
+
+    for sphere, vec in zip(spheres, shown, strict=True):
+        info = bloch_info(vec)
+        if sphere.arrow is not None:
+            sphere.arrow.remove()
+        sphere.arrow = _bloch_arrow(sphere.ax, info, fig._qcs_bloch_accent)
+        sphere.info = info
+        sphere.radius.set_text(text["radius"].format(r=f"{info.radius:.3f}"))
+        sphere.theta.set_text(text["theta"].format(v=fmt_angle(info.theta_deg)))
+        sphere.phi.set_text(text["phi"].format(v=fmt_angle(info.phi_deg)))
+    bloch_relayout(fig)  # 文字變長變短，字級與換行要重新決定
+    return True
+
+
+BLOCH_ZOOM_RANGE = (0.5, 3.0)  # 使用者縮放的倍率範圍（1 = 預設大小）
+
+
+def set_bloch_zoom(fig: Figure, factor: float) -> float:
+    """所有球一起縮放（不重畫，呼叫的人要 draw_idle）；回傳實際套用的倍率。
+
+    matplotlib 內建的滑鼠縮放是每個軸各自改自己的範圍，兩顆球會變得不一樣大。
+    這裡改成對每顆球設定同一個倍率，所以多顆球永遠同樣大。"""
+    low, high = BLOCH_ZOOM_RANGE
+    factor = min(max(float(factor), low), high)
+    for ax in fig.axes:
+        if hasattr(ax, "set_box_aspect") and hasattr(ax, "view_init"):
+            ax.set_box_aspect((1, 1, 1), zoom=BLOCH_ZOOM * factor)
+    fig._qcs_bloch_zoom = factor
+    return factor
+
+
+def bloch_zoom(fig: Figure) -> float:
+    return float(getattr(fig, "_qcs_bloch_zoom", 1.0))
+
+
+def set_bloch_sphere_opacity(fig: Figure, index: int, alpha: float) -> None:
+    """第 index 顆球整顆（球面、經緯線、座標軸、箭頭、文字）一起淡入淡出；1 = 完全顯示。
+    呼叫的人要 draw_idle。球剛出現時從 0 淡入，才不會「蹦」一下就在那裡。"""
+    spheres = getattr(fig, "_qcs_bloch", None)
+    if not spheres or not 0 <= index < len(spheres):
+        return
+    alpha = min(max(float(alpha), 0.0), 1.0)
+    sphere = spheres[index]
+    ax = sphere.ax
+    ax._qcs_fade = alpha
+    depth_collections = {id(item[0]) for item in getattr(ax, "_qcs_depth", [])}
+    for artist in ax.collections:
+        if id(artist) in depth_collections:
+            continue  # 經緯線的透明度由 apply_depth_cue 一起算進去
+        base = BLOCH_BODY_ALPHA if artist.get_zorder() == 1 else 1.0  # zorder 1 = 半透明的實心球
+        artist.set_alpha(base * alpha)
+    for artist in (*ax.lines, *ax.texts):
+        artist.set_alpha(alpha)
+    for text in (sphere.name, sphere.radius, sphere.theta, sphere.phi):
+        text.set_alpha(alpha)
+    _fade_arrow(sphere, alpha)
+    apply_depth_cue(fig)
+
+
+def _fade_arrow(sphere: _Sphere, alpha: float) -> None:
+    if sphere.arrow is not None:
+        for part in sphere.arrow.parts:
+            part.set_alpha(alpha)
+
+
+def set_bloch_arrow(fig: Figure, index: int, vector: tuple[float, float, float]) -> None:
+    """只換第 index 顆球的箭頭（動畫用，不改文字；呼叫的人要 draw_idle）。"""
+    from qcs.core.analysis.bloch import bloch_info
+
+    spheres = getattr(fig, "_qcs_bloch", None)
+    if not spheres or not 0 <= index < len(spheres):
+        return
+    sphere = spheres[index]
+    if sphere.arrow is not None:
+        sphere.arrow.remove()
+    sphere.arrow = _bloch_arrow(sphere.ax, bloch_info(vector), fig._qcs_bloch_accent)
+    fade = float(getattr(sphere.ax, "_qcs_fade", 1.0))
+    if fade < 1.0:
+        _fade_arrow(sphere, fade)  # 淡入途中換的箭頭也要一樣淡
+
+
+def bloch_figure(
+    vectors: list[tuple[float, float, float]],
+    tokens: Mapping[str, Any],
+    *,
+    size: tuple[float, float] = (6.0, 3.4),
+    title: str = "",
+    mixed_label: str | None = None,
+    labels: Mapping[str, str] | None = None,
+    options: BlochOptions | None = None,
+    view: tuple[float, float] = BLOCH_DEFAULT_VIEW,
+    roll: float = 0.0,
+) -> Figure:
+    """布洛赫球：每個量子位元一顆球，箭頭是布洛赫向量（長度 < 1 代表混合態／糾纏）。
+
+    每顆球分成三部分：上方是量子位元名稱與 |r|，中間是球，下方是 θ、φ。
+    球本身只畫幾何：半透明的實心球、三個大圓、經緯線（背面較淡）、三個主軸，狀態向量最亮。
+
+    labels：文字模板（含 {k}、{r}、{v}），讓 GUI 可以換成翻譯；mixed_label 是舊的 |r| 模板，仍可用。
+    """
+    from qcs.core.analysis.bloch import bloch_info
+
+    opts = options or BlochOptions()
+    text = {**BLOCH_TEXT, **(labels or {})}
+    if mixed_label is not None:
+        text["radius"] = mixed_label
+    shown = vectors[:MAX_BLOCH_SPHERES]
+    count = max(len(shown), 1)
+    bu, bv = np.mgrid[
+        0 : 2 * np.pi : BLOCH_BODY_FACETS[0] * 1j, 0 : np.pi : BLOCH_BODY_FACETS[1] * 1j
+    ]  # 實心球的面數多一點，邊緣才圓
+    bx, by, bz = np.cos(bu) * np.sin(bv), np.sin(bu) * np.sin(bv), np.cos(bv)
+    grid, equator, meridians = _sphere_lines()
+    edge = tokens["color.border-strong"]
+    with matplotlib.rc_context(mpl_rc(tokens)):
+        fig = Figure(figsize=(max(size[0], 2.4 * count), size[1]))
+        spheres: list[_Sphere] = []
+        for k, vec in enumerate(shown):
+            info = bloch_info(vec)
+            ax = fig.add_axes([0, 0, 1, 1], projection="3d")  # 位置由 bloch_relayout 決定
+            ax.set_facecolor(tokens["color.card"])
+            ax.computed_zorder = False  # 依 zorder 由下往上畫，箭頭才不會被半透明的球面蓋住
+            ax.plot_surface(
+                bx, by, bz, color=tokens["color.accent-container"], alpha=BLOCH_BODY_ALPHA,
+                linewidth=0, antialiased=True, shade=False, zorder=1,
+            )  # fmt: skip
+            depth: list = []
+            if opts.grid:
+                _add_lines(ax, grid, edge, BLOCH_GRID_WIDTH, BLOCH_GRID_ALPHA, 2, depth)
+            _add_lines(ax, meridians, edge, BLOCH_MERIDIAN_WIDTH, BLOCH_CIRCLE_ALPHA, 3, depth)
+            _add_lines(ax, equator, edge, BLOCH_EQUATOR_WIDTH, BLOCH_CIRCLE_ALPHA, 4, depth)
+            if opts.axes:
+                for axis in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+                    ax.plot(
+                        [-axis[0], axis[0]], [-axis[1], axis[1]], [-axis[2], axis[2]],
+                        color=edge, linewidth=BLOCH_AXIS_WIDTH, zorder=5,
+                    )  # fmt: skip
+            arrow = _bloch_arrow(ax, info, phase_base(tokens))
+            ax.scatter([0], [0], [0], color=tokens["color.text-muted"], s=6, zorder=7)
+            if opts.labels:
+                for label, pos in (
+                    (r"$|0\rangle$", (0, 0, 1.22)),
+                    (r"$|1\rangle$", (0, 0, -1.3)),
+                    (r"$x$", (1.25, 0, 0)),
+                    (r"$y$", (0, 1.25, 0)),
+                ):
+                    ax.text(
+                        *pos, label, color=tokens["color.text-muted"], fontsize=9, ha="center",
+                        va="center", zorder=9,
+                    )  # fmt: skip
+            ax.set_xlim(-1, 1)
+            ax.set_ylim(-1, 1)
+            ax.set_zlim(-1, 1)
+            ax.set_box_aspect((1, 1, 1), zoom=BLOCH_ZOOM)
+            ax.set_axis_off()
+            ax.view_init(elev=view[0], azim=view[1], roll=roll)
+            ax._qcs_depth = depth
+
+            def fmt_angle(v: float | None) -> str:
+                return text["undefined"] if v is None else f"{v:.1f}°"
+
+            def label(content: str, size: float, color: str, weight: int = BLOCH_TEXT_WEIGHT):
+                return fig.text(
+                    0, 0, content, fontsize=size, color=color, transform=fig.transFigure,
+                    fontweight=weight,
+                )  # fmt: skip
+
+            muted = tokens["color.text-muted"]
+            spheres.append(
+                _Sphere(
+                    ax=ax,
+                    info=info,
+                    name=label(
+                        text["qubit"].format(k=k), 11, tokens["color.text"], BLOCH_NAME_WEIGHT
+                    ),
+                    radius=label(
+                        text["radius"].format(r=f"{info.radius:.3f}"),
+                        10,
+                        tokens["color.accent-text"],
+                    ),
+                    theta=label(text["theta"].format(v=fmt_angle(info.theta_deg)), 10, muted),
+                    phi=label(text["phi"].format(v=fmt_angle(info.phi_deg)), 10, muted),
+                    depth=depth,
+                    arrow=arrow,
+                )
+            )
+        if not shown:  # 沒有任何量子位元（不應該發生）：留一張空圖
+            fig.add_axes([0, 0, 1, 1]).set_axis_off()
+        if title:
+            fig.suptitle(title, fontsize=10)
+        fig._qcs_bloch = spheres
+        fig._qcs_bloch_options = opts
+        fig._qcs_bloch_text = text
+        fig._qcs_bloch_accent = phase_base(tokens)
+        fig._qcs_bloch_key = _bloch_key(len(shown), tokens, text, opts, size, title)
+        apply_depth_cue(fig)
+        bloch_relayout(fig)
+    return fig
+
+
+def save_figure(fig: Figure, path: Path, dpi: int = 200) -> None:
+    """依副檔名存成 PNG、SVG 或 PDF。"""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    suffix = path.suffix.lower()
+    if suffix not in (".png", ".svg", ".pdf"):
+        raise ValueError(lmsg("core.viz.figures.03", suffix=suffix))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    FigureCanvasAgg(fig)
+    fig.savefig(path, dpi=dpi, facecolor=fig.get_facecolor())

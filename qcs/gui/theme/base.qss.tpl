@@ -1,0 +1,970 @@
+/* 控制項統一高度：按鈕、輸入框、數字框、下拉選單都是 24px 內容＋上下各 4px ＝ 32px，邊框都是 1px */
+/* Qircuit Studio 基底樣式（液態玻璃風格：漸層背景光＋半透明圓角面板＋膠囊形控制項）。
+   雙大括號包住的權杖名稱，會在執行時替換成設計權杖的值。
+   樣式片段（snippets）可以用 objectName 與 qcsRole / qcsVariant 屬性覆寫，這些選擇器是公開 API。
+   規則：用在 `color:`（文字色）的權杖，必須列在 qcs/app/style/tokens.py 的 CONTRAST_PAIRS，
+   這樣才保證對比度（有自動測試檢查）。 */
+
+QMainWindow, QDialog {
+    background: qlineargradient(x1: 0, y1: 0, x2: 1, y2: 1,
+                                stop: 0 {{color.bg-top}}, stop: 1 {{color.bg-bottom}});
+}
+
+QWidget {
+    color: {{color.text}};
+}
+
+QLabel {
+    background: transparent;
+    font-family: "{{font.display}}", "{{font.cjk.serif}}", "{{font.sans}}";  /* 內文用襯線字（主題沒指定時 = 介面字）；中文字落到介面字 */
+}
+QLabel[qcsRole="muted"] {
+    color: {{color.text-muted}};
+}
+QLabel[qcsRole="title"] {
+    font-family: "{{font.headline}}", "{{font.display}}", "{{font.cjk.serif}}", "{{font.sans}}";
+    font-size: {{font.size.lg}}px;
+    font-weight: 600;
+}
+QLabel[qcsRole="heading"] {
+    font-family: "{{font.headline}}", "{{font.display}}", "{{font.cjk.serif}}", "{{font.sans}}";
+    font-size: {{font.size.xl}}px;
+    font-weight: 600;
+}
+QLabel[qcsRole="stat-value"] {
+    font-family: "{{font.headline}}", "{{font.display}}", "{{font.cjk.serif}}", "{{font.sans}}";
+    font-size: {{font.size.2xl}}px;
+    font-weight: 600;
+}
+QFrame[qcsRole="stat-card"] {
+    background: {{glass.fill-strong}};
+    border: 1px solid {{color.border}};
+    border-radius: {{radius.lg}}px;
+}
+
+/* ── 卡片（玻璃）── */
+QFrame[qcsRole="card"] {
+    background: transparent;
+    border: none;
+}
+QFrame[qcsRole="card"] QLabel {
+    background: transparent;
+    border: none;
+}
+
+/* ── 閘屬性：沿用外層卡片，欄位上下排；區塊只用細線分隔 ── */
+QFrame#InspectorGateSection, QFrame#InspectorVariablesSection {
+    background: transparent;
+    border: none;
+}
+QFrame#InspectorVariablesSection {
+    border-top: 1px solid {{color.border}};
+}
+QLabel#InspectorGateTitle, QLabel#InspectorEmptyTitle, QLabel#InspectorVariablesTitle {
+    font-family: "{{font.headline}}", "{{font.display}}", "{{font.cjk.serif}}", "{{font.sans}}";
+    font-size: {{font.size.base}}px;
+    font-weight: 600;
+}
+QLabel#InspectorEmptyHint, QLabel#InspectorVariableHint,
+QLabel#InspectorFieldLabel, QLabel#InspectorParamLabel, QLabel#InspectorParamUnit {
+    color: {{color.text-muted}};
+    font-size: {{font.size.sm}}px;
+}
+QLabel#InspectorVariableName {
+    font-weight: 600;
+}
+QComboBox#AngleUnitBox, QLineEdit[inspectorParam="true"] {
+    border-radius: {{radius.md}}px;
+}
+QPushButton#InspectorRemoveVariable {
+    min-height: 20px;
+    padding: 2px {{space.3}}px;
+    color: {{color.text-muted}};
+    background: transparent;
+    border: none;
+    border-radius: {{radius.sm}}px;
+}
+QPushButton#InspectorRemoveVariable:hover {
+    color: {{color.text}};
+    background: {{glass.hover}};
+}
+
+/* ── 選單列與選單 ── */
+QMenuBar {
+    background: transparent;
+    padding: {{space.1}}px {{space.3}}px 0 {{space.3}}px;  /* 上面只留 space.1（原本 space.2）：標題列太高，離第一排面板太遠 */
+}
+QMenuBar::item {
+    background: transparent;
+    padding: {{space.1}}px {{space.3}}px;
+    border-radius: {{radius.pill}}px;
+}
+QMenuBar::item:selected {
+    background: {{glass.hover}};
+    color: {{color.text}};
+}
+QMenu {
+    background: {{color.surface-raised}};
+    border: 1px solid {{color.border}};
+    border-radius: {{radius.lg}}px;
+    padding: {{space.2}}px;
+}
+QMenu::item {
+    padding: {{space.2}}px {{space.6}}px {{space.2}}px {{space.4}}px;
+    border-radius: {{radius.md}}px;
+    margin: 1px 0;
+}
+/* 圖示離高亮那一條的左緣要有一段距離（原本貼著邊） */
+QMenu::icon {
+    padding-left: {{space.4}}px;
+}
+QMenu::item:selected {
+    background: {{color.accent}};
+    color: {{color.on-accent}};
+}
+QMenu::item:disabled {
+    color: {{color.text-disabled}};
+}
+QMenu::separator {
+    height: 1px;
+    background: {{color.border}};
+    margin: {{space.1}}px {{space.3}}px;
+}
+
+/* ── 按鈕（膠囊形）── */
+QPushButton {
+    min-height: 24px;
+    background: {{glass.fill-strong}};
+    border: 1px solid {{color.border-strong}};
+    border-radius: {{radius.pill}}px;
+    padding: 4px {{space.4}}px;
+}
+QPushButton:hover {
+    background: {{color.accent-container}};
+    color: {{color.on-accent-container}};
+}
+QPushButton:pressed {
+    background: {{color.accent}};
+    color: {{color.on-accent}};
+}
+QPushButton:disabled {
+    color: {{color.text-disabled}};
+    border-color: {{color.border}};
+}
+QPushButton[qcsVariant="primary"] {
+    background: {{color.accent}};
+    color: {{color.on-accent}};
+    border: none;
+    font-weight: 600;
+}
+
+/* ── 輸入（像 Safari 網址列的圓潤輸入框）── */
+QLineEdit {
+    min-height: 24px;
+    background: {{glass.hover}};
+    border: 1px solid {{color.border-strong}};
+    border-radius: {{radius.pill}}px;
+    padding: 4px {{space.4}}px;
+    selection-background-color: {{color.accent}};
+    selection-color: {{color.on-accent}};
+}
+QPlainTextEdit, QTextEdit {
+    background: {{glass.hover}};
+    border: 1px solid {{color.border-strong}};
+    border-radius: {{radius.lg}}px;
+    padding: {{space.2}}px {{space.3}}px;
+    selection-background-color: {{color.accent}};
+    selection-color: {{color.on-accent}};
+}
+QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus {
+    border: 2px solid {{color.focus-ring}};
+}
+QPlainTextEdit[qcsRole="code"], QTextEdit[qcsRole="code"] {
+    font-family: "{{font.mono}}", "SF Mono", "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+}
+
+/* ── 清單 ── */
+QListWidget, QListView {
+    background: transparent;
+    border: none;
+    outline: none;
+}
+QListWidget::item {
+    padding: {{space.2}}px {{space.3}}px;
+    border-radius: {{radius.md}}px;
+}
+QListWidget::item:hover {
+    background: {{glass.hover}};
+}
+QListWidget::item:selected {
+    background: {{color.accent}};
+    color: {{color.on-accent}};
+}
+
+/* ── 狀態列、提示 ── */
+QStatusBar {
+    background: transparent;
+    color: {{color.text-muted}};
+}
+QStatusBar::item {
+    border: none;
+}
+QToolTip {
+    background: {{color.surface-raised}};
+    color: {{color.text}};
+    border: 1px solid {{color.border}};
+    border-radius: {{radius.md}}px;
+    padding: {{space.1}}px {{space.3}}px;
+}
+
+/* ── 捲軸（細長膠囊）── */
+QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 4px 2px;
+}
+QScrollBar:horizontal {
+    background: transparent;
+    height: 10px;
+    margin: 2px 4px;
+}
+QScrollBar::handle:vertical {
+    background: {{color.border-strong}};
+    border-radius: 3px;
+    min-height: 28px;
+}
+QScrollBar::handle:horizontal {
+    background: {{color.border-strong}};
+    border-radius: 3px;
+    min-width: 28px;
+}
+QScrollBar::handle:hover {
+    background: {{color.text-muted}};
+}
+QScrollBar::add-line, QScrollBar::sub-line {
+    width: 0;
+    height: 0;
+}
+QScrollBar::add-page, QScrollBar::sub-page {
+    background: transparent;
+}
+
+/* ── 命令面板（像 Spotlight 的浮動玻璃）── */
+QDialog#CommandPalette {
+    background: {{color.surface-raised}};
+    border: 1px solid {{color.border-strong}};
+    border-radius: {{radius.xl}}px;
+}
+QDialog#CommandPalette QLineEdit {
+    font-size: {{font.size.lg}}px;
+}
+QDialog#CommandPalette QListWidget {
+    background: transparent;
+}
+QLabel#PaletteMeta {
+    color: {{color.text-muted}};
+}
+QLabel#PaletteTitle[qcsSelected="true"], QLabel#PaletteMeta[qcsSelected="true"] {
+    color: {{color.on-accent}};
+}
+
+/* ── 面板停靠（QtAds）：每個面板是浮在漸層上的圓角玻璃，面板之間留縫 ── */
+ads--CDockManager {
+    background: transparent;
+}
+ads--CDockContainerWidget {
+    background: transparent;
+}
+QSplitter::handle, ads--CDockSplitter::handle {
+    background: transparent;
+}
+QSplitter::handle:horizontal, ads--CDockSplitter::handle:horizontal {
+    width: {{space.2}}px;
+}
+QSplitter::handle:vertical, ads--CDockSplitter::handle:vertical {
+    height: {{space.2}}px;
+}
+/* 滑鼠移到分隔線上（面板之間的縫）就亮起一條主色線，讓人看得出這裡可以拖曳調整大小；
+   平常是透明的，保持面板之間乾淨的縫。線兩端各縮進 24px，不要頂到卡片的圓角 */
+QSplitter::handle:vertical:hover, ads--CDockSplitter::handle:vertical:hover,
+QSplitter::handle:vertical:pressed, ads--CDockSplitter::handle:vertical:pressed {
+    background: {{color.accent}};
+    margin: 3px 24px;
+    border-radius: 1px;
+}
+QSplitter::handle:horizontal:hover, ads--CDockSplitter::handle:horizontal:hover,
+QSplitter::handle:horizontal:pressed, ads--CDockSplitter::handle:horizontal:pressed {
+    background: {{color.accent}};
+    margin: 24px 3px;
+    border-radius: 1px;
+}
+ads--CDockSplitter {
+    background: transparent;
+}
+/* 版面：每個面板＝上方一顆膠囊分頁 + 下方一張黑底、主色細框的圓角卡片（區域本身不畫框） */
+ads--CDockAreaWidget {
+    background: transparent;
+    border: none;
+}
+ads--CDockAreaTitleBar {
+    background: transparent;
+}
+ads--CDockAreaTabBar, ads--CDockAreaTabBar QWidget#tabsContainerWidget {
+    background: transparent;
+    border: none;
+}
+/* 分頁離面板邊緣的距離＝面板之間的縫（space.2）＝內容離邊緣的距離，全部等距 */
+ads--CDockAreaTabBar {
+    margin: 0;
+}
+ads--CDockWidgetTab QPushButton#tabCloseButton {
+    background: transparent;
+    border: none;
+    padding: 0;
+    min-width: 18px;
+    max-width: 18px;
+    min-height: 18px;
+    max-height: 18px;
+    border-radius: 9px;
+    font-size: {{font.size.lg}}px;
+    color: {{color.text-muted}};
+}
+ads--CDockWidgetTab QPushButton#tabCloseButton:hover {
+    background: {{glass.hover}};
+    color: {{color.text}};
+}
+ads--CTitleBarButton {
+    background: transparent;
+    border: none;
+}
+ads--CTitleBarButton:hover {
+    background: {{glass.hover}};
+    border-radius: {{radius.sm}}px;
+}
+/* 分頁像 Safari：形狀（圓角底色）由 DockingHost 的 RoundedTabPainter 自己畫，
+   因為 Qt 的 QSS 圓角在這種高度很矮的元件上會退回方角；這裡只管間距 */
+ads--CDockWidgetTab {
+    background: transparent;
+    border: none;
+    margin: 0 2px;
+    /* 上 3／下 1（總共仍是 4，頁籤高度不變）：實測文字筆畫離頁籤上緣線 4.4 px、離下方卡片上緣線 7.3 px，
+       文字偏高；上多 1 下少 1，兩邊就差不多等距（左右本來就對稱：左 27.6、右 28.4） */
+    padding: 3px {{space.4}}px 1px {{space.4}}px;
+}
+ads--CDockWidgetTab QLabel {
+    color: {{color.text-muted}};
+}
+ads--CDockWidgetTab[activeTab="true"] QLabel {
+    color: {{color.text}};
+}
+ads--CDockWidget {
+    background: {{color.bg}};
+    border: none;  /* 外框由 FolderOutline 畫（卡片＋分頁連成一條線） */
+}
+
+/* ── 布洛赫球的懸停資訊卡（滑鼠移到球上才出現）：標題＋狀態徽章、X Y Z 三個小格、幾列說明 ── */
+/* 卡片本身的外框與底色是程式自己畫的（半透明視窗，Qt 不畫樣式表的背景），
+   用權杖 color.card、color.border-strong、radius.md 調整；裡面的標籤、徽章、小格才走樣式表 */
+QFrame#BlochTip QLabel {
+    background: transparent;
+    border: none;
+}
+QLabel#BlochTipTitle {
+    font-size: {{font.size.sm}}px;
+    font-weight: 600;
+}
+QLabel#BlochTipBadge {
+    color: {{color.text-muted}};
+    border: 1px solid {{color.border-strong}};
+    border-radius: {{radius.pill}}px;
+    padding: 0px 8px;
+    font-size: {{font.size.xs}}px;
+}
+QLabel#BlochTipBadge[qcsKind="pure"] {
+    color: {{color.success}};
+    border-color: {{color.success}};
+}
+QLabel#BlochTipBadge[qcsKind="mixed"] {
+    color: {{color.warning}};
+    border-color: {{color.warning}};
+}
+QFrame#BlochTipCell {
+    background: {{color.surface}};
+    border: none;
+    border-radius: {{radius.sm}}px;
+}
+QFrame#BlochTipCell QLabel {
+    background: transparent;
+}
+QLabel#BlochTipAxis {
+    color: {{color.text-muted}};
+    font-size: {{font.size.xs}}px;
+}
+QLabel#BlochTipValue {
+    font-size: {{font.size.xs}}px;
+    font-weight: 600;
+}
+QLabel#BlochTipRowLabel, QLabel#BlochTipRowValue {
+    font-size: {{font.size.sm}}px;
+}
+QLabel#BlochTipRowLabel {
+    color: {{color.text-muted}};
+}
+
+/* ── 圓角提示框（widgets/rounded_tip.py）：底色與外框同樣是程式自己畫的，這裡只管文字 ── */
+QWidget#RoundedTip QLabel {
+    background: transparent;
+    border: none;
+}
+QLabel#RoundedTipTitle {
+    font-size: {{font.size.sm}}px;
+    font-weight: 600;
+}
+QLabel#RoundedTipBody {
+    color: {{color.text-muted}};
+    font-size: {{font.size.sm}}px;
+}
+
+/* ── 閘清單的方塊：不依類別上色，統一用玻璃膠囊；滑過與按下用主色提示 ── */
+QToolButton[qcsGate] {
+    padding: 0px;
+    background: {{glass.fill-strong}};
+    border: 1px solid {{color.border-strong}};
+    border-radius: {{radius.lg}}px;
+    font-weight: 600;
+    font-size: {{font.size.sm}}px;
+}
+QToolButton[qcsGate]:hover {
+    background: {{glass.hover}};
+    border: 1px solid {{color.accent}};
+}
+/* 準備放置（按下、拖曳中）＝紫色填滿 */
+QToolButton[qcsGate]:pressed {
+    background: {{color.accent}};
+    color: {{color.on-accent}};
+}
+/* 電路裡目前選取的閘（這種閘）＝紫色外框；「已使用」的小紫點在程式裡畫，兩者不同 */
+QToolButton[qcsGate][qcsPicked="true"] {
+    border: 2px solid {{color.accent}};
+}
+/* 不能用（電路的位元數不夠這個閘）：降低對比，不能互動 */
+QToolButton[qcsGate]:disabled {
+    background: transparent;
+    color: {{color.text-disabled}};
+    border: 1px dashed {{color.border}};
+}
+
+/* ── 分段按鈕（iOS 的分段控制：測量基底 Z / X、計數 / 機率）── */
+QPushButton[qcsRole="segment"] {
+    background: {{glass.fill-strong}};
+    border: 1px solid {{color.border-strong}};
+    border-radius: 0;
+    padding: {{space.1}}px {{space.4}}px;
+}
+QPushButton[qcsRole="segment"][qcsSegment="first"] {
+    border-top-left-radius: {{radius.pill}}px;
+    border-bottom-left-radius: {{radius.pill}}px;
+}
+QPushButton[qcsRole="segment"][qcsSegment="last"] {
+    border-top-right-radius: {{radius.pill}}px;
+    border-bottom-right-radius: {{radius.pill}}px;
+}
+QPushButton[qcsRole="segment"]:checked {
+    background: {{color.accent}};
+    color: {{color.on-accent}};
+    border-color: {{color.accent}};
+}
+
+/* ── 逐步檢視的時間軸按鈕（⏮ ◀ ⏵ ▶ ⏭）── */
+QToolButton[qcsRole="transport"] {
+    background: {{glass.fill-strong}};
+    border: 1px solid {{color.border-strong}};
+    border-radius: {{radius.pill}}px;
+    padding: {{space.1}}px {{space.3}}px;
+    min-width: 22px;
+}
+QToolButton[qcsRole="transport"]:hover {
+    background: {{glass.hover}};
+}
+QToolButton[qcsRole="transport"]:disabled {
+    color: {{color.text-muted}};
+}
+
+/* ── 輸入控制項 ── */
+QSpinBox, QDoubleSpinBox, QComboBox {
+    background: {{glass.hover}};
+    border: 1px solid {{color.border-strong}};
+    border-radius: {{radius.pill}}px;
+    padding: 4px {{space.3}}px;
+    min-height: 24px;
+    selection-background-color: {{color.accent}};
+    selection-color: {{color.on-accent}};
+}
+QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
+    border: 2px solid {{color.focus-ring}};
+}
+/* 下拉箭頭那一塊：不畫自己的框與底色，不然右邊會露出方角（外框的圓角只管得到外框） */
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 28px;
+    border: none;
+    background: transparent;
+}
+QComboBox::down-arrow {
+    /* 路徑一定要加引號：暫存資料夾的路徑可能含大括號、空白等字元（例如使用者名稱），不加引號時
+       Qt 會把整份樣式表丟掉（只印一行警告），介面整個失去樣式 */
+    image: url("{{icon.chevron-down}}");
+    width: 12px;
+    height: 12px;
+}
+QComboBox QAbstractItemView {
+    background: {{color.surface-raised}};
+    border: 1px solid {{color.border}};
+    border-radius: {{radius.md}}px;
+    padding: {{space.1}}px;
+    selection-background-color: {{color.accent}};
+    selection-color: {{color.on-accent}};
+}
+QCheckBox {
+    spacing: {{space.2}}px;
+    background: transparent;
+}
+/* 明確畫出方框：未勾選＝空框，勾選＝填滿主色 */
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    border: 2px solid {{color.text-muted}};
+    border-radius: {{radius.xs}}px;
+    background: transparent;
+}
+QCheckBox::indicator:hover {
+    border-color: {{color.accent}};
+}
+QCheckBox::indicator:checked {
+    background: {{color.accent}};
+    border-color: {{color.accent}};
+}
+QCheckBox::indicator:focus {
+    border-color: {{color.focus-ring}};
+}
+
+/* ── 分頁、表格、進度條、工具列 ── */
+QTabWidget::pane {
+    border: none;
+}
+QTabBar::tab {
+    padding: {{space.2}}px {{space.4}}px;
+    margin: {{space.1}}px 2px;
+    background: transparent;
+    color: {{color.text-muted}};
+    border-radius: {{radius.pill}}px;
+}
+QTabBar::tab:hover {
+    background: {{glass.fill-strong}};
+}
+QTabBar::tab:selected {
+    color: {{color.text}};
+    background: {{glass.hover}};
+    border: 1px solid {{glass.border}};
+}
+QTableWidget {
+    background: {{glass.fill-strong}};
+    gridline-color: {{color.border}};
+    border: none;
+    border-radius: {{radius.lg}}px;
+    /* 表頭與格子的底色是方形的：內縮 inset.lg，方角才不會超出圓角（見 tokens.py） */
+    padding: {{inset.lg}}px;
+    selection-background-color: {{color.accent}};
+    selection-color: {{color.on-accent}};
+}
+/* 表格裡放勾選框的格子：用不透明底色，選取那一列（強調色）時勾選框的勾選狀態才看得出來 */
+QWidget[qcsRole="check-cell"] {
+    background: {{color.surface}};
+}
+QHeaderView::section {
+    background: transparent;
+    color: {{color.text-muted}};
+    border: none;
+    padding: {{space.1}}px;
+}
+/* 套用了圓角列選取的表格（widgets/rounded_rows.py）：選取底色由繪製器畫成圓角的一整條，
+   樣式表這一層不能再畫一次方形的（它畫在繪製器的下面，會從圓角外面露出來） */
+QTableWidget[qcsRoundedRows="true"] {
+    selection-background-color: transparent;
+}
+/* 結果面板上方的狀態標籤（widgets/step_banner.py）：這張圖現在看的是哪個狀態。
+   逐步檢視同步中（kind=step）用強調色的底，含雜訊（kind=noisy）用警告色的框，一眼就分得出來。
+   選擇器要帶 #StepBanner：卡片裡有一條 `QFrame[qcsRole="card"] QLabel { border: none }`，
+   優先度比單純的屬性選擇器高，不加的話框線會被它蓋掉 */
+QWidget#StepBanner QLabel[qcsRole="chip"] {
+    background: transparent;
+    color: {{color.text-muted}};
+    border: 1px solid {{color.border-strong}};
+    border-radius: {{radius.pill}}px;
+    padding: 1px {{space.2}}px;
+    font-size: {{font.size.xs}}px;
+}
+QWidget#StepBanner QLabel[qcsRole="chip"][qcsKind="step"] {
+    background: {{color.accent-container}};
+    color: {{color.on-accent-container}};
+    border-color: {{color.accent}};
+}
+QWidget#StepBanner QLabel[qcsRole="chip"][qcsKind="noisy"] {
+    color: {{color.warning}};
+    border-color: {{color.warning}};
+}
+/* 表格左上角（直排與橫排表頭交會的那一格）：不處理的話 Qt 畫一個有漸層與底線的方塊，蓋在圓角上。
+   捲動區域兩條捲軸交會的角落同理 */
+QTableCornerButton::section {
+    background: transparent;
+    border: none;
+}
+QAbstractScrollArea::corner {
+    background: transparent;
+    border: none;
+}
+/* 逐步檢視的表頭稍微加重：底色很深時，Regular 的表頭會和內文糊在一起 */
+QTableWidget[qcsRole="inspect-table"] QHeaderView::section {
+    font-weight: 500;
+}
+/* 滑桿：細軌道、圓形把手。沒定義的話 Qt 畫方形的把手，在圓角的介面裡很突兀。
+   把手的圓角必須剛好是邊長（16）的一半 8：超過的話 Qt 會退回方角。不隨 radius.* 變：圓角設成 0 的主題（Emerald）也用圓形把手比較好抓 */
+QSlider::groove:horizontal {
+    height: 4px;
+    background: {{color.border-strong}};
+    border-radius: 2px;
+}
+QSlider::sub-page:horizontal {
+    background: {{color.accent}};
+    border-radius: 2px;
+}
+QSlider::handle:horizontal {
+    width: 16px;
+    height: 16px;
+    margin: -6px 0;
+    background: {{color.accent}};
+    border: 2px solid {{color.card}};
+    border-radius: 8px;
+}
+QSlider::handle:horizontal:disabled {
+    background: {{color.text-disabled}};
+}
+QSlider::groove:vertical {
+    width: 4px;
+    background: {{color.border-strong}};
+    border-radius: 2px;
+}
+QSlider::handle:vertical {
+    width: 16px;
+    height: 16px;
+    margin: 0 -6px;
+    background: {{color.accent}};
+    border: 2px solid {{color.card}};
+    border-radius: 8px;
+}
+/* 進度條：和滑桿的軌道一樣細（4 px），蘋果的畫法；沒有把手，因為不能拉 */
+QProgressBar {
+    background: {{color.border-strong}};
+    border: none;
+    border-radius: 2px;
+    max-height: 4px;
+}
+QProgressBar::chunk {
+    background: {{color.accent}};
+    border-radius: 2px;
+}
+
+/* 工具列面板：四個圖示按鈕，和其他卡片一樣是浮起的圓角玻璃 */
+QToolButton#ToolbarButton {
+    background: transparent;
+    border: none;
+    border-radius: 11px;  /* 按鈕高 22：半徑不能超過一半，否則 Qt 會畫成方的 */
+    padding: 0 {{space.3}}px;
+}
+QToolButton#ToolbarButton:hover {
+    background: {{glass.hover}};
+}
+QToolButton#ToolbarButton:disabled {
+    color: {{color.text-disabled}};
+}
+QToolButton[qcsVariant="primary"] {
+    background: {{color.accent}};
+    color: {{color.on-accent}};
+    font-weight: 600;
+}
+QToolButton#ToolbarButton[qcsVariant="primary"], QToolButton#ToolbarButton[qcsVariant="primary"]:hover {
+    background: {{color.accent}};
+    color: {{color.on-accent}};
+}
+QLabel[qcsRole="warning"] {
+    color: {{color.warning}};
+}
+QGraphicsView {
+    background: transparent;  /* 圓角底色由 CircuitView.drawBackground 畫 */
+    border: none;
+}
+
+/* 面板內容：捲動區與面板都透明，圓角面板的角才不會被方形底色蓋住 */
+QScrollArea#dockWidgetScrollArea {
+    background: transparent;
+    border: none;
+}
+
+/* 功能區右上角的工作區切換：比一般的分段鈕矮一點，才放得進分頁列、不會被切到下緣 */
+QWidget#ToolbarModes QPushButton[qcsRole="segment"] {
+    padding: 0 {{space.3}}px;
+    min-height: 0;
+}
+QWidget#ToolbarModes QPushButton[qcsSegment="first"] {
+    border-top-left-radius: 11px;
+    border-bottom-left-radius: 11px;
+}
+QWidget#ToolbarModes QPushButton[qcsSegment="last"] {
+    border-top-right-radius: 11px;
+    border-bottom-right-radius: 11px;
+}
+
+/* 功能區（Word 式）：上面一排分頁，點哪個就在下面的長方形展開那個分頁的按鈕群組 */
+QWidget#Ribbon, QWidget#RibbonTabRow, QWidget#RibbonPages, QWidget#RibbonPage, QWidget#RibbonGroup {
+    background: transparent;
+}
+QToolButton#RibbonTab {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    color: {{color.text-muted}};
+    padding: {{space.1}}px {{space.3}}px;
+}
+QToolButton#RibbonTab:hover {
+    background: {{glass.hover}};
+    border-top-left-radius: {{radius.sm}}px;
+    border-top-right-radius: {{radius.sm}}px;
+}
+QToolButton#RibbonTab:checked {
+    color: {{color.text}};
+    font-weight: 600;
+}
+QToolButton#RibbonCollapse {
+    background: transparent;
+    border: none;
+    border-radius: 11px;  /* 按鈕高 22：半徑不能超過一半 */
+    padding: 0 {{space.2}}px;
+    margin-left: {{space.2}}px;
+}
+QToolButton#RibbonCollapse:hover {
+    background: {{glass.hover}};
+}
+QScrollArea#RibbonStrip {
+    background: transparent;
+    border: none;
+}
+QToolButton#RibbonIconButton {
+    background: transparent;
+    border: none;
+    border-radius: {{radius.sm}}px;
+    padding: 0 {{space.2}}px;
+}
+QToolButton#RibbonIconButton:hover {
+    background: {{glass.hover}};
+}
+QToolButton#RibbonIconButton::menu-indicator {
+    image: none;
+}
+QScrollArea#RibbonStrip > QWidget > QWidget {
+    background: transparent;
+}
+QToolButton#RibbonButton {
+    background: transparent;
+    border: none;
+    border-radius: {{radius.sm}}px;
+    padding: 0 {{space.2}}px;
+    text-align: left;
+}
+QToolButton#RibbonButton:hover {
+    background: {{glass.hover}};
+}
+QToolButton#RibbonButton:disabled {
+    color: {{color.text-disabled}};
+}
+QToolButton#RibbonButton::menu-indicator {
+    image: none;
+    width: 0;
+}
+QToolButton#RibbonButton[qcsMenu="true"] {
+    padding-right: 22px;  /* 右邊的 V 形箭頭是按鈕自己畫的（RibbonButton.paintEvent） */
+}
+QToolButton#RibbonButton[qcsLarge="true"] {
+    padding: 1px {{space.1}}px;
+    font-size: {{font.size.sm}}px;  /* 大按鈕的字小一級：4 個中文字的按鈕才不會那麼寬 */
+    text-align: center;
+}
+/* 大按鈕的樣式在上面、比 [qcsMenu] 晚出現，會把右邊的留白蓋回去：下拉的大按鈕要再寫一次，
+   文字才不會壓到右邊自己畫的箭頭 */
+QToolButton#RibbonButton[qcsLarge="true"][qcsMenu="true"] {
+    padding-right: 22px;
+}
+QToolButton#RibbonButton[qcsVariant="primary"], QToolButton#RibbonButton[qcsVariant="primary"]:hover {
+    background: {{color.accent}};
+    color: {{color.on-accent}};
+}
+QToolButton#RibbonButton[qcsVariant="danger"], QToolButton#RibbonButton[qcsVariant="danger"]:hover {
+    background: {{color.error}};
+    color: {{color.on-error}};
+}
+QFrame#RibbonSeparator {
+    background: {{glass.border}};
+    border: none;
+    max-width: 1px;
+    margin: {{space.1}}px 0;
+}
+QLabel[qcsRole="ribbonGroupLabel"] {
+    font-family: "{{font.sans}}", "{{font.cjk}}";
+    color: {{color.text-muted}};
+    font-size: {{font.size.sm}}px;
+}
+
+/* 取消（停止）鈕：和執行鈕同樣有底，但是紅色（沒有計算在跑時也保持紅底） */
+QToolButton#ToolbarButton[qcsVariant="danger"],
+QToolButton#ToolbarButton[qcsVariant="danger"]:hover {
+    background: {{color.error}};
+    color: {{color.on-error}};
+}
+
+/* 自製標題列：選單在左、檔名在中間、視窗按鈕在右 */
+QWidget#TitleBar {
+    background: transparent;
+}
+QToolButton#TitleButton {
+    background: transparent;
+    border: none;
+    border-radius: 10px;  /* 按鈕高 24：半徑不能超過一半，否則 Qt 會畫成方的 */
+    min-width: 34px;
+    min-height: 22px;
+    margin: 0 2px;
+}
+QToolButton#TitleButton:hover {
+    background: {{glass.hover}};
+}
+QToolButton#TitleButton[qcsTitleButton="close"]:hover {
+    background: {{color.error}};
+    color: {{color.on-error}};
+}
+
+/* 標題列右邊那排方形小按鈕（選單、浮動、關閉）藏起來：分頁上自己有 ×。
+   不能從旗標關掉，關掉後中央畫布的標題列會整條消失。 */
+ads--CTitleBarButton {
+    min-width: 0;
+    max-width: 0;
+    min-height: 0;
+    max-height: 0;
+    margin: 0;
+    padding: 0;
+    border: none;
+}
+/* 唯一例外：分頁多到擠出視窗時，出現「分頁清單」按鈕（旗標 DockAreaDynamicTabsMenuButtonVisibility
+   讓它只在分頁溢出時才顯示），使用者才知道後面還有分頁（比較、掃描…） */
+ads--CTitleBarButton#tabsMenuButton {
+    min-width: 24px;
+    max-width: 24px;
+    min-height: 22px;
+    max-height: 22px;
+    border-radius: {{radius.sm}}px;
+}
+
+/* 捲軸不顯示（滾輪、觸控板、鍵盤照常可以捲動） */
+QScrollBar:vertical {
+    width: 0;
+    margin: 0;
+}
+QScrollBar:horizontal {
+    height: 0;
+    margin: 0;
+}
+
+/* 數字框右邊的上下小箭頭拿掉（滾輪、方向鍵、直接輸入都照常可以改值） */
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
+    width: 0;
+    height: 0;
+    border: none;
+    margin: 0;
+    padding: 0;
+}
+QAbstractSpinBox::up-arrow, QAbstractSpinBox::down-arrow {
+    width: 0;
+    height: 0;
+    image: none;
+}
+
+/* 圖表區（直方圖、狀態向量、布洛赫球）：圓角細框。顏色用 color.frame（預設同文字色）；
+   圓角比外面的面板框小兩級（radius.sm）：巢狀的圓角如果和外框一樣大，四個角看起來不同心 */
+QWidget[qcsRole="figure"] {
+    background: transparent;
+    border: 1px solid {{color.frame}};
+    border-radius: {{radius.sm}}px;
+}
+
+/* 舊結果提示：浮在圖表框下緣，底色和視窗一樣，把框線蓋出一個缺口 */
+QLabel#StaleBanner {
+    background: {{color.bg}};
+    padding: 2px {{space.3}}px;
+}
+
+QPushButton:hover, QToolButton[qcsGate]:hover, QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {
+    border-color: {{color.accent}};
+}
+
+/* 圖例開關：勾選時的顏色＝圖表系列色（理想＝主色、含雜訊＝橘色），打勾圖示另外在程式裡畫 */
+QCheckBox[qcsSeries="ideal"]::indicator:checked {
+    background: {{color.accent}};
+    border-color: {{color.accent}};
+}
+QCheckBox[qcsSeries="noisy"]::indicator:checked {
+    background: {{gate.multi}};
+    border-color: {{gate.multi}};
+}
+QCheckBox[qcsSeries="mitigated"]::indicator:checked {
+    background: {{gate.phase}};
+    border-color: {{gate.phase}};
+}
+
+/* 選單與面板標題：Medium 字重 */
+QMenuBar::item, ads--CDockWidgetTab QLabel {
+    font-weight: 500;
+}
+
+/* 程式碼編輯器：字型與字級依規格；捲軸要看得到（長程式碼的水平、垂直捲動） */
+QPlainTextEdit[qcsRole="code"] {
+    font-size: {{font.size.base}}px;
+}
+QPlainTextEdit[qcsRole="code"] QScrollBar:vertical {
+    width: 8px;
+}
+QPlainTextEdit[qcsRole="code"] QScrollBar:horizontal {
+    height: 8px;
+}
+
+/* 底部狀態列：左（電路結構）｜中（模擬摘要）｜右（版本與程式狀態），用細線分隔 */
+QFrame#StatusSeparator {
+    color: {{color.border-strong}};
+    max-width: 1px;
+}
+QStatusBar QLabel, QLabel#TitleText {
+    font-family: "{{font.sans}}", "{{font.cjk}}";
+    font-size: 12px;
+}
+QLabel#RunSummary {
+    font-family: "{{font.mono}}", "SF Mono", "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+}
+
+/* 鍵盤焦點外框（qcs/gui/widgets/focus_ring.py）：顏色與圓角從權杖來。外框是畫的、不是 border，所以焦點移來移去按鈕不會變大。
+   內圈用文字色：深色主題的強調色和焦點色是同一個紫，強調色填滿的按鈕只畫焦點色會看不見 */
+FocusRingToolButton {
+    qproperty-focusRing: {{color.focus-ring}};
+    qproperty-focusInner: {{color.text}};
+    qproperty-focusRadius: {{radius.sm}};
+}
+/* 滑桿把手本身就是強調色：有焦點時邊改成文字色（邊的寬度不變，把手不會跳） */
+QSlider::handle:horizontal:focus {
+    border-color: {{color.text}};
+}

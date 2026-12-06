@@ -1,0 +1,22 @@
+{
+  "format_version": 2,
+  "app": "QCircuitStudio",
+  "app_version": "階段2-3a",
+  "circuit": {
+    "num_qubits": 2,
+    "operations": [
+      {"id": 1, "gate": "h", "qubits": [0]},
+      {"id": 2, "gate": "measure", "qubits": [0], "clbits": [0]},
+      {"id": 3, "gate": "x", "qubits": [1], "if": [0, 1]},
+      {"id": 4, "gate": "measure", "qubits": [1], "clbits": [1]}
+    ],
+    "next_id": 5,
+    "variables": {}
+  },
+  "experiment": {
+    "bases": ["Z"],
+    "shots": 1024,
+    "seed": 7,
+    "noise": {"enabled": false, "p1": 0.0, "p2": 0.0, "readout": 0.0}
+  }
+}

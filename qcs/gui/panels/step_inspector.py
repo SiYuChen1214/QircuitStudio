@@ -1,0 +1,1145 @@
+"""「逐步檢視」面板（電路檢視器）：選一個步驟，看執行到那裡的量子態。
+
+- 上方是時間軸：重置、上一步、播放／暫停、下一步、跳到結尾、速度、滑桿。
+  所有動作都走命令（才能自訂快捷鍵、出現在命令面板）。
+- 左邊是雙布洛赫球：「前／後」模式是這個操作作用前與作用後；「理想／雜訊」模式是同一步的理想態與
+  雜訊態。兩顆球在同一張圖裡，視角、縮放永遠同步。球的向量長度由（約化）密度矩陣決定。
+- 右邊三頁：指標（布洛赫向量、純度、保真度、TVD…）、機率（解析機率並排）、相位（相對相位與相位差）。
+- 所有數字都是快照的值；動畫只改箭頭與相位指針怎麼畫（motion 設定為 reduced／off 就不動）。
+- 時間軸在背景算（jobs/inspector_job.py）；算好以前面板顯示「計算中」，不阻塞介面。
+"""
+
+from __future__ import annotations
+
+import math
+import time
+
+import numpy as np
+from PySide6.QtCore import QEasingCurve, QEvent, QSize, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import QBrush, QColor, QKeyEvent
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QHeaderView,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+from shiboken6 import isValid
+
+from qcs.app.angles import format_phase
+from qcs.app.builtin import BLOCH_TOGGLES
+from qcs.app.context import AppContext
+from qcs.app.spring import OMEGA, ArrowSpring
+from qcs.app.step_inspector import (
+    EMPTY,
+    ERROR,
+    LOADING,
+    MODE_BEFORE_AFTER,
+    MODE_IDEAL_NOISY,
+    READY,
+    SPEEDS,
+    TOOLARGE,
+    PairView,
+    StepInspector,
+    inspector_of,
+)
+from qcs.core.inspector import StateSnapshot
+from qcs.core.inspector.metrics import bloch_azimuth, wrap_pi
+from qcs.core.viz import (
+    BlochOptions,
+    bloch_figure,
+    bloch_relayout,
+    histogram_figure,
+    phase_base,
+    phase_color,
+    set_bloch_arrow,
+    set_bloch_sphere_opacity,
+    update_bloch_figure,
+)
+from qcs.gui.jobs.inspector_job import InspectorRunner, wait_for_jobs
+from qcs.gui.motion import MotionStackedLayout
+from qcs.gui.panels.results import current_tokens
+from qcs.gui.widgets.cards import Card, EmptyState
+from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.elided_label import ElidedLabel
+from qcs.gui.widgets.mpl_view import FigureView
+from qcs.gui.widgets.phase_dial import PhaseDial
+from qcs.gui.widgets.ribbon_icons import glyph_icon
+from qcs.gui.widgets.rounded_tip import hide_tip, show_tip
+from qcs.gui.widgets.step_track import StepTrack
+from qcs.gui.widgets.view_glide import ViewGlide
+
+NA = "N/A"
+PHASE_HIGHLIGHT = 1e-6  # 相位差超過這個值才標示（浮點誤差不算）
+MAX_PHASE_ROWS = 32
+ANIM_MS = 520  # 柔和一點：太短會有「彈」過去的生硬感
+INITIAL_BLOCH_VIEW = (30.0, 40.0)
+PAGES = ("metrics", "prob", "phase")
+TIP_ROLE = Qt.ItemDataRole.UserRole + 1  # 表格格子的提示：(標題, 內文)
+_CONNECTED = False
+
+
+# ── 純格式化（沒有 Qt，測試直接呼叫）───────────────────────
+def format_angle(value: float | None, unit: str = "rad") -> str:
+    """角度的顯示；未定義是 N/A（不是 0）。rad 顯示成 π 的倍數，deg 顯示度。"""
+    return format_phase(value, unit)
+
+
+def format_number(value: float | None, digits: int = 4) -> str:
+    if value is None:
+        return NA
+    if abs(value) < 0.5 * 10 ** (-digits):
+        value = 0.0  # 不顯示 −0.0000
+    return f"{value:.{digits}f}"
+
+
+def format_vector(vec: tuple[float, float, float] | None, digits: int = 3) -> str:
+    if vec is None:
+        return NA
+    return "(" + ", ".join(format_number(c, digits) for c in vec) + ")"
+
+
+def basis_label(index: int, n: int) -> str:
+    """基底態的標籤：位元字串，最左邊是 q[n−1]、最右邊是 q0（Qiskit 慣例）。"""
+    return f"|{index:0{n}b}⟩"
+
+
+def phase_rows(
+    left: StateSnapshot | None, right: StateSnapshot | None, limit: int = MAX_PHASE_ROWS
+) -> list[int]:
+    """相位表要列哪些基底態：位元少就全部，否則取機率最大的 limit 個（依索引排序）。"""
+    snap = right if right is not None else left
+    if snap is None:
+        return []
+    size = len(snap.probabilities)
+    if size <= limit:
+        return list(range(size))
+    strength = snap.probabilities.copy()
+    if left is not None and right is not None:
+        strength = np.maximum(left.probabilities, right.probabilities)
+    top = np.argsort(-strength, kind="stable")[:limit]
+    return sorted(int(i) for i in top if strength[i] > 1e-12)
+
+
+def _teardown(disconnectors: list, insp: StepInspector) -> None:
+    for disconnect in disconnectors:
+        disconnect()
+    insp.playing = False
+    insp.set_active(False)
+
+
+class StepInspectorPanel(QWidget):
+    def __init__(self, ctx: AppContext) -> None:
+        super().__init__()
+        self.setObjectName("StepInspectorPanel")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.ctx = ctx
+        self.insp: StepInspector = inspector_of(ctx)
+        runner = ctx.services.get("inspector_runner")
+        if runner is None:
+            runner = InspectorRunner(ctx)
+            ctx.services["inspector_runner"] = runner
+        self.runner: InspectorRunner = runner
+        global _CONNECTED
+        app = QApplication.instance()
+        if not _CONNECTED and app is not None:
+            app.aboutToQuit.connect(wait_for_jobs)  # 模組函式，不綁在會被銷毀的面板上
+            _CONNECTED = True
+        tr = ctx.tr
+        self._syncing = False
+        self._dirty = True  # 看不到的時候有新資料：等顯示出來再畫
+        self._page_dirty = dict.fromkeys(PAGES, True)
+        self._last_vectors: list[tuple[float, float, float]] = []
+        self._shown_vectors: list[tuple[float, float, float]] = []
+        self._view = INITIAL_BLOCH_VIEW
+        self._roll = 0.0
+        self._springs: list[ArrowSpring] = []
+        self._spring_clock = 0.0
+        self._spring_timer = QTimer(self)
+        self._spring_timer.setInterval(16)
+        self._spring_timer.timeout.connect(self._spring_tick)
+        self._phase_row = 0  # 相位轉盤正在看哪一列（基底態的索引）
+        self._phase_basis: list[int] = []
+        self._phase_anim: QVariantAnimation | None = None
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card = Card(object_name="StepInspectorCard")
+        outer.addWidget(card)
+        body = card.body
+
+        # ── 第一列：時間軸按鈕 ──
+        bar = QHBoxLayout()
+        self.buttons: dict[str, QToolButton] = {}
+        self._transport_icon_state: tuple[str, str, bool] | None = None
+        for key, glyph, command in (
+            ("reset", "⏮", "inspect.step_reset"),
+            ("prev", "◀", "inspect.step_prev"),
+            ("play", "⏵", "inspect.play_toggle"),
+            ("next", "▶", "inspect.step_next"),
+            ("end", "⏭", "inspect.step_end"),
+        ):
+            button = QToolButton()
+            button.setObjectName(f"InspectStep_{key}")
+            button.setText(glyph)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+            button.setIconSize(QSize(22, 22))
+            button.setProperty("qcsRole", "transport")
+            button.setToolTip(self._command_tip(command))
+            button.clicked.connect(lambda _c=False, c=command: ctx.run_command(c))
+            bar.addWidget(button)
+            self.buttons[key] = button
+        self.speed_box = QComboBox()
+        self.speed_box.setObjectName("InspectSpeed")
+        self.speed_box.setToolTip(tr("inspect.speed"))
+        for speed in SPEEDS:
+            self.speed_box.addItem(f"{speed}×", speed)
+        self.speed_box.currentIndexChanged.connect(self._speed_changed)
+        bar.addWidget(self.speed_box)
+        self.slider = StepTrack(ctx)  # 每一步一個圓點的步驟條（仍然是 QSlider，objectName 照舊）
+        # TabFocus：鍵盤 Tab 走得到、方向鍵可以逐步移動；滑鼠點擊不取得焦點（不搶畫布的焦點）
+        self.slider.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.slider.valueChanged.connect(self._slider_changed)
+        bar.addWidget(self.slider, 1)
+        self.step_label = ElidedLabel()
+        self.step_label.setObjectName("InspectStepLabel")
+        self.step_label.setProperty("qcsRole", "muted")
+        bar.addWidget(self.step_label, 3)
+        body.addLayout(bar)
+
+        # ── 第二列：模式、位元、狀態說明 ──
+        row = QHBoxLayout()
+        self.mode_control = SegmentedControl(
+            [
+                (MODE_BEFORE_AFTER, tr("inspect.mode.before_after")),
+                (MODE_IDEAL_NOISY, tr("inspect.mode.ideal_noisy")),
+            ],
+            MODE_BEFORE_AFTER,
+        )
+        self.mode_control.setObjectName("InspectMode")
+        self.mode_control.changed.connect(lambda mode: ctx.run_command(f"inspect.mode_{mode}"))
+        row.addWidget(self.mode_control)
+        self.qubit_box = QComboBox()
+        self.qubit_box.setObjectName("InspectQubit")
+        self.qubit_box.setToolTip(tr("inspect.qubit"))
+        self.qubit_box.currentIndexChanged.connect(self._qubit_changed)
+        row.addWidget(self.qubit_box)
+        # 一行、放不下就用「…」，完整說明在提示：控制列不能把內容區擠掉
+        self.sync_box = QCheckBox(tr("inspect.sync"))
+        self.sync_box.setObjectName("InspectSync")
+        self.sync_box.setToolTip(tr("inspect.sync.tip"))
+        self.sync_box.setChecked(bool(ctx.settings.get("inspect.sync_panels")))
+        self.sync_box.toggled.connect(lambda on: ctx.settings.set("inspect.sync_panels", on))
+        row.addWidget(self.sync_box)
+        self.status_label = ElidedLabel()
+        self.status_label.setObjectName("InspectStatus")
+        self.status_label.setProperty("qcsRole", "muted")
+        row.addWidget(self.status_label, 1)
+        self.page_control = SegmentedControl(
+            [(p, tr(f"inspect.page.{p}")) for p in PAGES], PAGES[0]
+        )
+        self.page_control.setObjectName("InspectPages")
+        self.page_control.changed.connect(self._page_changed)
+        # 分頁切換放在右欄表格的正上方，不和模式、位元、同步、狀態擠同一列：
+        # 面板窄的時候那一列放不下，最右邊的「相位」會被切掉看不到
+        body.addLayout(row)
+
+        # ── 內容：空白／錯誤狀態 或 球＋三頁 ──
+        host = QWidget()
+        self.stack = MotionStackedLayout(host, ctx)
+        self.empty = EmptyState(tr("inspect.empty.title"), tr("inspect.empty.body"))
+        self.stack.addWidget(self.empty)
+        content = QWidget()
+        h = QHBoxLayout(content)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(16)  # 球的外框和右邊的表格要有距離
+        self.figure = FigureView()
+        self.figure.setObjectName("InspectBloch")
+        self._glide = ViewGlide(ctx, self.figure)
+        figure_col = QVBoxLayout()
+        figure_col.setContentsMargins(0, 0, 0, 0)
+        figure_col.addWidget(self.figure, 1)
+        reset_row = QHBoxLayout()
+        reset_row.addStretch(1)
+        self.reset_view_button = QPushButton("↺")
+        self.reset_view_button.setObjectName("InspectBlochReset")
+        self.reset_view_button.setToolTip(tr("results.bloch.reset"))
+        self.reset_view_button.clicked.connect(self.reset_view)
+        reset_row.addWidget(self.reset_view_button)
+        figure_col.addLayout(reset_row)
+        h.addLayout(figure_col, 4)  # 數值表格比布洛赫球更需要寬度（窄時球讓出空間）
+        right = QVBoxLayout()
+        h.addLayout(right, 7)
+        right.addWidget(self.page_control)
+        self.pages = MotionStackedLayout(None, ctx)
+        right.addLayout(self.pages, 1)
+        self.metrics = self._make_table(
+            [
+                tr("inspect.col.metric"),
+                tr("inspect.col.left"),
+                tr("inspect.col.right"),
+                tr("inspect.col.change"),
+            ],
+            "InspectMetrics",
+        )
+        self.pages.addWidget(self.metrics)
+        self.prob_view = FigureView()
+        self.prob_view.setObjectName("InspectProb")
+        self.pages.addWidget(self.prob_view)
+        phase_page = QWidget()
+        pv = QHBoxLayout(phase_page)
+        pv.setContentsMargins(0, 0, 0, 0)
+        self.phase_table = self._make_table([], "InspectPhase")
+        self.phase_table.itemSelectionChanged.connect(self._phase_selected)
+        pv.addWidget(self.phase_table, 1)
+        self.dial = PhaseDial()
+        pv.addWidget(self.dial)
+        self.pages.addWidget(phase_page)
+        self.stack.addWidget(content)
+        body.addWidget(host, 1)
+
+        insp = self.insp
+        # 事件接收者屬於會比面板活得久的 app 層物件：面板被銷毀時一定要取消連接，
+        # 否則之後的編輯會呼叫已經刪除的 Qt 物件
+        disconnectors = [
+            insp.changed.connect(self._on_changed),
+            ctx.settings.changed.connect(self._on_setting),
+        ]
+        self.destroyed.connect(lambda *_a, d=disconnectors, i=insp: _teardown(d, i))
+        theme = ctx.services.get("theme")
+        if theme is not None:
+            theme.changed.connect(lambda _t: self._theme_changed() if isValid(self) else None)
+        self._cooling = False
+        self._refresh_pending = False
+        self._cool_timer = QTimer(self)
+        self._cool_timer.setSingleShot(True)
+        self._cool_timer.timeout.connect(self._cooled)
+        self._play_timer = QTimer(self)
+        self._play_timer.setSingleShot(False)
+        self._play_timer.timeout.connect(self._play_tick)
+        self._sync_speed_box()
+        self._sync_controls()
+
+    # ── 建構輔助 ───────────────────────────────────────
+    def _command_tip(self, command_id: str) -> str:
+        cmd = self.ctx.commands.get(command_id)
+        return self.ctx.command_title(cmd) if cmd is not None else command_id
+
+    def _make_table(self, headers: list[str], name: str) -> QTableWidget:
+        table = QTableWidget(0, len(headers))
+        table.setObjectName(name)
+        table.setHorizontalHeaderLabels(headers)
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.setShowGrid(False)
+        table.setWordWrap(False)  # 一列一行，窄的時候用省略號，不要把列撐高
+        table.setProperty("qcsRole", "inspect-table")
+        # 提示不用 Qt 內建的 setToolTip：它是方角，而且視窗沒有焦點時不會出現。
+        # 每一格把說明放在 TIP_ROLE，滑鼠移動時由下面的事件過濾器顯示圓角提示框
+        table.setMouseTracking(True)
+        table.viewport().setMouseTracking(True)
+        table.viewport().installEventFilter(self)
+        header = table.horizontalHeader()
+        # 每一欄都依內容撐開：數值（例如 0.70710678+0.00000000j）要看得到完整，不被省略號截斷。
+        # 窄的時候表格可以左右捲動（滾輪、拖曳）；放得下時最後一欄吃掉剩下的寬度。
+        # 原本數字欄平分寬度，欄一窄就變成「0.7071…」，要看完整的值得把面板拉很寬（實測）
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setMinimumSectionSize(64)
+        header.setStretchLastSection(True)
+        table.setTextElideMode(Qt.TextElideMode.ElideNone)
+        table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        table.horizontalHeader().setHighlightSections(False)
+        return table
+
+    # ── 可見性：看不到就不畫 ────────────────────────────
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.insp.set_active(True)
+        self.runner.ensure_built()
+        self._apply_marker()
+        if self._dirty:
+            self.refresh()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        hide_tip()
+        self._stop_springs()
+        self.insp.set_active(False)
+        self._stop_playback()
+        self._clear_marker()
+        # 只是被別的分頁蓋住（使用者還在用）就維持同步；真的被關掉會走 on_dock_closed
+
+    def on_dock_closed(self) -> None:
+        """面板真的被關掉（停靠系統通知；只是被別的分頁蓋住不會走到這裡）：放開其他面板。"""
+        self.insp.release()
+
+    def closeEvent(self, event) -> None:
+        self.insp.set_active(False)
+        self._stop_playback()
+        self.insp.release()
+        super().closeEvent(event)
+
+    def _stop_playback(self) -> None:
+        if self.insp.playing:
+            self.insp.set_playing(False)
+        self._play_timer.stop()
+
+    # ── 狀態變化 ───────────────────────────────────────
+    def _on_changed(self) -> None:
+        self._sync_playback_timer()
+        if not self.isVisible():
+            self._dirty = True
+            self._invalidate_all()
+            return
+        self._request_refresh()
+        self._apply_marker()
+
+    REFRESH_MIN_MS = 33  # 播放時最多每 33 毫秒重畫一次（約 30 fps），多來的合併成最後一次
+
+    def _request_refresh(self) -> None:
+        """播放時的渲染節流：第一個要求馬上畫；冷卻期間來的只記下來，冷卻結束時用最新的狀態畫一次。"""
+        if not self.insp.playing:  # 手動單步：使用者在等結果，不節流
+            self._refresh_pending = False
+            self.refresh()
+            return
+        if self._cooling:
+            self._refresh_pending = True
+            return
+        self._cooling = True
+        self.refresh()
+        self._cool_timer.start(self.REFRESH_MIN_MS)
+
+    def _cooled(self) -> None:
+        self._cooling = False
+        if self._refresh_pending:
+            self._refresh_pending = False
+            if self.isVisible():
+                self._request_refresh()
+
+    def _on_setting(self, key: str) -> None:
+        if key == "inspect.sync_panels":
+            on = bool(self.ctx.settings.get(key))
+            if self.sync_box.isChecked() != on:
+                self.sync_box.setChecked(on)
+            self.insp._notify()  # 其他面板立刻換回來／換過去
+        elif key == "inspect.speed":
+            self._sync_speed_box()
+            if self.insp.playing:
+                self._play_timer.setInterval(self.insp.interval_ms)
+        elif key.startswith("bloch.") or key == "edit.angle_unit":
+            self._invalidate_all()
+            if self.isVisible():
+                self.refresh()
+
+    def _invalidate_all(self) -> None:
+        self._dirty = True
+        self._page_dirty = dict.fromkeys(PAGES, True)
+        self._last_vectors = []  # 圖的結構可能變了：下次整張重建
+
+    def _theme_changed(self) -> None:
+        self._invalidate_all()
+        self._transport_icon_state = None
+        self._sync_transport_icons()
+
+    def _sync_transport_icons(self) -> None:
+        tokens = current_tokens(self.ctx)
+        state = (tokens["color.text"], tokens["color.text-disabled"], self.insp.playing)
+        if state == self._transport_icon_state:
+            return
+        self._transport_icon_state = state
+        color, disabled, playing = state
+        for key, glyph in (
+            ("reset", "step_reset"),
+            ("prev", "step_prev"),
+            ("play", "pause" if playing else "play"),
+            ("next", "step_next"),
+            ("end", "step_end"),
+        ):
+            self.buttons[key].setIcon(glyph_icon(glyph, color, disabled))
+
+    def _sync_playback_timer(self) -> None:
+        if self.insp.playing and self.isVisible():
+            self._play_timer.setInterval(self.insp.interval_ms)
+            if not self._play_timer.isActive():
+                self._play_timer.start()
+        else:
+            self._play_timer.stop()
+
+    def _play_tick(self) -> None:
+        self.insp.tick()
+
+    def _sync_speed_box(self) -> None:
+        i = self.speed_box.findData(str(self.ctx.settings.get("inspect.speed")))
+        self.speed_box.blockSignals(True)
+        self.speed_box.setCurrentIndex(max(i, 0))
+        self.speed_box.blockSignals(False)
+
+    def _speed_changed(self, _index: int) -> None:
+        self.ctx.settings.set("inspect.speed", self.speed_box.currentData())
+
+    def _slider_changed(self, value: int) -> None:
+        if not self._syncing:
+            self.insp.set_step(value)
+
+    def _qubit_changed(self, index: int) -> None:
+        if not self._syncing and index >= 0:
+            self.insp.set_qubit(index)
+
+    def _page_changed(self, page: str) -> None:
+        self.pages.setCurrentIndex(PAGES.index(page))
+        if self._page_dirty.get(page):
+            self._render_page(page)
+
+    # ── 畫 ─────────────────────────────────────────────
+    def refresh(self) -> None:
+        self._dirty = False
+        self._sync_controls()
+        insp = self.insp
+        if insp.status == EMPTY:
+            self.empty.set_body(self.ctx.tr("inspect.empty.body"))
+            self.empty.title_label.setText(self.ctx.tr("inspect.empty.title"))
+            self.stack.setCurrentIndex(0)
+            return
+        if insp.status in (ERROR, TOOLARGE) and insp.timeline is None:
+            self.empty.title_label.setText(self.ctx.tr("inspect.error.title"))
+            key = "inspect.error.size" if insp.status == TOOLARGE else "inspect.error.body"
+            self.empty.set_body(self.ctx.tr(key, detail=insp.error or ""))
+            self.stack.setCurrentIndex(0)
+            return
+        if insp.timeline is None:  # 第一次計算中
+            self.empty.title_label.setText(self.ctx.tr("inspect.loading.title"))
+            self.empty.set_body(self.ctx.tr("inspect.loading.body"))
+            self.stack.setCurrentIndex(0)
+            return
+        if insp.status == LOADING:
+            return  # 舊的畫面先留著（不閃），狀態列已顯示「計算中」
+        pair = insp.pair()
+        if pair is None:
+            return
+        self.stack.setCurrentIndex(1)
+        self._render_spheres(pair)
+        self._page_dirty = dict.fromkeys(PAGES, True)
+        self._render_page(self.page_control.value or PAGES[0])
+
+    def _sync_controls(self) -> None:
+        insp = self.insp
+        self._syncing = True
+        try:
+            n = insp.num_steps
+            tl = insp.timeline
+            usable = tl is not None and insp.status == READY
+            maximum = tl.last_step if usable else n
+            self.slider.setRange(0, max(maximum, 0))
+            self.slider.setValue(min(insp.step, max(maximum, 0)))
+            self.slider.setEnabled(usable)
+            if self.mode_control.value != insp.mode:
+                self.mode_control.set_value(insp.mode)
+            has_noise = tl is not None and tl.has_noisy
+            self.mode_control.set_options_enabled({MODE_IDEAL_NOISY: has_noise or tl is None})
+            qubits = self.ctx.document.model.num_qubits
+            if self.qubit_box.count() != qubits:
+                self.qubit_box.clear()
+                for q in range(qubits):
+                    self.qubit_box.addItem(self.ctx.document.model.qubit_label(q), q)
+            self.qubit_box.setCurrentIndex(min(insp.qubit, max(qubits - 1, 0)))
+            for key in ("reset", "prev", "next", "end", "play"):
+                self.buttons[key].setEnabled(usable)
+            self.buttons["play"].setText("⏸" if insp.playing else "⏵")
+            self._sync_transport_icons()
+            self.buttons["reset"].setEnabled(usable and insp.step > 0)
+            self.buttons["prev"].setEnabled(usable and insp.step > 0)
+            at_end = usable and insp.step >= insp.last_step
+            self.buttons["next"].setEnabled(usable and not at_end)
+            self.buttons["end"].setEnabled(usable and not at_end)
+            self.step_label.setText(self._step_text())
+            self.status_label.setText(self._status_text())
+        finally:
+            self._syncing = False
+
+    def _step_text(self) -> str:
+        insp, tr = self.insp, self.ctx.tr
+        total = insp.last_step if insp.timeline is not None else insp.num_steps
+        stage = tr(f"inspect.stage.{insp.stage()}")
+        if insp.step == 0:
+            return tr("inspect.step.initial", total=total) + f" · {stage}"
+        tl = insp.timeline
+        if tl is None or tl.revision != self.ctx.document.revision or insp.step > tl.num_steps:
+            return tr("inspect.step.plain", step=insp.step, total=total)
+        info = tl.steps[insp.step - 1]
+        model = self.ctx.document.model
+        qubits = ",".join(model.qubit_label(q) for q in info.qubits)
+        text = tr(
+            "inspect.step.gate",
+            step=insp.step,
+            total=total,
+            gate=self.ctx.gate_full(info.gate),
+            qubits=qubits,
+        )
+        return f"{text} · {stage}"
+
+    def _status_text(self) -> str:
+        insp, tr = self.insp, self.ctx.tr
+        if insp.status == LOADING:
+            return tr("inspect.status.loading")
+        tl = insp.timeline
+        if tl is None:
+            return ""
+        parts: list[str] = []
+        if tl.blocked_reason:
+            parts.append(tr(f"inspect.blocked.{tl.blocked_reason}", step=tl.last_step + 1))
+        if insp.mode == MODE_IDEAL_NOISY and not tl.has_noisy:
+            parts.append(tr(f"inspect.noisy_missing.{tl.noisy_reason}"))
+        elif any(s.gate in ("measure", "reset") for s in tl.steps[: max(insp.step, 0)]):
+            parts.append(tr("inspect.ensemble"))
+        return "  ".join(parts)
+
+    # 球 ----------------------------------------------------
+    def _options(self) -> BlochOptions:
+        s = self.ctx.settings
+        return BlochOptions(**{name: s.get(f"bloch.show_{name}") for name in BLOCH_TOGGLES})
+
+    def reset_view(self) -> None:
+        """兩顆球一起回到逐步檢視的初始角度與縮放。"""
+        self._view, self._roll = INITIAL_BLOCH_VIEW, 0.0
+        self._glide.to(*INITIAL_BLOCH_VIEW, 0.0, zoom=1.0)
+
+    def _render_spheres(self, pair: PairView) -> None:
+        tr = self.ctx.tr
+        q = min(self.insp.qubit, self.ctx.document.model.num_qubits - 1)
+        vectors: list[tuple[float, float, float]] = []
+        names: list[str] = []
+        for snap, key in ((pair.left, pair.left_label), (pair.right, pair.right_label)):
+            if snap is not None and q < len(snap.bloch):
+                vectors.append(snap.bloch[q])
+                names.append(f"{tr(key)} · {self.ctx.document.model.qubit_label(q)}")
+        if not vectors:
+            return
+        labels = {
+            key: tr(f"results.bloch.{key}")
+            for key in ("qubit", "radius", "theta", "phi", "undefined")
+        }
+        tokens = current_tokens(self.ctx)
+        fig = self.figure.figure
+        in_place = (
+            fig is not None
+            and len(vectors) == len(getattr(fig, "_qcs_bloch", ()))
+            and update_bloch_figure(fig, vectors, tokens, labels=labels, options=self._options())
+        )
+        if not in_place:
+            single = getattr(fig, "_qcs_bloch", ())
+            split_from = (
+                single[0].ax.get_position(original=True).bounds
+                if len(single) == 1 and len(vectors) == 2 and self._motion()
+                else None
+            )
+            current = self.figure.current_view()
+            if current is not None:
+                self._view, self._roll = current, self.figure.current_roll()
+            self.figure.set_figure(
+                bloch_figure(
+                    vectors,
+                    tokens,
+                    labels=labels,
+                    options=self._options(),
+                    view=self._view,
+                    roll=self._roll,
+                ),
+                relayout=self._relayout_spheres,
+            )
+            self.figure.figure._qcs_split_from = split_from
+            self.figure.enable_rotation()
+            self.figure.canvas.mpl_connect(
+                "button_press_event", lambda _event: self._glide.cancel()
+            )
+        fig = self.figure.figure
+        for sphere, name in zip(fig._qcs_bloch, names, strict=True):
+            sphere.name.set_text(name)  # 「前／後 · q[0]」：兩顆球永遠看得出誰是誰
+        self._relayout_spheres(fig)
+        self._last_vectors = vectors
+        self._retarget_springs(vectors)
+
+    def _relayout_spheres(self, fig) -> None:
+        bloch_relayout(fig)
+        if fig is self.figure.figure and getattr(fig, "_qcs_split_from", None) is not None:
+            fig._qcs_split_targets = [
+                sphere.ax.get_position(original=True).bounds for sphere in fig._qcs_bloch
+            ]
+            self._position_split(fig, getattr(fig, "_qcs_split_progress", 0.0))
+
+    @staticmethod
+    def _position_split(fig, progress: float) -> None:
+        start = fig._qcs_split_from
+        for sphere, target in zip(fig._qcs_bloch, fig._qcs_split_targets, strict=True):
+            bounds = [a + (b - a) * progress for a, b in zip(start, target, strict=True)]
+            sphere.ax.set_position(bounds)
+        fig._qcs_split_progress = progress
+        if progress == 1.0:
+            fig._qcs_split_from = None
+
+    def _motion(self) -> bool:
+        return self.ctx.settings.get("appearance.motion") == "on"
+
+    # 箭頭動畫：每根箭頭一個彈簧（app/spring.py）。換步驟只是換「目標」，位置與速度不動，
+    # 所以連按、或動畫跑到一半改點別的步驟，都是從目前的樣子繼續走，不會停頓或跳回起點
+    def _retarget_springs(self, vectors: list[tuple[float, float, float]]) -> None:
+        old = self._springs
+        springs: list[ArrowSpring] = []
+        for i, target in enumerate(vectors):
+            if len(old) == len(vectors):
+                prev = old[i]
+            elif len(old) == 1 and len(vectors) == 2 and i == 1:
+                prev = old[0]  # 初始態（一顆球）→ 有「前」「後」兩顆：原本那顆球是「後」
+            elif len(old) == 2 and len(vectors) == 1:
+                prev = old[1]
+            else:
+                prev = None
+            if prev is None:
+                # 第一次畫：直接放好；之後新出現的球：長度從 0 長出來、整顆淡入
+                springs.append(ArrowSpring.entering(target) if old else ArrowSpring(target))
+            else:
+                prev.retarget(target, fade=1.0)
+                springs.append(prev)
+        if not self._motion():
+            for spring in springs:
+                spring.snap()
+        self._springs = springs
+        self._apply_springs()
+        if all(spring.settled for spring in springs):
+            self._spring_timer.stop()
+        elif not self._spring_timer.isActive():
+            self._spring_clock = time.perf_counter()
+            self._spring_timer.start()
+
+    def _apply_springs(self) -> None:
+        fig = self.figure.figure
+        if fig is None or self.figure.canvas is None:
+            return
+        # 新球淡入的同時，讓兩顆球從原本的位置滑到各自的欄位。
+        if getattr(fig, "_qcs_split_from", None) is not None and len(self._springs) == 2:
+            self._position_split(fig, self._springs[0].fade)
+        for i, spring in enumerate(self._springs):
+            set_bloch_arrow(fig, i, spring.vector)
+            sphere = fig._qcs_bloch[i] if i < len(getattr(fig, "_qcs_bloch", ())) else None
+            if sphere is None:
+                continue
+            gap = abs(getattr(sphere.ax, "_qcs_fade", 1.0) - spring.fade)
+            # 差一點點就不重算（設透明度要重算所有線條）；但停下來的最後一次一定要補到 1.0，
+            # 不然球會永遠停在 99.9% 的透明度
+            if gap > 1e-3 or (gap > 0 and spring.settled):
+                set_bloch_sphere_opacity(fig, i, spring.fade)
+        self._shown_vectors = [spring.vector for spring in self._springs]
+        self.figure.canvas.draw_idle()
+
+    def _spring_tick(self) -> None:
+        now = time.perf_counter()
+        dt = min(now - self._spring_clock, 0.05)  # 視窗被卡住一下，動畫不要一次跳一大段
+        self._spring_clock = now
+        omega = OMEGA
+        if self.insp.playing:  # 播放得快就走得快，下一步來之前才追得上
+            omega *= min(max(800.0 / max(self.insp.interval_ms, 1), 1.0), 3.0)
+        for spring in self._springs:
+            spring.step(dt, omega)
+        self._apply_springs()
+        if all(spring.settled for spring in self._springs):
+            self._spring_timer.stop()
+
+    def _stop_springs(self) -> None:
+        self._spring_timer.stop()
+        for spring in self._springs:
+            spring.snap()
+
+    @staticmethod
+    def _discard(anim: QVariantAnimation | None) -> None:
+        """停掉並刪除動畫物件（它們以面板為父物件，不刪的話每按一步就多一個，永遠不會釋放）。"""
+        if anim is not None and isValid(anim):
+            anim.stop()
+            anim.deleteLater()
+
+    # 三頁 ---------------------------------------------------
+    def _render_page(self, page: str) -> None:
+        if self.stack.currentIndex() != 1:
+            return
+        pair = self.insp.pair()
+        if pair is None:
+            return
+        self._page_dirty[page] = False
+        {"metrics": self._render_metrics, "prob": self._render_prob, "phase": self._render_phase}[
+            page
+        ](pair)
+
+    def _angle_unit(self) -> str:
+        return self.ctx.settings.get("edit.angle_unit")
+
+    def eventFilter(self, obj, event) -> bool:
+        """表格的懸停提示：滑鼠移到有說明的格子上就顯示圓角提示框，離開就收起來。"""
+        kind = event.type()
+        if kind == QEvent.Type.MouseMove:
+            for table in (self.metrics, self.phase_table):
+                if obj is table.viewport():
+                    item = table.itemAt(event.position().toPoint())
+                    tip = item.data(TIP_ROLE) if item is not None else None
+                    if tip:
+                        title, body = tip
+                        show_tip(
+                            body,
+                            event.globalPosition().toPoint(),
+                            current_tokens(self.ctx),
+                            title=title,
+                        )
+                    else:
+                        hide_tip()
+                    break
+        elif kind in (QEvent.Type.Leave, QEvent.Type.Hide, QEvent.Type.Wheel):
+            hide_tip()
+        return super().eventFilter(obj, event)
+
+    def _item(
+        self,
+        text: str,
+        *,
+        tip: str = "",
+        tip_title: str = "",
+        mono: bool = True,
+        bold: bool = False,
+    ):
+        item = QTableWidgetItem(text)
+        tokens = current_tokens(self.ctx)
+        if tip:
+            item.setData(TIP_ROLE, (tip_title, tip))
+        if text == NA:
+            item.setForeground(QBrush(QColor(tokens["color.text-muted"])))
+        f = item.font()
+        if mono:  # 數字用等寬字型、靠右：小數點和正負號才會上下對齊
+            # IBM Plex Mono 和 IBM Plex Sans TC 同一個字族，中文指標與等寬數字放在一起比較協調；
+            # 沒裝就用主題的等寬字型（不放進全域的 MONO_FONTS：啟動畫面的字型規格另有規定）
+            f.setFamilies(["IBM Plex Mono", tokens["font.mono"]])
+            item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        if bold:
+            f.setBold(True)
+        item.setFont(f)
+        return item
+
+    def _render_metrics(self, pair: PairView) -> None:
+        tr = self.ctx.tr
+        q = min(self.insp.qubit, self.ctx.document.model.num_qubits - 1)
+        ql = self.ctx.document.model.qubit_label(q)
+        unit = self._angle_unit()
+        lf, rt, d = pair.left, pair.right, pair.delta
+        self.metrics.setHorizontalHeaderLabels(
+            [
+                tr("inspect.col.metric"),
+                tr(pair.left_label),
+                tr(pair.right_label),
+                tr("inspect.col.change"),
+            ]
+        )
+        rows: list[tuple[str, str, str, str, str]] = []  # 名稱, 左, 右, 變化, 提示
+        bl = lf.bloch[q] if lf is not None else None
+        br = rt.bloch[q] if rt is not None else None
+        rl = math.sqrt(sum(c * c for c in bl)) if bl is not None else None
+        rr = math.sqrt(sum(c * c for c in br)) if br is not None else None
+        az_l = bloch_azimuth(bl) if bl is not None else None
+        az_r = bloch_azimuth(br) if br is not None else None
+        rows.append(
+            (
+                tr("inspect.m.bloch", q=ql),
+                format_vector(bl),
+                format_vector(br),
+                format_vector(d.bloch_diff[q]) if d is not None else NA,
+                tr("inspect.tip.bloch"),
+            )
+        )
+        rows.append(
+            (
+                tr("inspect.m.radius", q=ql),
+                format_number(rl),
+                format_number(rr),
+                # 長度的變化（有正負）：Bell 的 CNOT 讓 |r| 從 1 變成 0，是 −1
+                format_number(rr - rl) if rl is not None and rr is not None else NA,
+                tr("inspect.tip.radius"),
+            )
+        )
+        rows.append(
+            (
+                tr("inspect.m.shift", q=ql),
+                "",
+                "",
+                # 向量的位移（永遠 ≥ 0）：和長度的變化不同，旋轉也會有位移
+                format_number(d.bloch_shift[q]) if d is not None else NA,
+                tr("inspect.tip.shift"),
+            )
+        )
+        rows.append(
+            (
+                tr("inspect.m.azimuth", q=ql),
+                format_angle(az_l, unit),
+                format_angle(az_r, unit),
+                format_angle(d.azimuth_diff[q], unit) if d is not None else NA,
+                tr("inspect.tip.azimuth"),
+            )
+        )
+        rows.append(
+            (
+                tr("inspect.m.purity_q", q=ql),
+                format_number((1 + rl * rl) / 2) if rl is not None else NA,
+                format_number((1 + rr * rr) / 2) if rr is not None else NA,
+                format_number(((1 + rr * rr) - (1 + rl * rl)) / 2)
+                if rl is not None and rr is not None
+                else NA,
+                tr("inspect.tip.purity_q"),
+            )
+        )
+        rows.append(
+            (
+                tr("inspect.m.purity"),
+                format_number(lf.purity) if lf else NA,
+                format_number(rt.purity) if rt else NA,
+                format_number(d.purity_diff) if d is not None else NA,
+                tr("inspect.tip.purity"),
+            )
+        )
+        rows.append(
+            (
+                tr("inspect.m.fidelity"),
+                "",
+                "",
+                format_number(d.fidelity) if d is not None else NA,
+                tr("inspect.tip.fidelity"),
+            )
+        )
+        rows.append(
+            (
+                tr("inspect.m.trace_distance"),
+                "",
+                "",
+                format_number(d.trace_distance) if d is not None else NA,
+                tr("inspect.tip.trace_distance"),
+            )
+        )
+        tvd_key = "inspect.m.tvd_noise" if pair.mode == MODE_IDEAL_NOISY else "inspect.m.tvd"
+        rows.append(
+            (
+                tr(tvd_key),
+                "",
+                "",
+                format_number(d.tvd) if d is not None else NA,
+                tr("inspect.tip.tvd"),
+            )
+        )
+        phase_ok = d is not None and d.phase_diff is not None
+        rows.append(
+            (
+                tr("inspect.m.phase_ref"),
+                "",
+                "",
+                basis_label(d.phase_reference, self.ctx.document.model.num_qubits)
+                if phase_ok and d.phase_reference is not None
+                else NA,
+                tr("inspect.tip.phase_ref"),
+            )
+        )
+        table = self.metrics
+        table.setRowCount(len(rows))
+        hint = tr("inspect.initial_hint") if pair.reason == "initial" else ""
+        for r, (name, a, b, c, tip) in enumerate(rows):
+            body = f"{tip}\n\n{hint}" if hint else tip
+            table.setItem(r, 0, self._item(name, tip=body, tip_title=name, mono=False))
+            for col, text in ((1, a), (2, b), (3, c)):
+                table.setItem(r, col, self._item(text or "", tip=body, tip_title=name))
+
+    def _render_prob(self, pair: PairView) -> None:
+        tr = self.ctx.tr
+        n = self.ctx.document.model.num_qubits
+        series: dict[str, dict[str, float]] = {}
+        for snap, key in ((pair.left, pair.left_label), (pair.right, pair.right_label)):
+            if snap is not None:
+                series[tr(key)] = {
+                    format(i, f"0{n}b"): float(p) for i, p in enumerate(snap.probabilities)
+                }
+        if not series:
+            return
+        sampled = self._sampled_counts(pair)
+        if sampled is not None:
+            counts, shots = sampled
+            total = sum(counts.values()) or 1
+            series[tr("inspect.prob.sampled", shots=f"{shots:,}")] = {
+                k: v / total for k, v in counts.items()
+            }
+        fig = histogram_figure(
+            series,
+            n,
+            current_tokens(self.ctx),
+            mode="prob",
+            size=(5.0, 3.0),
+            title=tr("inspect.prob.title"),
+            ylabel_prob=tr("results.mode.prob"),
+            xlabel=tr("inspect.prob.axis"),
+            value_labels=n <= 3,
+        )
+        self.prob_view.set_figure(fig)
+
+    def _sampled_counts(self, pair: PairView) -> tuple[dict[str, int], int] | None:
+        """最後一步才附上「取樣的計數」：那是有限 shots 的估計（有 √(p(1−p)/N) 的波動），
+        和旁邊用狀態算出的解析機率是兩回事，圖例明確標示。中間的步驟沒有取樣結果。
+
+        只在結果有效（電路與設定都沒改過）、沒有測量元件（計數是古典位元，和基底態對不上）時附上。"""
+        ctx = self.ctx
+        result = ctx.results.result
+        tl = self.insp.timeline
+        if (
+            result is None
+            or tl is None
+            or pair.step != tl.num_steps
+            or ctx.result_state() != "valid"
+            or result.measure_bits
+            or "Z" not in result.bases
+        ):
+            return None
+        br = result.bases["Z"]
+        use_noisy = pair.mode == MODE_IDEAL_NOISY and br.noisy_counts is not None
+        counts = br.noisy_counts if use_noisy else br.ideal_counts
+        return (counts, result.shots) if counts else None
+
+    def _render_phase(self, pair: PairView) -> None:
+        tr = self.ctx.tr
+        n = self.ctx.document.model.num_qubits
+        unit = self._angle_unit()
+        lf, rt, d = pair.left, pair.right, pair.delta
+        table = self.phase_table
+        table.blockSignals(True)
+        table.setColumnCount(6)
+        # 欄是這時候才有的（建表時是 0 欄）：欄寬依內容，相位與機率看得到完整的值
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        table.horizontalHeader().setStretchLastSection(True)
+        table.setHorizontalHeaderLabels(
+            [
+                tr("inspect.col.state"),
+                f"p · {tr(pair.left_label)}",
+                f"p · {tr(pair.right_label)}",
+                f"φ · {tr(pair.left_label)}",
+                f"φ · {tr(pair.right_label)}",
+                tr("inspect.col.dphi"),
+            ]
+        )
+        self._phase_basis = phase_rows(lf, rt)
+        table.setRowCount(len(self._phase_basis))
+        accent = phase_base(current_tokens(self.ctx))  # 相位 0 的顏色（表格的相位文字、轉盤用）
+        highlight = QColor(current_tokens(self.ctx)["color.accent-container"])
+        for r, i in enumerate(self._phase_basis):
+            table.setItem(r, 0, self._item(basis_label(i, n)))
+            table.setItem(r, 1, self._item(format_number(lf.probabilities[i]) if lf else NA))
+            table.setItem(r, 2, self._item(format_number(rt.probabilities[i]) if rt else NA))
+            for col, snap in ((3, lf), (4, rt)):
+                phase = snap.phases[i] if snap is not None and snap.phases is not None else None
+                item = self._item(format_angle(phase, unit))
+                if phase is not None:
+                    rgb = phase_color(phase, accent)
+                    item.setForeground(QBrush(QColor.fromRgbF(*rgb)))
+                    item.setData(
+                        TIP_ROLE, (tr("inspect.col.phase_cell"), tr("inspect.tip.phase_cell"))
+                    )
+                table.setItem(r, col, item)
+            dphi = d.phase_diff[i] if d is not None and d.phase_diff is not None else None
+            item = self._item(
+                format_angle(dphi, unit), bold=dphi is not None and abs(dphi) > PHASE_HIGHLIGHT
+            )
+            if dphi is not None and abs(dphi) > PHASE_HIGHLIGHT:
+                item.setBackground(QBrush(highlight))  # 相位差高亮
+            item.setData(TIP_ROLE, (tr("inspect.col.dphi"), tr("inspect.tip.dphi")))
+            table.setItem(r, 5, item)
+        if self._phase_row >= len(self._phase_basis):
+            self._phase_row = 0
+        if self._phase_basis:
+            table.selectRow(self._phase_row)
+        table.blockSignals(False)
+        tokens = current_tokens(self.ctx)
+        self.dial.set_colors(accent, tokens["color.text"], tokens["color.text-muted"])
+        self._update_dial(animate=self._motion())
+
+    def _phase_selected(self) -> None:
+        rows = self.phase_table.selectionModel().selectedRows()
+        if rows:
+            self._phase_row = rows[0].row()
+            self._update_dial(animate=False)
+
+    def _update_dial(self, *, animate: bool) -> None:
+        pair = self.insp.pair()
+        if pair is None or not self._phase_basis or self._phase_row >= len(self._phase_basis):
+            self.dial.set_phases(None, None)
+            return
+        i = self._phase_basis[self._phase_row]
+
+        def phase_of(snap: StateSnapshot | None) -> float | None:
+            return snap.phases[i] if snap is not None and snap.phases is not None else None
+
+        # 轉盤的兩根指針用「同一個共同參考基底態」量相位，全域相位不會讓它亂轉
+        before = after = None
+        d = pair.delta
+        if d is not None and d.phase_diff is not None and d.phase_reference is not None:
+            ref = d.phase_reference
+            lp = pair.left.phases if pair.left is not None else None
+            if (
+                lp is not None
+                and lp[i] is not None
+                and lp[ref] is not None
+                and d.phase_diff[i] is not None
+            ):
+                before = wrap_pi(lp[i] - lp[ref])
+                after = before + d.phase_diff[i]
+        elif pair.left is None:  # 初始態：沒有「前」，只畫「後」
+            after = phase_of(pair.right)
+        else:
+            before, after = phase_of(pair.left), phase_of(pair.right)
+        self.dial.set_phases(before, after)
+        self._discard(self._phase_anim)
+        self._phase_anim = None
+        if animate and before is not None and after is not None and abs(after - before) > 1e-6:
+            anim = QVariantAnimation(self)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setDuration(ANIM_MS)
+            anim.setEasingCurve(QEasingCurve.Type.InOutSine)
+            anim.valueChanged.connect(lambda t: self.dial.set_progress(float(t)))
+            self._phase_anim = anim
+            anim.finished.connect(anim.deleteLater)
+            self.dial.set_progress(0.0)
+            anim.start()
+
+    # ── 畫布上的游標標線 ────────────────────────────────
+    def _apply_marker(self) -> None:
+        view = self.ctx.services.get("canvas_view")
+        if view is not None and hasattr(view, "set_step_marker"):
+            view.set_step_marker(
+                self.insp.current_column() if self.insp.timeline else None,
+                self.insp.marker_is_partial(),
+            )
+
+    def _clear_marker(self) -> None:
+        view = self.ctx.services.get("canvas_view")
+        if view is not None and hasattr(view, "set_step_marker"):
+            view.set_step_marker(None)
+
+    # ── 鍵盤 ───────────────────────────────────────────
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        mapping = {
+            Qt.Key.Key_Right: "inspect.step_next",
+            Qt.Key.Key_Left: "inspect.step_prev",
+            Qt.Key.Key_Home: "inspect.step_reset",
+            Qt.Key.Key_End: "inspect.step_end",
+            Qt.Key.Key_Space: "inspect.play_toggle",
+        }
+        command = mapping.get(Qt.Key(event.key()))
+        if command is not None and self.insp.status == READY:
+            self.ctx.run_command(command)
+            event.accept()
+            return
+        super().keyPressEvent(event)

@@ -1,0 +1,6 @@
+id = "com.qcircuitstudio.example-hello"
+name = "範例外掛：打招呼 / Example: Hello"
+version = "0.1.0"
+api_version = "1"
+description = "最小的外掛範例：註冊一個命令和一個設定。啟用後，在命令面板（Ctrl+P）搜尋「打招呼」。 / The smallest plugin example: registers one command and one setting. When enabled, search for \"hello\" in the command palette (Ctrl+P)."
+gui = false

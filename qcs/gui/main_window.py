@@ -1,0 +1,436 @@
+"""主視窗：選單與工具列（都由命令產生）、停靠面板、狀態列。"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from typing import Any
+
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QGuiApplication, QScreen
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMenuBar,
+    QMessageBox,
+    QProgressBar,
+    QSizePolicy,
+    QWidget,
+)
+
+from qcs import __version__
+from qcs.app.context import AppContext
+from qcs.app.errors import ErrorInfo
+from qcs.core.messages import lmsg
+from qcs.gui.autosave import AutosaveController
+from qcs.gui.commands.actions import CommandActions
+from qcs.gui.commands.palette import CommandPalette
+from qcs.gui.docking.host import DockingHost
+from qcs.gui.file_actions import FileController
+from qcs.gui.jobs.runner import JobRunner
+from qcs.gui.panels.experiment_card import stage_text
+from qcs.gui.startup import QiskitLoader
+from qcs.gui.title_bar import EdgeResizer, TitleBar
+from qcs.gui.widgets.busy import BusyIndicator
+from qcs.gui.widgets.elided_label import ElidedLabel
+from qcs.gui.widgets.scroll_fade import install_dock_fades
+from qcs.gui.workspaces import WorkspaceManager
+
+log = logging.getLogger(__name__)
+
+LAST_LAYOUT_NAME = "last.json"  # 關閉程式時自動存的「上次的版面」
+TOOLBAR_COMMANDS = ("edit.undo", "edit.redo", "sim.run", "sim.cancel")  # 工具列也只放命令
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, ctx: AppContext, *, restore_layout: bool = True) -> None:
+        super().__init__()
+        self.ctx = ctx
+        self.setObjectName("MainWindow")
+        self.setWindowTitle(ctx.tr("app.name"))
+        # 無邊框＋自製標題列：選單放在原本標題文字的位置，右邊是視窗按鈕
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
+        self._menubar = QMenuBar()
+        # 不再佔一整條：三顆視窗按鈕浮在右上角（見 _place_title_bar），拖曳／雙擊交給功能區的分頁列
+        self.title_bar = TitleBar(self, self._menubar)
+        self.title_bar.setParent(self)
+        self._edge_resizer = EdgeResizer(self)
+        self.resize(1360, 820)
+        self._error_boxes: list[QMessageBox] = []
+        self._results_seen = False
+        self._palette: CommandPalette | None = None
+        self.runner = JobRunner(ctx)
+        self.docking = DockingHost(self, ctx)
+        self.actions = CommandActions(self, ctx)
+        self.workspaces = WorkspaceManager(self, ctx, self.docking)
+        self._build_status_bar()
+        self.files = FileController(self, ctx)
+        install_dock_fades(self, ctx)  # 每個停靠面板內容太長時，底緣淡出提示還可以往下捲
+        self.autosave = AutosaveController(self, ctx)  # 啟動時的「要不要復原」由 app.run() 呼叫
+        self._register_services()
+        # 先依預設建好全部面板；有上次的版面就讓 QtAds 還原，還原失敗就退回預設版面
+        self.docking.build_default_layout()
+        self.toolbar = self.docking.docks["app.toolbar"].widget()
+        self.toolbar.populate(self.actions.actions)
+        self.actions.rebuilt.connect(lambda: self.toolbar.populate(self.actions.actions))
+        # 功能區展開／收合：停靠區的高度要跟著變（視窗還沒顯示時由預設比例處理）
+        self.toolbar.outline_changed.connect(self.docking.refresh_toolbar_outline)
+        self.toolbar.height_changed.connect(
+            lambda: self.isVisible() and QTimer.singleShot(0, self.docking.fit_toolbar_height)
+        )
+        self._size_defaults_on_show = True  # 預設版面的欄寬要等視窗真的顯示、有實際大小才能算
+        if restore_layout:
+            layout_file = ctx.paths.workspaces_dir / LAST_LAYOUT_NAME
+            if layout_file.exists():
+                if self.docking.restore_from_file(layout_file):
+                    self._size_defaults_on_show = False  # 還原的版面自己帶著大小
+                else:
+                    log.warning("上次的版面無法還原，改用預設版面")
+                    self.docking.reset_layout()
+        if self._size_defaults_on_show:
+            # 用的是預設版面（沒有上次存下的版面）：結果分頁區預設停在直方圖，不是最後加進去的「轉譯」。
+            # 上次的版面照原樣還原，不動使用者自己選的分頁
+            self.docking.show_primary_result()
+        self.workspaces.infer_current()  # 預設版面（全部打開）就是「全面」；還原的版面也對一下
+        ctx.error_occurred.connect(self.show_error)
+        theme = ctx.services.get("theme")
+        if (
+            theme is not None
+        ):  # 已開啟的樣式片段出問題：不要跳對話框（存檔時每次都會跳），顯示在狀態列
+            theme.snippet_problem.connect(
+                lambda name, message: self.statusBar().showMessage(
+                    ctx.tr("status.snippet_problem", name=name, message=message), 20000
+                )
+            )
+        ctx.document.changed.connect(lambda _rev: self._update_status())
+        ctx.results.run_state_changed.connect(self._update_run_state)
+        ctx.results.changed.connect(self._update_run_summary)
+        ctx.document.changed.connect(self._update_run_summary)
+        ctx.settings.changed.connect(
+            lambda k: self._update_run_summary() if k.startswith("sim.") else None
+        )
+        self._update_status()
+        self._loader = QiskitLoader(self)
+        self._loader.ready.connect(self._on_qiskit_ready)
+        self._loader.failed.connect(
+            lambda _msg: self.qiskit_label.setText(ctx.tr("status.qiskit_failed"))
+        )
+        self.qiskit_label.setText(ctx.tr("status.qiskit_loading"))
+
+    def start_background_loading(self) -> None:
+        self._loader.start()
+
+    # ── 填滿螢幕（取代系統最大化）─────────────────────────
+    filled = False
+    _restore_rect = None
+
+    def fill_screen(self, *, screen: QScreen | None = None) -> None:
+        """填滿可用區域，但在最底下留 1 px：Windows 自動隱藏的工作列要靠滑鼠碰到螢幕邊緣才會跳出來。"""
+        if not self.filled:
+            self._restore_rect = self.geometry()
+        screen = (
+            screen
+            or QGuiApplication.screenAt(self.geometry().center())
+            or self.screen()
+            or QGuiApplication.primaryScreen()
+        )
+        self.filled = True
+        self.setGeometry(screen.availableGeometry().adjusted(0, 0, 0, -1))
+
+    def unfill_screen(self) -> None:
+        self.filled = False
+        if self._restore_rect is not None:
+            self.setGeometry(self._restore_rect)
+
+    def toggle_fill(self) -> None:
+        if self.isFullScreen():  # 全螢幕時按放大鈕／雙擊分頁列＝先離開全螢幕
+            self.toggle_fullscreen()
+            return
+        self.unfill_screen() if self.filled else self.fill_screen()
+
+    def toggle_fullscreen(self) -> None:
+        """真正的全螢幕：蓋住工作列，視窗外沒有任何留白（「填滿螢幕」會留 1 px 讓自動隱藏的工作列叫得出來）。
+        離開時回到原本的大小（原本是填滿就還是填滿）。"""
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        # 系統最大化（還原上次視窗狀態、Win+↑）會蓋住工作列：改成我們自己的填滿
+        if event.type() == QEvent.Type.WindowStateChange and self.isMaximized():
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMaximized)
+            self.fill_screen()
+
+    def _title_bar_y(self, bar) -> int:
+        """視窗按鈕的 y：讓按鈕的垂直中線對齊功能區分頁列（分頁、模式切換、展開鈕）的中線。
+        以前寫死 14，比分頁列低了約 7 px。分頁列還沒排好版面時退回 14。"""
+        ribbon = getattr(getattr(self, "toolbar", None), "ribbon", None)
+        row = getattr(ribbon, "tab_row", None)
+        if row is None or not row.isVisible() or row.height() <= 0:
+            return 14
+        # 左右兩邊的東西比分頁抬高一點（見 Ribbon._lift），視窗按鈕和它們同一條中線
+        center = row.mapTo(self, row.rect().center()).y() + ribbon.item_center_offset()
+        return center - bar.buttons["min"].geometry().center().y()
+
+    def _place_title_bar(self) -> None:
+        bar = self.title_bar
+        bar.adjustSize()
+        bar.move(self.width() - bar.width() - 12, self._title_bar_y(bar))
+        bar.raise_()
+        toolbar = getattr(self, "toolbar", None)
+        if toolbar is not None:  # 分頁列右邊讓出視窗按鈕的寬度，才不會疊在一起
+            toolbar.set_right_reserve(bar.width() + 20)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._place_title_bar()
+
+    def menuBar(self) -> QMenuBar:
+        return self._menubar
+
+    # ── 版面 ───────────────────────────────────────────
+    def save_layout(self) -> None:
+        self.docking.save_to_file(self.ctx.paths.workspaces_dir / LAST_LAYOUT_NAME)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._place_title_bar()
+        QTimer.singleShot(
+            0, self._place_title_bar
+        )  # 顯示時分頁列還沒排好版面，排好之後再對一次中線
+        if self._size_defaults_on_show:
+            self._size_defaults_on_show = False
+            QTimer.singleShot(0, self.docking.apply_default_sizes)
+
+    restart_requested = False
+
+    def restart(self) -> None:
+        """關閉並重新啟動；有未存變更時一樣會先問，選「取消」就什麼都不做。
+        真正開新行程在 app.run() 結束、放掉單一執行個體的鎖之後。"""
+        self.restart_requested = True
+        self.close()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if not self.files.confirm_discard():  # 有未存檔的變更：問使用者，選「取消」就不關
+            self.restart_requested = False
+            event.ignore()
+            return
+        self.autosave.finish()  # 存了或選「不儲存」＝正常結束，復原檔不需要了
+        inspector_runner = self.ctx.services.get("inspector_runner")
+        if inspector_runner is not None:  # 逐步檢視的背景計算：結束前一定要等它停下來
+            inspector_runner.shutdown()
+        self.runner.shutdown()
+        # Qiskit 還在背景載入時就關視窗，要等它結束，否則 Qt 會警告「QThread destroyed while running」
+        if self._loader.isRunning():
+            self._loader.wait(8000)
+        try:
+            self.save_layout()
+            self.workspaces.flush_memory()
+            self.workspaces.release_overrides()  # 報告截圖模式的紙本主題等：還原後才存設定，下次啟動才不會停在它
+            self.ctx.settings.save()
+            self.ctx.keymap.save()
+        except OSError:
+            log.exception("關閉時存檔失敗")
+        super().closeEvent(event)
+
+    # ── 狀態列 ─────────────────────────────────────────
+    def _build_status_bar(self) -> None:
+        bar = self.statusBar()
+        self.stage_label = QLabel()
+        self.progress = QProgressBar()
+        self.progress.setObjectName("StatusProgress")
+        self.progress.setRange(0, 1000)
+        self.progress.setFixedWidth(160)
+        self.progress.setTextVisible(False)
+        self.progress.hide()
+        self.busy = BusyIndicator(self.ctx)  # 背景在算的時候起伏的小長條（動態不是「開」就靜止）
+        self.busy.hide()
+        # 三段：左＝電路結構、中＝模擬設定與最近一次執行、右＝版本與程式狀態
+        self.run_label = ElidedLabel(alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.run_label.setObjectName("RunSummary")
+        self.qubits_label = QLabel()
+        self.depth_label = QLabel()
+        self.gates_label = ElidedLabel()  # 閘的細項很長：窄了就縮略，完整內容在提示裡
+        self.qiskit_label = QLabel()
+        self.ready_label = QLabel(self.ctx.tr("status.ready"))
+        self.ready_label.setObjectName("ReadyState")
+
+        def separator() -> QFrame:
+            line = QFrame()
+            line.setObjectName("StatusSeparator")
+            line.setFrameShape(QFrame.Shape.VLine)
+            return line
+
+        left = QWidget()
+        # 電路結構（位元、深度、閘）維持自己需要的寬度：不夠寬時縮略的是中間那段執行摘要，
+        # 不是這裡（實測 1360 px 寬時閘統計被擠成 0 px，整段看不到）
+        left.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.gates_label.setMaximumWidth(260)  # 閘的種類很多時最多佔這麼寬，其餘縮略
+        # ElidedLabel 預設是 Ignored（不參與版面的大小計算），這裡要讓它的建議寬度算進左邊那段
+        self.gates_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        left_row = QHBoxLayout(left)
+        left_row.setContentsMargins(0, 0, 0, 0)
+        left_row.setSpacing(8)
+        for w in (self.qubits_label, separator(), self.depth_label, separator(), self.gates_label):
+            left_row.addWidget(w)
+        right = QWidget()
+        right_row = QHBoxLayout(right)
+        right_row.setContentsMargins(0, 0, 0, 0)
+        right_row.setSpacing(8)
+        for w in (
+            self.stage_label,
+            self.busy,
+            self.progress,
+            self.qiskit_label,
+            separator(),
+            self.ready_label,
+        ):
+            right_row.addWidget(w)
+        # 三段放在同一個容器裡（QStatusBar 的普通項目遇到訊息會被暫時藏起來，永久項目又靠右）
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(8, 0, 8, 0)
+        layout.setSpacing(12)
+        layout.addWidget(left, 0)
+        layout.addWidget(self.run_label, 1)
+        layout.addWidget(right, 0)
+        bar.addPermanentWidget(row, 1)
+        if self.ctx.paths.used_fallback:
+            bar.showMessage(
+                self.ctx.tr("status.data_fallback", path=str(self.ctx.paths.data)), 10000
+            )
+
+    def _update_status(self) -> None:
+        model = self.ctx.document.model
+        self.qubits_label.setText(self.ctx.tr("status.qubits", qubits=model.num_qubits))
+        self.depth_label.setText(self.ctx.tr("status.depth", depth=model.depth()))
+        counts = model.gate_counts()
+        detail = lmsg("gui.dialogs.template_dialog.01").join(
+            f"{g.upper()}×{n}" for g, n in sorted(counts.items())
+        )
+        self.gates_label.setText(
+            self.ctx.tr("status.gates", count=len(model.operations))
+            + (lmsg("gui.main_window.01", detail=detail) if detail else "")
+        )
+
+    def _update_run_summary(self, *_args) -> None:
+        """底部狀態列：位元數 · 深度 · shots · 理想／雜訊 · seed · 完成時間 · 狀態（過期時顯示「已過期」）。"""
+        ctx = self.ctx
+        state = ctx.result_state()
+        result = ctx.results.result
+        if result is None:
+            self.run_label.setText("")
+            return
+        label = {"running": "running", "stale": "stale"}.get(state, "completed")
+        self.run_label.setText(
+            ctx.tr(
+                "status.run_summary",
+                qubits=result.num_qubits,
+                depth=result.depth,
+                shots=result.shots,
+                mode=ctx.tr(
+                    "status.run_summary.noisy"
+                    if result.noise_enabled
+                    else "status.run_summary.ideal"
+                ),
+                seed=result.seed,
+                time=time.strftime("%H:%M:%S", time.localtime(result.finished_at)),
+                state=ctx.tr(f"status.run_summary.{label}"),
+            )
+        )
+
+    def _update_run_state(self) -> None:
+        r = self.ctx.results
+        self._update_run_summary()
+        self.progress.setVisible(r.running)
+        self.busy.setVisible(r.running)
+        self.busy.set_active(r.running)
+        self.progress.setValue(int(r.progress * 1000))
+        self.stage_label.setText(stage_text(self.ctx, r.progress_stage) if r.running else "")
+        if not r.running and r.message_key:
+            self.notify_status(r.message_key)
+        if not r.running and r.result is not None and not self._results_seen:
+            self._results_seen = True
+            self.docking.expand_results_once()  # 第一次有結果：把結果區拉大
+        self.actions.refresh_enabled()
+
+    def notify_status(self, key: str, **params: Any) -> None:
+        self.statusBar().showMessage(self.ctx.tr(key, **params), 8000)
+
+    def _on_qiskit_ready(self, qiskit_version: str, aer_version: str) -> None:
+        self.qiskit_label.setText(
+            self.ctx.tr("status.qiskit_ready", qiskit=qiskit_version, aer=aer_version)
+        )
+        self.ctx.qiskit_ready = True
+        self.ctx.qiskit_ready_changed.emit()
+
+    # ── 命令實作（放進 ctx.services，讓命令呼叫）─────────
+    def _register_services(self) -> None:
+        s = self.ctx.services
+        s["window"] = self
+        s["quit"] = self.close
+        s["toggle_fullscreen"] = self.toggle_fullscreen
+        s["restart"] = self.restart
+        s["open_palette"] = self.open_palette
+        s["reset_layout"] = self.workspaces.reset_to_default
+        s["show_panel"] = self.docking.show_panel
+        s["set_layout_preset"] = lambda key: self.docking.set_canvas_ratio(
+            self.docking.CANVAS_RATIOS[key]
+        )
+        s["toggle_canvas_max"] = self.docking.toggle_canvas_maximized
+        s["toggle_code_max"] = lambda: self.docking.toggle_panel_maximized("code.view")
+        s["open_data_folder"] = self.open_data_folder
+        s["about"] = self.show_about
+        s["run_simulation"] = self.runner.run_experiment
+        s["cancel_simulation"] = self.runner.cancel
+        s["notify_status"] = self.notify_status
+        s["file_new"] = self.files.new
+        s["file_open"] = self.files.open
+        s["file_open_recent"] = self.files.open_recent
+        s["file_save"] = self.files.save
+        s["file_save_as"] = self.files.save_as
+        s["file_import_qasm"] = self.files.import_qasm
+        s["file_export_qasm3"] = lambda: self.files.export_qasm(3)
+        s["file_export_qasm2"] = lambda: self.files.export_qasm(2)
+        s["file_export_latex"] = self.files.export_latex
+        s["export_format"] = self.files.export_format
+        s["workspaces"] = self.workspaces
+
+    def open_palette(self) -> None:
+        self._palette = CommandPalette(self.ctx, self)
+        self._palette.open()
+
+    def open_data_folder(self) -> None:
+        folder = self.ctx.paths.data
+        if os.name == "nt":
+            os.startfile(folder)
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def show_about(self) -> None:
+        box = QMessageBox(self)
+        box.setWindowTitle(self.ctx.tr("dialog.about.title"))
+        box.setText(self.ctx.tr("dialog.about.body", version=__version__))
+        box.open()
+        self._error_boxes.append(box)
+
+    def show_error(self, info: ErrorInfo) -> None:
+        """白話錯誤：標題＋原因＋解法；技術細節收在「顯示詳細資料」。不阻塞（open 而不是 exec）。"""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(self.ctx.tr("dialog.error.title"))
+        box.setText(self.ctx.tr(info.title_key))
+        lines = [info.message] if info.message else []  # 我們自己寫的具體訊息放最前面
+        lines += [self.ctx.tr(info.cause_key), self.ctx.tr(info.fix_key)]
+        box.setInformativeText("\n".join(lines))
+        box.setDetailedText(info.detail)
+        box.open()
+        self._error_boxes.append(box)
+        box.finished.connect(
+            lambda _r, b=box: self._error_boxes.remove(b) if b in self._error_boxes else None
+        )

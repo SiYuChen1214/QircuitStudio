@@ -1,0 +1,7 @@
+id = "com.qcircuitstudio.example-gate-panel"
+name = "範例外掛：閘與面板 / Example: gate and panel"
+version = "0.1.0"
+api_version = "1"
+author = "Qircuit Studio"
+description = "示範怎麼加一個量子閘（DCX）和一個面板（統計電路裡各種閘的數量）。啟用後，閘清單多一個 DCX，右邊的程式碼旁多一個「閘統計」分頁；停用後兩者立刻消失。 / Shows how to add a quantum gate (DCX) and a panel (counting the gates in the circuit). When enabled, the gates list gains DCX and a \"Gate statistics\" tab appears next to the code; when disabled, both vanish immediately."
+gui = true

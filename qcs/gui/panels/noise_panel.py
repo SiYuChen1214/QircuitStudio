@@ -1,0 +1,999 @@
+"""「雜訊」面板：雜訊來源（自訂規則或假後端）、進階規則表、雜訊設定檔的存取。
+
+- 規則表的資料就是設定 `sim.noise_rules`（改了就是改設定，結果自動過期）；規則的順序有意義
+  （同一個閘依列出的順序作用），所以有上移、下移。
+- 通道的欄位由 `NOISE_CHANNELS` 的參數表自動產生，外掛註冊的新通道也會出現。
+- 要做的動作（新增規則、挑假後端、存讀設定檔…）寫成這個模組的函式，按鈕和命令共用。
+- 雜訊本身怎麼算不在這裡：這裡只改設定。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QPalette
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from qcs.app.context import AppContext
+from qcs.app.experiment import apply_noise_profile, experiment_from_settings
+from qcs.core.messages import lmsg
+from qcs.core.mitigation import MAX_MITIGATION_QUBITS
+from qcs.core.model.experiment import ALL_1Q, ALL_2Q, NoiseProfile, NoiseRule
+from qcs.core.noise.build import noisy_gate_names
+from qcs.core.noise.channels import NOISE_CHANNELS, READOUT, ChannelSpec, rule_params
+from qcs.core.noise.fake import (
+    BackendSummary,
+    backend_summary,
+    backend_warnings,
+    circuit_two_qubit_pairs,
+    fake_backend_name,
+    fake_backend_names,
+    prewarm,
+    source_for,
+)
+from qcs.core.noise.profile_io import NoiseFormatError, rules_from_list, rules_to_list
+from qcs.gui.widgets import hold_confirm
+from qcs.gui.widgets.cards import Card
+from qcs.gui.widgets.notch_slider import NotchSlider
+from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.switch import InkSwitch
+
+DASH = "—"
+PREWARM_DELAY_MS = 6000  # 啟動後這麼久才在背景載入假後端名單（避免和建視窗搶 CPU）
+
+
+# ── 小工具 ─────────────────────────────────────────────────────────────
+def parse_qubits(text: str) -> tuple[int, ...] | None:
+    """「0, 1」「0 1」「0、1」→ (0, 1)；留空 → None（全部位元）。不是整數就丟 ValueError。"""
+    cleaned = (
+        text.replace(lmsg("gui.panels.noise_panel.01"), ",")
+        .replace(lmsg("app.style.themes.05"), ",")
+        .replace(",", " ")
+        .split()
+    )
+    if not cleaned:
+        return None
+    try:
+        return tuple(int(part) for part in cleaned)
+    except ValueError as exc:
+        raise ValueError(lmsg("gui.panels.noise_panel.02")) from exc
+
+
+def parse_gates(text: str) -> tuple[str, ...]:
+    names = (
+        text.replace(lmsg("gui.panels.noise_panel.01"), ",")
+        .replace(lmsg("app.style.themes.05"), ",")
+        .replace(",", " ")
+        .split()
+    )
+    if not names:
+        raise ValueError(lmsg("gui.panels.noise_panel.03"))
+    return tuple(dict.fromkeys(name.lower() for name in names))
+
+
+def fmt_value(value: float) -> str:
+    return f"{value:g}"
+
+
+def pct(value: float | None) -> str:
+    return DASH if value is None else f"{value * 100:.2f}%"
+
+
+def micro(value: float | None) -> str:
+    return DASH if value is None else f"{value * 1e6:.0f} µs"
+
+
+def current_noise(ctx: AppContext) -> NoiseProfile:
+    return experiment_from_settings(ctx.settings).noise
+
+
+def set_rules(ctx: AppContext, rules: tuple[NoiseRule, ...] | list[NoiseRule]) -> None:
+    ctx.settings.set("sim.noise_rules", rules_to_list(tuple(rules)))
+
+
+def rules_now(ctx: AppContext) -> tuple[NoiseRule, ...]:
+    return rules_from_list(ctx.settings.get("sim.noise_rules"))
+
+
+# ── 規則編輯視窗 ───────────────────────────────────────────────────────
+class RuleDialog(QDialog):
+    """新增或編輯一條雜訊規則。欄位依通道的參數表產生；不合法的內容用白話說明，不關視窗。"""
+
+    def __init__(self, ctx: AppContext, rule: NoiseRule | None, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.ctx, self.rule = ctx, None
+        tr = ctx.tr
+        self.setObjectName("NoiseRuleDialog")
+        self.setWindowTitle(tr("noise.rule.title.new" if rule is None else "noise.rule.title.edit"))
+        self.resize(460, 0)
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        layout.addLayout(form)
+
+        self.channel = QComboBox()
+        self.channel.setObjectName("NoiseRuleChannel")
+        for spec in NOISE_CHANNELS:
+            self.channel.addItem(tr(spec.title_key), spec.id)
+        form.addRow(tr("noise.rule.channel"), self.channel)
+
+        self.gate_kind = QComboBox()
+        self.gate_kind.setObjectName("NoiseRuleGateKind")
+        self.gate_kind.addItem(tr("noise.gates.all_1q"), ALL_1Q)
+        self.gate_kind.addItem(tr("noise.gates.all_2q"), ALL_2Q)
+        self.gate_kind.addItem(tr("noise.gates.list"), "list")
+        self.gate_list = QLineEdit()
+        self.gate_list.setObjectName("NoiseRuleGateList")
+        one, two = noisy_gate_names()
+        self.gate_list.setPlaceholderText(", ".join(one[:3] + two[:2]))
+        self.gate_list.setToolTip(tr("noise.rule.gates.tip", names=", ".join(one + two)))
+        self.gate_label = QLabel(tr("noise.rule.gates"))
+        gate_box = QWidget()
+        gate_row = QHBoxLayout(gate_box)
+        gate_row.setContentsMargins(0, 0, 0, 0)
+        gate_row.addWidget(self.gate_kind)
+        gate_row.addWidget(self.gate_list, 1)
+        form.addRow(self.gate_label, gate_box)
+        self._gate_box = gate_box
+
+        self.qubits = QLineEdit()
+        self.qubits.setObjectName("NoiseRuleQubits")
+        self.qubits.setPlaceholderText(tr("noise.rule.qubits.placeholder"))
+        form.addRow(tr("noise.rule.qubits"), self.qubits)
+
+        self.params_form = QFormLayout()
+        self.param_edits: dict[str, QLineEdit] = {}
+        layout.addLayout(self.params_form)
+
+        self.enabled = QCheckBox(tr("noise.rule.enabled"))
+        self.enabled.setChecked(True)
+        layout.addWidget(self.enabled)
+        self.error = QLabel("")
+        self.error.setObjectName("NoiseRuleError")
+        self.error.setWordWrap(True)
+        self.error.setProperty("qcsRole", "error")
+        layout.addWidget(self.error)
+        self.hint = QLabel("")
+        self.hint.setObjectName("NoiseRuleHint")
+        self.hint.setWordWrap(True)
+        self.hint.setProperty("qcsRole", "muted")
+        layout.addWidget(self.hint)
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("noise.rule.ok"))
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(
+            tr("template.dialog.close")
+        )
+        self.buttons.accepted.connect(self._accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+
+        self.channel.currentIndexChanged.connect(lambda _i: self._rebuild_params({}))
+        self.gate_kind.currentIndexChanged.connect(lambda _i: self._sync_gate_row())
+        self._load(rule)
+
+    # 載入與欄位 ----------------------------------------------------------
+    def _spec(self) -> ChannelSpec:
+        spec = NOISE_CHANNELS.get(self.channel.currentData())
+        assert spec is not None
+        return spec
+
+    def _load(self, rule: NoiseRule | None) -> None:
+        if rule is None:
+            self._rebuild_params({})
+            self._sync_gate_row()
+            return
+        self.channel.blockSignals(True)
+        self.channel.setCurrentIndex(max(0, self.channel.findData(rule.channel)))
+        self.channel.blockSignals(False)
+        if isinstance(rule.gates, str):
+            self.gate_kind.setCurrentIndex(self.gate_kind.findData(rule.gates))
+        else:
+            self.gate_kind.setCurrentIndex(self.gate_kind.findData("list"))
+            self.gate_list.setText(", ".join(rule.gates))
+        self.qubits.setText("" if rule.qubits is None else ", ".join(map(str, rule.qubits)))
+        self.enabled.setChecked(rule.enabled)
+        self._rebuild_params(rule_params(rule))
+        self._sync_gate_row()
+
+    def _rebuild_params(self, values: dict[str, float]) -> None:
+        tr = self.ctx.tr
+        while self.params_form.rowCount():
+            self.params_form.removeRow(0)
+        self.param_edits = {}
+        spec = self._spec()
+        for p in spec.params:
+            edit = QLineEdit(repr(values.get(p.name, p.default)))
+            edit.setObjectName(f"NoiseParam_{p.name}")
+            unit = f" {p.unit}" if p.unit else ""
+            edit.setToolTip(
+                tr("noise.param.range", lo=fmt_value(p.minimum), hi=fmt_value(p.maximum), unit=unit)
+            )
+            self.param_edits[p.name] = edit
+            self.params_form.addRow(tr(f"noise.param.{p.name}") + unit, edit)
+        key = f"noise.channel.{spec.id}.hint"
+        self.hint.setText(tr(key) if self.ctx.catalog.has(key) else "")
+        self._sync_gate_row()
+
+    def _sync_gate_row(self) -> None:
+        readout = self._spec().id == READOUT
+        self.gate_label.setVisible(not readout)
+        self._gate_box.setVisible(not readout)
+        self.gate_list.setVisible(not readout and self.gate_kind.currentData() == "list")
+
+    # 組成規則 ------------------------------------------------------------
+    def build_rule(self) -> NoiseRule:
+        """把欄位組成規則；任何不合法的地方丟 ValueError（訊息是白話）。"""
+        spec = self._spec()
+        params: dict[str, float] = {}
+        for name, edit in self.param_edits.items():
+            try:
+                params[name] = float(edit.text().strip())
+            except ValueError as exc:
+                raise ValueError(
+                    self.ctx.tr("noise.rule.not_number", name=self.ctx.tr(f"noise.param.{name}"))
+                ) from exc
+        gates: str | tuple[str, ...] = ALL_1Q
+        if spec.id != READOUT:
+            kind = self.gate_kind.currentData()
+            if kind == "list":
+                gates = parse_gates(self.gate_list.text())
+                one, two = noisy_gate_names()
+                unknown = [g for g in gates if g not in one + two]
+                if unknown:
+                    raise ValueError(
+                        self.ctx.tr(
+                            "noise.rule.unknown_gates",
+                            names=lmsg("app.style.themes.05").join(unknown),
+                            valid=", ".join(one + two),
+                        )
+                    )
+            else:
+                gates = kind
+        return NoiseRule.make(
+            spec.id,
+            gates=gates,
+            qubits=parse_qubits(self.qubits.text()),
+            enabled=self.enabled.isChecked(),
+            **params,
+        )
+
+    def _accept(self) -> None:
+        try:
+            self.rule = self.build_rule()
+        except ValueError as exc:
+            self.error.setText(str(exc))
+            return
+        self.accept()
+
+
+# ── 假後端挑選視窗 ─────────────────────────────────────────────────────
+def summary_text(ctx: AppContext, s: BackendSummary) -> str:
+    tr = ctx.tr
+    return tr(
+        "noise.backend.details",
+        qubits=s.num_qubits,
+        gates=", ".join(s.native_gates),
+        links=s.num_couplings,
+        two=s.two_qubit_gate or DASH,
+        t1=micro(s.median_t1),
+        t2=micro(s.median_t2),
+        e1=pct(s.median_1q_error),
+        e2=pct(s.median_2q_error),
+        ro=pct(s.median_readout_error),
+    )
+
+
+class FakeBackendDialog(QDialog):
+    """挑一個假後端（`qiskit_ibm_runtime.fake_provider`）。選到的名稱放在 `.chosen`。"""
+
+    def __init__(self, ctx: AppContext, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.ctx, self.chosen = ctx, None
+        tr = ctx.tr
+        self.setObjectName("FakeBackendDialog")
+        self.setWindowTitle(tr("noise.backend.title"))
+        self.resize(520, 480)
+        layout = QVBoxLayout(self)
+        intro = QLabel(tr("noise.backend.intro"))
+        intro.setWordWrap(True)
+        intro.setProperty("qcsRole", "muted")
+        layout.addWidget(intro)
+        self.search = QLineEdit()
+        self.search.setObjectName("FakeBackendSearch")
+        self.search.setPlaceholderText(tr("noise.backend.search"))
+        self.search.textChanged.connect(self._filter)
+        layout.addWidget(self.search)
+        self.list = QListWidget()
+        self.list.setObjectName("FakeBackendList")
+        layout.addWidget(self.list, 1)
+        self.details = QLabel(tr("noise.backend.pick"))
+        self.details.setObjectName("FakeBackendDetails")
+        self.details.setWordWrap(True)
+        self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.details)
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.ok_button = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.ok_button.setText(tr("noise.backend.use"))
+        self.ok_button.setEnabled(False)
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(
+            tr("template.dialog.close")
+        )
+        self.buttons.accepted.connect(self._accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)  # 第一次載入套件要約 2 秒
+        try:
+            self.names = fake_backend_names()
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.list.addItems(self.names)
+        self.list.currentTextChanged.connect(self._show)
+        self.list.itemDoubleClicked.connect(lambda _i: self._accept())
+
+    def _filter(self, text: str) -> None:
+        needle = text.strip().lower()
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            item.setHidden(bool(needle) and needle not in item.text().lower())
+
+    def _show(self, name: str) -> None:
+        if not name:
+            return
+        try:
+            self.details.setText(summary_text(self.ctx, backend_summary(name)))
+            self.ok_button.setEnabled(True)
+        except Exception as exc:  # 資料壞掉的後端：說明原因，不能選
+            self.details.setText(self.ctx.tr("noise.backend.broken", reason=str(exc)))
+            self.ok_button.setEnabled(False)
+
+    def _accept(self) -> None:
+        item = self.list.currentItem()
+        if item is None or not self.ok_button.isEnabled():
+            return
+        self.chosen = item.text()
+        self.accept()
+
+
+# ── 動作（按鈕與命令共用）──────────────────────────────────────────────
+def pick_fake_backend(ctx: AppContext, parent: QWidget | None = None) -> FakeBackendDialog:
+    dialog = FakeBackendDialog(ctx, parent)
+
+    def done() -> None:
+        if dialog.chosen:
+            use_fake_backend(ctx, dialog.chosen)
+
+    dialog.accepted.connect(done)
+    ctx.services["fake_backend_dialog"] = dialog
+    dialog.open()
+    return dialog
+
+
+def use_fake_backend(ctx: AppContext, name: str) -> None:
+    ctx.settings.set("sim.noise_source", source_for(name))
+    ctx.settings.set("sim.noise_enabled", True)
+
+
+def clear_source(ctx: AppContext) -> None:
+    ctx.settings.set("sim.noise_source", "")
+
+
+def add_rule(ctx: AppContext, parent: QWidget | None = None) -> RuleDialog:
+    dialog = RuleDialog(ctx, None, parent)
+    dialog.accepted.connect(lambda: set_rules(ctx, (*rules_now(ctx), dialog.rule)))
+    ctx.services["noise_rule_dialog"] = dialog
+    dialog.open()
+    return dialog
+
+
+def edit_rule(ctx: AppContext, index: int, parent: QWidget | None = None) -> RuleDialog:
+    rules = rules_now(ctx)
+    dialog = RuleDialog(ctx, rules[index], parent)
+
+    def done() -> None:
+        updated = list(rules_now(ctx))
+        updated[index] = dialog.rule
+        set_rules(ctx, updated)
+
+    dialog.accepted.connect(done)
+    ctx.services["noise_rule_dialog"] = dialog
+    dialog.open()
+    return dialog
+
+
+def save_profile(
+    ctx: AppContext, parent: QWidget | None = None, name: str | None = None
+) -> Path | None:
+    """把目前的雜訊設定存成雜訊設定檔。同名的會先問要不要取代。"""
+    tr = ctx.tr
+    if name is None:
+        name, ok = QInputDialog.getText(parent, tr("noise.profile.save"), tr("noise.profile.name"))
+        if not ok:
+            return None
+    try:
+        exists = ctx.noise_profiles.get(name.strip()) is not None if name.strip() else False
+        if exists and (
+            QMessageBox.question(
+                parent, tr("noise.profile.save"), tr("noise.profile.overwrite", name=name.strip())
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return None
+        return ctx.noise_profiles.save(current_noise(ctx), name)
+    except (ValueError, OSError) as exc:
+        ctx.report_error("noise.profile.save", exc)
+        return None
+
+
+def load_profile(
+    ctx: AppContext, parent: QWidget | None = None, name: str | None = None
+) -> NoiseProfile | None:
+    tr = ctx.tr
+    profiles, _warnings = ctx.noise_profiles.list_profiles()
+    if name is None:
+        if not profiles:
+            QMessageBox.information(parent, tr("noise.profile.load"), tr("noise.profile.none"))
+            return None
+        name, ok = QInputDialog.getItem(
+            parent, tr("noise.profile.load"), tr("noise.profile.pick"),
+            [p.name for p in profiles], 0, False,
+        )  # fmt: skip
+        if not ok:
+            return None
+    profile = next((p for p in profiles if p.name == name), None)
+    if profile is None:
+        ctx.report_error("noise.profile.load", ValueError(tr("noise.profile.missing", name=name)))
+        return None
+    apply_noise_profile(ctx.settings, profile)
+    return profile
+
+
+def import_profile_file(
+    ctx: AppContext, parent: QWidget | None = None, path: Path | None = None
+) -> NoiseProfile | None:
+    tr = ctx.tr
+    if path is None:
+        chosen, _ = QFileDialog.getOpenFileName(
+            parent, tr("noise.profile.import"), str(Path.home()), tr("noise.profile.filter")
+        )
+        if not chosen:
+            return None
+        path = Path(chosen)
+    try:
+        profile = ctx.noise_profiles.import_file(path)
+    except (NoiseFormatError, ValueError, OSError) as exc:
+        QMessageBox.warning(
+            parent, tr("noise.profile.import"), tr("noise.profile.bad", reason=str(exc))
+        )
+        return None
+    apply_noise_profile(ctx.settings, profile)
+    return profile
+
+
+def export_profile_file(
+    ctx: AppContext, parent: QWidget | None = None, path: Path | None = None
+) -> Path | None:
+    tr = ctx.tr
+    if path is None:
+        chosen, _ = QFileDialog.getSaveFileName(
+            parent, tr("noise.profile.export"), str(ctx.export_start_dir() / "noise.json"),
+            tr("noise.profile.filter"),
+        )  # fmt: skip
+        if not chosen:
+            return None
+        path = Path(chosen)
+    try:
+        ctx.noise_profiles.export_file(current_noise(ctx), path)
+    except OSError as exc:
+        ctx.report_error("noise.profile.export", exc)
+        return None
+    return path
+
+
+# ── 面板 ───────────────────────────────────────────────────────────────
+def _show_spin(spin: QDoubleSpinBox, value: float) -> None:
+    """拖動滑桿中：只換數字框顯示的值，不觸發它的 valueChanged（那會寫進設定）。"""
+    spin.blockSignals(True)
+    spin.setValue(round(value, 6))
+    spin.blockSignals(False)
+
+
+def _fit_probability_slider(slider: NotchSlider, value: float) -> None:
+    """機率的滑桿：一般的雜訊很小，範圍 0～0.2、每 0.01 一格；值超過 0.2 就放大到 0～1、每 0.1 一格。"""
+    if value <= 0.2 + 1e-9:
+        slider.set_domain(0.0, 0.2, 0.01, major_every=5)
+    else:
+        slider.set_domain(0.0, 1.0, 0.1, major_every=5)
+    slider.set_value_float(value)
+
+
+class NoisePanel(QWidget):
+    COLUMNS = (
+        "noise.col.on",
+        "noise.col.channel",
+        "noise.col.gates",
+        "noise.col.qubits",
+        "noise.col.params",
+    )
+
+    def __init__(self, ctx: AppContext) -> None:
+        super().__init__()
+        self.setObjectName("NoisePanel")
+        self.ctx = ctx
+        tr = ctx.tr
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card = Card(object_name="NoiseCard")
+        scroll = QScrollArea()
+        scroll.setObjectName("NoiseScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(card)
+        scroll.viewport().setAutoFillBackground(False)
+        card.setAutoFillBackground(False)
+        outer.addWidget(scroll)
+        self.fade = ScrollFade(scroll, ctx)  # 下面還有內容時，底緣淡出提示
+        body = card.body
+
+        self.enabled = InkSwitch(tr("experiment.noise"), ctx)
+        self.enabled.setObjectName("NoiseEnabled")
+        self.enabled.toggled.connect(lambda v: ctx.settings.set("sim.noise_enabled", bool(v)))
+        body.addWidget(self.enabled)
+
+        # ── 來源 ──
+        body.addWidget(self._title("noise.section.source"))
+        self.source_label = QLabel("")
+        self.source_label.setObjectName("NoiseSourceLabel")
+        self.source_label.setWordWrap(True)
+        self.source_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.addWidget(self.source_label)
+        row = QHBoxLayout()
+        self.pick_backend = QPushButton(tr("noise.backend.pick_button"))
+        self.pick_backend.setObjectName("NoisePickBackend")
+        self.pick_backend.clicked.connect(lambda: pick_fake_backend(ctx, self.window()))
+        self.clear_source = QPushButton(tr("noise.backend.clear"))
+        self.clear_source.setObjectName("NoiseClearSource")
+        self.clear_source.clicked.connect(lambda: clear_source(ctx))
+        row.addWidget(self.pick_backend)
+        row.addWidget(self.clear_source)
+        row.addStretch(1)
+        body.addLayout(row)
+        self.warnings = QLabel("")
+        self.warnings.setObjectName("NoiseWarnings")
+        self.warnings.setWordWrap(True)
+        self.warnings.setProperty("qcsRole", "muted")
+        body.addWidget(self.warnings)
+
+        # ── 快速設定（摘要）──
+        body.addWidget(self._title("noise.section.quick"))
+        self.quick = QLabel("")
+        self.quick.setObjectName("NoiseQuick")
+        self.quick.setWordWrap(True)
+        self.quick.setProperty("qcsRole", "muted")
+        body.addWidget(self.quick)
+        # 開關、來源、數值原本分散在「實驗設定」卡片與這個面板：在這裡直接改，和卡片是同一組設定
+        self.quick_form = QFormLayout()
+        self.quick_spins: dict[str, QDoubleSpinBox] = {}
+        self.quick_sliders: dict[str, NotchSlider] = {}
+        for key, label in (
+            ("p1", "experiment.p1"),
+            ("p2", "experiment.p2"),
+            ("readout", "experiment.e"),
+        ):
+            spin = QDoubleSpinBox()
+            spin.setObjectName(f"NoiseQuick_{key}")
+            spin.setDecimals(4)
+            spin.setSingleStep(0.01)
+            spin.setRange(0.0, 1.0)
+            spin.valueChanged.connect(lambda v, k=key: ctx.settings.set(f"sim.{k}", float(v)))
+            self.quick_spins[key] = spin
+            slider = NotchSlider(ctx, major_every=5)
+            slider.setObjectName(f"NoiseQuickSlider_{key}")
+            slider.setMinimumWidth(56)
+            _fit_probability_slider(slider, spin.value())
+            # 拖動中只更新旁邊的數字；放開才寫進設定（設定一改，結果就算過期、介面重畫）
+            slider.previewed.connect(lambda v, sp=spin: _show_spin(sp, v))
+            slider.committed.connect(lambda v, k=key: ctx.settings.set(f"sim.{k}", round(v, 6)))
+            self.quick_sliders[key] = slider
+            cell = QHBoxLayout()
+            cell.setContentsMargins(0, 0, 0, 0)
+            cell.addWidget(spin)
+            cell.addWidget(slider, 1)
+            self.quick_form.addRow(tr(label), cell)
+        body.addLayout(self.quick_form)
+
+        # ── 進階規則 ──
+        body.addWidget(self._title("noise.section.rules"))
+        self.table = QTableWidget(0, len(self.COLUMNS))
+        self.table.setObjectName("NoiseRulesTable")
+        self.table.setHorizontalHeaderLabels([tr(k) for k in self.COLUMNS])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.itemSelectionChanged.connect(self._sync_buttons)
+        self.table.itemDoubleClicked.connect(lambda _i: self.edit_selected())
+        body.addWidget(self.table)
+        buttons = QHBoxLayout()
+        self.btn: dict[str, QPushButton] = {}
+        for key, handler in (
+            ("add", lambda: add_rule(ctx, self.window())),
+            ("edit", self.edit_selected),
+            ("delete", self.delete_selected),
+            ("up", lambda: self.move_selected(-1)),
+            ("down", lambda: self.move_selected(1)),
+        ):
+            button = QPushButton(tr(f"noise.rule.{key}"))
+            button.setObjectName(f"NoiseRule_{key}")
+            button.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # 滑鼠點擊不取得焦點
+            button.clicked.connect(handler)
+            buttons.addWidget(button)
+            self.btn[key] = button
+        buttons.addStretch(1)
+        body.addLayout(buttons)
+        self.rules_note = QLabel(tr("noise.note.compose"))
+        self.rules_note.setObjectName("NoiseRulesNote")
+        self.rules_note.setWordWrap(True)
+        self.rules_note.setProperty("qcsRole", "muted")
+        body.addWidget(self.rules_note)
+
+        # ── 讀取錯誤緩解 ──
+        body.addWidget(self._title("noise.section.mitigation"))
+        self.mitigate = QCheckBox(tr("noise.mitigation.enable"))
+        self.mitigate.setObjectName("NoiseMitigate")
+        self.mitigate.setToolTip(tr("noise.mitigation.tip"))
+        self.mitigate.toggled.connect(lambda v: ctx.settings.set("sim.mitigate_readout", bool(v)))
+        body.addWidget(self.mitigate)
+        self.mitigation_status = QLabel("")
+        self.mitigation_status.setObjectName("NoiseMitigationStatus")
+        self.mitigation_status.setWordWrap(True)
+        self.mitigation_status.setProperty("qcsRole", "muted")
+        self.mitigation_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.addWidget(self.mitigation_status)
+
+        # ── 設定檔 ──
+        body.addWidget(self._title("noise.section.profiles"))
+        prow = QHBoxLayout()
+        self.profiles = QComboBox()
+        self.profiles.setObjectName("NoiseProfiles")
+        # 依「最少字數」決定寬度，不依最長的名稱：設定檔名稱很長時，面板最小寬度不會被撐大
+        self.profiles.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.profiles.setMinimumContentsLength(6)
+        prow.addWidget(self.profiles, 1)
+        self.load_button = QPushButton(tr("noise.profile.load_button"))
+        self.load_button.setObjectName("NoiseProfileLoad")
+        self.load_button.clicked.connect(self._load_selected)
+        self.delete_profile_button = QPushButton(tr("noise.profile.delete_button"))
+        self.delete_profile_button.setObjectName("NoiseProfileDelete")
+        self.delete_profile_button.clicked.connect(self._delete_selected_profile)
+        prow.addWidget(self.load_button)
+        prow.addWidget(self.delete_profile_button)
+        body.addLayout(prow)
+        prow2 = QHBoxLayout()
+        for key, handler in (
+            ("save", lambda: save_profile(ctx, self.window())),
+            ("import", lambda: import_profile_file(ctx, self.window())),
+            ("export", lambda: export_profile_file(ctx, self.window())),
+        ):
+            button = QPushButton(tr(f"noise.profile.{key}_button"))
+            button.setObjectName(f"NoiseProfile_{key}")
+            button.clicked.connect(handler)
+            prow2.addWidget(button)
+        prow2.addStretch(1)
+        body.addLayout(prow2)
+        self.profile_warnings = QLabel("")
+        self.profile_warnings.setObjectName("NoiseProfileWarnings")
+        self.profile_warnings.setWordWrap(True)
+        self.profile_warnings.setProperty("qcsRole", "muted")
+        body.addWidget(self.profile_warnings)
+        body.addStretch(1)
+
+        ctx.settings.changed.connect(lambda k: self.refresh() if k.startswith("sim.") else None)
+        # 背景先載入假後端名單，第一次打開「選擇假後端」不必等。要等視窗出現、穩下來再開始：
+        # 載入 qiskit_ibm_runtime 約 1.2 秒，在建視窗的同時做，會和主執行緒搶 GIL，讓啟動更慢
+        QTimer.singleShot(PREWARM_DELAY_MS, prewarm)
+        ctx.document.changed.connect(lambda _r: self._refresh_source())
+        ctx.noise_profiles.changed.connect(lambda *_a: self._refresh_profiles())
+        ctx.results.mitigation_changed.connect(lambda *_a: self._refresh_mitigation())
+        ctx.results.sample_result_changed.connect(lambda *_a: self._refresh_mitigation())
+        self.refresh()
+
+    def _title(self, key: str) -> QLabel:
+        label = QLabel(self.ctx.tr(key))
+        label.setProperty("qcsRole", "title")
+        return label
+
+    # ── 重畫 ───────────────────────────────────────────
+    def refresh(self) -> None:
+        self._refresh_enabled()
+        self._refresh_source()
+        self._refresh_quick()
+        self._refresh_table()
+        self._refresh_profiles()
+        self._refresh_mitigation()
+
+    def _refresh_enabled(self) -> None:
+        self.enabled.blockSignals(True)
+        self.enabled.setChecked(bool(self.ctx.settings.get("sim.noise_enabled")))
+        self.enabled.blockSignals(False)
+
+    def _backend(self) -> str | None:
+        return fake_backend_name(self.ctx.settings.get("sim.noise_source") or None)
+
+    def _refresh_source(self) -> None:
+        ctx, tr = self.ctx, self.ctx.tr
+        name = self._backend()
+        self.clear_source.setVisible(name is not None)
+        if name is None:
+            self.source_label.setText(tr("noise.source.custom"))
+            self.warnings.setText("")
+            self.warnings.setVisible(False)
+            return
+        try:
+            text = (
+                tr("noise.source.backend", name=name)
+                + "\n"
+                + summary_text(ctx, backend_summary(name))
+            )
+            notes = backend_warnings(
+                name, ctx.document.model.num_qubits, circuit_two_qubit_pairs(ctx.document.model)
+            )
+        except Exception as exc:  # 後端名稱不存在（舊版專案檔、手改設定）
+            text, notes = tr("noise.source.broken", name=name, reason=str(exc)), []
+        self.source_label.setText(text)
+        self.warnings.setText("\n".join(f"⚠ {n}" for n in notes))
+        self.warnings.setVisible(bool(notes))
+
+    def _refresh_quick(self) -> None:
+        s = self.ctx.settings
+        using_backend = self._backend() is not None
+        for key, spin in self.quick_spins.items():
+            spin.blockSignals(True)
+            spin.setValue(float(s.get(f"sim.{key}")))
+            spin.blockSignals(False)
+            # 用假後端時這三個數字不會被套用：改成灰的，並在說明裡講明
+            spin.setEnabled(not using_backend)
+            slider = self.quick_sliders[key]
+            _fit_probability_slider(slider, spin.value())
+            slider.setEnabled(not using_backend)
+        self.quick.setText(
+            self.ctx.tr("noise.quick.ignored" if using_backend else "noise.quick.summary")
+        )
+
+    def _gates_text(self, rule: NoiseRule) -> str:
+        if rule.channel == READOUT:
+            return DASH
+        if rule.gates == ALL_1Q:
+            return self.ctx.tr("noise.gates.all_1q")
+        if rule.gates == ALL_2Q:
+            return self.ctx.tr("noise.gates.all_2q")
+        return ", ".join(rule.gates)
+
+    def _params_text(self, rule: NoiseRule) -> str:
+        tr = self.ctx.tr
+        return ", ".join(
+            f"{tr(f'noise.param.{name}')}={fmt_value(value)}" for name, value in rule.params
+        )
+
+    def _row_texts(self, rule: NoiseRule) -> tuple[str, str, str, str]:
+        tr = self.ctx.tr
+        spec = NOISE_CHANNELS.get(rule.channel)
+        return (
+            tr(spec.title_key) if spec else rule.channel,
+            self._gates_text(rule),
+            tr("noise.qubits.all") if rule.qubits is None else ", ".join(map(str, rule.qubits)),
+            self._params_text(rule),
+        )
+
+    def _make_check_cell(self, row: int) -> QWidget:
+        box = QCheckBox()
+        box.setObjectName("NoiseRuleOn")
+        # TabFocus：鍵盤 Tab 走得到；滑鼠點擊不取得焦點，捲動區就不會跟著跑
+        box.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        box.toggled.connect(lambda on, r=row: self._set_enabled(r, on))
+        holder = QWidget()
+        holder.setProperty("qcsRole", "check-cell")
+        holder.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        layout = QHBoxLayout(holder)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(box)
+        return holder
+
+    def _refresh_table(self) -> None:
+        """規則的數量沒變（上移、下移、勾選、改參數）就原地更新每一格，不重建，畫面不會閃動；
+        數量變了（新增、刪除）才重建。"""
+        tr = self.ctx.tr
+        rules = rules_now(self.ctx)
+        selected = self.selected_index()
+        muted = self.table.palette().color(QPalette.ColorRole.PlaceholderText)
+        rebuild = self.table.rowCount() != len(rules)
+        self.table.blockSignals(True)
+        if rebuild:
+            self.table.setRowCount(len(rules))
+        for row, rule in enumerate(rules):
+            if rebuild:
+                self.table.setItem(row, 0, QTableWidgetItem())
+                self.table.setCellWidget(row, 0, self._make_check_cell(row))
+            box = self.table.cellWidget(row, 0).findChild(QCheckBox)
+            box.blockSignals(True)
+            box.setChecked(rule.enabled)
+            box.blockSignals(False)
+            for col, text in enumerate(self._row_texts(rule), start=1):
+                item = self.table.item(row, col)
+                if item is None:
+                    item = QTableWidgetItem()
+                    self.table.setItem(row, col, item)
+                item.setText(text)
+                # 停用的規則文字變淡，不靠勾選框也看得出來
+                item.setForeground(muted if not rule.enabled else self.table.palette().text())
+        if rebuild:
+            self.table.resizeColumnsToContents()
+            shown = max(3, min(len(rules), 10))  # 規則多了表跟著長，最多 10 列，再多就捲動
+            row_h = self.table.verticalHeader().defaultSectionSize()
+            self.table.setMinimumHeight(self.table.horizontalHeader().height() + shown * row_h + 6)
+        if selected is not None and selected < len(rules):
+            self.table.selectRow(selected)
+        self.table.blockSignals(False)
+        locked = self._backend() is not None
+        self.table.setEnabled(not locked)
+        # 鎖住（使用假後端）時整張表明顯變淡，一眼看得出不能編輯
+        if locked and self.table.graphicsEffect() is None:
+            effect = QGraphicsOpacityEffect(self.table)
+            effect.setOpacity(0.4)
+            self.table.setGraphicsEffect(effect)
+        elif not locked and self.table.graphicsEffect() is not None:
+            self.table.setGraphicsEffect(None)
+        self.rules_note.setText(tr("noise.note.locked" if locked else "noise.note.compose"))
+        self._sync_buttons()
+
+    def _refresh_mitigation(self) -> None:
+        ctx, tr = self.ctx, self.ctx.tr
+        on = bool(ctx.settings.get("sim.mitigate_readout"))
+        self.mitigate.blockSignals(True)
+        self.mitigate.setChecked(on)
+        self.mitigate.blockSignals(False)
+        results = ctx.results
+        if not on:
+            text = tr("noise.mitigation.status.off")
+        elif results.mitigation_error is not None:
+            code, message = results.mitigation_error
+            key = f"noise.mitigation.status.{code}"
+            text = tr(key, limit=MAX_MITIGATION_QUBITS) if ctx.catalog.has(key) else message
+        elif results.mitigation_running:
+            text = tr("noise.mitigation.status.running")
+        elif (outcome := results.current_mitigation()) is not None:
+            cal = outcome.calibration
+            items = [
+                tr(
+                    "noise.mitigation.cal_item",
+                    q=q,
+                    p01=f"{cal.p01(q):.2%}",
+                    p10=f"{cal.p10(q):.2%}",
+                )
+                for q in range(min(cal.num_qubits, 6))
+            ]
+            more = "…" if cal.num_qubits > 6 else ""
+            text = tr(
+                "noise.mitigation.status.done",
+                shots=cal.shots,
+                cal=lmsg("gui.file_actions.01").join(items) + more,
+            )
+        else:
+            text = tr("noise.mitigation.status.idle")
+        self.mitigation_status.setText(text)
+
+    def _refresh_profiles(self) -> None:
+        profiles, warnings = self.ctx.noise_profiles.list_profiles()
+        current = self.profiles.currentText()
+        self.profiles.blockSignals(True)
+        self.profiles.clear()
+        self.profiles.addItems([p.name for p in profiles])
+        self.profiles.setCurrentIndex(max(0, self.profiles.findText(current)))
+        self.profiles.blockSignals(False)
+        self.load_button.setEnabled(bool(profiles))
+        self.delete_profile_button.setEnabled(bool(profiles))
+        self.profile_warnings.setText(
+            "\n".join(self.ctx.tr("noise.profile.skipped", reason=w) for w in warnings)
+        )
+
+    # ── 規則的操作 ─────────────────────────────────────
+    def selected_index(self) -> int | None:
+        rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() else []
+        return rows[0].row() if rows else None
+
+    def _sync_buttons(self) -> None:
+        locked = self._backend() is not None
+        index = self.selected_index()
+        count = self.table.rowCount()
+        self.btn["add"].setEnabled(not locked)
+        self.btn["edit"].setEnabled(not locked and index is not None)
+        self.btn["delete"].setEnabled(not locked and index is not None)
+        self.btn["up"].setEnabled(not locked and index is not None and index > 0)
+        self.btn["down"].setEnabled(not locked and index is not None and index < count - 1)
+
+    def _set_enabled(self, row: int, enabled: bool) -> None:
+        rules = list(rules_now(self.ctx))
+        if not 0 <= row < len(rules):
+            return
+        r = rules[row]
+        rules[row] = NoiseRule(r.channel, r.params, r.gates, r.qubits, enabled)
+        set_rules(self.ctx, rules)
+
+    def edit_selected(self) -> None:
+        index = self.selected_index()
+        if index is not None and self._backend() is None:
+            edit_rule(self.ctx, index, self.window())
+
+    def delete_selected(self) -> None:
+        index = self.selected_index()
+        if index is None:
+            return
+        rules = list(rules_now(self.ctx))
+        del rules[index]
+        set_rules(self.ctx, rules)
+
+    def move_selected(self, step: int) -> None:
+        index = self.selected_index()
+        if index is None:
+            return
+        target = index + step
+        rules = list(rules_now(self.ctx))
+        if not 0 <= target < len(rules):
+            return
+        rules[index], rules[target] = rules[target], rules[index]
+        set_rules(self.ctx, rules)
+        self.table.selectRow(target)
+
+    # ── 設定檔的操作 ───────────────────────────────────
+    def _load_selected(self) -> None:
+        name = self.profiles.currentText()
+        if name:
+            load_profile(self.ctx, self.window(), name)
+
+    def _delete_selected_profile(self) -> None:
+        name = self.profiles.currentText()
+        if not name:
+            return
+        tr = self.ctx.tr
+        if hold_confirm.confirm_hold(
+            self.ctx,
+            self.window(),
+            tr("noise.profile.delete_button"),
+            tr("noise.profile.confirm_delete", name=name),
+            tr("hold.action.delete"),
+        ):
+            self.ctx.noise_profiles.delete(name)

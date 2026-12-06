@@ -1,0 +1,71 @@
+"""專案檔的操作（新增、開啟、儲存、匯入 QASM）。不依賴 Qt，所以可以直接測試。
+
+介面層（檔案對話框、未存檔提示）在 qcs.gui.file_actions，它只負責問使用者、再呼叫這裡。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from qcs.app.context import AppContext
+from qcs.app.edits import ReplaceCircuit
+from qcs.app.experiment import apply_experiment, experiment_from_settings
+from qcs.core.io.project import EXTENSION, Project, load_project, save_project
+from qcs.core.io.qasm import from_qasm
+from qcs.core.model import CircuitModel
+
+
+def app_version() -> str:
+    try:
+        from qcs import __version__
+
+        return str(__version__)
+    except ImportError:
+        return ""
+
+
+def current_project(ctx: AppContext) -> Project:
+    model = CircuitModel.from_snapshot(ctx.document.model.snapshot())
+    return Project(model, experiment_from_settings(ctx.settings))
+
+
+def ensure_extension(path: Path) -> Path:
+    return path if path.suffix.lower() == EXTENSION else path.with_name(path.name + EXTENSION)
+
+
+def save_project_to(ctx: AppContext, path: Path) -> Path:
+    path = ensure_extension(Path(path))
+    save_project(path, current_project(ctx), app_version())
+    ctx.project_path = path
+    ctx.document.mark_saved()
+    ctx.recent_files.add(str(path))
+    return path
+
+
+def open_project_from(ctx: AppContext, path: Path) -> None:
+    path = Path(path)
+    project = load_project(path)  # 讀不開就在這裡丟例外，目前的電路完全不動
+    apply_experiment(ctx.settings, project.experiment)
+    ctx.document.load(project.model.snapshot())
+    ctx.selection.clear()
+    ctx.project_path = path
+    ctx.recent_files.add(str(path))
+
+
+def new_project(ctx: AppContext) -> None:
+    ctx.document.load(CircuitModel(num_qubits=2).snapshot())
+    ctx.selection.clear()
+    ctx.project_path = None
+
+
+def import_qasm_text(ctx: AppContext, text: str) -> list[str]:
+    """用 QASM 文字取代目前的閘（可復原）。回傳匯入時的提醒。讀不懂就丟 QasmError，電路不動。"""
+    result = from_qasm(text)
+    snapshot = result.model.snapshot()
+    if snapshot != ctx.document.model.snapshot():  # 一模一樣就不算編輯：不進 Undo、不標成已修改
+        ctx.document.execute(ReplaceCircuit(snapshot))
+    return result.warnings
+
+
+def project_display_name(ctx: AppContext, untitled: str) -> str:
+    return ctx.project_path.name if ctx.project_path is not None else untitled

@@ -1,0 +1,49 @@
+"""冒煙測試模式（`main.py --smoke`）本身要正常：打包版的驗收就靠它。
+
+用子行程跑（和使用者實際的用法一樣），不在測試行程裡建主視窗與工作行程。
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+EXPECTED = {
+    "版本",
+    "Bell 模擬（Aer 與解析值）",
+    "工作行程（spawn）",
+    "資源檔（語言、主題、樣式）",
+    "假後端與雜訊模擬",
+    "轉譯檢視核心",
+    "外掛探索與啟用",
+    "keyring 後端",
+    "主視窗與面板",
+}
+
+
+@pytest.mark.slow
+def test_smoke_passes_from_source(tmp_path: Path) -> None:
+    out = tmp_path / "report.json"
+    done = subprocess.run(
+        [sys.executable, str(ROOT / "main.py"), "--smoke", "--smoke-out", str(out)],
+        cwd=ROOT,
+        capture_output=True,
+        timeout=600,
+    )
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["ok"], report["failed"]
+    assert done.returncode == 0
+    assert {c["name"] for c in report["checks"]} == EXPECTED
+    assert report["frozen"] is False
+
+
+def test_smoke_does_not_touch_real_data_folder() -> None:
+    """冒煙測試用暫存的 data\\；真正的設定不能被它改到（只看程式碼用的是 AppPaths(…, temp)）。"""
+    source = (ROOT / "qcs" / "smoke.py").read_text(encoding="utf-8")
+    assert "resolve_paths(" not in source  # resolve_paths 會建立真正的 data\ 資料夾
+    assert "keyring.set_password" not in source and "get_password" not in source

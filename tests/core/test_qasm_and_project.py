@@ -1,0 +1,364 @@
+"""OpenQASM 往返、Qiskit → 模型轉換、專案檔與格式升級。"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from qiskit import QuantumCircuit
+from qiskit.quantum_info import Operator
+
+from qcs.core.convert import to_qiskit
+from qcs.core.convert.from_qiskit import angle_to_expression, from_qiskit
+from qcs.core.gates import GATES
+from qcs.core.io.migrations import CURRENT_VERSION, FormatError, migrate
+from qcs.core.io.project import Project, load_project, save_project
+from qcs.core.io.qasm import QasmError, from_qasm, qasm_version, to_qasm2, to_qasm3
+from qcs.core.model import CircuitModel
+from qcs.core.model.experiment import Experiment, NoiseProfile
+
+DATA = Path(__file__).resolve().parents[1] / "data" / "projects"
+PARAM_VALUES = ("0.7", "-0.4", "1.3")
+UNITARY = [s for s in GATES if s.category != "measure"]  # 測量、重置、隔板另有測試
+
+
+def model_with_every_gate() -> CircuitModel:
+    n = 5
+    model = CircuitModel(num_qubits=n)
+    for spec in UNITARY:
+        qubits = tuple(reversed(range(spec.num_qubits)))
+        params = PARAM_VALUES[: spec.num_params]
+        model.operations.append(model.new_operation(spec.id, qubits, params))
+    return model
+
+
+def assert_same_operator(a: CircuitModel, b: CircuitModel) -> None:
+    assert a.num_qubits == b.num_qubits
+    assert np.allclose(Operator(to_qiskit(a)).data, Operator(to_qiskit(b)).data, atol=1e-9)
+
+
+# ── 角度寫法 ─────────────────────────────────────────
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0.0, "0"),
+        (math.pi, "pi"),
+        (-math.pi, "-pi"),
+        (math.pi / 2, "pi/2"),
+        (math.pi / 4, "pi/4"),
+        (3 * math.pi / 4, "3*pi/4"),
+        (-2 * math.pi / 3, "-2*pi/3"),
+        (2 * math.pi, "2*pi"),
+        (0.7, "0.7"),
+        (1.2345678901234567, "1.2345678901234567"),
+    ],
+)
+def test_angle_to_expression(value, expected) -> None:
+    assert angle_to_expression(value) == expected
+
+
+@given(st.floats(min_value=-20, max_value=20, allow_nan=False))
+def test_angle_expression_roundtrips_numerically(value) -> None:
+    from qcs.core.expr import evaluate
+
+    assert evaluate(angle_to_expression(value)) == pytest.approx(value, abs=1e-11)
+
+
+# ── QASM 往返：每一種閘 ──────────────────────────────
+@pytest.mark.parametrize("version", [2, 3])
+def test_every_gate_survives_a_qasm_roundtrip(version) -> None:
+    model = model_with_every_gate()
+    text = to_qasm2(model) if version == 2 else to_qasm3(model)
+    result = from_qasm(text)
+    assert_same_operator(model, result.model)
+    assert not result.warnings
+
+
+@pytest.mark.parametrize("spec", UNITARY, ids=lambda s: s.id)
+@pytest.mark.parametrize("version", [2, 3])
+def test_each_gate_alone_roundtrips(spec, version) -> None:
+    n = spec.num_qubits + 1
+    model = CircuitModel(num_qubits=n)
+    qubits = tuple(reversed(range(spec.num_qubits)))
+    model.operations.append(model.new_operation(spec.id, qubits, PARAM_VALUES[: spec.num_params]))
+    text = to_qasm2(model) if version == 2 else to_qasm3(model)
+    back = from_qasm(text).model
+    assert len(back.operations) == 1, f"{spec.id} 往返後閘的個數變了"
+    got = back.operations[0]
+    if spec.id == "id" and version == 3:  # Qiskit 的 QASM 3 輸出把 I 寫成 U(0,0,0)，數學上相同
+        assert got.gate == "u" and all(float(p) == 0 for p in got.params)
+    elif spec.id == "mcx":  # 只有 2 個控制位元的 MCX 就是 CCX，Qiskit 會直接叫它 ccx
+        assert got.gate in ("mcx", "ccx")
+    else:
+        assert got.gate == spec.id
+    assert_same_operator(model, back)
+
+
+# ── 隨機電路：模型 → Qiskit → 模型 → Qiskit，Operator 相等 ──
+GATE_POOL = [s for s in UNITARY if s.id != "mcx"]  # mcx 另有測試
+
+
+@settings(max_examples=200, deadline=None)
+@given(st.data())
+def test_random_circuits_roundtrip_through_qiskit_unchanged(data) -> None:
+    n = data.draw(st.integers(4, 5))
+    model = CircuitModel(num_qubits=n)
+    for _ in range(data.draw(st.integers(1, 10))):
+        spec = data.draw(st.sampled_from(GATE_POOL))
+        qubits = tuple(data.draw(st.permutations(range(n)))[: spec.num_qubits])
+        params = tuple(
+            repr(data.draw(st.floats(-7, 7, allow_nan=False))) for _ in range(spec.num_params)
+        )
+        model.operations.append(model.new_operation(spec.id, qubits, params))
+    back = from_qiskit(to_qiskit(model)).model
+    assert [(o.gate, o.qubits) for o in back.operations] == [
+        (o.gate, o.qubits) for o in model.operations
+    ]
+    assert_same_operator(model, back)
+
+
+# ── 匯入的細節與錯誤 ─────────────────────────────────
+def test_measure_and_barrier_are_kept_as_components() -> None:
+    text = (
+        'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\ncreg c[2];\n'
+        "h q[0];\nbarrier q;\ncx q[0],q[1];\nmeasure q -> c;\n"
+    )
+    result = from_qasm(text)
+    assert [o.gate for o in result.model.operations] == [
+        "h", "barrier", "cx", "measure", "measure",
+    ]  # fmt: skip
+    assert result.model.operations[3].clbits == (0,)
+    assert result.model.operations[4].clbits == (1,)
+    assert not result.warnings
+
+
+def test_legacy_u_gates_map_to_u_and_p() -> None:
+    text = (
+        'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[1];\n'
+        "u1(0.5) q[0];\nu2(0.1,0.2) q[0];\nu3(0.3,0.4,0.5) q[0];\n"
+    )
+    model = from_qasm(text).model
+    assert [o.gate for o in model.operations] == ["p", "u", "u"]
+    native = (
+        QuantumCircuit.from_qasm_str(text) if hasattr(QuantumCircuit, "from_qasm_str") else None
+    )
+    from qiskit import qasm2
+
+    native = qasm2.loads(text)
+    assert np.allclose(Operator(to_qiskit(model)).data, Operator(native).data, atol=1e-12)
+
+
+def test_unsupported_gate_is_reported_by_name_not_silently_dropped() -> None:
+    text = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[3];\nh q[0];\nrccx q[0],q[1],q[2];\n'
+    with pytest.raises(QasmError, match="rccx"):
+        from_qasm(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("h q[0];", "檔頭"),
+        ("OPENQASM 4.0;", "不支援"),
+        ("OPENQASM 2.0;\nqreg q[1];\nnonsense q[0];", "讀不懂"),
+        ("OPENQASM 3.0;\nqubit[1] q;\nh q[5];", "讀不懂"),
+        ("", "檔頭"),
+    ],
+)
+def test_bad_qasm_gives_friendly_errors(text, message) -> None:
+    with pytest.raises(QasmError, match=message):
+        from_qasm(text)
+
+
+def test_version_detection_ignores_comments() -> None:
+    assert qasm_version("// hello\nOPENQASM 3.0;") == 3
+    assert qasm_version("/* x */ OPENQASM 2.0;") == 2
+
+
+def test_free_parameter_becomes_a_named_parameter_with_a_warning() -> None:
+    from qiskit.circuit import Parameter
+
+    qc = QuantumCircuit(1)
+    qc.rx(Parameter("t") * 2, 0)
+    result = from_qiskit(qc)
+    assert result.model.operations[0].params == ("2*t",)
+    assert result.model.variables == {"t": 0.0}
+    assert "t" in result.warnings[0]
+
+
+def test_named_parameters_become_input_in_qasm3_and_come_back_as_names() -> None:
+    model = CircuitModel(num_qubits=1)
+    model.set_variable("theta", 0.5)
+    model.operations.append(model.new_operation("rz", (0,), ("theta*2",)))
+    text = to_qasm3(model)
+    assert "input float[64] theta;" in text and "rz(2*theta)" in text
+    back = from_qasm(text).model
+    assert back.operations[0].params == ("2*theta",)
+    assert "theta" in back.variables
+
+
+def test_qasm2_has_no_symbols_so_names_become_numbers() -> None:
+    model = CircuitModel(num_qubits=1)
+    model.set_variable("theta", 0.5)
+    model.operations.append(model.new_operation("rz", (0,), ("theta*2",)))
+    back = from_qasm(to_qasm2(model)).model
+    assert back.operations[0].params == ("1.0",)
+    assert back.variables == {}
+
+
+def test_nonlinear_expressions_are_exported_as_numbers_in_qasm3() -> None:
+    model = CircuitModel(num_qubits=1)
+    model.set_variable("theta", 0.5)
+    model.operations.append(model.new_operation("rx", (0,), ("sin(theta)",)))
+    model.operations.append(model.new_operation("ry", (0,), ("theta**2",)))
+    model.operations.append(model.new_operation("rz", (0,), ("theta/3",)))
+    text = to_qasm3(model)
+    assert "sin(" not in text and "**" not in text  # Qiskit 讀不回來的寫法不輸出
+    assert any(
+        line.startswith("rz(") and "theta" in line for line in text.splitlines()
+    )  # 線性的保留符號
+    back = from_qasm(text).model
+    back.variables["theta"] = 0.5  # QASM 不帶數值；設回原本的值，Operator 就要相等
+    assert_same_operator(model, back)
+
+
+# ── 專案檔 ───────────────────────────────────────────
+def test_project_roundtrip_keeps_everything(tmp_path) -> None:
+    model = CircuitModel(num_qubits=3)
+    model.set_variable("theta", 0.75)
+    model.operations.append(model.new_operation("h", (0,)))
+    model.operations.append(model.new_operation("crx", (0, 2), (r"\frac{\pi}{3}",)))
+    model.operations.append(model.new_operation("ry", (1,), ("theta*2",)))
+    exp = Experiment(bases=("X",), shots=1234, seed=7, noise=NoiseProfile(False, 0.1, 0.2, 0.3))
+    path = tmp_path / "圖 1.qcs"
+    save_project(path, Project(model, exp), app_version="test")
+    loaded = load_project(path)
+    assert loaded.model.snapshot() == model.snapshot()
+    assert loaded.experiment == exp
+    assert not list(tmp_path.glob("*.tmp"))  # 暫存檔不能留下來
+    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == CURRENT_VERSION
+
+
+def test_save_overwrites_atomically_and_keeps_old_file_if_write_fails(
+    tmp_path, monkeypatch
+) -> None:
+    path = tmp_path / "a.qcs"
+    model = CircuitModel(num_qubits=1)
+    save_project(path, Project(model, Experiment()))
+    before = path.read_text(encoding="utf-8")
+    model.operations.append(model.new_operation("x", (0,)))
+
+    def boom(*_a, **_k):
+        raise OSError("磁碟已滿")
+
+    monkeypatch.setattr("qcs.core.io.project.os.replace", boom)
+    with pytest.raises(OSError):
+        save_project(path, Project(model, Experiment()))
+    assert path.read_text(encoding="utf-8") == before  # 舊檔完好
+
+
+def test_historical_v1_file_still_opens() -> None:
+    project = load_project(DATA / "v1_bell_noise.qcs")
+    assert [o.gate for o in project.model.operations] == ["h", "cx", "ry"]
+    assert project.model.variables == {"theta": 0.25}
+    assert project.model.param_values(project.model.operations[2]) == [0.5]
+    assert project.experiment.shots == 4096 and project.experiment.noise.p2 == 0.05
+
+
+def test_newer_format_is_rejected_with_explanation() -> None:
+    with pytest.raises(FormatError, match="較新版本"):
+        migrate({"format_version": CURRENT_VERSION + 1})
+
+
+@pytest.mark.parametrize(
+    "data", [{}, {"format_version": 0}, {"format_version": "1"}, {"format_version": True}]
+)
+def test_missing_or_invalid_version_is_rejected(data) -> None:
+    with pytest.raises(FormatError):
+        migrate(data)
+
+
+def test_migration_chain_runs_in_order_and_stamps_versions() -> None:
+    calls: list[int] = []
+
+    def v1_to_v2(d):
+        calls.append(1)
+        return {**d, "renamed": d.pop("old")}
+
+    def v2_to_v3(d):
+        calls.append(2)
+        return {**d, "extra": True}
+
+    out = migrate(
+        {"format_version": 1, "old": "x"}, current=3, migrations={1: v1_to_v2, 2: v2_to_v3}
+    )
+    assert calls == [1, 2]
+    assert out["format_version"] == 3 and out["renamed"] == "x" and out["extra"] is True
+    with pytest.raises(FormatError, match="沒有從格式"):
+        migrate({"format_version": 1}, current=3, migrations={})
+
+
+def test_load_rejects_non_json_and_broken_content(tmp_path) -> None:
+    bad = tmp_path / "bad.qcs"
+    bad.write_text("這不是 JSON", encoding="utf-8")
+    with pytest.raises(FormatError, match="不是有效"):
+        load_project(bad)
+    with pytest.raises(FormatError, match="讀不到"):
+        load_project(tmp_path / "missing.qcs")
+    # 手動改壞：不存在的閘、位元超出範圍、算式錯誤、少了欄位
+    base = json.loads((DATA / "v1_bell_noise.qcs").read_text(encoding="utf-8"))
+    for mutate in (
+        lambda d: d["circuit"]["operations"][0].update(gate="nope"),
+        lambda d: d["circuit"]["operations"][0].update(qubits=[9]),
+        lambda d: d["circuit"]["operations"][2].update(params=["unknown_var"]),
+        lambda d: d["circuit"].pop("operations"),
+    ):
+        data = json.loads(json.dumps(base))
+        mutate(data)
+        broken = tmp_path / "broken.qcs"
+        broken.write_text(json.dumps(data), encoding="utf-8")
+        with pytest.raises(FormatError, match="內容有問題"):
+            load_project(broken)
+
+
+@pytest.mark.parametrize("condition", [[], [0], [0, 1, 0]])
+def test_incomplete_or_extra_condition_fields_are_rejected(tmp_path, condition) -> None:
+    data = json.loads((DATA / "v1_bell_noise.qcs").read_text(encoding="utf-8"))
+    data["circuit"]["operations"][0]["if"] = condition
+    path = tmp_path / "invalid-condition.qcs"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(FormatError):
+        load_project(path)
+
+
+@pytest.mark.parametrize("problem", ["duplicate", "width", "unused_nan", "shots_inf", "fraction"])
+def test_invalid_model_values_fail_before_editing(tmp_path, problem):
+    data = json.loads((DATA / "v1_bell_noise.qcs").read_text(encoding="utf-8"))
+    circuit = data["circuit"]
+    if problem == "duplicate":
+        circuit["operations"][1]["id"] = circuit["operations"][0]["id"]
+    elif problem == "width":
+        circuit["num_qubits"] = 31
+    elif problem == "unused_nan":
+        circuit["variables"]["unused"] = math.nan
+    elif problem == "shots_inf":
+        data["experiment"]["shots"] = math.inf
+    else:
+        circuit["operations"][0]["if"] = [0, 0.75]
+    path = tmp_path / "inconsistent.qcs"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(FormatError):
+        load_project(path)
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_bad_variable_does_not_replace_previous_value(value):
+    model = CircuitModel()
+    model.set_variable("theta", 0.25)
+    with pytest.raises(ValueError):
+        model.set_variable("theta", value)
+    assert model.variables["theta"] == 0.25

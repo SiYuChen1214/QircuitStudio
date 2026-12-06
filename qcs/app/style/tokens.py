@@ -1,0 +1,333 @@
+"""設計權杖（design tokens）。
+
+所有顏色、字級、圓角、間距都從這裡算出來，QSS、電路畫布、matplotlib 都讀同一份。
+**程式碼裡不要寫死顏色。**
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any, Literal
+
+from qcs.app.style.contrast import (
+    HIGH_NON_TEXT_MIN,
+    HIGH_TEXT_MIN,
+    NON_TEXT_MIN,
+    TEXT_MIN,
+    contrast_ratio,
+    ensure_contrast,
+    readable_on,
+)
+from qcs.app.style.oklch import OKLCH, hex_to_oklch, oklch_to_hex
+from qcs.app.style.palette import NEUTRAL_CHROMA as NEUTRAL_C
+from qcs.app.style.palette import neutral
+
+Mode = Literal["light", "dark"]
+Tokens = dict[str, Any]
+
+DENSITY_FACTOR = {"compact": 0.75, "standard": 1.0, "comfortable": 1.25}
+# 動態效果（毫秒）：開／減少／關。關＝0，讓動畫立刻結束
+MOTION_MS = {"on": (120, 220), "reduced": (60, 110), "off": (0, 0)}
+# 介面切換的彈簧（阻尼比, 響應時間秒）。阻尼比 1.0＝不過衝：只有「帶著動量的手勢」才該有彈跳，切換分頁沒有手勢
+MOTION_SPRING = {"on": (1.0, 0.55), "reduced": (1.0, 0.35)}
+
+# 閘類別色：色相固定（同類同色），明度與彩度跟著主題調整
+# 「固定色環」的相位 0 顏色：所有主題一樣，同一個相位在哪個主題都是同一個顏色
+FIXED_PHASE0 = "#0a84ff"
+
+GATE_HUES: dict[str, float] = {
+    "pauli": 25.0,
+    "clifford": 255.0,
+    "phase": 150.0,
+    "rotation": 305.0,
+    "multi": 70.0,
+    "measure": 0.0,  # 彩度為 0 的灰色
+    "custom": 200.0,
+}
+
+# ── 對比度檢查清單 ────────────────────────────────────
+# （前景權杖, 背景權杖, 最低對比度）。**唯一的一份**：
+# 測試逐項檢查，也檢查 QSS 樣板裡用作文字色的權杖都在這張表裡。
+_TEXT_BGS = ("color.bg", "color.surface", "color.card", "color.surface-raised")
+
+CONTRAST_PAIRS: tuple[tuple[str, str, float], ...] = (
+    *(
+        (fg, bg, TEXT_MIN)
+        for fg in ("color.text", "color.text-muted", "color.accent-text")
+        for bg in _TEXT_BGS
+    ),
+    ("color.on-accent", "color.accent", TEXT_MIN),
+    ("color.on-error", "color.error", TEXT_MIN),
+    ("color.on-accent-container", "color.accent-container", TEXT_MIN),
+    ("color.text", "color.accent-container", TEXT_MIN),
+    *(
+        (fg, bg, TEXT_MIN)
+        for fg in ("color.success", "color.warning", "color.error")
+        for bg in ("color.bg", "color.card")
+    ),
+    *(
+        (f"gate.{name}.on", f"gate.{name}{end}", TEXT_MIN)
+        for name in GATE_HUES
+        for end in ("", ".hi", ".lo")
+    ),
+    ("color.border-strong", "color.card", NON_TEXT_MIN),
+    ("color.border-strong", "color.bg", NON_TEXT_MIN),
+    ("color.focus-ring", "color.card", NON_TEXT_MIN),
+    ("color.focus-ring", "color.bg", NON_TEXT_MIN),
+)
+
+# 依 WCAG，停用的元件不要求對比度，所以不在上表；QSS 樣板用了它也不算違規。
+CONTRAST_EXEMPT_TEXT_TOKENS = frozenset({"color.text-disabled"})
+
+
+def contrast_pairs(contrast: str = "standard") -> tuple[tuple[str, str, float], ...]:
+    """某個對比等級要通過的檢查清單：高對比把 4.5 拉到 7、3 拉到 4.5。"""
+    if contrast != "high":
+        return CONTRAST_PAIRS
+    scale = {TEXT_MIN: HIGH_TEXT_MIN, NON_TEXT_MIN: HIGH_NON_TEXT_MIN}
+    return tuple((fg, bg, scale[minimum]) for fg, bg, minimum in CONTRAST_PAIRS)
+
+
+def _neutral(lightness: float, hue: float) -> str:
+    """中性色。純白與純黑不帶色調，否則「最高對比」會變成帶一點色的灰。"""
+    return neutral(lightness, hue, 0.0 if lightness in (0.0, 1.0) else NEUTRAL_C)
+
+
+def _gate_set(base: OKLCH, text_min: float, on: str | None = None) -> dict[str, str]:
+    """一類閘的顏色：本體、上淺（.hi）、下深（.lo）與文字色（.on）。
+
+    文字色挑黑或白中，對三個色都比較清楚的那個；仍不夠（例如使用者指定了中間亮度的顏色）
+    就微調明度，直到每一個都達到 text_min。
+    """
+    lightness, chroma, hue = base
+    variants: dict[str, OKLCH] = {
+        "": (lightness, chroma, hue),
+        ".hi": (min(lightness + 0.17, 0.95), chroma * 0.4, hue),
+        ".lo": (max(lightness - 0.03, 0.0), chroma * 1.1, hue),
+    }
+    hexes = {k: oklch_to_hex(v) for k, v in variants.items()}
+    if on is None:
+        on = max(
+            ("#000000", "#ffffff"),
+            key=lambda c: min(contrast_ratio(c, h) for h in hexes.values()),
+        )
+    out = {}
+    for key, value in variants.items():
+        color = hexes[key]
+        if contrast_ratio(on, color) < text_min:
+            color = ensure_contrast(value, [on], text_min)
+        out[key] = color
+    out["on"] = on
+    return out
+
+
+def build_tokens(
+    mode: Mode = "light",
+    accent: str = "#b48cff",
+    *,
+    font_size: int = 14,
+    radius: int = 16,
+    density: str = "standard",
+    font_ui: str = "IBM Plex Sans TC",
+    font_mono: str = "SF Mono",
+    contrast: str = "standard",
+    surface: str = "glass",
+    motion: str = "on",
+    gate_colors: dict[str, str] | None = None,
+    overrides: dict[str, Any] | None = None,
+) -> Tokens:
+    """產生完整的權杖字典。
+
+    contrast：standard（文字 ≥ 4.5）或 high（文字 ≥ 7）。
+    surface：glass（半透明玻璃＋漸層背景）或 flat（不透明、無漸層：紙本與高對比用）。
+    gate_colors：使用者指定的閘類別色 {類別: #rrggbb}，會為了文字清楚而微調明度。
+    overrides：使用者／外掛的權杖片段，最後覆蓋上去。
+    """
+    accent_l, accent_c, hue = hex_to_oklch(accent)
+    light = mode == "light"
+    high = contrast == "high"
+    flat = surface == "flat" or high  # 高對比一律用不透明的面板
+    text_min = HIGH_TEXT_MIN if high else TEXT_MIN
+    non_text_min = HIGH_NON_TEXT_MIN if high else NON_TEXT_MIN
+    t: Tokens = {"mode": mode, "theme.contrast": contrast, "theme.surface": surface}
+
+    # ── 中性色（背景、表面、卡片）──────────────────────
+    if light and high:
+        levels = {"bg": 1.0, "surface": 0.97, "card": 1.0, "surface-raised": 1.0}
+        border_l, text_l, muted_l = 0.45, 0.0, 0.28
+    elif light and flat:  # 紙本
+        levels = {"bg": 1.0, "surface": 0.985, "card": 1.0, "surface-raised": 1.0}
+        border_l, text_l, muted_l = 0.84, 0.18, 0.40
+    elif light:
+        levels = {"bg": 0.955, "surface": 0.975, "card": 0.992, "surface-raised": 0.997}
+        border_l, text_l, muted_l = 0.90, 0.22, 0.42
+    elif high:
+        levels = {"bg": 0.0, "surface": 0.10, "card": 0.08, "surface-raised": 0.14}
+        border_l, text_l, muted_l = 0.75, 1.0, 0.90
+    elif flat:
+        levels = {"bg": 0.0, "surface": 0.15, "card": 0.18, "surface-raised": 0.22}
+        border_l, text_l, muted_l = 0.34, 0.92, 0.76
+    else:
+        # AMOLED：底色純黑，卡片只比黑亮一點（仿 Anuppuccin 的 Extend + AMOLED）
+        levels = {"bg": 0.0, "surface": 0.15, "card": 0.18, "surface-raised": 0.22}
+        border_l, text_l, muted_l = 0.30, 0.90, 0.74
+    for name, lightness in levels.items():
+        t[f"color.{name}"] = _neutral(lightness, hue)
+    # 裝飾用的細分隔線，標準主題不要求對比度；高對比主題下要看得清楚，所以拉到邊框等級
+    t["color.border"] = _neutral(border_l, hue)
+    if flat:
+        # 平面：沒有漸層，兩端和底色相同
+        t["color.bg-top"] = t["color.bg-bottom"] = t["color.bg"]
+    else:
+        # 視窗底色是兩端帶一點主色的斜向漸層（液態玻璃的「背景光」）。
+        # 兩端也要納入文字對比度的檢查，因為半透明面板底下就是這片漸層。
+        if light:
+            top, bottom = (0.972, 0.022, hue), (0.925, 0.038, (hue + 28.0) % 360.0)
+        else:
+            top, bottom = (0.0, 0.0, hue), (0.07, 0.030, (hue + 28.0) % 360.0)
+        t["color.bg-top"] = oklch_to_hex(top)
+        t["color.bg-bottom"] = oklch_to_hex(bottom)
+    backgrounds = [t[f"color.{n}"] for n in ("bg", "surface", "card", "surface-raised")]
+    backgrounds += [t["color.bg-top"], t["color.bg-bottom"]]
+
+    # ── 文字 ──────────────────────────────────────────
+    t["color.text"] = ensure_contrast((text_l, NEUTRAL_C, hue), backgrounds, text_min)
+    t["color.text-muted"] = ensure_contrast((muted_l, NEUTRAL_C, hue), backgrounds, text_min)
+    t["color.text-disabled"] = _neutral(0.62 if light else 0.5, hue)
+    # 圖表框（直方圖、狀態向量、布洛赫球外面那圈細框）：預設和文字同色（白色細框）；
+    # 主題可以覆寫成較淡的髮絲線（Studio 風格主題就是）
+    t["color.frame"] = t["color.text"]
+    t["color.phase0"] = (
+        ""  # 相位 0 的顏色；空字串＝沿用強調色（設定「相位配色」選固定色環時才有值）
+    )
+    t["color.border-strong"] = ensure_contrast(
+        (0.45 if high else 0.6, 0.015, hue), [t["color.card"], t["color.bg"]], non_text_min
+    )
+    if high:
+        t["color.border"] = t["color.border-strong"]
+
+    # ── 玻璃（半透明疊在漸層背景上）────────────────────
+    # 文字色在 bg／card 上已通過對比度；填色是白（淺色）或亮灰（深色）的半透明層，
+    # 疊上去之後亮度落在 bg 與 card 之間，所以不會比已檢查過的組合更差。
+    if flat:
+        # 平面主題把「玻璃」換成不透明的色：和面板底色相同，滑過時換成稍深（淺）或稍亮（深）
+        t["glass.fill"] = t["color.card"]
+        t["glass.fill-strong"] = t["color.surface-raised"]
+        t["glass.hover"] = _neutral((0.90 if high else 0.94) if light else 0.24, hue)
+        t["glass.border"] = t["color.border"]
+        t["glass.edge"] = t["color.border-strong"]
+    elif light:
+        t["glass.fill"] = "rgba(255, 255, 255, 58%)"
+        t["glass.fill-strong"] = "rgba(255, 255, 255, 78%)"
+        t["glass.hover"] = "rgba(255, 255, 255, 90%)"
+        t["glass.border"] = "rgba(255, 255, 255, 85%)"
+        t["glass.edge"] = "rgba(30, 40, 70, 12%)"
+    else:
+        t["glass.fill"] = "rgba(255, 255, 255, 5%)"
+        t["glass.fill-strong"] = "rgba(255, 255, 255, 9%)"
+        t["glass.hover"] = "rgba(255, 255, 255, 16%)"
+        t["glass.border"] = "rgba(255, 255, 255, 11%)"
+        t["glass.edge"] = "rgba(0, 0, 0, 35%)"
+
+    # ── 強調色 ────────────────────────────────────────
+    if high:
+        # 填色與其上的文字（純白或純黑）要有 7:1，所以把使用者選的色壓暗（淺）或提亮（深）
+        on_accent = "#ffffff" if light else "#000000"
+        accent_fill = ensure_contrast((accent_l, accent_c, hue), [on_accent], text_min)
+    else:
+        # 使用者選的色要保留，但明度夾在合理範圍，才不會整片太淺或太暗
+        lo, hi = (0.40, 0.72) if light else (0.50, 0.80)
+        accent_fill = oklch_to_hex((min(max(accent_l, lo), hi), accent_c, hue))
+        on_accent = readable_on(accent_fill)
+    t["color.accent"] = accent_fill
+    t["color.on-accent"] = on_accent
+    t["color.accent-text"] = ensure_contrast((accent_l, accent_c, hue), backgrounds, text_min)
+    container_l = 0.92 if light else (0.25 if high else 0.32)
+    container = oklch_to_hex((container_l, min(accent_c, 0.07), hue))
+    t["color.accent-container"] = container
+    t["color.on-accent-container"] = ensure_contrast(
+        (0.25 if light else 0.92, min(accent_c, 0.08), hue), [container], text_min
+    )
+    t["color.focus-ring"] = ensure_contrast(
+        (accent_l, max(accent_c, 0.1), hue), [t["color.card"], t["color.bg"]], non_text_min
+    )
+
+    # ── 狀態色（色相固定）─────────────────────────────
+    for name, h in (("success", 150.0), ("warning", 75.0), ("error", 25.0)):
+        base = (0.55 if light else 0.78, 0.15, h)
+        t[f"color.{name}"] = ensure_contrast(base, [t["color.bg"], t["color.card"]], text_min)
+        # 填滿狀態色的按鈕上的圖示／文字。高對比固定用純白／純黑，才保證 7:1
+        t[f"color.on-{name}"] = (
+            ("#ffffff" if light else "#000000") if high else readable_on(t[f"color.{name}"])
+        )
+
+    # ── 閘類別色 ──────────────────────────────────────
+    custom_colors = gate_colors or {}
+    for name, h in GATE_HUES.items():
+        if name in custom_colors:
+            base_color = hex_to_oklch(custom_colors[name])
+        else:
+            base_color = ((0.68 if light else 0.76), 0.0 if name == "measure" else 0.13, h)
+        # 高對比一律黑字（填色提亮到 7:1）；標準主題由 _gate_set 挑黑或白
+        parts = _gate_set(base_color, text_min, on="#000000" if high else None)
+        t[f"gate.{name}"] = parts[""]
+        t[f"gate.{name}.hi"] = parts[".hi"]
+        t[f"gate.{name}.lo"] = parts[".lo"]
+        t[f"gate.{name}.on"] = parts["on"]
+
+    # ── 字型 ──────────────────────────────────────────
+    t["font.ui"] = font_ui
+    t["font.mono"] = font_mono
+    t["font.ui.prefer"] = ""  # 主題想用的字型候選清單（「A, B」），有裝才用；空字串 = 不指定
+    t["font.sans"] = font_ui  # 實際用的無襯線字（主題偏好的字型有裝就用它；視窗層填入）
+    t["font.headline.prefer"] = (
+        ""  # 大標題（標題、小標、大數字）用的 Display 版字型候選；空字串 = 同內文襯線字
+    )
+    t["font.headline"] = font_ui  # 實際用的大標題字型（視窗層填入）
+    t["font.cjk.prefer"] = (
+        ""  # 中文字（介面）的候選；英文字型沒有中文時由它補。空字串 = 用外觀設定的字型
+    )
+    t["font.cjk.serif.prefer"] = ""  # 中文字（內文與標題）的襯線候選
+    t["font.cjk"] = font_ui  # 實際用的中文介面字型（視窗層填入）
+    t["font.cjk.serif"] = font_ui  # 實際用的中文襯線字型（視窗層填入）
+    t["font.mono.prefer"] = ""  # 主題想用的等寬字型候選；有裝才用，空字串 = 照外觀設定
+    t["font.display.prefer"] = ""  # 標題用的字型候選（襯線體）；空字串 = 和內文同一個字型
+    t["font.display"] = font_ui  # 實際用的標題字型：視窗層依 prefer 挑有裝的，沒有就用內文字型
+    t["font.tracking"] = 0.0  # 字距（像素），負數收緊
+    t["icon.chevron-down"] = (
+        ""  # 下拉選單的小箭頭圖檔路徑；由視窗層（gui/theme/engine.py）畫好後填入
+    )
+    t["font.size.base"] = font_size
+    for step, power in (("xs", -2), ("sm", -1), ("base", 0), ("lg", 1), ("xl", 2), ("2xl", 3)):
+        t[f"font.size.{step}"] = round(font_size * 1.125**power)
+
+    # ── 圓角 ──────────────────────────────────────────
+    t["radius.xs"] = round(radius * 0.3)  # 勾選框等很小的元件（預設 16 時是 5）
+    t["radius.sm"] = round(radius * 0.4)
+    t["radius.md"] = round(radius * 0.7)
+    t["radius.lg"] = radius
+    t["radius.xl"] = round(radius * 1.4)
+    # 「膠囊」：Qt 的 QSS 不會把過大的圓角夾到高度一半（會直接變方形），所以不能用 999。
+    # 控制項用 min-height 固定在 28 px 以上，圓角取 14～20 就是完整的半圓端。
+    # 分頁只有約 24 px 高；Qt 的圓角超過高度一半會退回方角，所以分頁圓角最多 10
+    t["radius.tab"] = min(radius, 10)
+    t["radius.pill"] = min(max(round(radius * 0.9), 0), 20) if radius > 0 else 0
+
+    # ── 間距（4 px 格線 × 密度）─────────────────────
+    factor = DENSITY_FACTOR.get(density, 1.0)
+    for i in range(1, 9):
+        t[f"space.{i}"] = round(4 * i * factor)
+    t["density"] = density
+
+    # ── 動態 ──────────────────────────────────────────
+    t["motion"] = motion
+    t["motion.fast"], t["motion.normal"] = MOTION_MS.get(motion, MOTION_MS["on"])
+
+    if overrides:
+        t.update(overrides)
+    # 方形內容放進圓角框時要往內縮多少：圓弧在 45° 離邊 r × (1 − cos45°) ≈ 0.29 r，縮進這麼多，
+    # 內容的方角就剛好不超出圓弧。依「最後的」圓角算（主題與使用者片段可能改了 radius.*），
+    # 所以換主題、改圓角時表格與文字框的內縮會一起變，不用一個一個元件去調
+    t["inset.lg"] = math.ceil(float(t["radius.lg"]) * 0.3)
+    t["inset.md"] = math.ceil(float(t["radius.md"]) * 0.3)
+    return t

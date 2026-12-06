@@ -1,0 +1,98 @@
+"""LaTeX 匯出與使用者自存範本。"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from qcs.core.io.latex import to_latex
+from qcs.core.model import CircuitModel
+from qcs.core.templates import TEMPLATES
+from qcs.core.templates.user import (
+    delete_user_template,
+    load_user_templates,
+    refresh_user_templates,
+    save_user_template,
+    slugify,
+)
+
+
+def bell() -> CircuitModel:
+    return TEMPLATES.get("bell.phi_plus").build()
+
+
+def test_latex_source_has_the_qcircuit_structure() -> None:
+    text = to_latex(bell())
+    assert r"\documentclass" in text and r"\Qcircuit" in text
+    assert r"\gate{\mathrm{H}}" in text and r"\targ" in text
+
+
+def test_latex_handles_measure_barrier_and_conditions() -> None:
+    for template_id in ("teleport", "deutsch_jozsa", "grover", "adder"):
+        text = to_latex(TEMPLATES.get(template_id).build())
+        assert r"\Qcircuit" in text
+    assert r"\meter" in to_latex(TEMPLATES.get("teleport").build())
+
+
+def test_latex_of_an_empty_circuit_still_works() -> None:
+    assert r"\Qcircuit" in to_latex(CircuitModel(num_qubits=2))
+
+
+def test_user_template_roundtrip_keeps_variables_and_columns(tmp_path) -> None:
+    model = bell()
+    model.set_variable("theta", 0.5)
+    model.operations.append(model.new_operation("ry", (1,), ("theta*2",)))
+    save_user_template(tmp_path, "我的 Bell／測試", model)  # 「／」不能放進檔名
+    found, warnings = load_user_templates(tmp_path)
+    assert warnings == [] and len(found) == 1
+    built = found[0].build()
+    assert built.operations == model.operations and built.variables == {"theta": 0.5}
+    assert found[0].title_literal == "我的 Bell／測試" and found[0].group == "user"
+
+
+def test_saving_twice_with_the_same_name_overwrites(tmp_path) -> None:
+    save_user_template(tmp_path, "a", bell())
+    save_user_template(tmp_path, "a", CircuitModel(num_qubits=3))
+    found, _ = load_user_templates(tmp_path)
+    assert len(found) == 1 and found[0].num_qubits == 3
+
+
+def test_broken_template_files_are_skipped_with_a_warning(tmp_path) -> None:
+    save_user_template(tmp_path, "good", bell())
+    (tmp_path / "bad.qcs.json").write_text("不是 JSON", encoding="utf-8")
+    (tmp_path / "worse.qcs.json").write_text(
+        json.dumps(
+            {
+                "format_version": 1,
+                "name": "x",
+                "circuit": {
+                    "num_qubits": 2,
+                    "operations": [{"id": 1, "gate": "nope", "qubits": [0]}],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    found, warnings = load_user_templates(tmp_path)
+    assert [t.title_literal for t in found] == ["good"]
+    assert len(warnings) == 2
+
+
+def test_refresh_registers_and_delete_removes(tmp_path) -> None:
+    save_user_template(tmp_path, "mine", bell())
+    try:
+        assert refresh_user_templates(tmp_path) == []
+        assert "user.mine" in TEMPLATES
+        delete_user_template(tmp_path, "user.mine")
+        assert "user.mine" not in TEMPLATES and not list(tmp_path.glob("*.qcs.json"))
+        with pytest.raises(ValueError, match="自己存的"):
+            delete_user_template(tmp_path, "bell.phi_plus")
+    finally:
+        TEMPLATES.unregister_owner("user")
+
+
+def test_names_must_not_be_empty_or_only_symbols() -> None:
+    for bad in ("", "   ", '/\\:*?"<>|', "..."):
+        with pytest.raises(ValueError, match="名稱"):
+            slugify(bad)
