@@ -26,16 +26,34 @@ from qcs.core.expr import pretty
 from qcs.core.model import CircuitModel, Operation
 from qcs.core.model.layout import compute_columns
 
-ROW_H = 56  # 量子線的間距
-COL_W = 64  # 欄寬
+# 版面尺寸（標準密度）。ROW_H、COL_W、TILE 會依外觀設定的「密度」縮放（見 apply_density），
+# 所以讀取時一律在函式裡查模組變數，不要在別處複製這幾個值
+BASE_ROW_H = 56  # 量子線的間距
+BASE_COL_W = 64  # 欄寬
+BASE_TILE = 40  # 單位元閘方塊大小
+# 畫布的密度縮放比外觀的間距溫和：閘裡的文字大小不跟著變，方塊縮太小字會放不下
+CANVAS_DENSITY = {"compact": 0.85, "standard": 1.0, "comfortable": 1.15}
+ROW_H = BASE_ROW_H
+COL_W = BASE_COL_W
 LEFT = 78  # 左邊留給 q[i] 標籤
 TOP = 32
-TILE = 40  # 單位元閘方塊大小
+TILE = BASE_TILE
+HOVER_ALPHA = 170  # 滑鼠移到閘上時外框的不透明度（0～255）
 MIN_COLS = 8  # 空電路也畫出這麼多欄寬的線，才看得出「可以放在哪」
 
 OP_ID = 0  # QGraphicsItem.data 的鍵：這個圖形屬於哪個閘
 ROLE = 1  # QGraphicsItem.data 的鍵：和「選取」有關的圖形（tile／frame／barrier），只改選取時用
 FRAME_Z = 1.99  # 多位元閘的選取框：比其他圖形（2）低一點，之後才加上的框也不會蓋住條件標籤
+
+
+def apply_density(density: str) -> bool:
+    """依外觀設定的密度改畫布的量子線間距、欄寬、閘方塊大小。回傳尺寸有沒有改變。"""
+    global ROW_H, COL_W, TILE
+    factor = CANVAS_DENSITY.get(density, 1.0)
+    new = (round(BASE_ROW_H * factor), round(BASE_COL_W * factor), round(BASE_TILE * factor))
+    changed = new != (ROW_H, COL_W, TILE)
+    ROW_H, COL_W, TILE = new
+    return changed
 
 
 def short_params(params: tuple[str, ...]) -> str:
@@ -84,6 +102,8 @@ class CircuitScene(QGraphicsScene):
         hint_text: str = "",
         label_prefix: str = "q",
     ) -> None:
+        apply_density(str(tokens.get("density", "standard")))
+        self._hover: int | None = None
         self._wires = []  # clear() 會刪掉舊的線；視窗大小事件可能在中間進來，不能還拿著已刪掉的線
         self._step_marker = None  # clear() 期間可能重入逐步檢視的更新，先斷開舊圖形參照
         self._step_extras = []
@@ -217,6 +237,21 @@ class CircuitScene(QGraphicsScene):
         for op_id in (self._selected ^ selected) & set(self.op_items):
             self._apply_selected(op_id, op_id in selected)
         self._selected = selected
+
+    def set_hover(self, op_id: int | None) -> None:
+        """滑鼠移到某個閘上：外框浮出一圈淡淡的焦點色（已選取的閘本來就有粗框，不動）。"""
+        old = getattr(self, "_hover", None)
+        if op_id == old:
+            return
+        self._hover = op_id
+        for target, on in ((old, False), (op_id, True)):
+            if target is None or target not in self.op_items or target in self._selected:
+                continue
+            focus = QColor(self._tokens["color.focus-ring"])
+            focus.setAlpha(HOVER_ALPHA)
+            for item in self.op_items[target]:
+                if item.data(ROLE) == "tile":
+                    item.setPen(QPen(focus, 2) if on else QPen(Qt.PenStyle.NoPen))
 
     def _apply_selected(self, op_id: int, on: bool) -> None:
         tokens = self._tokens

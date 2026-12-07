@@ -157,7 +157,7 @@ def test_active_needs_enabled_and_no_error() -> None:
 
 # ── {{權杖}} 替換 ────────────────────────────────────────
 def test_snippet_qss_placeholders_follow_the_theme() -> None:
-    css = "QLabel { color: {{color.accent}}; border-radius: {{radius.lg}}px; }"
+    css = "QLabel { color: {{color.accent}}; background: {{color.bg}}; border-radius: {{radius.lg}}px; }"
     dark, light = build_tokens("dark"), build_tokens("light")
     assert dark["color.accent"] in render_snippet_qss(css, dark)
     assert render_snippet_qss(css, dark) != render_snippet_qss(css, light)

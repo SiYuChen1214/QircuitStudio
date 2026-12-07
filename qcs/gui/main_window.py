@@ -46,6 +46,8 @@ TOOLBAR_COMMANDS = ("edit.undo", "edit.redo", "sim.run", "sim.cancel")  # 工具
 
 
 class MainWindow(QMainWindow):
+    STATUS_GATE_KINDS = 3  # 狀態列最多列出幾種閘（其餘在提示裡）
+
     def __init__(self, ctx: AppContext, *, restore_layout: bool = True) -> None:
         super().__init__()
         self.ctx = ctx
@@ -310,12 +312,16 @@ class MainWindow(QMainWindow):
         self.qubits_label.setText(self.ctx.tr("status.qubits", qubits=model.num_qubits))
         self.depth_label.setText(self.ctx.tr("status.depth", depth=model.depth()))
         counts = model.gate_counts()
-        detail = lmsg("gui.dialogs.template_dialog.01").join(
-            f"{g.upper()}×{n}" for g, n in sorted(counts.items())
+        parts = [f"{g.upper()}×{n}" for g, n in sorted(counts.items())]
+        sep = lmsg("gui.dialogs.template_dialog.01")
+        # 狀態列很窄：只列前 3 種，其餘用「…」帶過，完整清單放在提示裡（不會被切成半截）
+        shown = sep.join(parts[: self.STATUS_GATE_KINDS]) + (
+            "…" if len(parts) > self.STATUS_GATE_KINDS else ""
         )
-        self.gates_label.setText(
-            self.ctx.tr("status.gates", count=len(model.operations))
-            + (lmsg("gui.main_window.01", detail=detail) if detail else "")
+        head = self.ctx.tr("status.gates", count=len(model.operations))
+        self.gates_label.setText(head + (lmsg("gui.main_window.01", detail=shown) if shown else ""))
+        self.gates_label.setToolTip(
+            head + (lmsg("gui.main_window.01", detail=sep.join(parts)) if parts else "")
         )
 
     def _update_run_summary(self, *_args) -> None:

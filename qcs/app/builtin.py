@@ -12,7 +12,9 @@ from qcs.app.settings import SettingSpec
 from qcs.app.style.themes import BUILTIN_THEMES, DEFAULT_THEME, is_valid_theme_id, opposite_theme
 from qcs.app.style.tokens import GATE_HUES
 
-DEFAULT_ACCENT = "#b48cff"  # 量子紫：黑底上對比高，和布洛赫球的紫相呼應
+DEFAULT_ACCENT = (
+    "#0066cc"  # 藍：和 Studio 主題的強調色一致（原本是量子紫，基本款和 Studio 看起來像兩個產品）
+)
 SECTION_APPEARANCE = "section.appearance"
 SECTION_GENERAL = "section.general"
 SECTION_RESULTS = "section.results"

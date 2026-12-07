@@ -231,6 +231,9 @@ class TranspilePanel(QWidget):
         self.table.setHorizontalHeaderLabels(
             [tr(f"transpile.col.{c}") for c in ("depth", "size", "two_qubit", "equivalent")]
         )
+        equiv_header = self.table.horizontalHeaderItem(3)
+        if equiv_header is not None:  # 欄名縮成「等價」，完整意思放在提示
+            equiv_header.setToolTip(tr("transpile.col.equivalent.tip"))
         self.table.setVerticalHeaderLabels(
             [tr("transpile.row.original")]
             + [tr("transpile.row.level", level=lv) for lv in LEVEL_ROWS[1:]]

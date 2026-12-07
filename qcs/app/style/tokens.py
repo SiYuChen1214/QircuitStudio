@@ -123,7 +123,7 @@ def _gate_set(base: OKLCH, text_min: float, on: str | None = None) -> dict[str, 
 
 def build_tokens(
     mode: Mode = "light",
-    accent: str = "#b48cff",
+    accent: str = "#0066cc",
     *,
     font_size: int = 14,
     radius: int = 16,

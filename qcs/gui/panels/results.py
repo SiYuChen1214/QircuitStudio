@@ -236,7 +236,7 @@ class _ResultPanel(QWidget):
 
 
 class HistogramPanel(_ResultPanel):
-    MIN_HEIGHT = 330  # 控制列＋狀態標籤＋至少 ~170 px 高的圖（再矮，標題、圖例與長條上的數字會互相疊住，實測 125 px 就疊了）
+    MIN_HEIGHT = 296  # 控制列（狀態列與標籤同一排，共兩排）＋至少 ~170 px 高的圖（再矮，標題、圖例與長條上的數字會互相疊住，實測 125 px 就疊了）
 
     def __init__(self, ctx: AppContext) -> None:
         super().__init__(ctx, "HistogramPanel")
@@ -735,6 +735,11 @@ class BlochPanel(_ResultPanel):
         self.display_button.setObjectName("BlochDisplay")
         self.display_button.setText(ctx.tr("results.bloch.display"))
         self.display_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        # 文字加上內距與下拉箭頭的位置才不會被切（依字型量，換字型、換語言都跟著變）
+        label_width = self.display_button.fontMetrics().horizontalAdvance(
+            self.display_button.text()
+        )
+        self.display_button.setMinimumWidth(label_width + 40)
         menu = QMenu(self.display_button)
         self.display_actions: dict[str, QAction] = {}
         for name in BLOCH_TOGGLES:

@@ -39,7 +39,7 @@ class HueOrbit(QWidget):
     previewed = Signal(str)  # 拖動中：#rrggbb
     committed = Signal(str)  # 放開、鍵盤
 
-    def __init__(self, color: str = "#b48cff", ctx: Any = None, parent: QWidget | None = None):
+    def __init__(self, color: str = "#0066cc", ctx: Any = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("HueOrbit")
         self.setProperty("qcsRole", "hue-orbit")

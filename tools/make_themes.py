@@ -62,7 +62,7 @@ THEMES: dict[str, dict[str, Any]] = {
             "color.border": "#e0e0e0",  # hairline
             "color.border-strong": "#7a7a7a",  # ink-muted-48
             "color.text": "#1d1d1f",  # ink
-            "color.text-muted": "#6e6e73",
+            "color.text-muted": "#595959",
             "color.text-disabled": "#a1a1a6",
         },
         "hover": "#f0f0f2",

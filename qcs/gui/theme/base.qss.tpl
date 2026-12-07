@@ -425,7 +425,7 @@ QLabel#RoundedTipBody {
     font-size: {{font.size.sm}}px;
 }
 
-/* ── 閘清單的方塊：不依類別上色，統一用玻璃膠囊；滑過與按下用主色提示 ── */
+/* ── 閘清單的方塊：玻璃膠囊；邊框依類別上色（和畫布上的閘同一組 gate.* 權杖），滑過與按下用類別色填滿 ── */
 QToolButton[qcsGate] {
     padding: 0px;
     background: {{glass.fill-strong}};
@@ -448,6 +448,90 @@ QToolButton[qcsGate][qcsPicked="true"] {
     border: 2px solid {{color.accent}};
 }
 /* 不能用（電路的位元數不夠這個閘）：降低對比，不能互動 */
+QToolButton[qcsGate]:disabled {
+    background: transparent;
+    color: {{color.text-disabled}};
+    border: 1px dashed {{color.border}};
+}
+
+/* 類別色：邊框用該類別的色；滑過與按下時整顆填成該類別色（文字用 gate.*.on，保證對比） */
+QToolButton[qcsGate="pauli"] {
+    border: 1px solid {{gate.pauli}};
+}
+QToolButton[qcsGate="pauli"]:hover, QToolButton[qcsGate="pauli"]:pressed {
+    background: {{gate.pauli}};
+    color: {{gate.pauli.on}};
+    border: 1px solid {{gate.pauli}};
+}
+QToolButton[qcsGate="pauli"][qcsPicked="true"] {
+    border: 2px solid {{gate.pauli}};
+}
+QToolButton[qcsGate="clifford"] {
+    border: 1px solid {{gate.clifford}};
+}
+QToolButton[qcsGate="clifford"]:hover, QToolButton[qcsGate="clifford"]:pressed {
+    background: {{gate.clifford}};
+    color: {{gate.clifford.on}};
+    border: 1px solid {{gate.clifford}};
+}
+QToolButton[qcsGate="clifford"][qcsPicked="true"] {
+    border: 2px solid {{gate.clifford}};
+}
+QToolButton[qcsGate="phase"] {
+    border: 1px solid {{gate.phase}};
+}
+QToolButton[qcsGate="phase"]:hover, QToolButton[qcsGate="phase"]:pressed {
+    background: {{gate.phase}};
+    color: {{gate.phase.on}};
+    border: 1px solid {{gate.phase}};
+}
+QToolButton[qcsGate="phase"][qcsPicked="true"] {
+    border: 2px solid {{gate.phase}};
+}
+QToolButton[qcsGate="rotation"] {
+    border: 1px solid {{gate.rotation}};
+}
+QToolButton[qcsGate="rotation"]:hover, QToolButton[qcsGate="rotation"]:pressed {
+    background: {{gate.rotation}};
+    color: {{gate.rotation.on}};
+    border: 1px solid {{gate.rotation}};
+}
+QToolButton[qcsGate="rotation"][qcsPicked="true"] {
+    border: 2px solid {{gate.rotation}};
+}
+QToolButton[qcsGate="multi"] {
+    border: 1px solid {{gate.multi}};
+}
+QToolButton[qcsGate="multi"]:hover, QToolButton[qcsGate="multi"]:pressed {
+    background: {{gate.multi}};
+    color: {{gate.multi.on}};
+    border: 1px solid {{gate.multi}};
+}
+QToolButton[qcsGate="multi"][qcsPicked="true"] {
+    border: 2px solid {{gate.multi}};
+}
+QToolButton[qcsGate="measure"] {
+    border: 1px solid {{gate.measure}};
+}
+QToolButton[qcsGate="measure"]:hover, QToolButton[qcsGate="measure"]:pressed {
+    background: {{gate.measure}};
+    color: {{gate.measure.on}};
+    border: 1px solid {{gate.measure}};
+}
+QToolButton[qcsGate="measure"][qcsPicked="true"] {
+    border: 2px solid {{gate.measure}};
+}
+QToolButton[qcsGate="custom"] {
+    border: 1px solid {{gate.custom}};
+}
+QToolButton[qcsGate="custom"]:hover, QToolButton[qcsGate="custom"]:pressed {
+    background: {{gate.custom}};
+    color: {{gate.custom.on}};
+    border: 1px solid {{gate.custom}};
+}
+QToolButton[qcsGate="custom"][qcsPicked="true"] {
+    border: 2px solid {{gate.custom}};
+}
 QToolButton[qcsGate]:disabled {
     background: transparent;
     color: {{color.text-disabled}};
@@ -584,7 +668,8 @@ QWidget[qcsRole="check-cell"] {
 }
 QHeaderView::section {
     background: transparent;
-    color: {{color.text-muted}};
+    color: {{color.text}};
+    font-weight: 600;
     border: none;
     padding: {{space.1}}px;
 }
@@ -910,7 +995,7 @@ QLabel#StaleBanner {
     padding: 2px {{space.3}}px;
 }
 
-QPushButton:hover, QToolButton[qcsGate]:hover, QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {
+QPushButton:hover, QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {
     border-color: {{color.accent}};
 }
 

@@ -232,7 +232,7 @@ class SettingRow(QFrame):
 
     def _pick_color(self) -> None:
         current = self.ctx.settings.get(self.spec.id)
-        color = QColorDialog.getColor(QColor(current) if current else QColor("#b48cff"), self)
+        color = QColorDialog.getColor(QColor(current) if current else QColor("#0066cc"), self)
         if color.isValid():
             assert isinstance(self.editor, QLineEdit)
             self.editor.setText(color.name())

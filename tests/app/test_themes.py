@@ -122,7 +122,10 @@ def test_qss_template_renders_for_every_theme(theme_id: str) -> None:
 def test_standard_themes_keep_their_look() -> None:
     """淺色與深色是原本的樣子：改版不能偷偷改了配色。"""
     light, dark = tokens_for("light"), tokens_for("dark")
-    assert (light["color.bg"], dark["color.bg"]) == (build_tokens("light")["color.bg"], "#000000")
+    assert (light["color.bg"], dark["color.bg"]) == (
+        build_tokens("light", accent="#b48cff")["color.bg"],
+        "#000000",
+    )
     assert "rgba" in light["glass.fill"] and "rgba" in dark["glass.fill"]
 
 

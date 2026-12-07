@@ -76,6 +76,7 @@ class CircuitView(QGraphicsView):
         self.setObjectName("CircuitView")
         self.scene_ = CircuitScene()
         self.setScene(self.scene_)
+        self.viewport().setMouseTracking(True)  # 沒按著滑鼠也收得到移動：閘的 hover 外框
         self.setAcceptDrops(True)
         self.setRenderHint(self.renderHints().Antialiasing)
         self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
@@ -283,7 +284,13 @@ class CircuitView(QGraphicsView):
                 self.ctx.selection.set(ids)
         super().mousePressEvent(event)
 
+    def leaveEvent(self, event) -> None:
+        self.scene_.set_hover(None)
+        super().leaveEvent(event)
+
     def mouseMoveEvent(self, event) -> None:
+        if not event.buttons():  # 沒按著任何鍵：只是滑過，閘浮出外框
+            self.scene_.set_hover(self.op_at(event.position().toPoint()))
         if self._band_origin is not None and event.buttons() & Qt.MouseButton.LeftButton:
             rect = QRect(self._band_origin, event.position().toPoint()).normalized()
             if rect.size() != QSize(0, 0):

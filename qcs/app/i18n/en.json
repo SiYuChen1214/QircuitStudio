@@ -1303,6 +1303,7 @@
   "transpile.col.size": "Gates",
   "transpile.col.two_qubit": "2-qubit gates",
   "transpile.col.equivalent": "Equivalent",
+  "transpile.col.equivalent.tip": "Whether it is equivalent to the original circuit",
   "transpile.row.original": "Original circuit",
   "transpile.row.level": "Optimization level {level}",
   "transpile.equiv.yes": "Equivalent to the original: the transpiled circuit has the same unitary matrix (layout taken into account, global phase ignored)",
