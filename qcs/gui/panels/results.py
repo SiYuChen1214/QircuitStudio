@@ -52,7 +52,12 @@ from qcs.gui.widgets.copy_feedback import flash_copied
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.odometer import OdometerLabel
 from qcs.gui.widgets.phase_wheel import PhaseWheel
-from qcs.gui.widgets.result_status import ResultStatusBar, StaleBadge, set_stale_opacity
+from qcs.gui.widgets.result_status import (
+    ResultStatusBar,
+    StaleBadge,
+    set_stale_opacity,
+    status_row,
+)
 from qcs.gui.widgets.rounded_tip import hide_tip, show_tip
 from qcs.gui.widgets.step_banner import StepBanner
 from qcs.gui.widgets.view_glide import ViewGlide
@@ -275,10 +280,9 @@ class HistogramPanel(_ResultPanel):
         self.error_ratio.setWordWrap(True)
         self.error_ratio.setToolTip(ctx.tr("results.difference.tip"))
         self.error_ratio.hide()
-        card.body.addWidget(self.status_bar)
         # 直方圖是「取樣結果」（有限次測量的估計），選的是 Z 或 X 基底；沒有「第幾步」
         self.state_bar = StepBanner(ctx, basis=lambda: self._basis, sampled=True)
-        card.body.addWidget(self.state_bar)
+        card.body.addLayout(status_row(self.status_bar, self.state_bar))
         card.body.addLayout(controls)
         card.body.addWidget(self.error_ratio)
 

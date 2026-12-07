@@ -164,3 +164,16 @@ class ResultStatusBar(QWidget):
     def _spin(self) -> None:
         self._tick = (self._tick + 1) % len(SPINNER)
         self.icon.setText(SPINNER[self._tick])
+
+
+def status_row(status: QWidget, banner: QWidget) -> QHBoxLayout:
+    """結果狀態列（左，會伸縮）和狀態標籤（右）排在同一列。
+
+    原本各占一列，結果面板上方的控制列就吃掉三排高度，圖表被擠矮；合併後少一排。
+    """
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(12)
+    row.addWidget(status, 1)
+    row.addWidget(banner, 0)
+    return row

@@ -1085,7 +1085,7 @@ class DockingHost:
         "results": 0.28,
     }  # 畫布占中央欄高度的比例
     MAXIMIZED_RATIO = 0.94
-    RESULT_RATIO = 0.46  # 第一次有結果時，畫布占的比例（結果圖要有足夠的高度才讀得清楚）
+    RESULT_RATIO = 0.48  # 第一次有結果時，畫布占的比例（結果圖要有足夠的高度才讀得清楚）
     _auto_ratio: float | None = (
         None  # 程式自己設的比例；使用者手動拖過、或選了預設，就是 None 或不同
     )

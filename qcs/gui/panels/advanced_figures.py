@@ -31,6 +31,7 @@ from qcs.gui.panels.results import _ResultPanel, _unavailable_text, current_toke
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.mpl_view import FigureView
+from qcs.gui.widgets.result_status import status_row
 from qcs.gui.widgets.step_banner import StepBanner
 
 KINDS = ("ket", "qsphere", "city", "hinton", "paulivec", "unitary")
@@ -49,10 +50,9 @@ class AdvancedFiguresPanel(_ResultPanel):
         outer.setContentsMargins(0, 0, 0, 0)
         card = Card(object_name="AdvancedFiguresCard")
         outer.addWidget(card)
-        card.body.addWidget(self.status_bar)
         # 么正矩陣和「哪個態」無關（只看電路），其他圖看理想或含雜訊的態
         self.state_bar = StepBanner(ctx, source=self._state_source)
-        card.body.addWidget(self.state_bar)
+        card.body.addLayout(status_row(self.status_bar, self.state_bar))
 
         controls = QHBoxLayout()
         self.kind_box = QComboBox()

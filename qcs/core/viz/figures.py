@@ -346,12 +346,15 @@ def histogram_dots_figure(
         ax.set_axisbelow(True)
         for side in ("top", "right", "left", "bottom"):
             ax.spines[side].set_visible(False)
+        with_legend = legend and len(series) > 1
+        # 有圖例時標題抬高一格：圖例放在標題下方、靠左，不和右邊的欄標題（理想／含雜訊／變化）擠在同一列
+        title_pad = 38 if with_legend else 22
         if title:
-            ax.set_title(title, loc="left", pad=22, fontsize=11, fontweight="semibold")
+            ax.set_title(title, loc="left", pad=title_pad, fontsize=11, fontweight="semibold")
         if summary:  # 小型摘要（例如總變差距離）：標題同一列的右側
-            ax.set_title(summary, loc="right", pad=22, fontsize=9, color=muted)
-        if legend and len(series) > 1:
-            ax.legend(frameon=False, loc="lower right", bbox_to_anchor=(1.0, 1.0),
+            ax.set_title(summary, loc="right", pad=title_pad, fontsize=9, color=muted)
+        if with_legend:
+            ax.legend(frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.0),
                       ncol=len(series), borderaxespad=0.2, fontsize=9)  # fmt: skip
         fig.set_layout_engine("tight")
     return fig

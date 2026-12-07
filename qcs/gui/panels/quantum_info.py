@@ -50,6 +50,7 @@ from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import _ResultPanel, _unavailable_text
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.result_status import status_row
 from qcs.gui.widgets.step_banner import StepBanner
 
 DASH = "—"
@@ -121,9 +122,8 @@ class QuantumInfoPanel(_ResultPanel):
         outer.setContentsMargins(0, 0, 0, 0)
         card = Card(object_name="QuantumInfoCard")
         outer.addWidget(card)
-        card.body.addWidget(self.status_bar)
         self.state_bar = StepBanner(ctx, source=lambda: self.source.value)
-        card.body.addWidget(self.state_bar)
+        card.body.addLayout(status_row(self.status_bar, self.state_bar))
         self.stack_host = QWidget()
         self.stack = MotionStackedLayout(self.stack_host, ctx)
         self.empty = EmptyState(tr("results.empty.info.title"), tr("results.empty.info.body"))

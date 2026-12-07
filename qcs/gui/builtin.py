@@ -67,9 +67,9 @@ def make_canvas(ctx) -> QWidget:
     holder = QWidget()
     holder.setObjectName("CanvasPanel")
     layout = QVBoxLayout(holder)
-    layout.setContentsMargins(8, 8, 8, 8)
+    layout.setContentsMargins(1, 1, 1, 1)  # 畫布自己畫圓角底，貼著面板外框；不再多套一層留白
     card = Card(object_name="CanvasCard")
-    card.body.setContentsMargins(4, 4, 4, 4)
+    card.body.setContentsMargins(0, 0, 0, 0)
     card.body.addWidget(CircuitView(ctx))
     layout.addWidget(card)
     return holder
