@@ -214,6 +214,7 @@ class InspectorPanel(QWidget):
         hint.setObjectName("InspectorVariableHint")
         hint.setProperty("qcsRole", "muted")
         hint.setWordWrap(True)
+        hint.setToolTip(ctx.tr("inspector.variables.hint.tip"))
         self.var_box = QVBoxLayout()
         self.var_box.setSpacing(10)
         add = QPushButton(ctx.tr("inspector.add_variable"))

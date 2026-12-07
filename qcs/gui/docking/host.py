@@ -416,10 +416,10 @@ class FolderOutline(QWidget):
         from PySide6.QtGui import QPainter, QPen
 
         t = theme.tokens
-        color = t["color.accent"] if focused else t["color.border-strong"]
+        color = t["color.accent"] if focused else t["color.border"]
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QPen(parse_css_color(color), 1.5))
+        p.setPen(QPen(parse_css_color(color), 1.25 if focused else 1.0))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(path)
         self._paint_tab_fades(p, t)
@@ -466,6 +466,54 @@ class FolderOutline(QWidget):
             gradient.setColorAt(0.0, clear)
             gradient.setColorAt(1.0, base)
             painter.fillRect(band, gradient)
+
+
+class TabOverflowWatcher(QObject):
+    """分頁多到擠不下時，才顯示標題列右邊的「分頁清單」按鈕。
+
+    QtAds 內建的 DockAreaDynamicTabsMenuButtonVisibility 在我們的設定下沒有觸發（按鈕一直是藏的），
+    結果分頁被切一半、使用者不知道後面還有分頁。所以自己盯：分頁列或分頁容器的大小一變，
+    就重新比一次「分頁總寬度是否超過可見寬度」。
+    """
+
+    def __init__(self, area) -> None:
+        super().__init__(area)
+        self._area = area
+        self._bar = None
+        self._targets: list[QWidget] = []
+        bar = _title_bar(area)
+        try:
+            tab_bar = bar.tabBar() if bar is not None else None
+            self._targets = [
+                w for w in (tab_bar, tab_bar.findChild(QWidget, "tabsContainerWidget")) if w
+            ]
+        except (RuntimeError, AttributeError):  # 還原版面時區域可能只是普通的 QWidget 包裝
+            return
+        self._bar = bar
+        for w in self._targets:
+            w.installEventFilter(self)
+        QTimer.singleShot(0, self.update)
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest, QEvent.Type.Show):
+            QTimer.singleShot(0, self.update)
+        return False
+
+    def update(self) -> None:
+        bar = getattr(self, "_bar", None)
+        if bar is None or not _alive(bar):
+            return
+        try:
+            tab_bar = self._bar.tabBar()
+            container = tab_bar.findChild(QWidget, "tabsContainerWidget")
+            button = self._bar.button(ads.TitleBarButtonTabsMenu)
+            if container is None or button is None:
+                return
+            overflow = container.sizeHint().width() > tab_bar.width() + 1
+            if button.isVisibleTo(self._bar) != overflow:
+                button.setVisible(overflow)
+        except RuntimeError:  # 面板區域正在被 QtAds 銷毀
+            return
 
 
 class BottomGrip(QWidget):
@@ -892,7 +940,7 @@ class DockingHost:
         )  # 中央：畫布 / 下方結果（還沒有結果時，結果區小一點）
         self._auto_ratio = 0.78
         self.set_canvas_ratio(0.78, auto=True)  # 用實際高度再校正一次，之後才量得準
-        sizes("code.view", [0.34, 0.66], height)  # 右邊：程式碼 / 實驗設定（設定卡片較高）
+        sizes("code.view", [0.42, 0.58], height)  # 右邊：程式碼 / 實驗設定（設定卡片較高）
 
     def _toolbar_fraction(self, total: int) -> float:
         """功能區需要的高度（含卡片四周的留白）占 total 的比例。"""
@@ -1026,6 +1074,9 @@ class DockingHost:
         self._outlines.append(FolderOutline(area, self.ctx))
         self._grips = [g for g in self._grips if _alive(g)]
         self._grips.append(BottomGrip(area, self.ctx))
+        # 一定要保留參照：Python 物件被回收後，事件回呼拿到的是沒有屬性的空殼（切換主題時就會當掉）
+        self._tab_watchers = [w for w in getattr(self, "_tab_watchers", []) if _alive(w)]
+        self._tab_watchers.append(TabOverflowWatcher(area))
 
     # ── 版面比例預設 ───────────────────────────────────
     CANVAS_RATIOS: ClassVar[dict[str, float]] = {

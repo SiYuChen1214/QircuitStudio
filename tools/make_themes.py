@@ -81,25 +81,25 @@ THEMES: dict[str, dict[str, Any]] = {
         "focus": "#2997ff",  # Sky Link Blue
         "link": "#2997ff",
         "neutral": {
-            "color.bg": "#000000",  # surface-black
-            "color.surface": "#252527",  # tile-3
-            "color.card": "#272729",  # tile-1
-            "color.surface-raised": "#2a2a2c",  # tile-2
-            "color.border": "#3a3a3c",
+            "color.bg": "#161618",  # 深灰底（不是純黑：用明度分層，不靠亮框線）
+            "color.surface": "#1d1d1f",
+            "color.card": "#212123",
+            "color.surface-raised": "#2a2a2c",
+            "color.border": "#2c2c2e",
             "color.border-strong": "#8e8e93",
             "color.text": "#ffffff",
             "color.text-muted": "#cccccc",  # body-muted
             "color.text-disabled": "#6e6e73",
         },
-        "hover": "#343436",
-        "edge": "#48484a",
+        "hover": "#2f2f31",
+        "edge": "#3a3a3c",
         "container": "#0a2f57",
         "on_container": "#cfe5ff",
         "gates": apple_gates(True),
         "radii": dict(xs=5, sm=8, md=11, lg=18, xl=18, tab=10, pill=14),
         "font_prefer": "SF Pro Text",
         "tracking": -0.12,
-        "note": "Studio 深色：純黑底、近黑的 tile、天藍色連結",
+        "note": "Studio 深色：深灰分層底、淡邊框、天藍色連結",
     },
     # ── Emerald：2px 直角、唯一的強調色（綠） ─────────
     "emerald-light": {

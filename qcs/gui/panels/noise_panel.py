@@ -792,6 +792,7 @@ class NoisePanel(QWidget):
         self.quick.setText(
             self.ctx.tr("noise.quick.ignored" if using_backend else "noise.quick.summary")
         )
+        self.quick.setToolTip("" if using_backend else self.ctx.tr("noise.quick.summary.tip"))
 
     def _gates_text(self, rule: NoiseRule) -> str:
         if rule.channel == READOUT:

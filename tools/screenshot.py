@@ -16,6 +16,7 @@ from qcs.app.paths import resolve_paths
 from qcs.gui.app import build_context
 from qcs.gui.main_window import MainWindow
 from qcs.gui.theme.engine import ThemeEngine
+from tests.preset import apply_bell_noise_preset
 
 OUT = Path(__file__).resolve().parents[1] / "docs" / "screenshots"
 
@@ -38,7 +39,7 @@ def main(stage: str) -> None:
         time.sleep(0.05)
     if stage != "phase0":
         ctx.run_command("template.load.bell.phi_plus")
-        ctx.run_command("experiment.homework_preset")
+        apply_bell_noise_preset(ctx)
         if stage == "phase2c":  # 第 2 階段第 3 批：測量、重置、隔板、條件、多控制 X
             from qcs.app.edits import AddOperation, AddQubit, ClearCircuit
 

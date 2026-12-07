@@ -21,7 +21,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication
+
+from tests.preset import QMessageBox, apply_bell_noise_preset
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -102,7 +104,7 @@ def boot() -> Env:
     env = Env(app, ctx, host, window)
     wait_until(env, lambda: ctx.qiskit_ready, 90, "Qiskit 載入")
     ctx.run_command("template.load.bell.phi_plus")
-    ctx.run_command("experiment.homework_preset")
+    apply_bell_noise_preset(ctx)
     ctx.run_command("sim.run")
     wait_until(env, lambda: ctx.results.result is not None, 120, "第一次模擬")
     pump(app, 1.0)
