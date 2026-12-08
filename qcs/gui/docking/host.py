@@ -94,7 +94,13 @@ def _area_of(dock):
 
 def _title_bar(area):
     """區域的標題列。titleBar() 也可能拿到已失效的包裝物件（之前外框消失就是它）：
-    改用 findChild 再找一次；都不行就回傳 None。"""
+    改用 findChild 再找一次；都不行就回傳 None。
+
+    呼叫端一定要把 area 存在區域變數裡，直到用完拿到的標題列（和 _tab_strip 拿到的分頁列）為止：
+    PySide6-QtAds 的 titleBar()、tabBar() 會把傳回的物件登記成「呼叫它的那個包裝物件」的子物件，
+    那個包裝物件一被回收，子物件就全部被標成「已刪除」（C++ 物件其實還在）。寫成
+    _tab_strip(self.area) 的話，self.area 是暫時的包裝物件，這一行結束就被回收，拿到的分頁列
+    下一行就不能用了（shiboken6.dump 實測：標題列的 parent 是區域，分頁列的 parent 是標題列）。"""
     # areaCreated 的訊號把新區域包成普通的 QWidget（沒有 titleBar 這個方法）時，直接寫 area.titleBar
     # 會在取得方法的那一行就丟 AttributeError（還原版面時每次建新區域都會碰到）：一律放進 try 裡
     for get in (lambda: area.titleBar(), lambda: area.findChild(ads.CDockAreaTitleBar)):
@@ -104,6 +110,22 @@ def _title_bar(area):
             continue
         if bar is not None and _alive(bar):
             return bar
+    return None
+
+
+def _tab_strip(area):
+    """區域的分頁列（CDockAreaTabBar，分頁太多時可以左右捲）；拿不到就回傳 None。
+    呼叫端要把 area 留在區域變數裡直到用完（原因見 _title_bar）。"""
+    bar = _title_bar(area)
+    if bar is None:
+        return None
+    for get in (lambda: bar.tabBar(), lambda: bar.findChild(ads.CDockAreaTabBar)):
+        try:
+            strip = get()
+        except (RuntimeError, AttributeError):
+            continue
+        if strip is not None and _alive(strip):
+            return strip
     return None
 
 
@@ -231,13 +253,17 @@ class FolderOutline(QWidget):
         分頁太多、一列放不下時，分頁列可以左右捲動。捲動只是移動內部的容器，分頁自己收不到任何
         移動事件，外框就不知道位置變了（還畫著舊位置，捲動時 Qt 又把畫面搬來搬去，線條就亂掉）。
         所以直接監看分頁列的水平捲軸。"""
-        for dock in self.area.dockWidgets():
+        area = self.area  # 留著用到最後，分頁列才不會中途失效（見 _title_bar）
+        for dock in area.dockWidgets():
             tab = dock.tabWidget()
             if _cpp_id(tab) not in self._watched_tabs:
                 self._watched_tabs.add(_cpp_id(tab))
                 tab.installEventFilter(self)
         try:
-            bar = self.area.titleBar().tabBar().horizontalScrollBar()
+            strip = _tab_strip(area)
+            if strip is None:
+                return
+            bar = strip.horizontalScrollBar()
         except (RuntimeError, AttributeError):
             return  # 版本沒有這個介面，或區域正在被刪除：退回只靠分頁的事件
         if _cpp_id(bar) not in self._watched_tabs:
@@ -429,43 +455,131 @@ class FolderOutline(QWidget):
 
     def tab_fade_edges(self) -> tuple[bool, bool]:
         """分頁列溢出時，(左邊還有分頁被捲出去, 右邊還有)。沒溢出就是 (False, False)。"""
+        area = self.area  # 留著用到最後（見 _title_bar）
+        strip = _tab_strip(area)
+        if strip is None:
+            return False, False
         try:
-            bar = self.area.titleBar().tabBar().horizontalScrollBar()
+            bar = strip.horizontalScrollBar()
             return bar.value() > 2, bar.maximum() > 0 and bar.value() < bar.maximum() - 2
         except (RuntimeError, AttributeError):
             return False, False
 
+    COVER_LEAD = 12  # 蓋住被切的分頁時，左（右）緣的柔和漸層寬度：落在分頁的內距裡，不會切到字
+
+    def cut_tabs(self):
+        """分頁列兩端被切掉一部分的分頁：(左邊那個, 右邊那個)，每個是 (區域座標的 QRect, 是不是
+        目前選中的分頁)；那一端沒有分頁被切到（剛好切在兩個分頁之間）就是 None。"""
+        from PySide6.QtCore import QPoint, QRect
+
+        # 區域留著用到最後：寫成 _tab_strip(self.area)，分頁列下一行就失效了（見 _title_bar）
+        area = self.area
+        strip = _tab_strip(area)
+        if strip is None:
+            return None, None
+        try:
+            view = strip.viewport()
+            origin = view.mapTo(area, QPoint(0, 0))
+            visible = QRect(origin, view.size())
+            current = area.currentDockWidget()
+            docks = list(area.dockWidgets())
+        except (RuntimeError, AttributeError):
+            return None, None
+        left = right = None
+        for dock in docks:
+            try:
+                tab = dock.tabWidget()
+                # 只看分頁本身在不在這個區域裡：QtAds 只把「目前那一頁」的內容掛在區域底下，
+                # 用 _measurable（連面板內容一起檢查）會把其他分頁全部排除
+                if tab is None or not tab.isVisible() or not area.isAncestorOf(tab):
+                    continue
+                rect = QRect(tab.mapTo(area, QPoint(0, 0)), tab.size())
+            except RuntimeError:
+                continue  # 這個面板正在被關掉：跳過它，其他分頁照算
+            if rect.left() < visible.left() <= rect.right():
+                left = (rect, dock is current)
+            if rect.left() <= visible.right() < rect.right():
+                right = (rect, dock is current)
+        return left, right
+
+    def _window_bg_at(self, point, tokens):
+        """視窗底色在這一點的顏色。平面主題就是 color.bg；液態玻璃主題的底色是從左上到右下的
+        斜向漸層（base.qss.tpl 的 QMainWindow），照同樣的方式內插，蓋上去的色塊才不會比旁邊深或淺。"""
+        from PySide6.QtGui import QColor
+
+        top = parse_css_color(tokens["color.bg-top"])
+        bottom = parse_css_color(tokens["color.bg-bottom"])
+        if top == bottom:
+            return parse_css_color(tokens["color.bg"])
+        window = self.window()
+        w, h = max(window.width(), 1), max(window.height(), 1)
+        p = self.mapTo(window, point)
+        t = min(max((p.x() * w + p.y() * h) / (w * w + h * h), 0.0), 1.0)
+        return QColor.fromRgbF(
+            top.redF() + (bottom.redF() - top.redF()) * t,
+            top.greenF() + (bottom.greenF() - top.greenF()) * t,
+            top.blueF() + (bottom.blueF() - top.blueF()) * t,
+        )
+
     def _paint_tab_fades(self, painter, tokens) -> None:
-        """分頁太多、一列放不下時，被捲出去的那一邊淡出：捲軸是隱藏的，沒有這個提示的話，
-        看起來像是分頁被切掉，而不是「可以左右捲」。顏色是視窗底色 color.bg。"""
+        """分頁太多、一列放不下時，兩端被切到一半的分頁整個蓋掉（只露完整的分頁），
+        後面還有哪些分頁，看標題列右邊的「分頁清單」按鈕（TabOverflowWatcher）或左右捲動。
+
+        以前只在邊緣淡出 28 px，被切掉的分頁還看得到前半個字（「逐步檢」），看起來是壞掉，
+        不是「還有更多」。被切的剛好是目前選中的分頁時（外框連著卡片，不能蓋），才退回淡出。
+
+        要不要蓋，看這一次重畫時分頁實際的位置（cut_tabs），不看捲軸的範圍（tab_fade_edges）：
+        分頁列和這個圖層在同一次重畫裡畫，用同一份位置判斷，蓋的地方才一定對得上畫出來的分頁。"""
         from PySide6.QtCore import QPoint, QRect
         from PySide6.QtGui import QColor, QLinearGradient
 
-        left, right = self.tab_fade_edges()
-        if not (left or right):
+        cut_left, cut_right = self.cut_tabs()
+        if cut_left is None and cut_right is None:
+            return  # 沒有分頁被切到（沒有溢出，或剛好切在兩個分頁之間）：露出來的都是完整的分頁
+        area = self.area  # 留著用到最後（見 _title_bar）
+        strip = _tab_strip(area)
+        if strip is None:
             return
         try:
-            strip = self.area.titleBar().tabBar()
-            origin = strip.mapTo(self.area, QPoint(0, 0))
+            origin = strip.mapTo(area, QPoint(0, 0))
             rect = QRect(origin, strip.size())
         except (RuntimeError, AttributeError):
             return
-        base = parse_css_color(tokens["color.bg"])
+        base = self._window_bg_at(rect.center(), tokens)
         clear = QColor(base)
         clear.setAlpha(0)
+        lead = self.COVER_LEAD
+
+        def fade(x0: int, x1: int, solid_on_right: bool) -> None:
+            band = QRect(x0, rect.top(), max(x1 - x0, 1), rect.height())
+            gradient = QLinearGradient(band.left(), 0, band.right(), 0)
+            gradient.setColorAt(0.0, clear if solid_on_right else base)
+            gradient.setColorAt(1.0, base if solid_on_right else clear)
+            painter.fillRect(band, gradient)
+
         width = min(self.TAB_FADE_WIDTH, rect.width() // 3)
-        if left:
-            band = QRect(rect.left(), rect.top(), width, rect.height())
-            gradient = QLinearGradient(band.left(), 0, band.right(), 0)
-            gradient.setColorAt(0.0, base)
-            gradient.setColorAt(1.0, clear)
-            painter.fillRect(band, gradient)
-        if right:
-            band = QRect(rect.right() + 1 - width, rect.top(), width, rect.height())
-            gradient = QLinearGradient(band.left(), 0, band.right(), 0)
-            gradient.setColorAt(0.0, clear)
-            gradient.setColorAt(1.0, base)
-            painter.fillRect(band, gradient)
+        if cut_right is not None:
+            cut, is_current = cut_right
+            if is_current:
+                fade(rect.right() + 1 - width, rect.right() + 1, solid_on_right=True)
+            else:
+                start = max(cut.left(), rect.left())
+                # 露出的部分很窄（不到漸層的兩倍）時整段實心蓋掉，不然還會看到一小條字
+                solid = start + lead if rect.right() + 1 - start > 2 * lead else start
+                fade(start, solid, solid_on_right=True)
+                # 多蓋 1 px：150% 縮放時分頁列的邊緣落在半個像素上，不多蓋會留一條細細的字邊
+                painter.fillRect(QRect(solid, rect.top(), max(rect.right() + 2 - solid, 0),
+                                       rect.height()), base)  # fmt: skip
+        if cut_left is not None:
+            cut, is_current = cut_left
+            if is_current:
+                fade(rect.left(), rect.left() + width, solid_on_right=False)
+            else:
+                end = min(cut.right() + 1, rect.right() + 1)
+                solid = end - lead if end - rect.left() > 2 * lead else end
+                painter.fillRect(QRect(rect.left() - 1, rect.top(), max(solid - rect.left() + 1, 0),
+                                       rect.height()), base)  # fmt: skip
+                fade(solid, end, solid_on_right=False)
 
 
 class TabOverflowWatcher(QObject):
@@ -482,12 +596,14 @@ class TabOverflowWatcher(QObject):
         self._bar = None
         self._targets: list[QWidget] = []
         bar = _title_bar(area)
+        tab_bar = _tab_strip(area)
+        if bar is None or tab_bar is None:
+            return  # 還原版面時區域可能只是普通的 QWidget 包裝
         try:
-            tab_bar = bar.tabBar() if bar is not None else None
             self._targets = [
                 w for w in (tab_bar, tab_bar.findChild(QWidget, "tabsContainerWidget")) if w
             ]
-        except (RuntimeError, AttributeError):  # 還原版面時區域可能只是普通的 QWidget 包裝
+        except (RuntimeError, AttributeError):
             return
         self._bar = bar
         for w in self._targets:
@@ -503,8 +619,10 @@ class TabOverflowWatcher(QObject):
         bar = getattr(self, "_bar", None)
         if bar is None or not _alive(bar):
             return
+        tab_bar = _tab_strip(self._area)
+        if tab_bar is None:
+            return
         try:
-            tab_bar = self._bar.tabBar()
             container = tab_bar.findChild(QWidget, "tabsContainerWidget")
             button = self._bar.button(ads.TitleBarButtonTabsMenu)
             if container is None or button is None:

@@ -88,6 +88,9 @@ QPushButton#InspectorRemoveVariable:hover {
     color: {{color.text}};
     background: {{glass.hover}};
 }
+QPushButton#InspectorRemoveVariable:pressed {
+    background: {{glass.pressed}};
+}
 
 /* ── 選單列與選單 ── */
 QMenuBar {
@@ -151,23 +154,37 @@ QPushButton::menu-indicator {
 QPushButton[qcsHasMenu="true"] {
     padding-right: 30px;
 }
+/* 互動狀態（全介面統一）：滑過＝淡灰底、按下＝深一階的灰（glass.pressed）、停用＝淡字淡框。
+   強調色只留給「主要動作、已選、焦點」，一般按鈕滑過、按下都不變藍 */
 QPushButton:hover {
-    background: {{color.accent-container}};
-    color: {{color.on-accent-container}};
+    background: {{glass.hover}};
+    color: {{color.text}};
 }
 QPushButton:pressed {
-    background: {{color.accent}};
-    color: {{color.on-accent}};
+    background: {{glass.pressed}};
+    color: {{color.text}};
 }
 QPushButton:disabled {
     color: {{color.text-disabled}};
     border-color: {{color.border}};
+}
+QPushButton::menu-indicator:disabled {
+    image: url("{{icon.chevron-down-disabled}}");
 }
 QPushButton[qcsVariant="primary"] {
     background: {{color.accent}};
     color: {{color.on-accent}};
     border: none;
     font-weight: 600;
+}
+QPushButton[qcsVariant="primary"]:pressed {
+    background: {{color.accent-pressed}};
+}
+/* 停用：淡灰底（和輸入框同一個底色），停用字在上面至少 3:1。
+   以前用 color.border 當底色，淺色主題上停用字只有約 2，高對比主題的 border 是深灰、字幾乎看不到 */
+QPushButton[qcsVariant="primary"]:disabled {
+    background: {{glass.hover}};
+    color: {{color.text-disabled}};
 }
 
 /* ── 輸入（像 Safari 網址列的圓潤輸入框）── */
@@ -343,6 +360,10 @@ ads--CDockWidgetTab QPushButton#tabCloseButton {
 }
 ads--CDockWidgetTab QPushButton#tabCloseButton:hover {
     background: {{glass.hover}};
+    color: {{color.text}};
+}
+ads--CDockWidgetTab QPushButton#tabCloseButton:pressed {
+    background: {{glass.pressed}};
     color: {{color.text}};
 }
 ads--CTitleBarButton {
@@ -546,10 +567,35 @@ QPushButton[qcsRole="segment"][qcsSegment="last"] {
     border-top-right-radius: {{radius.pill}}px;
     border-bottom-right-radius: {{radius.pill}}px;
 }
+/* 分段按鈕自己的底色比一般按鈕的滑過、按下晚寫，會把它們蓋掉，所以這裡要再寫一次。
+   以前按住「沒選的那一段」時，底色被蓋回白色、字卻是按下用的白字，整個字消失 */
+QPushButton[qcsRole="segment"]:hover {
+    background: {{glass.hover}};
+}
+QPushButton[qcsRole="segment"]:pressed {
+    background: {{glass.pressed}};
+    color: {{color.text}};
+}
+/* 已選放在滑過、按下之後（同權重時後寫的贏）：已選的那一段滑過、按下都維持強調色 */
 QPushButton[qcsRole="segment"]:checked {
     background: {{color.accent}};
     color: {{color.on-accent}};
     border-color: {{color.accent}};
+}
+QPushButton[qcsRole="segment"]:checked:pressed {
+    background: {{color.accent-pressed}};
+}
+QPushButton[qcsRole="segment"]:disabled {
+    color: {{color.text-disabled}};
+    border-color: {{color.border}};
+}
+/* 已選但停用：拿掉強調色，改用中性的「深一階」底色（和按下同一個），還分得出選的是哪一段。
+   用 color.border 當底色時，深色主題和沒選的那一段幾乎一樣（對比 1.03），高對比深色上字幾乎看不到。
+   字用次要文字色：停用字在這個較深的底色上不到 3:1；也順便標出「選的是這一段」 */
+QPushButton[qcsRole="segment"]:checked:disabled {
+    background: {{glass.pressed}};
+    color: {{color.text-muted}};
+    border-color: {{color.border}};
 }
 
 /* ── 逐步檢視的時間軸按鈕（⏮ ◀ ⏵ ▶ ⏭）── */
@@ -563,8 +609,12 @@ QToolButton[qcsRole="transport"] {
 QToolButton[qcsRole="transport"]:hover {
     background: {{glass.hover}};
 }
+QToolButton[qcsRole="transport"]:pressed {
+    background: {{glass.pressed}};
+}
 QToolButton[qcsRole="transport"]:disabled {
-    color: {{color.text-muted}};
+    color: {{color.text-disabled}};
+    border-color: {{color.border}};
 }
 
 /* ── 輸入控制項 ── */
@@ -607,7 +657,8 @@ QCheckBox {
     spacing: {{space.2}}px;
     background: transparent;
 }
-/* 明確畫出方框：未勾選＝空框，勾選＝填滿主色 */
+/* 明確畫出方框：未勾選＝空框，勾選＝填滿主色＋打勾（不能只靠顏色分辨勾了沒有）。
+   勾是主題引擎用對比夠的顏色畫成的小圖（icon.check*），和填色成對 */
 QCheckBox::indicator {
     width: 16px;
     height: 16px;
@@ -616,11 +667,12 @@ QCheckBox::indicator {
     background: transparent;
 }
 QCheckBox::indicator:hover {
-    border-color: {{color.accent}};
+    border-color: {{color.text}};
 }
 QCheckBox::indicator:checked {
     background: {{color.accent}};
     border-color: {{color.accent}};
+    image: url("{{icon.check}}");
 }
 QCheckBox::indicator:focus {
     border-color: {{color.focus-ring}};
@@ -730,6 +782,10 @@ QSlider::handle:horizontal {
 QSlider::handle:horizontal:disabled {
     background: {{color.text-disabled}};
 }
+/* 停用時填滿的部分也拿掉強調色（程式內建的滑桿是 AppleSlider 自己畫，這條給外掛用的一般 QSlider） */
+QSlider::sub-page:horizontal:disabled {
+    background: {{color.text-disabled}};
+}
 QSlider::groove:vertical {
     width: 4px;
     background: {{color.border-strong}};
@@ -765,6 +821,9 @@ QToolButton#ToolbarButton {
 QToolButton#ToolbarButton:hover {
     background: {{glass.hover}};
 }
+QToolButton#ToolbarButton:pressed {
+    background: {{glass.pressed}};
+}
 QToolButton#ToolbarButton:disabled {
     color: {{color.text-disabled}};
 }
@@ -776,6 +835,9 @@ QToolButton[qcsVariant="primary"] {
 QToolButton#ToolbarButton[qcsVariant="primary"], QToolButton#ToolbarButton[qcsVariant="primary"]:hover {
     background: {{color.accent}};
     color: {{color.on-accent}};
+}
+QToolButton#ToolbarButton[qcsVariant="primary"]:pressed {
+    background: {{color.accent-pressed}};
 }
 QLabel[qcsRole="warning"] {
     color: {{color.warning}};
@@ -821,6 +883,11 @@ QToolButton#RibbonTab:hover {
     border-top-left-radius: {{radius.sm}}px;
     border-top-right-radius: {{radius.sm}}px;
 }
+QToolButton#RibbonTab:pressed {
+    background: {{glass.pressed}};
+    border-top-left-radius: {{radius.sm}}px;
+    border-top-right-radius: {{radius.sm}}px;
+}
 QToolButton#RibbonTab:checked {
     color: {{color.text}};
     font-weight: 600;
@@ -835,6 +902,9 @@ QToolButton#RibbonCollapse {
 QToolButton#RibbonCollapse:hover {
     background: {{glass.hover}};
 }
+QToolButton#RibbonCollapse:pressed {
+    background: {{glass.pressed}};
+}
 QScrollArea#RibbonStrip {
     background: transparent;
     border: none;
@@ -847,6 +917,9 @@ QToolButton#RibbonIconButton {
 }
 QToolButton#RibbonIconButton:hover {
     background: {{glass.hover}};
+}
+QToolButton#RibbonIconButton:pressed {
+    background: {{glass.pressed}};
 }
 QToolButton#RibbonIconButton::menu-indicator {
     image: none;
@@ -863,6 +936,9 @@ QToolButton#RibbonButton {
 }
 QToolButton#RibbonButton:hover {
     background: {{glass.hover}};
+}
+QToolButton#RibbonButton:pressed {
+    background: {{glass.pressed}};
 }
 QToolButton#RibbonButton:disabled {
     color: {{color.text-disabled}};
@@ -892,6 +968,9 @@ QToolButton#RibbonButton[qcsLarge="true"][qcsMenu="true"] {
 QToolButton#RibbonButton[qcsVariant="primary"], QToolButton#RibbonButton[qcsVariant="primary"]:hover {
     background: {{color.accent}};
     color: {{color.on-accent}};
+}
+QToolButton#RibbonButton[qcsVariant="primary"]:pressed {
+    background: {{color.accent-pressed}};
 }
 QToolButton#RibbonButton[qcsVariant="danger"], QToolButton#RibbonButton[qcsVariant="danger"]:hover {
     background: {{color.error}};
@@ -930,6 +1009,9 @@ QToolButton#TitleButton {
 }
 QToolButton#TitleButton:hover {
     background: {{glass.hover}};
+}
+QToolButton#TitleButton:pressed {
+    background: {{glass.pressed}};
 }
 QToolButton#TitleButton[qcsTitleButton="close"]:hover {
     background: {{color.error}};
@@ -995,22 +1077,29 @@ QLabel#StaleBanner {
     padding: 2px {{space.3}}px;
 }
 
-QPushButton:hover, QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {
-    border-color: {{color.accent}};
+/* 滑過：外框深一階（中性色，不是強調色）。排除已選（分段按鈕維持強調色外框）、
+   有焦點（焦點環優先）與停用 */
+QPushButton:hover:enabled:!checked,
+QLineEdit:hover:enabled:!focus, QSpinBox:hover:enabled:!focus,
+QDoubleSpinBox:hover:enabled:!focus, QComboBox:hover:enabled:!focus {
+    border-color: {{color.text-muted}};
 }
 
 /* 圖例開關：勾選時的顏色＝圖表系列色（理想＝主色、含雜訊＝橘色），打勾圖示另外在程式裡畫 */
 QCheckBox[qcsSeries="ideal"]::indicator:checked {
     background: {{color.accent}};
     border-color: {{color.accent}};
+    image: url("{{icon.check}}");
 }
 QCheckBox[qcsSeries="noisy"]::indicator:checked {
     background: {{gate.multi}};
     border-color: {{gate.multi}};
+    image: url("{{icon.check-noisy}}");
 }
 QCheckBox[qcsSeries="mitigated"]::indicator:checked {
     background: {{gate.phase}};
     border-color: {{gate.phase}};
+    image: url("{{icon.check-mitigated}}");
 }
 
 /* 選單與面板標題：Medium 字重 */
@@ -1052,4 +1141,28 @@ FocusRingToolButton {
 /* 滑桿把手本身就是強調色：有焦點時邊改成文字色（邊的寬度不變，把手不會跳） */
 QSlider::handle:horizontal:focus {
     border-color: {{color.text}};
+}
+
+/* ── 停用（一定放在檔案最後）──
+   最上面的 `QWidget { color }` 對停用的元件也有效，所以以前下拉選單、輸入框、數字框、勾選框停用時
+   和可用時一模一樣（例如選了假後端時雜訊面板的 p₁、p₂、e）。同權重時後寫的贏，放最後才蓋得過前面的
+   滑過與一般樣式。有 objectName 的元件（#RibbonButton 等）權重較高，各自在自己那一節寫停用 */
+QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled,
+QPlainTextEdit:disabled, QTextEdit:disabled {
+    color: {{color.text-disabled}};
+    border-color: {{color.border}};
+}
+QComboBox::down-arrow:disabled {
+    image: url("{{icon.chevron-down-disabled}}");
+}
+QCheckBox:disabled, QRadioButton:disabled, QLabel:disabled, QToolButton:disabled {
+    color: {{color.text-disabled}};
+}
+QCheckBox::indicator:disabled {
+    border-color: {{color.border}};
+}
+QCheckBox::indicator:checked:disabled {
+    background: {{color.text-disabled}};
+    border-color: {{color.text-disabled}};
+    image: url("{{icon.check-disabled}}");
 }

@@ -77,32 +77,44 @@ def current_theme(ctx: AppContext) -> tuple[ThemeSpec, str | None]:
     return resolve_theme(ctx.settings.get("appearance.theme"), ctx.services.get("user_themes", {}))
 
 
-def chevron_icon_path(color: str, *, up: bool = False) -> str:
-    """下拉選單的小箭頭（V 形線條）。QSS 的 `image:` 只吃圖檔，所以用主題顏色畫成一張小 PNG，
-    放在暫存資料夾（同色同檔，已經有就直接用）。回傳 QSS 用的路徑（一律正斜線）。"""
+def _stroke_icon_path(name: str, color: str, size: int, width: float, points) -> str:
+    """一條圓頭圓角的折線畫成透明底的小 PNG。QSS 的 `image:` 只吃圖檔，所以用主題顏色畫好，
+    放在暫存資料夾（同名同色同檔，已經有就直接用）。回傳 QSS 用的路徑（一律正斜線）。"""
     import tempfile
 
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QImage, QPainter, QPen
 
     folder = Path(tempfile.gettempdir()) / "qcs-icons"
-    path = folder / f"chevron-{'up' if up else 'down'}-{color.lstrip('#').lower()}.png"
+    path = folder / f"{name}-{color.lstrip('#').lower()}.png"
     if not path.exists():
         folder.mkdir(parents=True, exist_ok=True)
-        size = 48  # 2 倍解析度，高 DPI 螢幕才不糊（QSS 裡用 12px 顯示）
         image = QImage(size, size, QImage.Format.Format_ARGB32)
         image.fill(Qt.GlobalColor.transparent)
         painter = QPainter(image)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(QColor(color), 4.5)
+        pen = QPen(QColor(color), width)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
-        y1, y2 = (30, 18) if up else (18, 30)
-        painter.drawPolyline([QPointF(13, y1), QPointF(24, y2), QPointF(35, y1)])
+        painter.drawPolyline([QPointF(x, y) for x, y in points])
         painter.end()
         image.save(str(path))
     return path.as_posix()
+
+
+def chevron_icon_path(color: str, *, up: bool = False) -> str:
+    """下拉選單的小箭頭（V 形線條）。2 倍解析度（48 px，QSS 裡用 12px 顯示），高 DPI 螢幕才不糊。"""
+    y1, y2 = (30, 18) if up else (18, 30)
+    return _stroke_icon_path(
+        f"chevron-{'up' if up else 'down'}", color, 48, 4.5, [(13, y1), (24, y2), (35, y1)]
+    )
+
+
+def check_icon_path(color: str) -> str:
+    """勾選框裡的勾。勾選框內側只有 12 px（150% 縮放是 18 px），所以畫在 64 px 上再縮小；
+    線寬 9（縮到 12 px 約 1.7 px）：試過 6、7.5，100% 縮放時勾太細、看起來像一點雜訊。"""
+    return _stroke_icon_path("check", color, 64, 9.0, [(14, 33), (26, 45), (50, 20)])
 
 
 ACCENT_TOKENS = (
@@ -112,6 +124,7 @@ ACCENT_TOKENS = (
     "color.accent-container",
     "color.on-accent-container",
     "color.focus-ring",
+    "color.accent-pressed",
 )
 DEFAULT_RADIUS = 16  # 和 builtin.py 的 appearance.radius 預設一樣
 
@@ -186,6 +199,19 @@ def tokens_from_settings(
     # 圖示路徑也是權杖（樣式片段可以覆寫成自己的圖）；顏色跟著次要文字色
     if not tokens.get("icon.chevron-down"):  # 樣式片段自己指定了圖就用它的
         tokens["icon.chevron-down"] = chevron_icon_path(tokens["color.text-muted"])
+    if not tokens.get("icon.chevron-down-disabled"):  # 停用的下拉選單：箭頭和文字一起變淡
+        tokens["icon.chevron-down-disabled"] = chevron_icon_path(tokens["color.text-disabled"])
+    # 勾選框的勾：顏色和填色成對（填色上的文字色，對比已由 CONTRAST_PAIRS 保證）。
+    # 停用時填色是 color.text-disabled，勾用卡片色：兩者至少 3:1（停用字的規則）
+    checks = {
+        "icon.check": "color.on-accent",
+        "icon.check-noisy": "gate.multi.on",
+        "icon.check-mitigated": "gate.phase.on",
+        "icon.check-disabled": "color.card",
+    }
+    for key, color in checks.items():
+        if not tokens.get(key):
+            tokens[key] = check_icon_path(tokens[color])
     return tokens
 
 

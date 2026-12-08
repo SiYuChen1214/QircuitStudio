@@ -17,7 +17,7 @@ from qcs.app.style.oklch import (
     srgb_to_oklch,
 )
 from qcs.app.style.render import render_qss, text_color_tokens
-from qcs.app.style.tokens import CONTRAST_EXEMPT_TEXT_TOKENS, CONTRAST_PAIRS, build_tokens
+from qcs.app.style.tokens import CONTRAST_PAIRS, build_tokens
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "qcs" / "gui" / "theme" / "base.qss.tpl"
 
@@ -103,7 +103,7 @@ def test_contrast_pairs_hold_for_any_accent(rgb: int, mode: str) -> None:
 
 def test_every_text_color_used_in_qss_is_in_the_contrast_list() -> None:
     """避免「測試通過，但介面其實用了沒檢查過的顏色當文字色」。"""
-    checked = {fg for fg, _bg, _min in CONTRAST_PAIRS} | CONTRAST_EXEMPT_TEXT_TOKENS
+    checked = {fg for fg, _bg, _min in CONTRAST_PAIRS}
     used = text_color_tokens(TEMPLATE.read_text(encoding="utf-8"))
     assert used, "沒有找到任何 color: 規則，正規表示式可能壞了"
     assert used <= checked, f"這些文字色權杖沒有列入對比度檢查：{sorted(used - checked)}"

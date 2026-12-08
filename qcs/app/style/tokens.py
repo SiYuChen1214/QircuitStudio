@@ -18,7 +18,7 @@ from qcs.app.style.contrast import (
     ensure_contrast,
     readable_on,
 )
-from qcs.app.style.oklch import OKLCH, hex_to_oklch, oklch_to_hex
+from qcs.app.style.oklch import OKLCH, hex_to_oklch, hex_to_rgb, oklch_to_hex, rgb_to_hex
 from qcs.app.style.palette import NEUTRAL_CHROMA as NEUTRAL_C
 from qcs.app.style.palette import neutral
 
@@ -57,6 +57,7 @@ CONTRAST_PAIRS: tuple[tuple[str, str, float], ...] = (
         for bg in _TEXT_BGS
     ),
     ("color.on-accent", "color.accent", TEXT_MIN),
+    ("color.on-accent", "color.accent-pressed", TEXT_MIN),  # 主要按鈕按下時
     ("color.on-error", "color.error", TEXT_MIN),
     ("color.on-accent-container", "color.accent-container", TEXT_MIN),
     ("color.text", "color.accent-container", TEXT_MIN),
@@ -74,10 +75,11 @@ CONTRAST_PAIRS: tuple[tuple[str, str, float], ...] = (
     ("color.border-strong", "color.bg", NON_TEXT_MIN),
     ("color.focus-ring", "color.card", NON_TEXT_MIN),
     ("color.focus-ring", "color.bg", NON_TEXT_MIN),
+    # 停用的字：WCAG 不要求，但「不能操作」不等於「不能讀」（例如用假後端時的 p₁、p₂ 仍有參考價值）。
+    # 用「大字／介面元件」的門檻 3:1（高對比 4.5:1），仍明顯比一般文字淡。
+    # 輸入框與按鈕的底色（液態玻璃主題是半透明的）另外由 disabled_text_backgrounds 檢查
+    *(("color.text-disabled", bg, NON_TEXT_MIN) for bg in _TEXT_BGS),
 )
-
-# 依 WCAG，停用的元件不要求對比度，所以不在上表；QSS 樣板用了它也不算違規。
-CONTRAST_EXEMPT_TEXT_TOKENS = frozenset({"color.text-disabled"})
 
 
 def contrast_pairs(contrast: str = "standard") -> tuple[tuple[str, str, float], ...]:
@@ -86,6 +88,84 @@ def contrast_pairs(contrast: str = "standard") -> tuple[tuple[str, str, float], 
         return CONTRAST_PAIRS
     scale = {TEXT_MIN: HIGH_TEXT_MIN, NON_TEXT_MIN: HIGH_NON_TEXT_MIN}
     return tuple((fg, bg, scale[minimum]) for fg, bg, minimum in CONTRAST_PAIRS)
+
+
+def _mix_hex(a: str, b: str, amount: float) -> str:
+    """把不透明的顏色 a 往 b 混 amount（0～1），在 sRGB 上線性內插。"""
+    ra, rb = hex_to_rgb(a), hex_to_rgb(b)
+    return rgb_to_hex(tuple(x + (y - x) * amount for x, y in zip(ra, rb, strict=True)))  # type: ignore[arg-type]
+
+
+def _is_hex(value: Any) -> bool:
+    return isinstance(value, str) and value.startswith("#") and len(value) == 7
+
+
+def _pressed_fill(t: Tokens) -> str:
+    """按下時的底色：比滑過（glass.hover）再往文字色靠 8%，按下去的那一下才看得出來。
+
+    液態玻璃主題的 glass.hover 是半透明的 rgba，沒辦法混色：淺色疊一層淡淡的深色，深色疊更亮的白。"""
+    hover, text = t.get("glass.hover"), t.get("color.text")
+    if _is_hex(hover) and _is_hex(text):
+        return _mix_hex(hover, text, 0.08)
+    return "rgba(30, 40, 70, 10%)" if t.get("mode") == "light" else "rgba(255, 255, 255, 24%)"
+
+
+def _accent_pressed(t: Tokens) -> str:
+    """主要按鈕（執行模擬等）按下時的底色：強調色往「離上面文字更遠」的方向混色。
+
+    上面是白字就變暗、黑字就變亮，所以按下時文字的對比度只會變高，不會變低。很亮（或很暗）的
+    強調色推 15% 看不出來（純紅配黑字，推完和原色的對比只有 1.06），就推多一點，直到兩色的對比
+    到 1.1。強調色本身就是純白或純黑（Mono、Orbit）時往外推不動，才改往文字色推 15%：
+    會走到這一步，強調色和文字的對比都接近 21，推完仍遠高於門檻（CONTRAST_PAIRS 的測試會驗）。
+    不能一開始就往文字色推：純紅配黑字往黑推 15%，對比會從 5.25 掉到 3.95。"""
+    accent, on_accent = t.get("color.accent"), t.get("color.on-accent")
+    if not (_is_hex(accent) and _is_hex(on_accent)):
+        return str(accent)
+    away = "#000000" if contrast_ratio(on_accent, "#000000") > 4.5 else "#ffffff"
+    for amount in (0.15, 0.3, 0.5):
+        pressed = _mix_hex(accent, away, amount)
+        if contrast_ratio(pressed, accent) >= 1.1:  # 兩色對比不到 1.1，眼睛幾乎分不出來
+            return pressed
+    return _mix_hex(accent, on_accent, 0.15)
+
+
+def solid_color(t: Tokens, key: str) -> str:
+    """權杖的實際顏色：液態玻璃主題的 rgba 疊在卡片上算（輸入框、按鈕都在面板裡）。"""
+    value = str(t[key])
+    if _is_hex(value):
+        return value
+    inside = value[value.index("(") + 1 : value.index(")")].split(",")
+    alpha_text = inside[3].strip()
+    alpha = float(alpha_text[:-1]) / 100 if alpha_text.endswith("%") else float(alpha_text)
+    top = tuple(int(v) / 255 for v in inside[:3])
+    base = hex_to_rgb(str(t["color.card"]))
+    return rgb_to_hex(tuple(a * alpha + b * (1 - alpha) for a, b in zip(top, base, strict=True)))  # type: ignore[arg-type]
+
+
+def disabled_text_backgrounds(t: Tokens) -> list[str]:
+    """停用的字會出現在哪些底色上：面板四層、輸入框（glass.hover）、一般按鈕（glass.fill-strong）。
+
+    已選但停用的分段按鈕（glass.pressed）不在內：那裡的字改用次要文字色。若連它也要求 3:1，
+    Clay、Emerald 淺色的停用字會深到和次要文字差不多，反而看不出哪些是停用的。"""
+    return [
+        *(str(t[k]) for k in _TEXT_BGS),
+        solid_color(t, "glass.hover"),
+        solid_color(t, "glass.fill-strong"),
+    ]
+
+
+def _readable_disabled(t: Tokens, minimum: float) -> str:
+    """停用字：從原本的淡灰往文字色推（每次 1%），直到在所有會出現的底色上都達到 minimum。
+    往文字色推保留了主題的色調；原本就夠的主題不動。"""
+    start, text = str(t["color.text-disabled"]), str(t["color.text"])
+    if not (_is_hex(start) and _is_hex(text)):
+        return start
+    backgrounds = disabled_text_backgrounds(t)
+    for step in range(101):
+        candidate = _mix_hex(start, text, step / 100)
+        if all(contrast_ratio(candidate, bg) >= minimum for bg in backgrounds):
+            return candidate
+    return text
 
 
 def _neutral(lightness: float, hue: float) -> str:
@@ -298,6 +378,10 @@ def build_tokens(
     t["icon.chevron-down"] = (
         ""  # 下拉選單的小箭頭圖檔路徑；由視窗層（gui/theme/engine.py）畫好後填入
     )
+    t["icon.chevron-down-disabled"] = ""  # 停用時的小箭頭（停用文字色）；同樣由視窗層填入
+    # 勾選框裡的勾（一般、結果比較的「有雜訊」「緩解後」兩組、停用）；同樣由視窗層畫好後填入
+    for key in ("icon.check", "icon.check-noisy", "icon.check-mitigated", "icon.check-disabled"):
+        t[key] = ""
     t["font.size.base"] = font_size
     for step, power in (("xs", -2), ("sm", -1), ("base", 0), ("lg", 1), ("xl", 2), ("2xl", 3)):
         t[f"font.size.{step}"] = round(font_size * 1.125**power)
@@ -326,6 +410,16 @@ def build_tokens(
 
     if overrides:
         t.update(overrides)
+    # 按下的底色依「最後的」權杖推出來：主題與使用者片段可能改了 glass.hover 或強調色，
+    # 推出來的才會跟著變。主題或片段自己指定了就用它的
+    if "glass.pressed" not in t:
+        t["glass.pressed"] = _pressed_fill(t)
+    if "color.accent-pressed" not in t:
+        t["color.accent-pressed"] = _accent_pressed(t)
+    # 停用字依「最後的」底色調到讀得到（片段可能改了 glass.hover）。主題或片段自己指定了就用它的
+    # （內建品牌主題的值是照同一個規則算好寫進檔案的，測試會驗）
+    if "color.text-disabled" not in (overrides or {}):
+        t["color.text-disabled"] = _readable_disabled(t, non_text_min)
     # 方形內容放進圓角框時要往內縮多少：圓弧在 45° 離邊 r × (1 − cos45°) ≈ 0.29 r，縮進這麼多，
     # 內容的方角就剛好不超出圓弧。依「最後的」圓角算（主題與使用者片段可能改了 radius.*），
     # 所以換主題、改圓角時表格與文字框的內縮會一起變，不用一個一個元件去調

@@ -19,6 +19,38 @@ class Card(QFrame):
         self.body.setSpacing(12)
 
 
+WORD_JOINER = "⁠"  # 看不見的「不換行連接符」（U+2060）：前後兩個字不會被拆到兩行
+
+
+def keep_tail_together(text: str, count: int = 3) -> str:
+    """最後 count 個字之間插入不換行連接符，自動換行時最後一行才不會只剩一個字
+    （1280×720 的比較面板：「…理想那一組永遠都」換行後只剩「有。」）。
+
+    中文每個字之間都可以換行，所以要黏起來；英文本來就只在空白處換行，空白前後不插，不受影響。"""
+    stripped = text.rstrip()
+    start = len(stripped) - count
+    if start <= 0:
+        return text
+    out = list(stripped[: start + 1])
+    for ch in stripped[start + 1 :]:
+        if not out[-1].isspace() and not ch.isspace():
+            out.append(WORD_JOINER)
+        out.append(ch)
+    return "".join(out) + text[len(stripped) :]
+
+
+class NoOrphanLabel(QLabel):
+    """自動換行的說明文字：最後一行至少留三個字（見 keep_tail_together）。
+
+    text() 回傳原本的文字（不含連接符），外部比對字串、複製文字都和一般 QLabel 一樣。"""
+
+    def setText(self, text: str) -> None:
+        super().setText(text if "<" in text else keep_tail_together(text))
+
+    def text(self) -> str:
+        return super().text().replace(WORD_JOINER, "")
+
+
 class EmptyState(QWidget):
     """每個面板在沒有內容時都要有：標題、說明，必要時附一個動作按鈕。"""
 
@@ -41,7 +73,8 @@ class EmptyState(QWidget):
         self.title_label.setProperty("qcsRole", "title")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.body_label = QLabel(body)
+        self.body_label = NoOrphanLabel()
+        self.body_label.setText(body)  # 不能用建構子傳文字：那樣不會經過上面改寫的 setText
         self.body_label.setProperty("qcsRole", "muted")
         self.body_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.body_label.setWordWrap(True)

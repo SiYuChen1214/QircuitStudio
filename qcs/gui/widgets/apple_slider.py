@@ -29,6 +29,7 @@ PRESS_GROW = 0.14  # 按下去圓鈕放大的比例
 KICK_GROW = 0.10  # 吸到刻度時，圓鈕「彈」的比例
 MARK_GAP_MIN = 7.0  # 刻度圓點之間至少這麼寬，太密就只畫主要的
 THUMB_COLOR = "#ffffff"
+DISABLED_OPACITY = 0.45  # 停用時整支滑桿（軌道、填滿、圓鈕）的不透明度
 
 
 def paint_thumb(
@@ -116,6 +117,13 @@ class AppleSlider(QSlider):
         """軌道上的刻度圓點：[(位置 0～1, 是不是主要刻度)]。"""
         return []
 
+    def fill_color(self, tokens) -> QColor:
+        """軌道填滿那一段的顏色。停用時不用強調色（和停用的按鈕一樣，強調色只給能操作的東西），
+        改用文字色：整支滑桿已經淡到 45%，填滿的那段看起來是灰的，仍分得出拉到哪裡
+        （內建主題照實際畫法算，和軌道的對比在 2.4～3.8）。不用 color.text-disabled：
+        它再乘上 45% 就太淡，和軌道幾乎分不出來。"""
+        return QColor(tokens["color.accent" if self.isEnabled() else "color.text"])
+
     # ── 幾何 ──
     def track_span(self) -> tuple[float, float]:
         return THUMB_W / 2 + 2, self.width() - THUMB_W / 2 - 2
@@ -162,7 +170,7 @@ class AppleSlider(QSlider):
         t = tokens_of(self._ctx)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setOpacity(1.0 if self.isEnabled() else 0.45)
+        p.setOpacity(1.0 if self.isEnabled() else DISABLED_OPACITY)
         cy = self.height() / 2
         left, right = self.track_span()
         head = self.x_of_fraction(self.display_fraction())
@@ -171,7 +179,7 @@ class AppleSlider(QSlider):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(base)
         p.drawRoundedRect(QRectF(left - 2, cy - TRACK_H / 2, right - left + 4, TRACK_H), 2, 2)
-        p.setBrush(QColor(t["color.accent"]))
+        p.setBrush(self.fill_color(t))
         p.drawRoundedRect(
             QRectF(left - 2, cy - TRACK_H / 2, max(0.0, head - left + 2), TRACK_H), 2, 2
         )
