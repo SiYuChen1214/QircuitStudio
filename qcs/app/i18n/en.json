@@ -1057,6 +1057,7 @@
   "noise.gates.all_1q": "All single-qubit gates",
   "noise.gates.all_2q": "All two-qubit gates",
   "noise.gates.list": "Specified gates",
+  "noise.rules.empty": "No advanced rules yet. Click Add to create one.",
   "noise.rule.add": "Add",
   "noise.rule.edit": "Edit",
   "noise.rule.delete": "Delete",

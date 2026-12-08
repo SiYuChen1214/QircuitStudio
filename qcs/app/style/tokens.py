@@ -194,9 +194,6 @@ def build_tokens(
     t["color.text"] = ensure_contrast((text_l, NEUTRAL_C, hue), backgrounds, text_min)
     t["color.text-muted"] = ensure_contrast((muted_l, NEUTRAL_C, hue), backgrounds, text_min)
     t["color.text-disabled"] = _neutral(0.62 if light else 0.5, hue)
-    # 圖表框（直方圖、狀態向量、布洛赫球外面那圈細框）：預設和文字同色（白色細框）；
-    # 主題可以覆寫成較淡的髮絲線（Studio 風格主題就是）
-    t["color.frame"] = t["color.text"]
     t["color.phase0"] = (
         ""  # 相位 0 的顏色；空字串＝沿用強調色（設定「相位配色」選固定色環時才有值）
     )
@@ -205,6 +202,10 @@ def build_tokens(
     )
     if high:
         t["color.border"] = t["color.border-strong"]
+    # 圖表框（直方圖、狀態向量、布洛赫球外面那圈細框）：一般主題用和面板邊框一樣淡的髮絲線
+    # （以前和文字同色，深色主題下是一圈刺眼的白框，比圖表本身還搶眼）；
+    # 高對比主題仍用文字色，框線要清楚
+    t["color.frame"] = t["color.text"] if high else t["color.border"]
 
     # ── 玻璃（半透明疊在漸層背景上）────────────────────
     # 文字色在 bg／card 上已通過對比度；填色是白（淺色）或亮灰（深色）的半透明層，

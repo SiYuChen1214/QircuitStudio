@@ -644,6 +644,15 @@ class NoisePanel(QWidget):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemSelectionChanged.connect(self._sync_buttons)
         self.table.itemDoubleClicked.connect(lambda _i: self.edit_selected())
+        # 空狀態：沒有規則時表格裡只放一行灰字，不加圖示（一張空表看起來像還沒載入）
+        self.rules_empty = QLabel(tr("noise.rules.empty"))
+        self.rules_empty.setObjectName("NoiseRulesEmpty")
+        self.rules_empty.setProperty("qcsRole", "muted")
+        self.rules_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.rules_empty.setWordWrap(True)
+        self.rules_empty.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        empty_layout = QVBoxLayout(self.table.viewport())
+        empty_layout.addWidget(self.rules_empty)
         body.addWidget(self.table)
         buttons = QHBoxLayout()
         self.btn: dict[str, QPushButton] = {}
@@ -866,6 +875,7 @@ class NoisePanel(QWidget):
             shown = max(3, min(len(rules), 10))  # 規則多了表跟著長，最多 10 列，再多就捲動
             row_h = self.table.verticalHeader().defaultSectionSize()
             self.table.setMinimumHeight(self.table.horizontalHeader().height() + shown * row_h + 6)
+        self.rules_empty.setVisible(not rules)
         if selected is not None and selected < len(rules):
             self.table.selectRow(selected)
         self.table.blockSignals(False)

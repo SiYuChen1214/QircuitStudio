@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -731,15 +730,11 @@ class BlochPanel(_ResultPanel):
             self.view_combo.addItem(ctx.tr(f"results.bloch.view.{key}"), key)
         self.view_combo.addItem(ctx.tr("results.bloch.view.custom"), "custom")
         self.view_combo.currentIndexChanged.connect(self._view_combo_changed)
-        self.display_button = QToolButton()
+        # 用 QPushButton 而不是 QToolButton：和旁邊的「↺」同一種按鈕，高度、膠囊圓角、內距自動一致；
+        # 下拉箭頭用和視角下拉選單同一個 ▾（QSS 的 QPushButton::menu-indicator）
+        self.display_button = QPushButton(ctx.tr("results.bloch.display"))
         self.display_button.setObjectName("BlochDisplay")
-        self.display_button.setText(ctx.tr("results.bloch.display"))
-        self.display_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        # 文字加上內距與下拉箭頭的位置才不會被切（依字型量，換字型、換語言都跟著變）
-        label_width = self.display_button.fontMetrics().horizontalAdvance(
-            self.display_button.text()
-        )
-        self.display_button.setMinimumWidth(label_width + 40)
+        self.display_button.setProperty("qcsHasMenu", True)  # QSS 右邊多留位置給 ▾
         menu = QMenu(self.display_button)
         self.display_actions: dict[str, QAction] = {}
         for name in BLOCH_TOGGLES:

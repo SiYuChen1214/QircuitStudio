@@ -17,21 +17,66 @@ def _find_view(gui):
     return gui.window.docking.docks["circuit.canvas"].widget().findChild(CircuitView)
 
 
-def _tile_pen_style(scene, op_id):
-    tile = next(i for i in scene.op_items[op_id] if i.data(ROLE) == "tile")
-    return tile.pen().style()
+def _hover_rings(scene):
+    return [i for i in scene.items() if i.data(ROLE) == "hover"]
+
+
+def _op_with(scene, role):
+    return next(
+        op_id for op_id, items in scene.op_items.items() if any(i.data(ROLE) == role for i in items)
+    )
 
 
 def test_hovering_a_gate_outlines_it_and_leaving_clears_it(gui) -> None:
     gui.ctx.run_command("template.load.bell.phi_plus")
-    view = _find_view(gui)
-    scene = view.scene_
-    op_id = next(iter(scene.op_items))
-    assert _tile_pen_style(scene, op_id) == Qt.PenStyle.NoPen
+    scene = _find_view(gui).scene_
+    op_id = _op_with(scene, "tile")  # H 閘
+    tile = next(i for i in scene.op_items[op_id] if i.data(ROLE) == "tile")
+    assert not _hover_rings(scene)
     scene.set_hover(op_id)
-    assert _tile_pen_style(scene, op_id) == Qt.PenStyle.SolidLine
+    (ring,) = _hover_rings(scene)
+    assert tile.pen().style() == Qt.PenStyle.NoPen  # 閘本身不動，外圈是另外一個圖形
+    assert ring.data(0) is None  # 不帶 OP_ID：點不到、拖不到
+    # 外圈和方塊之間留 2 px：外圈內緣 = 方塊外緣 + HOVER_GAP
+    inner = ring.path().boundingRect().width() - canvas_scene.HOVER_WIDTH
+    assert inner == pytest.approx(tile.path().boundingRect().width() + 2 * canvas_scene.HOVER_GAP)
     scene.set_hover(None)
-    assert _tile_pen_style(scene, op_id) == Qt.PenStyle.NoPen
+    assert not _hover_rings(scene)
+
+
+def test_hover_ring_uses_the_text_color_not_the_selection_color(gui) -> None:
+    from PySide6.QtGui import QColor
+
+    gui.ctx.run_command("template.load.bell.phi_plus")
+    scene = _find_view(gui).scene_
+    scene.set_hover(_op_with(scene, "tile"))
+    (ring,) = _hover_rings(scene)
+    tokens = scene._tokens
+    assert ring.pen().color().rgb() == QColor(tokens["color.text"]).rgb()
+    assert ring.pen().color().rgb() != QColor(tokens["color.focus-ring"]).rgb()
+
+
+def test_hovering_a_cx_outlines_its_target(gui) -> None:
+    gui.ctx.run_command("template.load.bell.phi_plus")
+    scene = _find_view(gui).scene_
+    op_id = _op_with(scene, "target")  # CX 的 ⊕
+    scene.set_hover(op_id)
+    (ring,) = _hover_rings(scene)
+    target = next(i for i in scene.op_items[op_id] if i.data(ROLE) == "target")
+    assert ring.path().boundingRect().center() == target.boundingRect().center()
+    outer_target = 2 * canvas_scene.TARGET_R + canvas_scene.TARGET_PEN
+    inner = ring.path().boundingRect().width() - canvas_scene.HOVER_WIDTH
+    assert inner == pytest.approx(outer_target + 2 * canvas_scene.HOVER_GAP)
+
+
+def test_selecting_the_hovered_gate_removes_the_hover_ring(gui) -> None:
+    gui.ctx.run_command("template.load.bell.phi_plus")
+    scene = _find_view(gui).scene_
+    op_id = _op_with(scene, "tile")
+    scene.set_hover(op_id)
+    assert _hover_rings(scene)
+    scene.set_selection({op_id})
+    assert not _hover_rings(scene)
 
 
 def test_hover_does_not_override_the_selection_outline(gui) -> None:
@@ -80,3 +125,55 @@ def test_palette_tiles_carry_their_category_for_coloring(gui) -> None:
     css = QApplication.instance().styleSheet()
     for cat in ("pauli", "clifford", "phase", "rotation", "multi", "measure", "custom"):
         assert f'QToolButton[qcsGate="{cat}"]' in css
+
+
+def _palette_tile(gui, gate_id):
+    pal = gui.window.docking.docks["gates.palette"].widget()
+    return next(t for t in pal.tiles if t.spec.id == gate_id)
+
+
+def test_palette_tile_shows_its_category_as_a_left_bar_not_a_fill(gui) -> None:
+    from PySide6.QtGui import QColor
+
+    from qcs.gui.panels import gate_palette
+
+    tile = _palette_tile(gui, "h")
+    tile.resize(60, 40)
+    tokens = tile._tokens()
+    image = tile.grab().toImage()
+    bar_x = gate_palette.BAR_LEFT + gate_palette.BAR_WIDTH // 2
+    bar = image.pixelColor(int(bar_x * image.devicePixelRatio()), image.height() // 2)
+    assert bar.rgb() == QColor(tokens[f"gate.{tile.spec.category}"]).rgb()
+    # 平常不填類別色：方塊中間（文字以外）不是類別色
+    middle = image.pixelColor(image.width() // 2, 4)
+    assert middle.rgb() != QColor(tokens[f"gate.{tile.spec.category}"]).rgb()
+
+
+def test_palette_tile_idle_border_is_thinner_than_the_picked_border(gui) -> None:
+    from qcs.gui.panels import gate_palette
+
+    assert gate_palette.TILE_BORDER == 1.5
+    from PySide6.QtWidgets import QApplication
+
+    css = QApplication.instance().styleSheet()
+    # 平常的邊框改在 paintEvent 畫，QSS 平常的邊框是透明的；選取中仍是 2 px 類別色
+    assert 'QToolButton[qcsGate="pauli"][qcsPicked="true"] {\n    border: 2px solid' in css
+
+
+def test_used_dot_switches_to_the_on_color_when_the_tile_is_filled(gui, monkeypatch) -> None:
+    from PySide6.QtGui import QColor
+
+    gui.ctx.run_command("template.load.bell.phi_plus")
+    tile = _palette_tile(gui, "h")
+    tile.resize(60, 40)
+    assert tile.property("qcsUsed")
+    tokens = tile._tokens()
+    ratio = tile.grab().toImage().devicePixelRatio()
+
+    def dot_color():
+        image = tile.grab().toImage()
+        return image.pixelColor(int((tile.width() - 8.5) * ratio), int(8.5 * ratio)).rgb()
+
+    assert dot_color() == QColor(tokens["color.accent"]).rgb()
+    monkeypatch.setattr(tile, "is_filled", lambda: True)
+    assert dot_color() == QColor(tokens[f"gate.{tile.spec.category}.on"]).rgb()

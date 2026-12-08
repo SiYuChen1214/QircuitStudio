@@ -333,3 +333,15 @@ def test_read_ui_scale_never_blocks_startup(tmp_path: Path, content: str, expect
 
 def test_read_ui_scale_missing_file(tmp_path: Path) -> None:
     assert read_ui_scale(tmp_path / "nope.json") == 100
+
+
+def test_chart_frame_is_a_hairline_in_standard_themes_and_text_colored_in_high_contrast() -> None:
+    from qcs.app.style.tokens import build_tokens
+
+    for theme in ("dark", "light"):
+        t = build_tokens(theme)
+        assert t["color.frame"] == t["color.border"], theme  # 舊 dark 主題原本是一圈白框
+        assert t["color.frame"] != t["color.text"], theme
+    for mode in ("dark", "light"):
+        t = build_tokens(mode, contrast="high")
+        assert t["color.frame"] == t["color.text"], mode

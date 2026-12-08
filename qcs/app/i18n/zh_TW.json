@@ -1057,6 +1057,7 @@
   "noise.gates.all_1q": "所有單位元閘",
   "noise.gates.all_2q": "所有雙位元閘",
   "noise.gates.list": "指定的閘",
+  "noise.rules.empty": "還沒有進階規則。按「新增」加一條。",
   "noise.rule.add": "新增",
   "noise.rule.edit": "編輯",
   "noise.rule.delete": "刪除",

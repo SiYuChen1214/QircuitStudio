@@ -357,3 +357,17 @@ def test_quick_values_are_disabled_while_a_fake_backend_is_the_source(gui) -> No
     assert not any(spin.isEnabled() for spin in panel.quick_spins.values())
     gui.ctx.settings.set("sim.noise_source", "")
     assert all(spin.isEnabled() for spin in panel.quick_spins.values())
+
+
+def test_empty_rules_table_shows_one_muted_line_and_hides_it_once_a_rule_exists(gui) -> None:
+    panel = panel_of(gui)
+    gui.ctx.settings.set("sim.noise_rules", [])
+    QApplication.processEvents()
+    assert not rules(gui)
+    assert panel.rules_empty.isVisible()
+    assert panel.rules_empty.text() == gui.ctx.tr("noise.rules.empty")
+    assert panel.rules_empty.property("qcsRole") == "muted"
+    assert panel.rules_empty.pixmap().isNull()  # 只有文字，不放圖示
+    add(gui, channel="bit_flip", kind="list", gates="h", qubits="0", p="0.1")
+    QApplication.processEvents()
+    assert rules(gui) and not panel.rules_empty.isVisible()

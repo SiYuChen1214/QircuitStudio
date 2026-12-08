@@ -293,6 +293,7 @@ class TranspilePanel(QWidget):
         self.table.selectRow(self._row)
         self._topology_changed(schedule=False)
         self._sync_buttons()
+        self._show_pending()
 
     # ── 選項 ───────────────────────────────────────────
     def _fill_basis(self, key: str) -> None:
@@ -428,6 +429,8 @@ class TranspilePanel(QWidget):
         self._job = job
         _JOBS.add(job)
         self.note.setText(tr("transpile.running"))
+        if self._result is None:
+            self._show_pending()
         job.start()
         return True
 
@@ -475,6 +478,15 @@ class TranspilePanel(QWidget):
         self.text.setPlainText("")
         self.stack.setCurrentWidget(self.text)
         self._sync_buttons()
+
+    def _show_pending(self) -> None:
+        """還沒有任何結果（第一次開啟要等延遲加上轉譯，約幾秒）：表格先填「…」、下方寫「轉譯中…」，
+        不然一整塊空白看起來像壞掉了。已經有舊結果時不用：舊數字留著，直到新結果取代。"""
+        tr = self.ctx.tr
+        for r in range(self.table.rowCount()):
+            for c in range(self.table.columnCount()):
+                self.table.setItem(r, c, self._cell("…", tr("transpile.running")))
+        self.detail.setText(tr("transpile.running"))
 
     def _fit_table_height(self) -> None:
         """表格剛好容得下標題列和 5 列資料，底下不留一條空白。"""

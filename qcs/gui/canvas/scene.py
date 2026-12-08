@@ -39,6 +39,10 @@ LEFT = 78  # 左邊留給 q[i] 標籤
 TOP = 32
 TILE = BASE_TILE
 HOVER_ALPHA = 170  # 滑鼠移到閘上時外框的不透明度（0～255）
+HOVER_GAP = 2  # 滑過外框和閘之間的間隙（px）
+HOVER_WIDTH = 1.5  # 滑過外框的線寬
+TARGET_R = 15  # ⊕ 目標的半徑
+TARGET_PEN = 3  # ⊕ 目標的線寬
 MIN_COLS = 8  # 空電路也畫出這麼多欄寬的線，才看得出「可以放在哪」
 
 OP_ID = 0  # QGraphicsItem.data 的鍵：這個圖形屬於哪個閘
@@ -91,6 +95,8 @@ class CircuitScene(QGraphicsScene):
         self._selected: set[int] = set()
         self._step_marker: QGraphicsLineItem | None = None
         self._step_extras: list[QGraphicsItem] = []  # 逐步播放時亮起的量子線
+        self._hover: int | None = None
+        self._hover_items: list[QGraphicsItem] = []
 
     # ── 畫 ─────────────────────────────────────────────
     def populate(
@@ -104,6 +110,7 @@ class CircuitScene(QGraphicsScene):
     ) -> None:
         apply_density(str(tokens.get("density", "standard")))
         self._hover: int | None = None
+        self._hover_items: list[QGraphicsItem] = []  # clear() 會一起刪掉
         self._wires = []  # clear() 會刪掉舊的線；視窗大小事件可能在中間進來，不能還拿著已刪掉的線
         self._step_marker = None  # clear() 期間可能重入逐步檢視的更新，先斷開舊圖形參照
         self._step_extras = []
@@ -237,21 +244,57 @@ class CircuitScene(QGraphicsScene):
         for op_id in (self._selected ^ selected) & set(self.op_items):
             self._apply_selected(op_id, op_id in selected)
         self._selected = selected
+        if self._hover is not None and self._hover in selected:  # 點下去就成了選取框，滑過框收掉
+            self._clear_hover_items()
 
     def set_hover(self, op_id: int | None) -> None:
-        """滑鼠移到某個閘上：外框浮出一圈淡淡的焦點色（已選取的閘本來就有粗框，不動）。"""
+        """滑鼠移到某個閘上：方塊與 ⊕ 目標外面隔 2 px 浮出一圈文字色細框。
+
+        用文字色而不是焦點色：焦點色是選取的粗框，兩者同色時分不出「滑過」和「選了」；
+        留 2 px 間隙才不會和閘本身的填色黏成一塊。已選取的閘本來就有粗框，不再加。
+        外圈是另外加的圖形、不帶 OP_ID，所以不會被點選、拖曳或框選到。"""
         old = getattr(self, "_hover", None)
         if op_id == old:
             return
         self._hover = op_id
-        for target, on in ((old, False), (op_id, True)):
-            if target is None or target not in self.op_items or target in self._selected:
+        self._clear_hover_items()
+        if op_id is None or op_id not in self.op_items or op_id in self._selected:
+            return
+        color = QColor(self._tokens["color.text"])
+        color.setAlpha(HOVER_ALPHA)
+        pen = QPen(color, HOVER_WIDTH)
+        for item in self.op_items[op_id]:
+            role = item.data(ROLE)
+            if role not in ("tile", "target"):
                 continue
-            focus = QColor(self._tokens["color.focus-ring"])
-            focus.setAlpha(HOVER_ALPHA)
-            for item in self.op_items[target]:
-                if item.data(ROLE) == "tile":
-                    item.setPen(QPen(focus, 2) if on else QPen(Qt.PenStyle.NoPen))
+            # 閘的外緣 + 間隙 + 半個線寬：細框的內緣剛好離閘 HOVER_GAP
+            grow = HOVER_GAP + HOVER_WIDTH / 2
+            if role == "target":
+                grow += TARGET_PEN / 2  # ⊕ 的圓圈本身有 3 px 粗，外緣比路徑多半個線寬
+                center, r = item.boundingRect().center(), TARGET_R + grow
+                path = QPainterPath()
+                path.addEllipse(center, r, r)
+            else:
+                radius = float(self._tokens["radius.md"]) + grow
+                path = QPainterPath()
+                path.addRoundedRect(
+                    item.path().boundingRect().adjusted(-grow, -grow, grow, grow), radius, radius
+                )
+            ring = QGraphicsPathItem(path)
+            ring.setPen(pen)
+            ring.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+            ring.setData(ROLE, "hover")
+            ring.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            ring.setZValue(2.5)
+            self.addItem(ring)
+            self._hover_items.append(ring)
+
+    def _clear_hover_items(self) -> None:
+        old, self._hover_items = self._hover_items, []
+        for item in old:
+            with contextlib.suppress(RuntimeError):  # 已經隨重畫被刪掉了
+                if shiboken6.isValid(item) and item.scene() is self:
+                    self.removeItem(item)
 
     def _apply_selected(self, op_id: int, on: bool) -> None:
         tokens = self._tokens
@@ -451,7 +494,7 @@ class CircuitScene(QGraphicsScene):
     def _plus_target(
         self, x: float, y: float, color: QColor, tokens: Mapping[str, Any]
     ) -> QGraphicsPathItem:
-        r = 15
+        r = TARGET_R
         path = QPainterPath()
         path.addEllipse(QPointF(x, y), r, r)
         path.moveTo(x - r, y)
@@ -459,8 +502,9 @@ class CircuitScene(QGraphicsScene):
         path.moveTo(x, y - r)
         path.lineTo(x, y + r)
         item = QGraphicsPathItem(path)
-        item.setPen(QPen(color, 3))
+        item.setPen(QPen(color, TARGET_PEN))
         item.setBrush(QBrush(QColor(tokens["color.card"])))
+        item.setData(ROLE, "target")  # 滑過外框要找得到它
         self.addItem(item)
         return item
 

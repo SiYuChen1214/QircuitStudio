@@ -139,6 +139,18 @@ QPushButton {
     border-radius: {{radius.pill}}px;
     padding: 4px {{space.4}}px;
 }
+/* 帶選單的按鈕：箭頭和下拉選單一樣是 ▾，放在右邊中間，右側內距留給它（不然字會被切） */
+QPushButton::menu-indicator {
+    image: url("{{icon.chevron-down}}");
+    width: 12px;
+    height: 12px;
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    right: 10px;
+}
+QPushButton[qcsHasMenu="true"] {
+    padding-right: 30px;
+}
 QPushButton:hover {
     background: {{color.accent-container}};
     color: {{color.on-accent-container}};
@@ -425,11 +437,13 @@ QLabel#RoundedTipBody {
     font-size: {{font.size.sm}}px;
 }
 
-/* ── 閘清單的方塊：玻璃膠囊；邊框依類別上色（和畫布上的閘同一組 gate.* 權杖），滑過與按下用類別色填滿 ── */
+/* ── 閘清單的方塊：平常是中性的玻璃膠囊，類別只用左邊一條細色條表示；滑過與按下才用類別色填滿 ──
+   平常的 1.5 px 外框與左邊色條在 GateTile.paintEvent 畫（QSS 的邊框只能是整數像素），
+   所以這裡平常的邊框是透明的；滑過、按下、選取、停用的邊框仍由 QSS 決定 */
 QToolButton[qcsGate] {
     padding: 0px;
     background: {{glass.fill-strong}};
-    border: 1px solid {{color.border-strong}};
+    border: 1px solid transparent;
     border-radius: {{radius.lg}}px;
     font-weight: 600;
     font-size: {{font.size.sm}}px;
@@ -454,10 +468,7 @@ QToolButton[qcsGate]:disabled {
     border: 1px dashed {{color.border}};
 }
 
-/* 類別色：邊框用該類別的色；滑過與按下時整顆填成該類別色（文字用 gate.*.on，保證對比） */
-QToolButton[qcsGate="pauli"] {
-    border: 1px solid {{gate.pauli}};
-}
+/* 類別色：滑過與按下時整顆填成該類別色（文字用 gate.*.on，保證對比）；選取中的閘用類別色粗框 */
 QToolButton[qcsGate="pauli"]:hover, QToolButton[qcsGate="pauli"]:pressed {
     background: {{gate.pauli}};
     color: {{gate.pauli.on}};
@@ -465,9 +476,6 @@ QToolButton[qcsGate="pauli"]:hover, QToolButton[qcsGate="pauli"]:pressed {
 }
 QToolButton[qcsGate="pauli"][qcsPicked="true"] {
     border: 2px solid {{gate.pauli}};
-}
-QToolButton[qcsGate="clifford"] {
-    border: 1px solid {{gate.clifford}};
 }
 QToolButton[qcsGate="clifford"]:hover, QToolButton[qcsGate="clifford"]:pressed {
     background: {{gate.clifford}};
@@ -477,9 +485,6 @@ QToolButton[qcsGate="clifford"]:hover, QToolButton[qcsGate="clifford"]:pressed {
 QToolButton[qcsGate="clifford"][qcsPicked="true"] {
     border: 2px solid {{gate.clifford}};
 }
-QToolButton[qcsGate="phase"] {
-    border: 1px solid {{gate.phase}};
-}
 QToolButton[qcsGate="phase"]:hover, QToolButton[qcsGate="phase"]:pressed {
     background: {{gate.phase}};
     color: {{gate.phase.on}};
@@ -487,9 +492,6 @@ QToolButton[qcsGate="phase"]:hover, QToolButton[qcsGate="phase"]:pressed {
 }
 QToolButton[qcsGate="phase"][qcsPicked="true"] {
     border: 2px solid {{gate.phase}};
-}
-QToolButton[qcsGate="rotation"] {
-    border: 1px solid {{gate.rotation}};
 }
 QToolButton[qcsGate="rotation"]:hover, QToolButton[qcsGate="rotation"]:pressed {
     background: {{gate.rotation}};
@@ -499,9 +501,6 @@ QToolButton[qcsGate="rotation"]:hover, QToolButton[qcsGate="rotation"]:pressed {
 QToolButton[qcsGate="rotation"][qcsPicked="true"] {
     border: 2px solid {{gate.rotation}};
 }
-QToolButton[qcsGate="multi"] {
-    border: 1px solid {{gate.multi}};
-}
 QToolButton[qcsGate="multi"]:hover, QToolButton[qcsGate="multi"]:pressed {
     background: {{gate.multi}};
     color: {{gate.multi.on}};
@@ -510,9 +509,6 @@ QToolButton[qcsGate="multi"]:hover, QToolButton[qcsGate="multi"]:pressed {
 QToolButton[qcsGate="multi"][qcsPicked="true"] {
     border: 2px solid {{gate.multi}};
 }
-QToolButton[qcsGate="measure"] {
-    border: 1px solid {{gate.measure}};
-}
 QToolButton[qcsGate="measure"]:hover, QToolButton[qcsGate="measure"]:pressed {
     background: {{gate.measure}};
     color: {{gate.measure.on}};
@@ -520,9 +516,6 @@ QToolButton[qcsGate="measure"]:hover, QToolButton[qcsGate="measure"]:pressed {
 }
 QToolButton[qcsGate="measure"][qcsPicked="true"] {
     border: 2px solid {{gate.measure}};
-}
-QToolButton[qcsGate="custom"] {
-    border: 1px solid {{gate.custom}};
 }
 QToolButton[qcsGate="custom"]:hover, QToolButton[qcsGate="custom"]:pressed {
     background: {{gate.custom}};

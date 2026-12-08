@@ -1,9 +1,12 @@
-"""閘清單（IBM Composer 的 Operations 面板）：彩色小方塊，依類別上色，可搜尋、可拖曳。"""
+"""閘清單（IBM Composer 的 Operations 面板）：小方塊左邊一條類別色條，可搜尋、可拖曳。"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QDrag, QPainter
+from collections.abc import Mapping
+from typing import Any
+
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QCursor, QDrag, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QGridLayout,
@@ -20,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from qcs.app.context import AppContext
 from qcs.app.edits import AddOperation, DeleteCustomGate, RemoveOperations
+from qcs.app.style.tokens import build_tokens
 from qcs.core.gates import GATES, GateSpec
 from qcs.core.gates.custom import custom_spec, is_custom
 from qcs.core.messages import lmsg
@@ -30,6 +34,9 @@ COLUMNS = 4  # 緊湊方塊：每列四個
 TILE_HINT_WIDTH = 60  # 方塊的建議寬度（最小寬度仍是 44）
 MAX_RECENT = 4  # 「最近使用」最多幾個
 RECENT_ROW_HEIGHT = 40  # 「最近使用」那一列的高度（和方塊一樣高；空的時候也保留）
+TILE_BORDER = 1.5  # 平常的外框線寬（QSS 畫不出半像素，所以在 paintEvent 畫）
+BAR_LEFT = 6  # 左邊類別色條離方塊左緣的距離
+BAR_WIDTH = 3  # 類別色條的寬度
 CATEGORY_ORDER = ["pauli", "clifford", "phase", "rotation", "multi", "measure", "custom"]
 
 
@@ -56,16 +63,55 @@ class GateTile(QToolButton):
         每一欄的伸縮係數一樣，四個方塊才會一起等比例變寬。"""
         return QSize(TILE_HINT_WIDTH, 40)
 
+    def _tokens(self) -> Mapping[str, Any]:
+        palette = self.parent()
+        while palette is not None and not isinstance(palette, GatePalette):
+            palette = palette.parent()
+        if palette is not None:
+            from qcs.gui.panels.results import current_tokens
+
+            return current_tokens(palette.ctx)
+        return build_tokens("light")
+
+    def is_filled(self) -> bool:
+        """滑過或按下：QSS 把整顆填成類別色。"""
+        return self.isEnabled() and (self.isDown() or self.underMouse())
+
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
-        if self.property("qcsUsed"):
-            # 「這種閘已經用在電路裡」：右上角一個小紫點，不整顆填滿（填滿留給「準備放置」）
-            painter = QPainter(self)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        tokens = self._tokens()
+        category = str(self.property("qcsGate") or "custom")
+        filled = self.is_filled()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.isEnabled() and not filled:
+            # 平常：1.5 px 中性外框（QSS 只能畫整數像素，1.5 會變成 2，和「選取中」一樣粗）。
+            # 選取中的閘 QSS 已經畫了類別色粗框，就不再疊一圈
+            if not self.property("qcsPicked"):
+                radius = float(tokens["radius.lg"])
+                inset = TILE_BORDER / 2
+                painter.setPen(QPen(QColor(tokens["color.border-strong"]), TILE_BORDER))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(
+                    QRectF(self.rect()).adjusted(inset, inset, -inset, -inset), radius, radius
+                )
+            # 類別只用左邊一條細色條表示：幾十顆閘都填滿高彩度色，清單會像調色盤
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(self.palette().color(self.palette().ColorRole.Highlight)))
+            painter.setBrush(QColor(tokens[f"gate.{category}"]))
+            margin = max(8.0, self.height() * 0.24)
+            painter.drawRoundedRect(
+                QRectF(BAR_LEFT, margin, BAR_WIDTH, self.height() - 2 * margin),
+                BAR_WIDTH / 2,
+                BAR_WIDTH / 2,
+            )
+        if self.property("qcsUsed"):
+            # 「這種閘已經用在電路裡」：右上角一個小點，不整顆填滿（填滿留給「準備放置」）。
+            # 填滿時改用填色上的文字色，主色的點在類別色上會看不見
+            dot = tokens[f"gate.{category}.on"] if filled else tokens["color.accent"]
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(dot))
             painter.drawEllipse(self.width() - 12, 5, 7, 7)
-            painter.end()
+        painter.end()
 
     def release_if_stuck(self) -> None:
         """滑鼠左鍵其實已經放開、方塊卻還停在「按下」（紫色填滿）→ 放開它。

@@ -293,3 +293,15 @@ def test_the_text_view_works_without_a_standard_output(gui, qtbot, monkeypatch) 
     panel.view_control.set_value("text")
     panel.view_control.changed.emit("text")
     assert "q_0" in panel.text.toPlainText()
+
+
+def test_first_open_shows_a_pending_placeholder_instead_of_a_blank_table(gui, qtbot) -> None:
+    bell(gui)
+    panel = panel_of(gui)
+    assert panel._result is None  # 剛開：要等 SHOW_DELAY_MS 才開始轉譯
+    # 這幾秒表格不能是一整塊空白
+    assert panel.table.item(0, 0).text() == "…"
+    assert panel.detail.text() == gui.ctx.tr("transpile.running")
+    settle(panel, qtbot)
+    assert panel.table.item(0, 0).text() not in ("", "…")
+    assert panel.detail.text() != gui.ctx.tr("transpile.running")
