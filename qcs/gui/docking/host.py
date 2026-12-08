@@ -1102,12 +1102,55 @@ class DockingHost:
             return None, -1
         return splitter, splitter.indexOf(area)
 
+    def _watch_center(self, splitter) -> None:
+        """記下使用者有沒有親手拖過中央的上下分隔線。
+
+        以前用「目前比例和程式設的比例差多少」判斷，但改變視窗大小時分割器會因各區的最小高度
+        而改變比例（實測 1360×820 縮到 1280×720：0.78 → 0.74），就被誤判成使用者拖過，
+        第一次有結果時結果區不會拉大，小視窗下直方圖只剩一條縫。splitterMoved 只在拖分隔線時
+        發出（setSizes 與彈簧滑動都不會），才是可靠的訊號。"""
+        watched = self.__dict__.setdefault("_watched_splitters", set())
+        if id(splitter) in watched:
+            return
+        key = id(splitter)
+        watched.add(key)
+        splitter.splitterMoved.connect(lambda *_: setattr(self, "_auto_ratio", None))
+        splitter.destroyed.connect(lambda *_: watched.discard(key))
+
+    def _results_needed_height(self, splitter, index: int) -> int:
+        """結果區要多高，目前顯示的結果面板才不用捲動（面板本身的最小高度＋分頁列等外框）。"""
+        other = splitter.widget(1 - index)
+        current = getattr(other, "currentDockWidget", lambda: None)()
+        content = current.widget() if current is not None else None
+        if content is None or current.height() <= 0:
+            return 0
+        need = max(content.minimumHeight(), content.minimumSizeHint().height())
+        # QtAds 把面板包在捲動區裡，四周還有留白：外框＝停靠元件高度 − 捲動區可見高度。
+        # 面板比可見範圍高時不能用面板本身的高度量（那樣外框會算成 0，結果區少 24 px）
+        shown = content.parentWidget()
+        inner = current.height() - (shown.height() if shown is not None else content.height())
+        return need + max(other.height() - current.height(), 0) + max(inner, 0)
+
     def expand_results_once(self) -> bool:
-        """第一次有結果時把結果區拉大。使用者自己調整過比例（或選了預設）就不動，手動調整優先。"""
-        current = self.canvas_ratio()
-        if self._auto_ratio is None or current is None or abs(current - self._auto_ratio) > 0.03:
+        """第一次有結果時把結果區拉大。使用者親手拖過分隔線（或選了預設比例）就不動，手動優先。
+
+        視窗矮的時候（例如 1280×720），RESULT_RATIO 給結果的高度不夠直方圖用，就再讓畫布讓出來，
+        但畫布不會小於它自己的最小高度（每條量子線都要看得到）。"""
+        splitter, index = self._center_splitter()
+        if self._auto_ratio is None or splitter is None or splitter.count() != 2:
             return False
-        return self.set_canvas_ratio(self.RESULT_RATIO, auto=True)
+        total = sum(splitter.sizes())
+        if total <= 0:
+            return False
+        fraction = self.RESULT_RATIO
+        need = self._results_needed_height(splitter, index)
+        canvas_min = splitter.widget(index).minimumSizeHint().height()
+        dock = self.docks.get(CENTER_PANEL_ID)
+        if dock is not None and dock.widget() is not None:
+            canvas_min = max(canvas_min, dock.widget().minimumSizeHint().height())
+        if need and total - int(total * fraction) < need:
+            fraction = max(total - need, canvas_min) / total
+        return self.set_canvas_ratio(min(fraction, self.RESULT_RATIO), auto=True)
 
     def glide_sizes(self, splitter, sizes: list[int], animate: bool = False) -> None:
         """把分割器的各區塊設成 sizes；animate=True 用彈簧滑過去（動態不是「開」就直接設定）。"""
@@ -1132,6 +1175,7 @@ class DockingHost:
         splitter, index = self._center_splitter()
         if splitter is None or splitter.count() != 2 or sum(splitter.sizes()) <= 0:
             return False
+        self._watch_center(splitter)
         total = sum(splitter.sizes())
         top = int(total * min(max(fraction, 0.1), 0.95))
         sizes = [total - top, top] if index == 1 else [top, total - top]

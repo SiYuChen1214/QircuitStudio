@@ -73,6 +73,7 @@ from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.phase_dial import PhaseDial
 from qcs.gui.widgets.ribbon_icons import glyph_icon
 from qcs.gui.widgets.rounded_tip import hide_tip, show_tip
+from qcs.gui.widgets.scroll_fade import ScrollFade
 from qcs.gui.widgets.step_track import StepTrack
 from qcs.gui.widgets.view_glide import ViewGlide
 
@@ -211,7 +212,8 @@ class StepInspectorPanel(QWidget):
         self.step_label = ElidedLabel()
         self.step_label.setObjectName("InspectStepLabel")
         self.step_label.setProperty("qcsRole", "muted")
-        bar.addWidget(self.step_label, 3)
+        # 文字比步驟條更需要寬度（步驟少時步驟條用不到那麼寬）；3 → 6：預設視窗下才放得下「初始態 |0…0⟩（共 N 步）」
+        bar.addWidget(self.step_label, 6)
         body.addLayout(bar)
 
         # ── 第二列：模式、位元、狀態說明 ──
@@ -358,6 +360,8 @@ class StepInspectorPanel(QWidget):
         table.setTextElideMode(Qt.TextElideMode.ElideNone)
         table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         table.horizontalHeader().setHighlightSections(False)
+        # 捲軸是隱藏的：右邊還有欄（例如「作用後」「變化」）時，右緣淡出提示可以左右捲
+        ScrollFade(table, self.ctx, match_background=True, edge="right")
         return table
 
     # ── 可見性：看不到就不畫 ────────────────────────────
@@ -570,7 +574,9 @@ class StepInspectorPanel(QWidget):
         total = insp.last_step if insp.timeline is not None else insp.num_steps
         stage = tr(f"inspect.stage.{insp.stage()}")
         if insp.step == 0:
-            return tr("inspect.step.initial", total=total) + f" · {stage}"
+            # 第 0 步的階段一定是「初始態」，文字開頭已經寫了，不再重複（原本是「初始態 …· 初始態」，
+            # 窄的時候還因此被縮略掉一半）
+            return tr("inspect.step.initial", total=total)
         tl = insp.timeline
         if tl is None or tl.revision != self.ctx.document.revision or insp.step > tl.num_steps:
             return tr("inspect.step.plain", step=insp.step, total=total)

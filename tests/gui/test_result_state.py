@@ -128,11 +128,17 @@ def test_no_result_widget_becomes_a_stray_top_level_window(ran) -> None:
 
 
 def test_status_bar_has_three_groups_and_elides_long_text_with_tooltip(ran) -> None:
-    window = ran.window
-    window.resize(500, 700)  # 很窄：中間的摘要要縮略，完整內容留在提示
-    window.show()
     from PySide6.QtWidgets import QApplication
 
+    from qcs.gui.main_window import MIN_WINDOW_SIZE
+
+    window = ran.window
+    # 視窗最窄只能到 MIN_WINDOW_SIZE（以前這裡縮到 500 寬）：那個寬度下一般的摘要放得下，
+    # 所以換一段很長的摘要，確認放不下時會縮略、完整內容留在提示
+    window.resize(*MIN_WINDOW_SIZE)
+    window.show()
+    QApplication.processEvents()
+    window.run_label.setText(window.run_label.full_text() + " · " + "很長的摘要" * 30)
     QApplication.processEvents()
     assert window.run_label.toolTip() == window.run_label.full_text() != ""
     assert window.run_label.width() < window.run_label.fontMetrics().horizontalAdvance(

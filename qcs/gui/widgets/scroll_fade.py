@@ -1,9 +1,11 @@
-"""捲動區底部的淡出提示：下面還有內容時，底緣漸層淡出，讓人知道可以往下捲。
+"""捲動區邊緣的淡出提示：下面（或右邊）還有內容時，邊緣漸層淡出，讓人知道可以往那邊捲。
 
 捲軸已經隱藏，沒有這個提示的話，被截斷的內容看起來像是「被切掉」而不是「可以捲」。
 
 兩種用法：
 - 一般的面板捲動區：淡出成面板底色 `color.bg`（預設）。
+- `edge="right"`：右邊還有內容時淡出右緣（例如逐步檢視的數值表：各欄依內容撐開，窄的時候
+  要左右捲動，最右邊那欄整個在外面時，看起來像表格只有那幾欄）。
 - 有自己底色的框（程式碼編輯框，底色是半透明的玻璃色，每個主題都不一樣）：`match_background=True`，
   淡出的顏色是「框底部那條沒有文字的邊緣實際畫出來的顏色」，不用猜主題怎麼疊色。
   漸層只蓋在可捲動的內容區（viewport）內，不會蓋住框的圓角與邊線。
@@ -43,10 +45,16 @@ class ScrollFade(QWidget):
     _sample_key: object = None
 
     def __init__(
-        self, area: QAbstractScrollArea, ctx: AppContext, *, match_background: bool = False
+        self,
+        area: QAbstractScrollArea,
+        ctx: AppContext,
+        *,
+        match_background: bool = False,
+        edge: str = "bottom",
     ) -> None:
         super().__init__(area)
         self.area, self.ctx = area, ctx
+        self.edge = edge
         key = id(self)
         _ALIVE[key] = self
         self.destroyed.connect(lambda *_a, k=key: _forget(k))
@@ -56,7 +64,7 @@ class ScrollFade(QWidget):
         self._sampling = False
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-        bar = area.verticalScrollBar()
+        bar = self._bar()
         bar.valueChanged.connect(self.sync)
         bar.rangeChanged.connect(self.sync)
         watcher = self._watcher = _ResizeWatcher(self)  # 留 Python 端參照，否則會被回收成空殼
@@ -66,13 +74,22 @@ class ScrollFade(QWidget):
         )  # 內容區自己的大小變了（捲軸出現／消失）也要跟著
         self.sync()
 
+    def _bar(self):
+        if self.edge == "right":
+            return self.area.horizontalScrollBar()
+        return self.area.verticalScrollBar()
+
     def more_below(self) -> bool:
-        bar = self.area.verticalScrollBar()
+        """淡出的那一邊還有內容（右緣模式就是「右邊還有」）。"""
+        bar = self._bar()
         return bar.maximum() > 0 and bar.value() < bar.maximum() - 2
 
     def _band(self) -> QRect:
-        """淡出蓋住的範圍（捲動區座標）：內容區（viewport）的最下面 FADE_HEIGHT 像素。"""
+        """淡出蓋住的範圍（捲動區座標）：內容區（viewport）的最下面（或最右邊）FADE_HEIGHT 像素。"""
         view = self.area.viewport().geometry()
+        if self.edge == "right":
+            width = min(FADE_HEIGHT, view.width())
+            return QRect(view.right() + 1 - width, view.y(), width, view.height())
         height = min(FADE_HEIGHT, view.height())
         return QRect(view.x(), view.bottom() + 1 - height, view.width(), height)
 
@@ -106,14 +123,20 @@ class ScrollFade(QWidget):
 
     def _grab_background(self) -> QColor | None:
         view = self.area.viewport().geometry()
-        band_top = view.bottom() + 1
-        band = self.area.height() - band_top
-        if band < _MIN_BAND:  # 沒有下內距：邊緣就是內容，取樣會取到文字
+        if self.edge == "right":
+            band_left = view.right() + 1
+            band = self.area.width() - band_left
+            local = QPoint(band_left + band // 2, view.center().y())
+        else:
+            band_top = view.bottom() + 1
+            band = self.area.height() - band_top
+            local = QPoint(view.center().x(), band_top + band // 2)
+        if band < _MIN_BAND:  # 沒有內距：邊緣就是內容，取樣會取到文字
             return None
         window = self.area.window()
         if window is None or not window.isVisible():
             return None
-        point = self.area.mapTo(window, QPoint(view.center().x(), band_top + band // 2))
+        point = self.area.mapTo(window, local)
         self._sampling = True  # 取樣時把這條淡出自己排除在外
         try:
             image = window.grab(QRect(point, QSize(1, 1))).toImage()
@@ -136,7 +159,10 @@ class ScrollFade(QWidget):
         base = self.fade_color()
         clear = QColor(base)
         clear.setAlpha(0)
-        gradient = QLinearGradient(0, 0, 0, self.height())
+        if self.edge == "right":
+            gradient = QLinearGradient(0, 0, self.width(), 0)
+        else:
+            gradient = QLinearGradient(0, 0, 0, self.height())
         gradient.setColorAt(0.0, clear)
         gradient.setColorAt(1.0, base)
         painter = QPainter(self)

@@ -241,7 +241,14 @@ class TranspilePanel(QWidget):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        # 「雙位元閘」比其他欄名長：平均分配時在窄的面板裡被截成「雙位元」（實測 1280×720 只有
+        # 47 px）。這一欄依欄名寬度，其他欄平分剩下的寬度
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        two_qubit_header = self.table.horizontalHeaderItem(2)
+        if two_qubit_header is not None:
+            two_qubit_header.setToolTip(tr("transpile.col.two_qubit.tip"))
         self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self._fit_table_height()
         self.table.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._select_row(r))

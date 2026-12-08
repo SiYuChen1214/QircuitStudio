@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import contextlib
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -42,7 +43,9 @@ HOVER_ALPHA = 170  # 滑鼠移到閘上時外框的不透明度（0～255）
 HOVER_GAP = 2  # 滑過外框和閘之間的間隙（px）
 HOVER_WIDTH = 1.5  # 滑過外框的線寬
 TARGET_R = 15  # ⊕ 目標的半徑
-TARGET_PEN = 3  # ⊕ 目標的線寬
+TARGET_PEN = 3  # ⊕ 目標的線寬（SWAP 的 × 也是）
+DOT_R = 6  # 控制點的半徑
+CROSS_R = 9  # SWAP 的 × 半邊長
 MIN_COLS = 8  # 空電路也畫出這麼多欄寬的線，才看得出「可以放在哪」
 
 OP_ID = 0  # QGraphicsItem.data 的鍵：這個圖形屬於哪個閘
@@ -248,7 +251,7 @@ class CircuitScene(QGraphicsScene):
             self._clear_hover_items()
 
     def set_hover(self, op_id: int | None) -> None:
-        """滑鼠移到某個閘上：方塊與 ⊕ 目標外面隔 2 px 浮出一圈文字色細框。
+        """滑鼠移到某個閘上：閘的每個部分（方塊、⊕ 目標、控制點、SWAP 的 ×）外面隔 2 px 浮出一圈文字色細框。
 
         用文字色而不是焦點色：焦點色是選取的粗框，兩者同色時分不出「滑過」和「選了」；
         留 2 px 間隙才不會和閘本身的填色黏成一塊。已選取的閘本來就有粗框，不再加。
@@ -265,13 +268,17 @@ class CircuitScene(QGraphicsScene):
         pen = QPen(color, HOVER_WIDTH)
         for item in self.op_items[op_id]:
             role = item.data(ROLE)
-            if role not in ("tile", "target"):
+            if role not in ("tile", "target", "dot", "cross"):
                 continue
             # 閘的外緣 + 間隙 + 半個線寬：細框的內緣剛好離閘 HOVER_GAP
             grow = HOVER_GAP + HOVER_WIDTH / 2
-            if role == "target":
-                grow += TARGET_PEN / 2  # ⊕ 的圓圈本身有 3 px 粗，外緣比路徑多半個線寬
-                center, r = item.boundingRect().center(), TARGET_R + grow
+            if role != "tile":  # 圓形的部分：圈出一個同心圓
+                outer = {
+                    "target": TARGET_R + TARGET_PEN / 2,  # ⊕ 的圓圈有 3 px 粗，外緣多半個線寬
+                    "dot": DOT_R,
+                    "cross": CROSS_R * math.sqrt(2) + TARGET_PEN / 2,  # × 的端點在對角線上
+                }[role]
+                center, r = item.boundingRect().center(), outer + grow
                 path = QPainterPath()
                 path.addEllipse(center, r, r)
             else:
@@ -485,9 +492,10 @@ class CircuitScene(QGraphicsScene):
         return item
 
     def _dot(self, x: float, y: float, color: QColor) -> QGraphicsEllipseItem:
-        dot = QGraphicsEllipseItem(x - 6, y - 6, 12, 12)
+        dot = QGraphicsEllipseItem(x - DOT_R, y - DOT_R, 2 * DOT_R, 2 * DOT_R)
         dot.setBrush(QBrush(color))
         dot.setPen(QPen(Qt.PenStyle.NoPen))
+        dot.setData(ROLE, "dot")  # 滑過外框要找得到它
         self.addItem(dot)
         return dot
 
@@ -509,14 +517,15 @@ class CircuitScene(QGraphicsScene):
         return item
 
     def _cross(self, x: float, y: float, color: QColor) -> QGraphicsPathItem:
-        r = 9
+        r = CROSS_R
         path = QPainterPath()
         path.moveTo(x - r, y - r)
         path.lineTo(x + r, y + r)
         path.moveTo(x - r, y + r)
         path.lineTo(x + r, y - r)
         item = QGraphicsPathItem(path)
-        item.setPen(QPen(color, 3))
+        item.setPen(QPen(color, TARGET_PEN))
+        item.setData(ROLE, "cross")  # 滑過外框要找得到它
         self.addItem(item)
         return item
 

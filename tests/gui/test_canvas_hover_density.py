@@ -61,8 +61,12 @@ def test_hovering_a_cx_outlines_its_target(gui) -> None:
     scene = _find_view(gui).scene_
     op_id = _op_with(scene, "target")  # CX 的 ⊕
     scene.set_hover(op_id)
-    (ring,) = _hover_rings(scene)
     target = next(i for i in scene.op_items[op_id] if i.data(ROLE) == "target")
+    rings = _hover_rings(scene)
+    assert len(rings) == 2  # 控制點和 ⊕ 各一圈
+    ring = next(
+        r for r in rings if r.path().boundingRect().center() == target.boundingRect().center()
+    )
     assert ring.path().boundingRect().center() == target.boundingRect().center()
     outer_target = 2 * canvas_scene.TARGET_R + canvas_scene.TARGET_PEN
     inner = ring.path().boundingRect().width() - canvas_scene.HOVER_WIDTH
@@ -177,3 +181,20 @@ def test_used_dot_switches_to_the_on_color_when_the_tile_is_filled(gui, monkeypa
     assert dot_color() == QColor(tokens["color.accent"]).rgb()
     monkeypatch.setattr(tile, "is_filled", lambda: True)
     assert dot_color() == QColor(tokens[f"gate.{tile.spec.category}.on"]).rgb()
+
+
+def test_hovering_a_swap_outlines_both_crosses(gui) -> None:
+    from qcs.app.edits import AddOperation
+
+    gui.ctx.document.execute(AddOperation("swap", (0, 1)))
+    scene = _find_view(gui).scene_
+    op_id = _op_with(scene, "cross")
+    scene.set_hover(op_id)
+    crosses = [i for i in scene.op_items[op_id] if i.data(ROLE) == "cross"]
+    rings = _hover_rings(scene)
+    assert len(crosses) == 2 and len(rings) == 2
+    for cross in crosses:  # 每個 × 外面一圈同心圓，圓整個包住 ×
+        ring = next(
+            r for r in rings if r.path().boundingRect().center() == cross.boundingRect().center()
+        )
+        assert ring.path().boundingRect().contains(cross.boundingRect())

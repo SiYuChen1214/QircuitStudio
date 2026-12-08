@@ -43,6 +43,7 @@ log = logging.getLogger(__name__)
 
 LAST_LAYOUT_NAME = "last.json"  # 關閉程式時自動存的「上次的版面」
 TOOLBAR_COMMANDS = ("edit.undo", "edit.redo", "sim.run", "sim.cancel")  # 工具列也只放命令
+MIN_WINDOW_SIZE = (1024, 640)  # 視窗不能再縮小（再小，面板只能互相疊著捲動）
 
 
 class MainWindow(QMainWindow):
@@ -60,6 +61,9 @@ class MainWindow(QMainWindow):
         self.title_bar = TitleBar(self, self._menubar)
         self.title_bar.setParent(self)
         self._edge_resizer = EdgeResizer(self)
+        # 保證可用的最小尺寸是 1280×720（1920×1080 的筆電開 150% 縮放）。真的最小值再小一些：
+        # 那種螢幕最大化後扣掉工作列只剩約 1280×690，最小值訂成 720 高，視窗會比螢幕還大
+        self.setMinimumSize(*MIN_WINDOW_SIZE)
         self.resize(1360, 820)
         self._error_boxes: list[QMessageBox] = []
         self._results_seen = False

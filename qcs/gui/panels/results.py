@@ -235,7 +235,10 @@ class _ResultPanel(QWidget):
 
 
 class HistogramPanel(_ResultPanel):
-    MIN_HEIGHT = 296  # 控制列（狀態列與標籤同一排，共兩排）＋至少 ~170 px 高的圖（再矮，標題、圖例與長條上的數字會互相疊住，實測 125 px 就疊了）
+    # 控制列（狀態列與標籤同一排，共兩排，約 73 px）＋約 207 px 高的圖（再矮，標題、圖例與長條上的
+    # 數字會互相疊住，實測 125 px 就疊了）。296 → 280：1280×720 的視窗裡，畫布放兩條量子線所需的
+    # 最小高度加上 296 超出中央欄 13 px，直方圖底部要捲動才看得到
+    MIN_HEIGHT = 280
 
     def __init__(self, ctx: AppContext) -> None:
         super().__init__(ctx, "HistogramPanel")

@@ -679,7 +679,9 @@ QWidget#StepBanner QLabel[qcsRole="chip"] {
     background: transparent;
     color: {{color.text-muted}};
     border: 1px solid {{color.border-strong}};
-    border-radius: {{radius.pill}}px;
+    /* 標籤只有約 20 px 高：圓角超過高度的一半時 Qt 會整個退回方角（radius.pill 是 14），
+       所以用小圓角 */
+    border-radius: {{radius.sm}}px;
     padding: 1px {{space.2}}px;
     font-size: {{font.size.xs}}px;
 }
@@ -866,6 +868,11 @@ QToolButton#RibbonButton:disabled {
     color: {{color.text-disabled}};
 }
 QToolButton#RibbonButton::menu-indicator {
+    image: none;
+    width: 0;
+}
+/* 「更多」分頁的 V 形箭頭是按鈕自己的圖示；Qt 預設的小三角形會多畫一個在文字左下角 */
+QToolButton#RibbonTab::menu-indicator {
     image: none;
     width: 0;
 }

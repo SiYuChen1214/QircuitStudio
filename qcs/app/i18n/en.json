@@ -1303,6 +1303,7 @@
   "transpile.col.depth": "Depth",
   "transpile.col.size": "Gates",
   "transpile.col.two_qubit": "2-qubit gates",
+  "transpile.col.two_qubit.tip": "Number of two-qubit gates (CX, CZ, …); the most error-prone part on real hardware",
   "transpile.col.equivalent": "Equivalent",
   "transpile.col.equivalent.tip": "Whether it is equivalent to the original circuit",
   "transpile.row.original": "Original circuit",

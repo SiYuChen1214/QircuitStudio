@@ -1303,6 +1303,7 @@
   "transpile.col.depth": "深度",
   "transpile.col.size": "閘數",
   "transpile.col.two_qubit": "雙位元閘",
+  "transpile.col.two_qubit.tip": "雙位元閘的數量（CX、CZ 等）；真實硬體上錯誤率最高的部分",
   "transpile.col.equivalent": "等價",
   "transpile.col.equivalent.tip": "和原電路是否等價",
   "transpile.row.original": "原電路",

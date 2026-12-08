@@ -55,6 +55,9 @@ def qasm2_code(ctx: AppContext) -> str:
     return to_qasm2(ctx.document.model)
 
 
+EDITOR_MIN_HEIGHT = 56  # 程式碼框最矮的高度：約三行字
+
+
 class CodePanel(QWidget):
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
@@ -98,6 +101,9 @@ class CodePanel(QWidget):
         self.language.currentIndexChanged.connect(self.tabs.setCurrentIndex)
         self.tabs.currentChanged.connect(self.language.setCurrentIndex)
         layout.addWidget(self.language)
+        # 程式碼框可以縮得很矮（框裡自己會捲動），面板的最小高度才不會被它撐大：
+        # 1280×720 的視窗裡，右欄上半只有約 190 px，原本「展開」「複製」被推到可見範圍外
+        self.tabs.setMinimumHeight(EDITOR_MIN_HEIGHT)
         layout.addWidget(self.tabs, 1)
 
         self.message = QLabel(ctx.tr("code.qasm.hint"))

@@ -1,0 +1,136 @@
+"""保證可用的最小尺寸 1280×720（1920×1080 的筆電開 150%）：結果區、程式碼按鈕、表頭都不被切掉。"""
+
+from __future__ import annotations
+
+import pytest
+from PySide6.QtCore import QPoint
+from PySide6.QtWidgets import QApplication
+
+from tests.preset import apply_bell_noise_preset
+
+pytestmark = pytest.mark.gui
+
+
+def settle(qtbot, rounds: int = 10) -> None:
+    for _ in range(rounds):
+        QApplication.processEvents()
+        qtbot.wait(30)
+
+
+def run_and_wait(gui, qtbot) -> None:
+    assert gui.ctx.run_command("sim.run")
+    qtbot.waitUntil(
+        lambda: gui.ctx.results.result is not None and not gui.ctx.results.running,
+        timeout=60000,
+    )
+    settle(qtbot)
+
+
+def visible_in(widget, ancestor) -> bool:
+    """widget 的整個範圍都在 ancestor 的可見範圍裡（沒有被捲出去或切掉）。"""
+    top_left = widget.mapTo(ancestor, QPoint(0, 0))
+    bottom = top_left.y() + widget.height()
+    return top_left.y() >= 0 and bottom <= ancestor.height()
+
+
+def test_the_window_cannot_shrink_below_its_minimum(gui) -> None:
+    from qcs.gui.main_window import MIN_WINDOW_SIZE
+
+    gui.window.resize(400, 300)
+    assert gui.window.width() >= MIN_WINDOW_SIZE[0]
+    assert gui.window.height() >= MIN_WINDOW_SIZE[1]
+    assert MIN_WINDOW_SIZE[0] <= 1280 and MIN_WINDOW_SIZE[1] <= 690  # 1920×1080＠150% 最大化放得下
+
+
+def test_first_result_makes_room_for_the_histogram_after_the_window_was_resized(gui, qtbot) -> None:
+    """以前用「比例有沒有變」判斷使用者拖過分隔線；縮小視窗會改變比例，被誤判，結果區不會拉大。"""
+    from qcs.gui.panels.results import HistogramPanel
+
+    gui.window.resize(1280, 720)
+    settle(qtbot)
+    apply_bell_noise_preset(gui.ctx)
+    run_and_wait(gui, qtbot)
+    dock = gui.window.docking.docks["results.histogram"]
+    panel = dock.widget()
+    panel = panel if isinstance(panel, HistogramPanel) else panel.findChild(HistogramPanel)
+    viewport = panel.parentWidget()  # QtAds 的捲動區內容區
+    assert viewport.height() >= HistogramPanel.MIN_HEIGHT  # 不用捲動就看得到整張圖
+    # 畫布也不能被擠到看不到第二條量子線
+    from qcs.gui.canvas.view import CircuitView
+
+    view = gui.window.docking.docks["circuit.canvas"].widget().findChild(CircuitView)
+    assert view.height() >= view.minimumHeight()
+
+
+def test_dragging_the_divider_still_counts_as_the_users_choice(gui, qtbot) -> None:
+    docking = gui.window.docking
+    splitter, _index = docking._center_splitter()
+    assert docking._auto_ratio is not None
+    splitter.splitterMoved.emit(200, 1)  # 使用者拖了分隔線
+    assert docking._auto_ratio is None
+    apply_bell_noise_preset(gui.ctx)
+    before = docking.canvas_ratio()
+    run_and_wait(gui, qtbot)
+    assert abs(docking.canvas_ratio() - before) < 0.02  # 第一次有結果也不動使用者的比例
+
+
+def test_code_panel_buttons_stay_visible_in_a_small_window(gui, qtbot) -> None:
+    gui.window.resize(1280, 720)
+    settle(qtbot)
+    panel = gui.window.docking.docks["code.view"].widget()
+    viewport = panel.parentWidget()
+    for button in (panel.copy_button, panel.expand_button):
+        assert visible_in(button, viewport), button.text()
+
+
+def test_transpile_two_qubit_header_is_not_truncated(gui, qtbot) -> None:
+    gui.window.resize(1280, 720)
+    dock = gui.window.docking.docks["results.transpile"]
+    dock.toggleView(True)
+    dock.raise_()
+    settle(qtbot)
+    table = dock.widget().table
+    header = table.horizontalHeader()
+    item = table.horizontalHeaderItem(2)
+    assert header.sectionSize(2) >= header.fontMetrics().horizontalAdvance(item.text())
+    assert item.toolTip() == gui.ctx.tr("transpile.col.two_qubit.tip")
+
+
+def test_initial_step_label_does_not_repeat_the_stage(gui, qtbot) -> None:
+    dock = gui.window.docking.docks["results.steps"]
+    dock.toggleView(True)
+    dock.raise_()
+    settle(qtbot)
+    from qcs.gui.panels.step_inspector import StepInspectorPanel
+
+    panel = dock.widget()
+    panel = panel if isinstance(panel, StepInspectorPanel) else panel.findChild(StepInspectorPanel)
+    text = panel._step_text()
+    stage = gui.ctx.tr("inspect.stage.initial")
+    assert text.count(stage) == 1, text
+
+
+def test_right_edge_fade_shows_when_a_table_has_more_columns_to_the_right(gui, qtbot) -> None:
+    from PySide6.QtWidgets import QTableWidget, QTableWidgetItem
+
+    from qcs.gui.widgets.scroll_fade import ScrollFade
+
+    table = QTableWidget(2, 6)
+    qtbot.addWidget(table)
+    for c in range(6):
+        table.setItem(0, c, QTableWidgetItem("0.70710678+0.00000000j"))
+    table.resizeColumnsToContents()
+    table.resize(200, 120)
+    table.show()
+    fade = ScrollFade(table, gui.ctx, edge="right")
+    settle(qtbot, 3)
+    assert fade.isVisible()  # 右邊還有欄
+    assert fade.width() <= 40 and fade.height() > fade.width()  # 是右緣的直條，不是底部的橫條
+    table.horizontalScrollBar().setValue(table.horizontalScrollBar().maximum())
+    settle(qtbot, 3)
+    assert not fade.isVisible()  # 捲到最右邊就沒有了
+
+
+def test_ribbon_more_tab_hides_the_default_menu_arrow(gui) -> None:
+    css = QApplication.instance().styleSheet()
+    assert "QToolButton#RibbonTab::menu-indicator" in css
