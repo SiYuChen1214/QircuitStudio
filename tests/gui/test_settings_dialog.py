@@ -182,3 +182,20 @@ def test_a_plugin_setting_shows_up_with_its_owner(gui, qtbot) -> None:
     row.editor.setText("糾纏")
     row.editor.editingFinished.emit()
     assert ctx.settings.get("com.example.p.name") == "糾纏"
+
+
+def test_a_bad_text_value_turns_the_box_red_while_typing(gui, dialog) -> None:
+    from qcs.gui.widgets.field_state import field_state
+
+    dialog.advanced.setChecked(True)
+    row = dialog.rows["appearance.gate.pauli"]
+    line = row.editor
+    line.setText("red")
+    assert field_state(line) == "invalid" and not row.error.isHidden()
+    assert row.error.property("qcsRole") == "error"  # 原因和紅框同色
+    line.setText("#336699")
+    assert field_state(line) is None and row.error.isHidden()
+    line.setText("red")
+    line.editingFinished.emit()  # 按 Enter：不能用，退回原本的值；退回的值不是紅的
+    assert line.text() == "" and field_state(line) is None
+    assert not row.error.isHidden()

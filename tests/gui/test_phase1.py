@@ -709,3 +709,49 @@ def test_stuck_pressed_tiles_are_released_when_the_circuit_changes(gui) -> None:
     assert all(t.isDown() for t in stuck)
     canvas(gui).drop_gate("h", column=0, qubit=0)  # 電路改變 → 重新整理方塊狀態
     assert not any(t.isDown() for t in stuck)
+
+
+def test_experiment_card_marks_noise_values_inactive_under_a_fake_backend(gui) -> None:
+    """以前卡片上的 p₁、p₂、e 在用假後端時照樣可以改、看起來照常生效（只有下面一行提示）。"""
+    from qcs.gui.widgets.field_state import field_state
+
+    card = panel(gui, "experiment.card")
+    s = gui.ctx.settings
+    s.set("sim.noise_enabled", True)
+    s.set("sim.noise_source", "fake_backend:FakeManilaV2")
+    for spin in card.noise_spins.values():
+        assert not spin.isEnabled() and field_state(spin) == "inactive"
+    assert card.noise_hint.property("qcsRole") == "notice"
+    s.set("sim.noise_source", "")
+    for spin in card.noise_spins.values():
+        assert spin.isEnabled() and field_state(spin) is None
+    assert card.noise_hint.property("qcsRole") == "muted"
+
+
+def test_only_the_parameter_box_with_the_bad_expression_turns_red(gui) -> None:
+    from qcs.gui.widgets.field_state import field_state
+
+    canvas(gui).drop_gate("u", column=0, qubit=0)
+    insp = inspector(gui)
+    assert len(insp.edits) == 3
+    insp.edits[1].setText("2*pi/")
+    assert [field_state(e) for e in insp.edits] == [None, "invalid", None]
+    assert not insp.error.isHidden()
+    assert insp.edits[1].accessibleDescription() == insp.error.text()
+    assert insp.error.property("qcsRole") == "error"  # 原因和紅框同色，不是警告的橘色
+    insp.edits[1].setText("pi/2")
+    assert [field_state(e) for e in insp.edits] == [None, None, None]
+    assert insp.error.isHidden()
+
+
+def test_a_named_parameter_box_turns_red_while_the_text_cannot_be_evaluated(gui) -> None:
+    from qcs.gui.widgets.field_state import field_state
+
+    insp = inspector(gui)
+    insp.add_button.click()
+    row = insp.rows["theta"]
+    row.edit.setText(r"\frac{\pi}{")
+    assert field_state(row.edit) == "invalid"
+    row.edit.editingFinished.emit()  # 算不出來：退回原本的值，紅框也一起拿掉
+    assert row.edit.text() == "1" and field_state(row.edit) is None
+    assert not insp.error.isHidden()

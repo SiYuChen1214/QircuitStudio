@@ -59,6 +59,7 @@ from qcs.core.noise.fake import (
 from qcs.core.noise.profile_io import NoiseFormatError, rules_from_list, rules_to_list
 from qcs.gui.widgets import hold_confirm
 from qcs.gui.widgets.cards import Card
+from qcs.gui.widgets.field_state import set_field_state, set_role
 from qcs.gui.widgets.notch_slider import NotchSlider
 from qcs.gui.widgets.scroll_fade import ScrollFade
 from qcs.gui.widgets.switch import InkSwitch
@@ -787,21 +788,27 @@ class NoisePanel(QWidget):
         self.warnings.setVisible(bool(notes))
 
     def _refresh_quick(self) -> None:
-        s = self.ctx.settings
-        using_backend = self._backend() is not None
+        s, tr = self.ctx.settings, self.ctx.tr
+        name = self._backend()
+        using_backend = name is not None
+        # 用假後端時這三個數字「不作用」（設計審查第 7 點）：不只是暫時不能改，而是根本不會參與這次的
+        # 模擬。欄位變灰、標上 inactive（螢幕閱讀器念得到原因），上面的說明改成醒目的說明框
+        reason = tr("noise.quick.inactive", name=name) if using_backend else ""
         for key, spin in self.quick_spins.items():
             spin.blockSignals(True)
             spin.setValue(float(s.get(f"sim.{key}")))
             spin.blockSignals(False)
-            # 用假後端時這三個數字不會被套用：改成灰的，並在說明裡講明
             spin.setEnabled(not using_backend)
+            set_field_state(spin, "inactive" if using_backend else None, reason)
             slider = self.quick_sliders[key]
             _fit_probability_slider(slider, spin.value())
             slider.setEnabled(not using_backend)
+            set_field_state(slider, "inactive" if using_backend else None, reason)
         self.quick.setText(
-            self.ctx.tr("noise.quick.ignored" if using_backend else "noise.quick.summary")
+            tr("noise.quick.ignored", name=name) if using_backend else tr("noise.quick.summary")
         )
-        self.quick.setToolTip("" if using_backend else self.ctx.tr("noise.quick.summary.tip"))
+        self.quick.setToolTip("" if using_backend else tr("noise.quick.summary.tip"))
+        set_role(self.quick, "notice" if using_backend else "muted")
 
     def _gates_text(self, rule: NoiseRule) -> str:
         if rule.channel == READOUT:

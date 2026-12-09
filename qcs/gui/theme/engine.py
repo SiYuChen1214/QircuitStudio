@@ -54,6 +54,7 @@ from qcs.gui.theme.fonts import (
 )
 from qcs.gui.theme.qss_check import check_qss
 from qcs.gui.theme.snippet_watcher import SnippetWatcher
+from qcs.gui.widgets.field_state import STATE_PROPERTY, field_state, set_spin_hover
 from qcs.gui.widgets.rounded_rows import RowStyle
 from qcs.gui.widgets.rounded_rows import install as install_rounded_rows
 from qcs.gui.widgets.rounded_tip import hide_tip, show_tip, tip_visible
@@ -115,6 +116,82 @@ def check_icon_path(color: str) -> str:
     """勾選框裡的勾。勾選框內側只有 12 px（150% 縮放是 18 px），所以畫在 64 px 上再縮小；
     線寬 9（縮到 12 px 約 1.7 px）：試過 6、7.5，100% 縮放時勾太細、看起來像一點雜訊。"""
     return _stroke_icon_path("check", color, 64, 9.0, [(14, 33), (26, 45), (50, 20)])
+
+
+def _shape_icon_path(name: str, color: str, logical: int, margin_right: int, draw) -> str:
+    """小圖示畫成透明底 PNG：1 倍和 @2x 兩個檔。QSS 寫 1 倍的路徑，高 DPI 螢幕 Qt 會自己改拿 @2x 的。
+
+    給 `background-image` 用（輸入框右邊的鎖頭、驚嘆號）：背景圖不會縮放，要畫成剛好的大小。
+    圖檔右邊留 margin_right 的空白：背景圖貼齊外框右邊時，圖示和外框之間就有這段距離。"""
+    import tempfile
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage, QPainter
+
+    folder = Path(tempfile.gettempdir()) / "qcs-icons"
+    stem = f"{name}-{color.lstrip('#').lower()}-{logical}-{margin_right}"
+    for scale, suffix in ((1, ".png"), (2, "@2x.png")):
+        path = folder / f"{stem}{suffix}"
+        if path.exists():
+            continue
+        folder.mkdir(parents=True, exist_ok=True)
+        image = QImage(
+            (logical + margin_right) * scale, logical * scale, QImage.Format.Format_ARGB32
+        )
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(scale, scale)
+        draw(painter, QColor(color), float(logical))
+        painter.end()
+        image.save(str(path))
+    return (folder / f"{stem}.png").as_posix()
+
+
+def _draw_lock(painter, color: QColor, s: float) -> None:
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtGui import QPainterPath, QPen
+
+    pen = QPen(color, s * 0.11)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    shackle = QPainterPath()  # 鎖環
+    shackle.moveTo(s * 0.32, s * 0.46)
+    shackle.lineTo(s * 0.32, s * 0.33)
+    shackle.arcTo(QRectF(s * 0.32, s * 0.12, s * 0.36, s * 0.42), 180, -180)
+    shackle.lineTo(s * 0.68, s * 0.46)
+    painter.drawPath(shackle)
+    painter.drawRoundedRect(QRectF(s * 0.2, s * 0.46, s * 0.6, s * 0.42), s * 0.1, s * 0.1)
+    painter.setBrush(color)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawEllipse(QPointF(s * 0.5, s * 0.66), s * 0.06, s * 0.06)  # 鑰匙孔
+
+
+def _draw_alert(painter, color: QColor, s: float) -> None:
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtGui import QPen
+
+    pen = QPen(color, s * 0.1)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawEllipse(QRectF(s * 0.08, s * 0.08, s * 0.84, s * 0.84))
+    painter.drawLine(QPointF(s * 0.5, s * 0.28), QPointF(s * 0.5, s * 0.55))
+    painter.setBrush(color)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawEllipse(QPointF(s * 0.5, s * 0.71), s * 0.065, s * 0.065)
+
+
+def lock_icon_path(color: str) -> str:
+    """唯讀輸入框右邊的鎖頭（12 px，右邊留 12 px）。"""
+    return _shape_icon_path("lock", color, 12, 12, _draw_lock)
+
+
+def alert_icon_path(color: str, margin_right: int = 11) -> str:
+    """不合法輸入框右邊圓圈裡的驚嘆號（14 px，右邊預設留 11 px）。數字框出現小膠囊時用另一張：
+    右邊留到小膠囊左邊再隔 stepper.gap，驚嘆號就在小膠囊旁邊。"""
+    return _shape_icon_path("alert", color, 14, margin_right, _draw_alert)
 
 
 ACCENT_TOKENS = (
@@ -212,6 +289,23 @@ def tokens_from_settings(
     for key, color in checks.items():
         if not tokens.get(key):
             tokens[key] = check_icon_path(tokens[color])
+    # 輸入框的狀態圖示：唯讀的鎖頭用次要文字色（和唯讀的字同色）、不合法的驚嘆號和紅框同色；
+    # 數字框小膠囊裡的上下箭頭用文字色（小膠囊底色對文字色的對比由 CONTRAST_PAIRS 保證）
+    painters = {
+        "icon.lock": lambda: lock_icon_path(tokens["color.text-muted"]),
+        "icon.alert": lambda: alert_icon_path(tokens["color.error"]),
+        "icon.alert-stepper": lambda: alert_icon_path(
+            tokens["color.error"],
+            int(tokens["stepper.inset"])
+            + int(tokens["stepper.width"])
+            + int(tokens["stepper.gap"]),
+        ),
+        "icon.stepper-up": lambda: chevron_icon_path(tokens["color.text"], up=True),
+        "icon.stepper-down": lambda: chevron_icon_path(tokens["color.text"]),
+    }
+    for key, paint in painters.items():
+        if not tokens.get(key):
+            tokens[key] = paint()
     return tokens
 
 
@@ -267,6 +361,8 @@ class RoundedPopupFilter(QObject):
     # 文字貼著邊框；一般的文字框 QLineEdit 就正常），所以改設輸入區自己的文字邊距。
     # 由 ThemeEngine.apply() 依 space.3 權杖更新，換密度時一起變
     spin_margin = 12
+    # 錯誤的數字框右邊的文字邊距：驚嘆號會在小膠囊左邊，字要停在它左邊（stepper.alert-pad）
+    spin_alert_margin = 20
     # 表格整列選取的圓角高亮（widgets/rounded_rows.py）：所有表格共用這一份，換主題時由 apply() 更新
     row_style = RowStyle()
     # 提示框的設計權杖（換主題時由 apply() 更新）
@@ -280,11 +376,16 @@ class RoundedPopupFilter(QObject):
         QEvent.Type.Hide,
         QEvent.Type.WindowDeactivate,
     )
+    # 數字框的滑過狀態：進來、離開，以及停用（停用時滑鼠還停在上面也要把箭頭收起來）
+    _SPIN_HOVER = (QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.EnabledChange)
 
     def apply_spin_margin(self, spin: QAbstractSpinBox) -> None:
         edit = spin.lineEdit()
         if edit is not None:
-            edit.setTextMargins(self.spin_margin, 0, self.spin_margin, 0)
+            right = self.spin_margin
+            if field_state(spin) == "invalid":
+                right = max(right, self.spin_alert_margin)
+            edit.setTextMargins(self.spin_margin, 0, right, 0)
 
     def eventFilter(self, obj, event) -> bool:
         # 整個 QApplication 的過濾器，在收到事件的執行緒裡被呼叫；背景執行緒物件的事件不能在這裡碰 Qt 元件
@@ -301,8 +402,20 @@ class RoundedPopupFilter(QObject):
                 return True
         elif kind in self._TIP_DISMISS and tip_visible():
             hide_tip()
+        if kind in self._SPIN_HOVER and isinstance(obj, QAbstractSpinBox):
+            # 數字框的上下箭頭只在滑鼠移上去時出現（樣式表的 :hover 到不了那兩個小按鈕）
+            if kind == QEvent.Type.EnabledChange:
+                set_spin_hover(obj, obj.underMouse())  # 停用的不會出現（set_spin_hover 會檢查）
+            else:
+                set_spin_hover(obj, kind == QEvent.Type.Enter)
         if kind == QEvent.Type.Polish and isinstance(obj, QAbstractSpinBox):
             self.apply_spin_margin(obj)
+        elif (
+            kind == QEvent.Type.DynamicPropertyChange
+            and isinstance(obj, QAbstractSpinBox)
+            and bytes(event.propertyName().data()) == STATE_PROPERTY.encode()
+        ):
+            self.apply_spin_margin(obj)  # 變成錯誤（或改好了）：右邊的文字邊距跟著換
         if kind == QEvent.Type.Polish and isinstance(obj, QTableView):
             install_rounded_rows(obj, self.row_style)
         if kind == QEvent.Type.Polish and isinstance(obj, QMenu):
@@ -375,7 +488,7 @@ class ThemeEngine(QObject):
             app.installEventFilter(popup_filter)
         ctx.settings.changed.connect(self._on_setting_changed)
 
-    def _update_spin_margins(self, margin: int) -> None:
+    def _update_spin_margins(self, margin: int, alert_margin: int) -> None:
         """已經建好的數字框也要更新（密度改變時 space.3 會變）。"""
         popup_filter = self._app.findChild(
             RoundedPopupFilter, options=Qt.FindChildOption.FindDirectChildrenOnly
@@ -383,6 +496,7 @@ class ThemeEngine(QObject):
         if popup_filter is None:
             return
         popup_filter.spin_margin = margin
+        popup_filter.spin_alert_margin = alert_margin
         t = self.tokens
         popup_filter.tip_tokens = dict(t)
         popup_filter.row_style.radius = float(t["radius.md"])
@@ -599,7 +713,7 @@ class ThemeEngine(QObject):
             self._app.setFont(font)
             self._app.setPalette(build_palette(tokens))
             self._app.setStyleSheet(self.stylesheet)
-            self._update_spin_margins(int(tokens["space.3"]))
+            self._update_spin_margins(int(tokens["space.3"]), int(tokens["stepper.alert-pad"]))
         self.changed.emit(dict[str, Any](tokens))
         self._report_snippet_problems()
         self.snippets_changed.emit()

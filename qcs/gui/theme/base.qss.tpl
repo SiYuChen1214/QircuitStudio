@@ -188,25 +188,33 @@ QPushButton[qcsVariant="primary"]:disabled {
 }
 
 /* ── 輸入（像 Safari 網址列的圓潤輸入框）── */
+/* 外框用 color.input-border：深色的一般主題比 border-strong 淡（一個面板很多輸入框時不刺眼），
+   淺色與高對比主題就是 border-strong。焦點環 2 px、平常 1 px，所以有焦點時內距少 1 px（*.ring），
+   字不會往內跳一格 */
 QLineEdit {
     min-height: 24px;
     background: {{glass.hover}};
-    border: 1px solid {{color.border-strong}};
+    border: 1px solid {{color.input-border}};
     border-radius: {{radius.pill}}px;
-    padding: 4px {{space.4}}px;
+    padding: {{input.pad-y}}px {{space.4}}px;
     selection-background-color: {{color.accent}};
     selection-color: {{color.on-accent}};
 }
 QPlainTextEdit, QTextEdit {
     background: {{glass.hover}};
-    border: 1px solid {{color.border-strong}};
+    border: 1px solid {{color.input-border}};
     border-radius: {{radius.lg}}px;
     padding: {{space.2}}px {{space.3}}px;
     selection-background-color: {{color.accent}};
     selection-color: {{color.on-accent}};
 }
-QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus {
+QLineEdit:focus {
     border: 2px solid {{color.focus-ring}};
+    padding: {{input.pad-y.ring}}px {{space.4.ring}}px;
+}
+QPlainTextEdit:focus, QTextEdit:focus {
+    border: 2px solid {{color.focus-ring}};
+    padding: {{space.2.ring}}px {{space.3.ring}}px;
 }
 QPlainTextEdit[qcsRole="code"], QTextEdit[qcsRole="code"] {
     font-family: "{{font.mono}}", "SF Mono", "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
@@ -620,15 +628,24 @@ QToolButton[qcsRole="transport"]:disabled {
 /* ── 輸入控制項 ── */
 QSpinBox, QDoubleSpinBox, QComboBox {
     background: {{glass.hover}};
-    border: 1px solid {{color.border-strong}};
+    border: 1px solid {{color.input-border}};
     border-radius: {{radius.pill}}px;
-    padding: 4px {{space.3}}px;
+    padding: {{input.pad-y}}px {{space.3}}px;
     min-height: 24px;
     selection-background-color: {{color.accent}};
     selection-color: {{color.on-accent}};
 }
 QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
     border: 2px solid {{color.focus-ring}};
+    padding: {{input.pad-y.ring}}px {{space.3.ring}}px;
+}
+/* 數字框的右內距只留到上下箭頭小膠囊為止（小膠囊離外框 stepper.inset）：再多留，數字框的最小寬度
+   會白白多出幾 px，窄的面板（雜訊面板 365 px）就放不下 */
+QSpinBox, QDoubleSpinBox {
+    padding-right: {{stepper.inset}}px;
+}
+QSpinBox:focus, QDoubleSpinBox:focus {
+    padding-right: {{stepper.inset.ring}}px;
 }
 /* 下拉箭頭那一塊：不畫自己的框與底色，不然右邊會露出方角（外框的圓角只管得到外框） */
 QComboBox::drop-down {
@@ -842,6 +859,10 @@ QToolButton#ToolbarButton[qcsVariant="primary"]:pressed {
 QLabel[qcsRole="warning"] {
     color: {{color.warning}};
 }
+/* 不合法輸入的原因：和紅框（[qcsState="invalid"]）同一個顏色，看得出是在說那一格 */
+QLabel[qcsRole="error"] {
+    color: {{color.error}};
+}
 QGraphicsView {
     background: transparent;  /* 圓角底色由 CircuitView.drawBackground 畫 */
     border: none;
@@ -1049,18 +1070,57 @@ QScrollBar:horizontal {
     margin: 0;
 }
 
-/* 數字框右邊的上下小箭頭拿掉（滾輪、方向鍵、直接輸入都照常可以改值） */
+/* 數字框的上下箭頭（設計審查第 6 點）：平常藏起來，畫面乾淨；滑過或有焦點時在右邊出現一顆小膠囊（⌃⌄），
+   看得出可以按著調（滾輪、方向鍵、直接輸入照常可以改值）。位置一直保留著，出現時輸入區不會變窄、字不會跳。
+   滑過用動態屬性 qcsHover（gui/widgets/field_state.py）：樣式表的 :hover 只看滑鼠是不是在那個小按鈕上。
+   Qt 的狀態要寫在小元件後面（::up-button:focus）；寫成 QAbstractSpinBox:focus::up-button 會整個套錯 */
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
-    width: 0;
-    height: 0;
+    subcontrol-origin: border;
+    subcontrol-position: center right;
+    width: {{stepper.width}}px;
+    height: {{stepper.half}}px;
     border: none;
-    margin: 0;
+    background: transparent;
     padding: 0;
+}
+/* 兩半都對齊垂直中線（一個往上長、一個往下長），字級改大、框變高時小膠囊仍在正中間 */
+QAbstractSpinBox::up-button {
+    margin: 0 {{stepper.inset}}px {{stepper.half}}px 0;
+    border-top-left-radius: {{radius.xs}}px;
+    border-top-right-radius: {{radius.xs}}px;
+}
+QAbstractSpinBox::down-button {
+    margin: {{stepper.half}}px {{stepper.inset}}px 0 0;
+    border-bottom-left-radius: {{radius.xs}}px;
+    border-bottom-right-radius: {{radius.xs}}px;
 }
 QAbstractSpinBox::up-arrow, QAbstractSpinBox::down-arrow {
     width: 0;
     height: 0;
     image: none;
+}
+QAbstractSpinBox[qcsHover="true"]::up-button, QAbstractSpinBox[qcsHover="true"]::down-button,
+QAbstractSpinBox::up-button:focus, QAbstractSpinBox::down-button:focus {
+    background: {{color.stepper}};
+}
+QAbstractSpinBox[qcsHover="true"]::up-arrow, QAbstractSpinBox::up-arrow:focus {
+    image: url("{{icon.stepper-up}}");
+    width: {{stepper.arrow}}px;
+    height: {{stepper.arrow}}px;
+}
+QAbstractSpinBox[qcsHover="true"]::down-arrow, QAbstractSpinBox::down-arrow:focus {
+    image: url("{{icon.stepper-down}}");
+    width: {{stepper.arrow}}px;
+    height: {{stepper.arrow}}px;
+}
+/* 唯讀的數字框有焦點（選取、複製）也不出現 */
+QAbstractSpinBox[readOnly="true"]::up-button, QAbstractSpinBox[readOnly="true"]::down-button {
+    background: transparent;
+}
+QAbstractSpinBox[readOnly="true"]::up-arrow, QAbstractSpinBox[readOnly="true"]::down-arrow {
+    image: none;
+    width: 0;
+    height: 0;
 }
 
 /* 圖表區（直方圖、狀態向量、布洛赫球）：圓角細框。顏色用 color.frame（預設同文字色）；
@@ -1077,12 +1137,91 @@ QLabel#StaleBanner {
     padding: 2px {{space.3}}px;
 }
 
-/* 滑過：外框深一階（中性色，不是強調色）。排除已選（分段按鈕維持強調色外框）、
-   有焦點（焦點環優先）與停用 */
-QPushButton:hover:enabled:!checked,
-QLineEdit:hover:enabled:!focus, QSpinBox:hover:enabled:!focus,
-QDoubleSpinBox:hover:enabled:!focus, QComboBox:hover:enabled:!focus {
+/* 滑過：外框深一階（中性色，不是強調色）。排除已選（分段按鈕維持強調色外框）與停用 */
+QPushButton:hover:enabled:!checked {
     border-color: {{color.text-muted}};
+}
+
+/* ── 輸入框的狀態（設計審查第 3、4 點）──
+   一般：見上面「輸入」一節；滑過：外框換成清楚的 color.input-border-hover、底色亮（暗）一點，
+   看得出滑鼠在哪一格（排除焦點、唯讀）；焦點：2 px 焦點環；唯讀：底色較深、字用次要文字色、
+   右邊一個鎖頭（可以選取複製，不能改）；錯誤：[qcsState="invalid"]，紅框＋右邊驚嘆號，原因由面板
+   寫在欄位旁邊；停用：檔案最後那一節。同權重時後寫的贏，所以錯誤另外寫權重更高的滑過規則 */
+QLineEdit:hover:enabled:!focus:!read-only, QSpinBox:hover:enabled:!focus,
+QDoubleSpinBox:hover:enabled:!focus, QComboBox:hover:enabled:!focus {
+    border-color: {{color.input-border-hover}};
+    /* 只換底色：簡寫的 background 會連背景圖一起清掉，滑過時鎖頭、驚嘆號就不見了 */
+    background-color: {{color.input-hover}};
+}
+QLineEdit:read-only, QAbstractSpinBox[readOnly="true"],
+QSpinBox[readOnly="true"]:hover:enabled:!focus, QDoubleSpinBox[readOnly="true"]:hover:enabled:!focus {
+    background-color: {{color.input-readonly}};
+    border-color: {{color.input-readonly-border}};
+    color: {{color.text-muted}};
+}
+/* 圖示是背景圖、貼齊外框右邊（圖檔右側留了空白）；右內距留給它，字不會跑到圖示底下 */
+QLineEdit:read-only {
+    background-image: url("{{icon.lock}}");
+    background-position: center right;
+    background-repeat: no-repeat;
+    background-origin: border;
+    padding-right: {{input.pad-icon}}px;
+}
+QLineEdit:read-only:focus, QAbstractSpinBox[readOnly="true"]:focus {
+    border: 2px solid {{color.focus-ring}};
+}
+QLineEdit:read-only:focus {
+    padding: {{input.pad-y.ring}}px {{input.pad-icon.ring}}px {{input.pad-y.ring}}px {{space.4.ring}}px;
+}
+QLineEdit[qcsState="invalid"], QAbstractSpinBox[qcsState="invalid"], QComboBox[qcsState="invalid"],
+QLineEdit[qcsState="invalid"]:hover:enabled:!focus:!read-only,
+QSpinBox[qcsState="invalid"]:hover:enabled:!focus,
+QDoubleSpinBox[qcsState="invalid"]:hover:enabled:!focus,
+QComboBox[qcsState="invalid"]:hover:enabled:!focus {
+    border-color: {{color.error}};
+}
+QLineEdit[qcsState="invalid"] {
+    background-image: url("{{icon.alert}}");
+    background-position: center right;
+    background-repeat: no-repeat;
+    background-origin: border;
+    padding-right: {{input.pad-icon}}px;
+}
+QLineEdit[qcsState="invalid"]:focus, QAbstractSpinBox[qcsState="invalid"]:focus,
+QComboBox[qcsState="invalid"]:focus {
+    border: 2px solid {{color.error}};
+}
+QLineEdit[qcsState="invalid"]:focus {
+    padding: {{input.pad-y.ring}}px {{input.pad-icon.ring}}px {{input.pad-y.ring}}px {{space.4.ring}}px;
+}
+/* 數字框：鎖頭與驚嘆號畫在上下箭頭小膠囊的位置（右內距本來就留給小膠囊，字不會壓到）。
+   唯讀沒有小膠囊，鎖頭一直在。錯誤的數字框滑過或有焦點時，小膠囊出現、驚嘆號移到它左邊
+   （正在改錯的時候最需要看到錯誤）。字要停在驚嘆號左邊：數字框裡那個輸入區的文字邊距樣式表管不到，
+   由主題引擎在數字框變成錯誤時加寬（stepper.alert-pad）；不分有沒有焦點，按下去或移過去時字不會動 */
+QAbstractSpinBox[readOnly="true"] {
+    background-image: url("{{icon.lock}}");
+    background-position: center right;
+    background-repeat: no-repeat;
+    background-origin: border;
+}
+QAbstractSpinBox[qcsState="invalid"] {
+    background-image: url("{{icon.alert}}");
+    background-position: center right;
+    background-repeat: no-repeat;
+    background-origin: border;
+}
+QAbstractSpinBox[qcsState="invalid"][qcsHover="true"], QAbstractSpinBox[qcsState="invalid"]:focus {
+    background-image: url("{{icon.alert-stepper}}");
+}
+
+/* 說明框：一個值「目前的設定下不會生效」的原因（例如用假後端時的 p₁、p₂、e，設計審查第 7 點）。
+   不是錯誤，也不是可以略過的灰字。卡片裡有一條 `QFrame[qcsRole="card"] QLabel { background: transparent }`，
+   優先度比單純的屬性選擇器高，所以卡片裡的版本另外寫一次 */
+QLabel[qcsRole="notice"], QFrame[qcsRole="card"] QLabel[qcsRole="notice"] {
+    background: {{color.accent-container}};
+    color: {{color.on-accent-container}};
+    border-radius: {{radius.md}}px;
+    padding: {{space.2}}px {{space.3}}px;
 }
 
 /* 圖例開關：勾選時的顏色＝圖表系列色（理想＝主色、含雜訊＝橘色），打勾圖示另外在程式裡畫 */

@@ -40,6 +40,7 @@ from qcs.core.gates.custom import is_custom
 from qcs.core.model.circuit import MAX_CLBITS
 from qcs.gui.motion import enter
 from qcs.gui.widgets.cards import Card
+from qcs.gui.widgets.field_state import set_field_state
 from qcs.gui.widgets.notch_slider import NotchSlider, angle_domain
 from qcs.gui.widgets.scroll_fade import ScrollFade
 
@@ -93,6 +94,7 @@ class _VariableRow(QWidget):
         row.addLayout(values)
         self.slider.previewed.connect(lambda v: self.edit.setText(format_value(v)))
         self.slider.committed.connect(lambda v: self.panel.commit_variable(name, v))
+        self.edit.textChanged.connect(self._mark_invalid)
         self.edit.editingFinished.connect(lambda: self.panel.commit_variable_text(name, self.edit))
         self.edit.editingFinished.connect(self._sync_slider_from_edit)  # 打了數字，滑桿也移過去
         remove.clicked.connect(lambda: self.panel.remove_variable(name))
@@ -102,6 +104,16 @@ class _VariableRow(QWidget):
         self.slider.set_domain(low, high, notch)
         self.slider.set_value_float(value)
         self.slider.setToolTip(self.panel.ctx.tr("inspector.slider.tip"))
+
+    def _mark_invalid(self) -> None:
+        """打字當下就標紅框：只在「現在框裡的字」算不出來時。按 Enter 後退回原本的值，紅框也跟著拿掉
+        （退回的值是好的，不能還是紅的）。"""
+        try:
+            evaluate(self.edit.text())
+        except ExprError as exc:
+            set_field_state(self.edit, "invalid", str(exc))
+        else:
+            set_field_state(self.edit, None)
 
     def _sync_slider_from_edit(self) -> None:
         value = self.current_value()
@@ -185,7 +197,7 @@ class InspectorPanel(QWidget):
         self.param_hint.setProperty("qcsRole", "muted")
         self.param_hint.setWordWrap(True)
         self.error = QLabel("")
-        self.error.setProperty("qcsRole", "warning")
+        self.error.setProperty("qcsRole", "error")  # 和算不出來那一格的紅框同色
         self.error.setWordWrap(True)
         self.error.hide()
         for widget in (self.gate_title, self.empty_title, self.empty_hint):
@@ -456,13 +468,20 @@ class InspectorPanel(QWidget):
 
     # ── 閘的參數 ───────────────────────────────────────
     def _validate(self) -> bool:
-        """每打一個字就檢查；有問題只顯示原因，不寫入。"""
+        """每打一個字就檢查；有問題只顯示原因，不寫入。只把算不出來的那一格標成紅框，
+        其他格照常（三個參數的 U 閘只錯一格時，看得出是哪一格）。"""
         variables = self.ctx.document.model.variables
-        try:
-            for edit in self.edits:
+        first: str | None = None
+        for edit in self.edits:
+            try:
                 evaluate(to_radian_text(edit.text(), self.unit), variables)
-        except ExprError as exc:
-            self.error.setText(str(exc))
+            except ExprError as exc:
+                set_field_state(edit, "invalid", str(exc))
+                first = first or str(exc)
+            else:
+                set_field_state(edit, None)
+        if first is not None:
+            self.error.setText(first)
             self.error.show()
             return False
         self.error.hide()

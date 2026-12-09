@@ -26,9 +26,10 @@ from PySide6.QtWidgets import (
 )
 
 from qcs.app.context import AppContext
-from qcs.app.settings import SettingSpec
+from qcs.app.settings import SettingSpec, validate_value
 from qcs.app.settings_search import SettingsPage, choice_label, search, sections
 from qcs.gui.motion import MotionDialog
+from qcs.gui.widgets.field_state import set_field_state
 
 INT_MIN, INT_MAX = -2_147_483_648, 2_147_483_647
 
@@ -86,7 +87,7 @@ class SettingRow(QFrame):
 
         self.error = QLabel("")
         self.error.setObjectName("SettingError")
-        self.error.setProperty("qcsRole", "warning")
+        self.error.setProperty("qcsRole", "error")  # 和打錯那一格的紅框同色
         self.error.setWordWrap(True)
         self.error.hide()
 
@@ -145,6 +146,7 @@ class SettingRow(QFrame):
             line = QLineEdit()
             line.setPlaceholderText(ctx.tr("settings.color.auto"))
             line.setMaximumWidth(160)
+            line.textChanged.connect(self._check_typing)
             line.editingFinished.connect(self._commit)
             self.editor = line
             pick = QPushButton(ctx.tr("settings.color.pick"))
@@ -157,8 +159,9 @@ class SettingRow(QFrame):
         else:  # str（字型名稱、外掛的文字設定…）；其他型別（list）不編輯，只顯示
             line = QLineEdit()
             if spec.type != "str":
-                line.setReadOnly(True)
+                line.setReadOnly(True)  # 樣式表會在右邊畫一個鎖頭：看得到、可以複製，不能改
             else:
+                line.textChanged.connect(self._check_typing)
                 line.editingFinished.connect(self._commit)
             self.editor = line
         self.editor.setObjectName("SettingEditor")
@@ -184,6 +187,7 @@ class SettingRow(QFrame):
                 editor.setCurrentIndex(max(0, editor.findData(value)))
             elif isinstance(editor, QLineEdit):
                 editor.setText(value if isinstance(value, str) else str(value))
+                set_field_state(editor, None)  # 框裡現在是真正的（合法的）值，不能還是紅的
                 if self.spec.type == "color":
                     self._paint_swatch(value)
         finally:
@@ -206,6 +210,20 @@ class SettingRow(QFrame):
         if isinstance(editor, QLineEdit):
             return editor.text().strip()
         return None
+
+    def _check_typing(self, text: str) -> None:
+        """打字當下就檢查：不能用的值馬上標紅框、在下面說明原因（還沒寫入，按 Enter 才寫）。
+        色碼留空＝自動，是合法的。"""
+        spec, editor = self.spec, self.editor
+        value = text.strip()
+        if (spec.type == "color" and value == "") or validate_value(spec, value):
+            set_field_state(editor, None)
+            self.error.hide()
+            return
+        reason = self.ctx.tr("settings.invalid.typing", reason=constraint_text(self.ctx, spec))
+        set_field_state(editor, "invalid", reason)
+        self.error.setText(reason)
+        self.error.show()
 
     def _commit(self, *_args) -> None:
         value = self._current()

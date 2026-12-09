@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import gc
-from collections.abc import Iterator
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
@@ -23,23 +22,6 @@ from PySide6.QtWidgets import (
 )
 
 pytestmark = pytest.mark.gui
-
-
-@pytest.fixture
-def themed(qapp, paths) -> Iterator[tuple]:
-    """只套用主題、不建主視窗（比 gui 快很多）。測完把樣式表清掉，不影響後面的測試。"""
-    from qcs.app.startup import load_user_data
-    from qcs.gui.app import build_context
-    from qcs.gui.theme.engine import ThemeEngine
-
-    qapp.setStyle("Fusion")
-    ctx, _host = build_context(paths, gui=True)
-    load_user_data(ctx)
-    theme = ThemeEngine(qapp, ctx)
-    theme.apply()
-    yield ctx, theme
-    theme.shutdown()
-    qapp.setStyleSheet("")
 
 
 def controls(parent: QWidget) -> list[QWidget]:

@@ -371,3 +371,21 @@ def test_empty_rules_table_shows_one_muted_line_and_hides_it_once_a_rule_exists(
     add(gui, channel="bit_flip", kind="list", gates="h", qubits="0", p="0.1")
     QApplication.processEvents()
     assert rules(gui) and not panel.rules_empty.isVisible()
+
+
+def test_quick_values_say_why_they_do_not_apply_while_a_fake_backend_is_the_source(gui) -> None:
+    """設計審查第 7 點：「停用」是暫時不能操作，「不作用」是目前的設定下不會生效。用假後端時
+    p₁、p₂、e 不會影響模擬：除了變灰，欄位旁邊要寫清楚原因（不是一行灰色小字），欄位本身也標上
+    不作用（螢幕閱讀器念得到原因）。"""
+    from qcs.gui.widgets.field_state import field_state
+
+    panel = panel_of(gui)
+    gui.ctx.settings.set("sim.noise_source", "fake_backend:FakeManilaV2")
+    assert panel.quick.property("qcsRole") == "notice"
+    assert "FakeManilaV2" in panel.quick.text()
+    for spin in panel.quick_spins.values():
+        assert field_state(spin) == "inactive"
+        assert "FakeManilaV2" in spin.accessibleDescription()
+    gui.ctx.settings.set("sim.noise_source", "")
+    assert panel.quick.property("qcsRole") == "muted"
+    assert all(field_state(spin) is None for spin in panel.quick_spins.values())

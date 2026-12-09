@@ -79,6 +79,12 @@ CONTRAST_PAIRS: tuple[tuple[str, str, float], ...] = (
     # 用「大字／介面元件」的門檻 3:1（高對比 4.5:1），仍明顯比一般文字淡。
     # 輸入框與按鈕的底色（液態玻璃主題是半透明的）另外由 disabled_text_backgrounds 檢查
     *(("color.text-disabled", bg, NON_TEXT_MIN) for bg in _TEXT_BGS),
+    # 輸入框的狀態：唯讀的字（次要文字色）、滑過時清楚的外框、不合法的紅框與驚嘆號、數字框的上下箭頭。
+    # 一般狀態的外框（color.input-border）刻意不檢查：深色主題故意淡（1.5～1.7），靠底色認出輸入框
+    ("color.text-muted", "color.input-readonly", TEXT_MIN),
+    ("color.input-border-hover", "color.input-hover", NON_TEXT_MIN),
+    ("color.error", "color.input-hover", NON_TEXT_MIN),
+    ("color.text", "color.stepper", NON_TEXT_MIN),
 )
 
 
@@ -154,18 +160,74 @@ def disabled_text_backgrounds(t: Tokens) -> list[str]:
     ]
 
 
-def _readable_disabled(t: Tokens, minimum: float) -> str:
-    """停用字：從原本的淡灰往文字色推（每次 1%），直到在所有會出現的底色上都達到 minimum。
-    往文字色推保留了主題的色調；原本就夠的主題不動。"""
-    start, text = str(t["color.text-disabled"]), str(t["color.text"])
-    if not (_is_hex(start) and _is_hex(text)):
+def _mix_until(start: str, toward: str, backgrounds: list[str], minimum: float) -> str:
+    """從 start 往 toward 推（每次 1%），直到在所有底色上都達到 minimum。保留主題原本的色調；
+    原本就夠的不動。顏色不是 #rrggbb（片段改成 rgba）就不動。"""
+    if not (_is_hex(start) and _is_hex(toward)):
         return start
-    backgrounds = disabled_text_backgrounds(t)
     for step in range(101):
-        candidate = _mix_hex(start, text, step / 100)
+        candidate = _mix_hex(start, toward, step / 100)
         if all(contrast_ratio(candidate, bg) >= minimum for bg in backgrounds):
             return candidate
-    return text
+    return toward
+
+
+def _readable_disabled(t: Tokens, minimum: float) -> str:
+    """停用字：從原本的淡灰往文字色推，直到在所有會出現的底色上都達到 minimum。"""
+    return _mix_until(
+        str(t["color.text-disabled"]), str(t["color.text"]), disabled_text_backgrounds(t), minimum
+    )
+
+
+def _input_tokens(t: Tokens, *, high: bool, non_text_min: float) -> None:
+    """輸入框（文字框、數字框、下拉選單）的外框、底色與內距，依「最後的」權杖推出來。
+
+    深色的一般主題：平常的外框只比輸入框底色亮一點（一個面板二十個輸入框時，一圈一圈亮灰色的
+    外框很累眼，設計審查第 3 點），滑過才換成 border-strong、有焦點才是焦點環。外框淡了以後，
+    認得出「這是輸入框」靠的是比面板亮的底色。淺色主題的 border-strong 本來就不刺眼、高對比主題的
+    外框要清楚，兩者照舊。滑過的外框對滑過的底色至少 3:1（高對比 4.5:1），不夠就往文字色推
+    （液態玻璃深色主題的輸入框底色比較亮，border-strong 只有 2.8）。主題或片段自己指定了就用它的
+    （setdefault）。
+    """
+    field = solid_color(t, "glass.hover")
+    text, strong = str(t["color.text"]), str(t["color.border-strong"])
+    soft = t.get("mode") == "dark" and not high
+
+    def mix(a: str, b: str, amount: float) -> str:
+        # 片段可能把顏色改成 rgba：沒辦法混色就退回 a
+        return _mix_hex(a, b, amount) if _is_hex(a) and _is_hex(b) else a
+
+    t.setdefault("color.input-border", mix(field, strong, 0.35) if soft else strong)
+    t.setdefault("color.input-hover", mix(field, text, 0.03))
+    hover_border = strong if soft else str(t["color.text-muted"])
+    t.setdefault(
+        "color.input-border-hover",
+        _mix_until(hover_border, text, [str(t["color.input-hover"])], non_text_min),
+    )
+    readonly = mix(solid_color(t, "color.card"), field, 0.4)  # 比輸入框暗（淺色主題是亮）一點
+    t.setdefault("color.input-readonly", readonly)
+    t.setdefault(
+        "color.input-readonly-border",
+        strong if high else mix(readonly, str(t["color.input-border"]), 0.6),
+    )
+    t.setdefault("color.stepper", mix(field, text, 0.12))  # 數字框右邊那顆小膠囊的底色
+    # 焦點環 2 px、平常 1 px：有焦點時內距少 1 px，字才不會往內跳一格
+    t.setdefault("input.pad-y", 4)
+    t.setdefault("input.pad-icon", 32)  # 右邊有鎖頭或驚嘆號時，右內距留給圖示
+    # 數字框的上下箭頭小膠囊：寬、半高（上下各一半）、離外框右邊的距離、箭頭大小。
+    # 數字框的右內距就是 stepper.inset（字的區域剛好停在小膠囊左邊）
+    t.setdefault("stepper.width", 18)
+    t.setdefault("stepper.half", 10)
+    t.setdefault("stepper.inset", 8)
+    t.setdefault("stepper.arrow", 9)
+    # 錯誤的數字框滑過或有焦點時，驚嘆號移到小膠囊左邊（兩個都在，正在改錯的時候最需要看到錯誤）：
+    # stepper.gap 是兩者的間距。數字框的字排在裡面那個輸入區裡（右邊停在小膠囊左邊，再空出文字邊距
+    # space.3）；錯誤時右邊的文字邊距改成 stepper.alert-pad＝驚嘆號 14 px＋間距，字和驚嘆號之間也
+    # 差不多隔一個間距（輸入區自己還有幾 px 的邊）。只有錯誤時才改，平常的數字框不受影響
+    t.setdefault("stepper.gap", 6)
+    t.setdefault("stepper.alert-pad", 14 + int(t["stepper.gap"]))
+    for key in ("space.2", "space.3", "space.4", "input.pad-y", "input.pad-icon", "stepper.inset"):
+        t[f"{key}.ring"] = max(int(t[key]) - 1, 0)
 
 
 def _neutral(lightness: float, hue: float) -> str:
@@ -382,6 +444,16 @@ def build_tokens(
     # 勾選框裡的勾（一般、結果比較的「有雜訊」「緩解後」兩組、停用）；同樣由視窗層畫好後填入
     for key in ("icon.check", "icon.check-noisy", "icon.check-mitigated", "icon.check-disabled"):
         t[key] = ""
+    # 輸入框右邊的鎖頭（唯讀）、驚嘆號（不合法；數字框滑過或有焦點時另一張，畫在小膠囊左邊），
+    # 數字框小膠囊裡的上下箭頭；同樣由視窗層畫好後填入
+    for key in (
+        "icon.lock",
+        "icon.alert",
+        "icon.alert-stepper",
+        "icon.stepper-up",
+        "icon.stepper-down",
+    ):
+        t[key] = ""
     t["font.size.base"] = font_size
     for step, power in (("xs", -2), ("sm", -1), ("base", 0), ("lg", 1), ("xl", 2), ("2xl", 3)):
         t[f"font.size.{step}"] = round(font_size * 1.125**power)
@@ -425,4 +497,5 @@ def build_tokens(
     # 所以換主題、改圓角時表格與文字框的內縮會一起變，不用一個一個元件去調
     t["inset.lg"] = math.ceil(float(t["radius.lg"]) * 0.3)
     t["inset.md"] = math.ceil(float(t["radius.md"]) * 0.3)
+    _input_tokens(t, high=high, non_text_min=non_text_min)
     return t

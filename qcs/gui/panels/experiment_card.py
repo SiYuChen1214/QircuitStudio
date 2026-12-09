@@ -26,6 +26,7 @@ from qcs.core.noise.fake import fake_backend_name
 from qcs.core.sim.backends import SAMPLING_BACKENDS, effective_backend_id
 from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.field_state import set_field_state, set_role
 from qcs.gui.widgets.scroll_fade import ScrollFade
 from qcs.gui.widgets.switch import InkSwitch
 
@@ -179,20 +180,25 @@ class ExperimentCard(QWidget):
         self.random_seed.setChecked(s.get("sim.random_seed"))
         self.seed.setEnabled(not s.get("sim.random_seed"))
         self.noise.setChecked(s.get("sim.noise_enabled"))
+        backend = fake_backend_name(s.get("sim.noise_source") or None)
+        # 用假後端時 p₁、p₂、e「不作用」（和「雜訊」面板的快速設定同一套）：以前這裡照樣可以改、
+        # 看起來照常生效，只有下面一行灰字提示
+        reason = self.ctx.tr("noise.quick.inactive", name=backend) if backend else ""
         for key, spin in self.noise_spins.items():
             spin.setValue(float(s.get(f"sim.{key}")))
-            spin.setEnabled(s.get("sim.noise_enabled"))
+            spin.setEnabled(bool(s.get("sim.noise_enabled")) and not backend)
+            set_field_state(spin, "inactive" if backend else None, reason)
             # 進階參數：要勾選雜訊、而且按開「進階雜訊參數」才展開
             self._form.setRowVisible(
                 spin, bool(s.get("sim.noise_enabled")) and self.advanced.isChecked()
             )
         self._form.setRowVisible(self.advanced, bool(s.get("sim.noise_enabled")))
-        backend = fake_backend_name(s.get("sim.noise_source") or None)
         self.noise_hint.setText(
             self.ctx.tr("experiment.noise.hint.backend", name=backend)
             if backend
             else self.ctx.tr("experiment.noise.hint")
         )
+        set_role(self.noise_hint, "notice" if backend else "muted")
         self._form.setRowVisible(self.noise_hint, bool(s.get("sim.noise_enabled")))
         arrow = "▾" if self.advanced.isChecked() else "▸"
         self.advanced.setText(f"{arrow} {self.ctx.tr('experiment.advanced')}")
