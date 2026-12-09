@@ -33,12 +33,23 @@ def rule_to_dict(rule: NoiseRule) -> dict[str, Any]:
     }
 
 
+def _enabled(data: dict[str, Any]) -> bool:
+    value = data.get("enabled", True)
+    if not isinstance(value, bool):
+        raise ValueError(lmsg("core.noise.profile_io.09"))
+    return value
+
+
 def rule_from_dict(data: Any) -> NoiseRule:
     """一條規則；壞掉的內容（不是字典、參數不合法…）丟出說明得出來的 ValueError。"""
     if not isinstance(data, dict):
         raise ValueError(lmsg("core.noise.profile_io.01"))
     gates = data.get("gates", "all_1q")
     qubits = data.get("qubits")
+    if qubits is not None and (
+        not isinstance(qubits, (list, tuple)) or any(type(q) is not int for q in qubits)
+    ):
+        raise ValueError(lmsg("core.noise.profile_io.10"))
     params = data.get("params", {})
     if not isinstance(params, dict):
         raise ValueError(lmsg("core.noise.profile_io.02"))
@@ -46,7 +57,7 @@ def rule_from_dict(data: Any) -> NoiseRule:
         str(data.get("channel", "")),
         gates=gates if isinstance(gates, str) else list(gates),
         qubits=None if qubits is None else list(qubits),
-        enabled=bool(data.get("enabled", True)),
+        enabled=_enabled(data),
         **params,
     )
 
@@ -84,7 +95,7 @@ def profile_from_dict(data: dict[str, Any]) -> NoiseProfile:
     """沒有的欄位用預設值（舊的專案檔沒有 rules、name、source）。"""
     source = data.get("source")
     return NoiseProfile(
-        enabled=bool(data.get("enabled", True)),
+        enabled=_enabled(data),
         p1=float(data.get("p1", 0.01)),
         p2=float(data.get("p2", 0.05)),
         readout=float(data.get("readout", 0.03)),

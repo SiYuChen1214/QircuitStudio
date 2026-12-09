@@ -54,11 +54,7 @@ class SettingSpec:
 def _is_hex_color(value: Any) -> bool:
     if not isinstance(value, str) or len(value) != 7 or value[0] != "#":
         return False
-    try:
-        int(value[1:], 16)
-    except ValueError:
-        return False
-    return True
+    return all(ch in "0123456789abcdefABCDEF" for ch in value[1:])
 
 
 def validate_value(spec: SettingSpec, value: Any) -> bool:

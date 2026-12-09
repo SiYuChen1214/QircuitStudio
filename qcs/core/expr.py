@@ -212,7 +212,7 @@ def _walk(node: ast.expr, env: Mapping[str, float]) -> float:
             return float(_BINARY[type(node.op)](left, right))
         except ZeroDivisionError as exc:
             raise ExprError(lmsg("core.analysis.pauli_expr.15")) from exc
-        except (OverflowError, ValueError) as exc:
+        except (OverflowError, ValueError, TypeError) as exc:
             raise ExprError(lmsg("core.expr.11")) from exc
     if (
         isinstance(node, ast.Call)
@@ -239,6 +239,11 @@ _CFUNCS: dict[str, Callable[[complex], complex]] = {
 _IMPLICIT_MUL = re.compile(r"(?<=[0-9)])(?![eE][+-]?\d)\s*(?=[A-Za-z(])")
 
 
+def _principal_input(z: complex) -> complex:
+    # Unary minus can introduce -0j. Use the upper lip for exactly real inputs.
+    return complex(z.real, 0.0) if z.imag == 0 else z
+
+
 def _walk_complex(node: ast.expr) -> complex:
     if isinstance(node, ast.Constant):
         if isinstance(node.value, bool) or not isinstance(node.value, int | float | complex):
@@ -260,6 +265,8 @@ def _walk_complex(node: ast.expr) -> complex:
         if isinstance(node.op, ast.Pow) and abs(right) > MAX_EXPONENT:
             raise ExprError(lmsg("core.expr.10"))
         try:
+            if isinstance(node.op, ast.Pow):
+                left = _principal_input(left)
             return complex(_BINARY[type(node.op)](left, right))
         except ZeroDivisionError as exc:
             raise ExprError(lmsg("core.analysis.pauli_expr.15")) from exc
@@ -273,7 +280,10 @@ def _walk_complex(node: ast.expr) -> complex:
         and not node.keywords
     ):
         try:
-            return complex(_CFUNCS[node.func.id](_walk_complex(node.args[0])))
+            arg = _walk_complex(node.args[0])
+            if node.func.id in ("sqrt", "log"):
+                arg = _principal_input(arg)
+            return complex(_CFUNCS[node.func.id](arg))
         except (ValueError, OverflowError, ZeroDivisionError) as exc:
             raise ExprError(lmsg("core.expr.12", id=node.func.id)) from exc
     raise ExprError(lmsg("core.expr.16"))

@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,7 @@ from qcs.core.noise.profile_io import profile_from_dict, profile_to_dict
 
 EXTENSION = ".qcs"
 APP_NAME = "Qircuit Studio"
+_REPLACE_LOCK = threading.Lock()
 
 
 @dataclass
@@ -37,6 +40,32 @@ def experiment_to_dict(exp: Experiment) -> dict[str, Any]:
         "seed": exp.seed,
         "noise": profile_to_dict(exp.noise),
     }
+
+
+def _check_integer_fields(data: dict[str, Any]) -> None:
+    """在模型轉型前拒絕會改變電路或取樣設定的非整數 JSON 值。"""
+
+    def check(value: Any, field: str) -> None:
+        if type(value) is not int:
+            raise ValueError(lmsg("core.io.project.08", field=field))
+
+    circuit = data["circuit"]
+    for key in ("num_qubits", "next_id"):
+        check(circuit[key], key)
+    for op in circuit["operations"]:
+        check(op["id"], "id")
+        if "col" in op:
+            check(op["col"], "col")
+        for key in ("qubits", "clbits"):
+            for bit in op.get(key, []):
+                check(bit, key)
+    for key in ("qregs", "cregs"):
+        for _, size in circuit.get(key, []):
+            check(size, key)
+    exp = data.get("experiment", {})
+    for key in ("shots", "seed"):
+        if key in exp:
+            check(exp[key], key)
 
 
 def experiment_from_dict(data: dict[str, Any]) -> Experiment:
@@ -62,6 +91,7 @@ def to_dict(project: Project, app_version: str = "") -> dict[str, Any]:
 def from_dict(data: dict[str, Any]) -> Project:
     data = migrate(data)
     try:
+        _check_integer_fields(data)
         model = CircuitModel.from_snapshot(data["circuit"])
         # 逐一驗證：存檔被手動改壞（不存在的閘、位元超出範圍、算式錯誤）要在這裡就說清楚
         if not 1 <= model.num_qubits <= MAX_QUBITS:
@@ -93,9 +123,21 @@ def from_dict(data: dict[str, Any]) -> Project:
 def save_project(path: Path, project: Project, app_version: str = "") -> None:
     text = json.dumps(to_dict(project, app_version), ensure_ascii=False, indent=2) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)  # 同一個資料夾內改名是原子的
+    # Each writer owns its temporary file, even when two saves overlap.
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", dir=path.parent, suffix=".tmp", delete=False
+        ) as stream:
+            tmp = Path(stream.name)
+            stream.write(text)
+        # Concurrent Windows replacements can fail even with distinct source files.
+        with _REPLACE_LOCK:
+            os.replace(tmp, path)
+    except (OSError, UnicodeError):
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+        raise
 
 
 def load_project(path: Path) -> Project:

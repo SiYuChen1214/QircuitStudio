@@ -243,9 +243,13 @@ def parse_terms(text: str, num_qubits: int) -> list[Term]:
         parser.fail(lmsg("core.analysis.pauli_expr.19"), parser.peek())
     if isinstance(value, float):
         raise PauliExprError(lmsg("core.analysis.pauli_expr.20"))
-    merged: dict[str, float] = {}
+    grouped: dict[str, list[float]] = {}
     for term in value.terms:
-        merged[term.label] = merged.get(term.label, 0.0) + term.coeff
+        grouped.setdefault(term.label, []).append(term.coeff)
+    try:
+        merged = {label: math.fsum(coeffs) for label, coeffs in grouped.items()}
+    except (ValueError, OverflowError) as exc:
+        raise PauliExprError(lmsg("core.analysis.pauli_expr.22")) from exc
     if not all(math.isfinite(c) for c in merged.values()):
         raise PauliExprError(lmsg("core.analysis.pauli_expr.22"))
     if len(merged) > MAX_TERMS:
@@ -296,9 +300,14 @@ def pauli_expectation(state, text: str, num_qubits: int) -> PauliExpectation:
             mean = math.fsum(c * v for c, label, v in parts if label != identity)
             centered = SparsePauliOp.from_list([*active, (identity, -mean)])
             with np.errstate(over="raise", invalid="raise"):
-                # Qiskit 預設的絕對容差會把 1e-5 X 的平方 1e-10 I 當成零。
-                square = (centered @ centered).simplify(atol=0, rtol=0)
-                variance = float(np.real(state.expectation_value(square)))
+                # 先作用在態上，再取內積。先展開平方會在大項抵銷前丟失小項。
+                # A = O − ⟨O⟩I，純態用 ‖Aψ‖²，混合態用 Tr(A·Aρ)。
+                matrix = centered.to_matrix(sparse=True, force_serial=True)
+                residual = matrix @ state.data
+                if isinstance(state, Statevector):
+                    variance = float(np.vdot(residual, residual).real)
+                else:
+                    variance = float(matrix.multiply(residual.T).sum().real)
     except (OverflowError, FloatingPointError, ValueError) as exc:
         raise PauliExprError(lmsg("core.analysis.pauli_expr.22")) from exc
     if not math.isfinite(value) or not math.isfinite(variance):
