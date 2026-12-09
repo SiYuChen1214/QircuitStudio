@@ -17,6 +17,7 @@ import matplotlib
 import matplotlib.colors
 import matplotlib.ticker
 import numpy as np
+from matplotlib.artist import Artist
 from matplotlib.collections import PolyCollection
 from matplotlib.figure import Figure
 from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
@@ -115,6 +116,46 @@ def _fmt_prob(v: float) -> str:
     return "<0.001" if 0 < abs(v) < 0.0005 else f"{v:.3f}"
 
 
+VALUE_LABEL_SIZES = (8.5, 7.5)  # 長條上的數值：先用 8.5 點，擠不下時縮成 7.5 點，再擠就不畫
+VALUE_LABEL_GAP = 1.5  # 相鄰兩個數值之間至少留這麼多點的空隙
+
+
+def _boxes_collide(boxes: Sequence[Any], gap: float) -> bool:
+    """任兩個文字框（左右多留 gap 像素）有沒有疊在一起。高度不同、上下錯開的不算。"""
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1 :]:
+            side_by_side = b.x0 < a.x1 + gap and a.x0 < b.x1 + gap
+            if side_by_side and b.y0 < a.y1 and a.y0 < b.y1:
+                return True
+    return False
+
+
+class _FitValueLabels(Artist):
+    """長條上的數值擠在一起時（例如三組長條並排、窄視窗）讓它們不互相蓋住。
+
+    圖會跟著視窗改變大小，數字擠不擠要到真正繪製時才知道：這個看不見的元件比長條和文字都早畫
+    （zorder 0），在同一次繪製裡先量好每個數字的實際寬度，擠的話縮小一號，還是擠就整組不畫
+    （逐步檢視的指標表、結果面板的表格都看得到數字）。放大視窗後重新判斷，數字會回來。"""
+
+    def __init__(self, labels: Sequence[Any]) -> None:
+        super().__init__()
+        self.zorder = 0
+        self.set_in_layout(False)  # 本身沒有大小，不能讓排版把它算進去
+        self._labels = list(labels)
+
+    def draw(self, renderer) -> None:
+        gap = renderer.points_to_pixels(VALUE_LABEL_GAP)
+        for size in VALUE_LABEL_SIZES:
+            for label in self._labels:
+                label.set_visible(True)
+                label.set_fontsize(size)
+            boxes = [label.get_window_extent(renderer) for label in self._labels]
+            if not _boxes_collide(boxes, gap):
+                return
+        for label in self._labels:
+            label.set_visible(False)
+
+
 def histogram_figure(
     series: Mapping[str, Mapping[str, int]],
     num_qubits: int,
@@ -130,7 +171,7 @@ def histogram_figure(
     slots: Sequence[int] | None = None,  # 每個系列用調色盤的第幾格（沒給＝依順序）
 ) -> Figure:
     """直方圖。series：{圖例名稱: 計數}，例如 {"理想": …, "雜訊": …}，並排顯示，長條上標數值
-    （系列多、空間小時可以用 value_labels=False 關掉，數字會擠在一起）。"""
+    （繪製時數字擠在一起會自動縮小或不畫；完全不要數值可以用 value_labels=False）。"""
     ylabel_counts = ylabel_counts or lmsg("core.viz.figures.04")
     ylabel_prob = ylabel_prob or lmsg("core.viz.figures.05")
     xlabel = xlabel or lmsg("core.viz.figures.06")
@@ -155,6 +196,7 @@ def histogram_figure(
         fig = Figure(figsize=size)
         ax = fig.subplots()
         top = 0.0
+        value_texts = []
         for k, (label, counts) in enumerate(series.items()):
             total = sum(counts.values()) or 1
             values = [counts.get(s, 0) / (total if mode == "prob" else 1) for s in states]
@@ -189,17 +231,21 @@ def histogram_figure(
             for bar, v in zip(bars, values, strict=True):
                 if v > 0 and value_labels:
                     text = _fmt_prob(v) if mode == "prob" else f"{round(v)}"
-                    ax.annotate(
-                        text,
-                        (bar.get_x() + bar.get_width() / 2, v),
-                        xytext=(0, 3),  # 離長條頂端留 3 點的空隙，數字不貼著邊
-                        textcoords="offset points",
-                        ha="center",
-                        va="bottom",
-                        fontsize=8.5,
-                        family="monospace",  # 數值：等寬字型
-                        color=tokens["color.text"],
+                    value_texts.append(
+                        ax.annotate(
+                            text,
+                            (bar.get_x() + bar.get_width() / 2, v),
+                            xytext=(0, 3),  # 離長條頂端留 3 點的空隙，數字不貼著邊
+                            textcoords="offset points",
+                            ha="center",
+                            va="bottom",
+                            fontsize=VALUE_LABEL_SIZES[0],
+                            family="monospace",  # 數值：等寬字型
+                            color=tokens["color.text"],
+                        )
                     )
+        if value_texts:
+            ax.add_artist(_FitValueLabels(value_texts))
         ax.tick_params(
             labelfontfamily="monospace", labelsize=8.5, length=0, pad=6
         )  # 座標刻度：等寬字型

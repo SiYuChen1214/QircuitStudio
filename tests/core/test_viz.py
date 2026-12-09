@@ -61,6 +61,43 @@ def test_histogram_shows_all_basis_states_and_bar_labels() -> None:
     assert labels == {"1852", "1917", "160", "167"}  # 長條上標數值
 
 
+def visible_value_labels(fig) -> list:
+    return [t for t in fig.axes[0].texts if t.get_visible()]
+
+
+def labels_overlap(fig) -> bool:
+    renderer = fig.canvas.get_renderer()
+    boxes = [t.get_window_extent(renderer) for t in visible_value_labels(fig)]
+    return any(
+        b.x0 < a.x1 and a.x0 < b.x1 and b.y0 < a.y1 and a.y0 < b.y1
+        for i, a in enumerate(boxes)
+        for b in boxes[i + 1 :]
+    )
+
+
+def test_crowded_value_labels_shrink_or_hide_instead_of_overlapping() -> None:
+    """逐步檢視最後一步有三組長條並排（作用前、作用後、取樣結果），窄的時候數字會互相蓋住
+    （使用者回報的「0.500.500.508」）。繪製時擠不下就縮小一號、還是擠就不畫；放大後數字回來。"""
+    series = {
+        "前": {"00": 0.5, "01": 0.5},
+        "後": {"00": 0.5, "11": 0.5},
+        "取樣": {"00": 0.508, "11": 0.492},
+    }
+    fig = histogram_figure(series, 2, TOKENS, mode="prob", size=(9.5, 5.6), title="t")
+    canvas = FigureCanvasAgg(fig)
+    canvas.draw()
+    labels = visible_value_labels(fig)
+    assert len(labels) == 6 and {t.get_fontsize() for t in labels} == {8.5}  # 寬的時候照常
+    for width, height in [(7.0, 4.0), (6.3, 3.7), (5.5, 3.4), (4.0, 3.0)]:
+        fig.set_size_inches(width, height)
+        canvas.draw()
+        assert not labels_overlap(fig), (width, height)
+    assert visible_value_labels(fig) == []  # 很窄：整組不畫，不會只剩幾個
+    fig.set_size_inches(9.5, 5.6)
+    canvas.draw()
+    assert len(visible_value_labels(fig)) == 6  # 放大後回來
+
+
 def test_large_statevector_keeps_largest_amplitudes_and_breaks_ties_by_index() -> None:
     vec = np.ones(128, dtype=complex)
     vec[-1] = 2j
