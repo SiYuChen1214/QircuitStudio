@@ -24,6 +24,10 @@ from qcs.core.sim.device import wsl_python
 from qcs.core.sim.service import MAX_STATEVECTOR_QUBITS
 
 CACHE_TTL_SECONDS = 24 * 60 * 60
+# 剛寫好的檔案，修改時間常比 time() 晚一點點（Windows 實測 2000 次有 331 次，最多約 2.4e-7 秒，
+# 是浮點數的捨入）：容許這麼一點，否則剛量好的時間有時會被當成「未來的檔案」丟掉。
+# 真的來自未來（例如時鐘被調回去）的快取仍然不用
+CLOCK_SKEW_SECONDS = 1.0
 GPU_MIN_SAVING = 0.10
 
 
@@ -48,7 +52,7 @@ def _cache_path(model: CircuitModel) -> Path:
 
 def _load_timings(path: Path) -> dict:
     try:
-        if 0 <= time() - path.stat().st_mtime < CACHE_TTL_SECONDS:
+        if -CLOCK_SKEW_SECONDS <= time() - path.stat().st_mtime < CACHE_TTL_SECONDS:
             data = json.loads(path.read_text(encoding="utf-8"))
             if set(data) == {"CPU", "GPU"} and all(
                 len(pair) == 2
