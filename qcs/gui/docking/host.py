@@ -634,6 +634,161 @@ class TabOverflowWatcher(QObject):
             return
 
 
+def tab_strip_min_width(spans: list[tuple[int, int]], viewport: int) -> int:
+    """分頁容器要撐到多寬：最後一個分頁要能在「最左邊是一個完整分頁」的捲動位置完整露出。
+
+    spans 是每個分頁在容器裡的 (左緣, 右緣)。分頁放得下就回傳 0（不撐）。不撐的話，最右邊的捲動
+    位置通常落在某個分頁的中間，只能二選一：左邊切一截，或最後一個分頁露不完整。"""
+    if not spans or viewport <= 0:
+        return 0
+    total = max(right for _left, right in spans)
+    if total <= viewport:
+        return 0
+    start = min((left for left, _right in spans if left + viewport >= total), default=None)
+    return total if start is None else start + viewport  # 最後一個分頁比可見寬度還寬：照原樣
+
+
+def snap_tab_scroll(
+    value: int,
+    lefts: list[int],
+    *,
+    maximum: int,
+    viewport: int,
+    direction: int = 0,
+    keep: tuple[int, int] | None = None,
+) -> int:
+    """分頁列的捲動位置停在哪裡：一律停在某個分頁的左緣（或兩端），最左邊才永遠是完整的分頁。
+
+    direction > 0（往右捲）停在右邊下一個分頁的左緣，否則停在左邊那一個：照捲動的方向走，
+    滾輪一格（QtAds 一格只捲 60 px）才不會被拉回原位。keep 是一定要完整露出的範圍（剛切換到的分頁）。"""
+    value = min(max(value, 0), maximum)
+    stops = sorted({0, maximum, *(x for x in lefts if 0 < x < maximum)})
+    if value in stops:
+        target = value
+    elif direction > 0:
+        target = min(s for s in stops if s > value)
+    else:
+        target = max(s for s in stops if s < value)
+    if keep is not None:
+        left, right = keep
+        if left < target:
+            target = max(s for s in stops if s <= left)
+        elif right > target + viewport:
+            fits = [s for s in stops if s >= target and s + viewport >= right]
+            target = min(fits) if fits else maximum
+    return target
+
+
+class TabScrollSnap(QObject):
+    """分頁多到一列放不下、要左右捲動時，捲動位置一律停在分頁的左緣。
+
+    QtAds 自己捲動時停的位置是任意的（滾輪一格 60 px；切換分頁時捲到「剛好看得到」），最左邊的分頁
+    常被切掉一截。外框圖層會把被切的分頁整個蓋掉（FolderOutline._paint_tab_fades），結果分頁列左邊
+    空出一大段，看起來像分頁被改成置中。停在分頁左緣，第一個分頁就永遠貼著左邊。
+
+    捲到最右邊也要停得住：分頁容器右邊撐出一段空白（tab_strip_min_width），最後一個分頁才能在
+    左邊對齊的狀態下完整露出。撐的是容器的最小寬度，不影響 sizeHint，TabOverflowWatcher 判斷
+    「有沒有溢出」照舊。"""
+
+    def __init__(self, area) -> None:
+        super().__init__(area)
+        self._area = area
+        self._ready = False
+        self._busy = False  # 自己在改捲動位置：不要再觸發一次
+        self._pending = False
+        self._last = 0
+        area = self._area  # 留著用到最後（見 _title_bar）
+        strip = _tab_strip(area)
+        if strip is None:
+            return  # 還原版面時區域可能只是普通的 QWidget 包裝
+        try:
+            bar = strip.horizontalScrollBar()
+            container = strip.findChild(QWidget, "tabsContainerWidget")
+            if container is None:
+                return
+            # 換分頁聽分頁列自己的訊號，不聽區域的：還原版面時區域可能只是普通的 QWidget 包裝，
+            # 沒有 currentChanged（分頁列一定是 CDockAreaTabBar）
+            strip.currentChanged.connect(self._on_current_changed)
+            bar.valueChanged.connect(self._on_scrolled)
+            bar.rangeChanged.connect(self._schedule)
+            for w in (strip, strip.viewport(), container):
+                w.installEventFilter(self)
+            self._last = bar.value()
+        except (RuntimeError, AttributeError):
+            return
+        self._ready = True
+        self._schedule()
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest, QEvent.Type.Show):
+            self._schedule()
+        return False
+
+    def _schedule(self, *_args) -> None:
+        """大小或分頁變了：合併成一次，等版面排好再重新撐寬、對齊。"""
+        if self._ready and not self._pending:
+            self._pending = True
+            QTimer.singleShot(0, self._refresh)
+
+    def _refresh(self) -> None:
+        self._pending = False
+        self._apply(direction=0, reveal_current=False)
+
+    def _on_scrolled(self, value: int) -> None:
+        if self._busy:
+            return
+        self._apply(direction=value - self._last, reveal_current=False)
+
+    def _on_current_changed(self, *_args) -> None:
+        # QtAds 換分頁時，捲到新分頁的動作也是排在下一輪事件（singleShot(0)）才做；
+        # 這裡排在它後面，確定新分頁捲完之後完整露出
+        if self._ready:
+            QTimer.singleShot(0, lambda: self._apply(direction=0, reveal_current=True))
+
+    def _apply(self, *, direction: int, reveal_current: bool) -> None:
+        if not _alive(self) or not self._ready:
+            return
+        area = self._area  # 留著用到最後（見 _title_bar）
+        strip = _tab_strip(area)
+        if strip is None:
+            return
+        try:
+            bar = strip.horizontalScrollBar()
+            container = strip.findChild(QWidget, "tabsContainerWidget")
+            if container is None:
+                return
+            viewport = strip.viewport().width()
+            spans: list[tuple[int, int]] = []
+            current_span = None
+            for tab in container.findChildren(ads.CDockWidgetTab):
+                if not tab.isVisibleTo(container):
+                    continue
+                span = (tab.x(), tab.x() + tab.width())
+                spans.append(span)
+                if tab.isActiveTab():  # 目前的分頁（不經過區域物件，原因同上）
+                    current_span = span
+            need = tab_strip_min_width(spans, viewport)
+            if container.minimumWidth() != need:
+                container.setMinimumWidth(need)  # 捲動範圍會跟著變，rangeChanged 會再排一次
+            target = snap_tab_scroll(
+                bar.value(),
+                [left for left, _right in spans],
+                maximum=bar.maximum(),
+                viewport=viewport,
+                direction=direction,
+                keep=current_span if reveal_current else None,
+            )
+            if target != bar.value():
+                self._busy = True
+                try:
+                    bar.setValue(target)
+                finally:
+                    self._busy = False
+            self._last = bar.value()
+        except (RuntimeError, AttributeError):  # 面板區域正在被 QtAds 銷毀
+            return
+
+
 class BottomGrip(QWidget):
     """貼在視窗最下面的面板（閘屬性、實驗設定、結果面板…）的下緣把手。
 
@@ -1195,6 +1350,7 @@ class DockingHost:
         # 一定要保留參照：Python 物件被回收後，事件回呼拿到的是沒有屬性的空殼（切換主題時就會當掉）
         self._tab_watchers = [w for w in getattr(self, "_tab_watchers", []) if _alive(w)]
         self._tab_watchers.append(TabOverflowWatcher(area))
+        self._tab_watchers.append(TabScrollSnap(area))
 
     # ── 版面比例預設 ───────────────────────────────────
     CANVAS_RATIOS: ClassVar[dict[str, float]] = {

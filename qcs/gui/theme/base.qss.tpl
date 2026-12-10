@@ -1058,6 +1058,13 @@ ads--CTitleBarButton#tabsMenuButton {
     min-height: 22px;
     max-height: 22px;
     border-radius: {{radius.sm}}px;
+    /* 圖示換成和下拉選單同一個 ▾（跟著主題的淡色字）：QtAds 內建的是不跟主題的深灰三角形 */
+    qproperty-icon: url("{{icon.chevron-down}}");
+}
+/* 這顆按鈕帶選單，Qt 會在右下角再畫一個「有選單」的小三角形，和圖示疊成兩個箭頭：不要畫 */
+ads--CTitleBarButton#tabsMenuButton::menu-indicator {
+    image: none;
+    width: 0px;
 }
 
 /* 捲軸不顯示（滾輪、觸控板、鍵盤照常可以捲動） */

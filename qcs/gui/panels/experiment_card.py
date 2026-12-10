@@ -91,6 +91,13 @@ class ExperimentCard(QWidget):
         # 取樣後端：只有外掛加了別的後端時才出現（內建只有 Aer，沒有可選的）
         self.backend = QComboBox()
         self.backend.setObjectName("SamplingBackend")
+        # 依「最少字數」決定寬度，不依最長的後端名稱（和雜訊面板的設定檔選單同一個做法）：
+        # 外掛的後端名稱很長（「BasicSimulator（範例外掛）」）時，曾把面板最小寬度撐到 324 px，
+        # 窄的面板右邊整排被切掉。展開的清單照樣顯示完整名稱
+        self.backend.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.backend.setMinimumContentsLength(8)
         self.backend.currentIndexChanged.connect(self._backend_chosen)
         self.backend.setToolTip(ctx.tr("experiment.backend.tip"))
         form.addRow(ctx.tr("experiment.backend"), self.backend)
