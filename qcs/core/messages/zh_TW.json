@@ -201,6 +201,7 @@
   "core.gates.custom.14": "矩陣每一列的元素個數要一樣",
   "core.gates.custom.15": "矩陣必須是 2ⁿ×2ⁿ 的方陣（1 個位元 2×2、2 個位元 4×4…）",
   "core.gates.registry.01": "{label} 需要 {num_params} 個參數",
+  "core.inspector.entanglement.01": "二分的 A 要選 1～{n} − 1 個不重複、存在的量子位元",
   "core.inspector.metrics.01": "態的維度必須是 2 的次方",
   "core.inspector.metrics.02": "量子位元編號超出範圍",
   "core.inspector.timeline.01": "逐步檢視最多支援 {MAX_IDEAL_QUBITS} 個量子位元（目前 {n} 個）",

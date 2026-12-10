@@ -5,6 +5,10 @@
 - 游標（step）是「執行完幾個操作」：0＝初始態，N＝全部做完。畫布上點閘會把游標移到那個閘
   之後；點空白處移到那一欄之後。
 - 播放（playing）只是狀態旗標，計時器在介面層；速度存在設定 inspect.speed。
+- 三種比較模式：前／後（這個操作作用前後）、理想／雜訊（同一步）、固定基準（任意兩步：
+  基準 base_step 對游標 step，例如第 3 步對第 15 步；階段 5f）。
+- 糾纏曲線（階段 5f）：整條電路每一步對二分 A｜B 的子系統熵與對數負性，在背景算
+  （gui/jobs/inspector_job.py 的 CurveJob），結果用（時間軸, 二分）當鍵，對不上就丟棄。
 """
 
 from __future__ import annotations
@@ -16,13 +20,22 @@ import numpy as np
 
 from qcs.core.events import Signal
 from qcs.core.inspector import IDEAL, NOISY, StateDelta, StateSnapshot, Timeline
+from qcs.core.inspector.entanglement import (
+    ENTROPY,
+    MEASURES,
+    EntanglementCurve,
+    default_partition,
+    valid_partition,
+)
 
 if TYPE_CHECKING:
     from qcs.app.context import AppContext
 
 MODE_BEFORE_AFTER = "before_after"
 MODE_IDEAL_NOISY = "ideal_noisy"
-MODES = (MODE_BEFORE_AFTER, MODE_IDEAL_NOISY)
+MODE_PINNED = "pinned"  # 固定基準：任意兩步比較
+MODES = (MODE_BEFORE_AFTER, MODE_IDEAL_NOISY, MODE_PINNED)
+PINNED_KINDS = (IDEAL, NOISY)  # 固定基準比的是兩步的理想態，還是兩步的雜訊態
 SPEEDS = ("0.5", "1", "2", "4")
 
 # 狀態：empty（沒有操作）、loading（背景計算中）、ready、error（計算失敗，附原因）、
@@ -52,9 +65,20 @@ class PairView:
     left: StateSnapshot | None
     right: StateSnapshot | None
     delta: StateDelta | None
-    left_label: str  # i18n 鍵
+    left_label: str  # i18n 鍵（可以有 {step} 參數：固定基準模式的「基準 · 第 3 步」）
     right_label: str
     reason: str | None  # 缺資料的原因：condition / size / off / initial
+    left_step: int | None = None  # 左右各是第幾步（標籤的 {step}）
+    right_step: int | None = None
+
+
+@dataclass(frozen=True)
+class CurveData:
+    """糾纏曲線的結果：理想一條，有雜訊態時再一條。"""
+
+    subsystem: tuple[int, ...]
+    ideal: EntanglementCurve
+    noisy: EntanglementCurve | None
 
 
 class StepInspector:
@@ -65,8 +89,19 @@ class StepInspector:
         self.error: str | None = None
         self.step = 0
         self.mode = MODE_BEFORE_AFTER
+        self.base_step = 0  # 固定基準模式的基準步驟
+        self.pinned_kind = (
+            IDEAL  # 使用者選的；這份時間軸沒有雜訊態時退回理想（見 pinned_effective_kind）
+        )
         self.qubit = 0
         self.playing = False
+        self._partition: tuple[int, ...] | None = None  # 糾纏曲線的 A；None＝預設
+        self.curve: CurveData | None = None
+        self.curve_error: str | None = None
+        self._curve_key: tuple | None = None  # curve／curve_error 屬於哪個（時間軸, 二分）
+        # 每份收下的時間軸一個流水號：曲線的鍵不能用 id()，舊的時間軸被回收後位址可能重複
+        self._timeline_serial = 0
+        self.curve_changed = Signal()  # 曲線算好了、或二分改了（要重算）
         self._override_key: tuple | None = None
         # 使用者動過游標之後為 True：就算切去看別的分頁（檢視器面板被蓋住），其他面板也繼續顯示游標那一步；
         # 按其他面板上的「回到最後結果」或關掉檢視器面板才解除
@@ -123,6 +158,7 @@ class StepInspector:
         model = self.ctx.document.model
         n = self.num_steps
         self.step = min(self.step, n)
+        self.base_step = min(self.base_step, n)
         self.qubit = min(self.qubit, max(model.num_qubits - 1, 0))
         if n == 0:
             self.timeline, self.status, self.playing, self.error = None, EMPTY, False, None
@@ -146,8 +182,11 @@ class StepInspector:
             self.playing = False
         else:
             self.timeline, self.status, self.error = timeline, READY, None
+            self._timeline_serial += 1
             self.step = min(self.step, timeline.last_step)
+            self.base_step = min(self.base_step, timeline.last_step)
         self.timeline_changed.emit()
+        self.curve_changed.emit()  # 新的時間軸：舊的曲線不再適用
         self._notify()
         return True
 
@@ -210,6 +249,81 @@ class StepInspector:
         if mode in MODES and mode != self.mode:
             self.mode = mode
             self._notify()
+
+    def pin_base(self, step: int | None = None) -> None:
+        """把目前這一步（或指定的步）設成基準，並切到固定基準模式：之後移動游標都和它比。"""
+        step = self.step if step is None else step
+        self.base_step = max(0, min(int(step), self.last_step))
+        self.mode = MODE_PINNED
+        self._notify()
+
+    @property
+    def pinned_effective_kind(self) -> str:
+        """固定基準實際用的態：選了雜訊、而且這份時間軸有雜訊態，才是雜訊；否則理想。"""
+        tl = self.timeline
+        if self.pinned_kind == NOISY and tl is not None and tl.has_noisy:
+            return NOISY
+        return IDEAL
+
+    def set_pinned_kind(self, kind: str) -> None:
+        """固定基準要比理想態還是雜訊態。順便切到固定基準模式：選了才看得到差別。"""
+        if kind not in PINNED_KINDS:
+            return
+        if kind == self.pinned_kind and self.mode == MODE_PINNED:
+            return
+        self.pinned_kind = kind
+        self.mode = MODE_PINNED
+        self._notify()
+
+    # ── 糾纏曲線 ───────────────────────────────────────
+    @property
+    def partition(self) -> tuple[int, ...]:
+        """糾纏曲線的 A（位元編號由小到大）。使用者選的在位元數改變後不合法時，回到預設。"""
+        n = self.ctx.document.model.num_qubits
+        if self._partition is not None and valid_partition(self._partition, n):
+            return self._partition
+        return default_partition(n)
+
+    def set_partition(self, qubits) -> bool:
+        """改二分；不合法（空的、全部、不存在的位元）就不改並回傳 False。"""
+        chosen = tuple(sorted(int(q) for q in qubits))
+        if not valid_partition(chosen, self.ctx.document.model.num_qubits):
+            return False
+        if chosen != self.partition:
+            self._partition = chosen
+            self.curve_changed.emit()
+        return True
+
+    @property
+    def curve_measure(self) -> str:
+        value = self.ctx.settings.get("inspect.curve_measure")
+        return value if value in MEASURES else ENTROPY
+
+    def curve_key(self) -> tuple | None:
+        """目前要的曲線屬於哪個（時間軸, 二分）；沒有可用的時間軸或沒有二分（1 個位元）是 None。"""
+        tl = self.timeline
+        if tl is None or self.status != READY or tl.revision != self.ctx.document.revision:
+            return None
+        part = self.partition
+        if not part:
+            return None
+        return (self._timeline_serial, part)
+
+    def curve_ready(self) -> bool:
+        key = self.curve_key()
+        return key is not None and key == self._curve_key and self.curve is not None
+
+    def curve_failed(self) -> bool:
+        key = self.curve_key()
+        return key is not None and key == self._curve_key and self.curve_error is not None
+
+    def accept_curve(self, key: tuple, data: CurveData | None, error: str | None = None) -> bool:
+        """接受背景算好的曲線；（時間軸, 二分）已經不是目前的就丟棄。"""
+        if key != self.curve_key():
+            return False
+        self._curve_key, self.curve, self.curve_error = key, data, error
+        self.curve_changed.emit()
+        return True
 
     def set_qubit(self, qubit: int) -> None:
         qubit = max(0, min(int(qubit), self.ctx.document.model.num_qubits - 1))
@@ -293,7 +407,7 @@ class StepInspector:
         tl = self.timeline
         if tl is None:
             return None
-        key = (tl, self.step, self.mode)
+        key = (tl, self.step, self.mode, self.base_step, self.pinned_effective_kind)
         cached = self._pair_key
         if (
             self._pair is not None
@@ -308,6 +422,23 @@ class StepInspector:
 
     def _make_pair(self, tl: Timeline) -> PairView:
         step = min(self.step, tl.last_step)
+        if self.mode == MODE_PINNED:
+            base = min(self.base_step, tl.last_step)
+            kind = self.pinned_effective_kind
+            # 雜訊態可能只算到某一步（條件閘超過上限）：沒有的那一邊是 None，面板顯示 N/A
+            suffix = "_noisy" if kind == NOISY else ""
+            return PairView(
+                self.mode,
+                step,
+                tl.snapshot(base, kind),
+                tl.snapshot(step, kind),
+                tl.compare_steps(base, step, kind),
+                f"inspect.side.base{suffix}",
+                f"inspect.side.cursor{suffix}",
+                None,
+                base,
+                step,
+            )
         if self.mode == MODE_IDEAL_NOISY:
             if not tl.has_noisy:
                 return PairView(

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -208,7 +208,7 @@ class Timeline:
     ideal_store: _IdealStore
     noisy_states: dict[int, np.ndarray] | None
     _snapshots: OrderedDict[tuple[str, int], StateSnapshot] = field(default_factory=OrderedDict)
-    _deltas: OrderedDict[tuple[str, int], metrics.StateDelta] = field(default_factory=OrderedDict)
+    _deltas: OrderedDict[tuple, metrics.StateDelta] = field(default_factory=OrderedDict)
 
     @property
     def num_steps(self) -> int:
@@ -269,6 +269,15 @@ class Timeline:
             lambda: metrics.compare_states(self.state(step - 1, kind), self.state(step, kind)),
         )
 
+    def compare_steps(self, base: int, step: int, kind: str = IDEAL) -> metrics.StateDelta | None:
+        """任意兩步的差異：第 base 步（左、基準）與第 step 步（右）。任何一步沒有狀態就是 None。"""
+        if not (self.available(base, kind) and self.available(step, kind)):
+            return None
+        return self._cached_delta(
+            ("ab-" + kind, base, step),
+            lambda: metrics.compare_states(self.state(base, kind), self.state(step, kind)),
+        )
+
     def ideal_vs_noisy(self, step: int) -> metrics.StateDelta | None:
         """同一步的理想態（前）與雜訊態（後）的差異：保真度、純度、TVD、布洛赫向量位移。"""
         if not self.available(step, NOISY):
@@ -278,7 +287,7 @@ class Timeline:
             lambda: metrics.compare_states(self.state(step, IDEAL), self.state(step, NOISY)),
         )
 
-    def _cached_delta(self, key: tuple[str, int], compute) -> metrics.StateDelta:
+    def _cached_delta(self, key: tuple, compute) -> metrics.StateDelta:
         """差異的計算不便宜（大電路的相位差、混合態的跡距離），同一步重複看只算一次。"""
         found = self._deltas.get(key)
         if found is not None:
@@ -289,6 +298,36 @@ class Timeline:
         while len(self._deltas) > DELTA_CACHE:
             self._deltas.popitem(last=False)
         return found
+
+    def iter_states(
+        self, kind: str = IDEAL, cancelled: Cancelled | None = None
+    ) -> Iterator[tuple[int, np.ndarray]]:
+        """依序走過第 0～last_step 步的態，給**背景執行緒**用（例如糾纏曲線）。
+
+        不碰 state() 用的重算快取：那是介面執行緒在讀寫的 LRU（OrderedDict），兩個執行緒
+        同時改它會偶發 KeyError。這裡只讀建好之後就不再變的檢查點（kept），中間的步驟用自己的
+        Statevector／DensityMatrix 往前算；雜訊態本來就全部存著（一般的 dict，只讀）。"""
+        if kind == NOISY:
+            if self.noisy_states is None:
+                return
+            for k in range(self.last_step + 1):
+                _check(cancelled)
+                yield k, self.noisy_states[k]
+            return
+        from qiskit.quantum_info import DensityMatrix, Statevector
+
+        store = self.ideal_store
+        kept = store.kept
+        state: Any = None
+        for k in range(self.last_step + 1):
+            _check(cancelled)
+            if k in kept:
+                data = kept[k]
+                state = Statevector(data) if data.ndim == 1 else DensityMatrix(data)
+                yield k, data
+                continue
+            state = store.evolver.apply(state, store.ops[k - 1])
+            yield k, np.asarray(state.data)
 
     def nbytes(self) -> int:
         total = sum(a.nbytes for a in self.ideal_store.kept.values())

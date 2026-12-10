@@ -4,7 +4,10 @@
   所有動作都走命令（才能自訂快捷鍵、出現在命令面板）。
 - 左邊是雙布洛赫球：「前／後」模式是這個操作作用前與作用後；「理想／雜訊」模式是同一步的理想態與
   雜訊態。兩顆球在同一張圖裡，視角、縮放永遠同步。球的向量長度由（約化）密度矩陣決定。
-- 右邊三頁：指標（布洛赫向量、純度、保真度、TVD…）、機率（解析機率並排）、相位（相對相位與相位差）。
+- 右邊四頁：指標（布洛赫向量、純度、保真度、TVD…）、機率（解析機率並排）、相位（相對相位與相位差）、
+  糾纏（整條電路每一步的子系統熵或對數負性曲線，階段 5f；曲線在背景算，見 jobs/inspector_job.py）。
+- 「固定基準」模式（階段 5f）：左邊是按圖釘固定的基準步驟，右邊是游標那一步（任意兩步比較）；
+  步驟條上的基準畫一個空心圈。
 - 所有數字都是快照的值；動畫只改箭頭與相位指針怎麼畫（motion 設定為 reduced／off 就不動）。
 - 時間軸在背景算（jobs/inspector_job.py）；算好以前面板顯示「計算中」，不阻塞介面。
 """
@@ -16,7 +19,7 @@ import time
 
 import numpy as np
 from PySide6.QtCore import QEasingCurve, QEvent, QSize, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QBrush, QColor, QKeyEvent
+from PySide6.QtGui import QAction, QBrush, QColor, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -24,7 +27,10 @@ from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QHeaderView,
+    QLabel,
+    QMenu,
     QPushButton,
+    QStackedLayout,
     QTableWidget,
     QTableWidgetItem,
     QToolButton,
@@ -43,6 +49,7 @@ from qcs.app.step_inspector import (
     LOADING,
     MODE_BEFORE_AFTER,
     MODE_IDEAL_NOISY,
+    MODE_PINNED,
     READY,
     SPEEDS,
     TOOLARGE,
@@ -50,7 +57,8 @@ from qcs.app.step_inspector import (
     StepInspector,
     inspector_of,
 )
-from qcs.core.inspector import StateSnapshot
+from qcs.core.inspector import IDEAL, NOISY, StateSnapshot
+from qcs.core.inspector.entanglement import ENTROPY, NEGATIVITY, default_partition
 from qcs.core.inspector.metrics import bloch_azimuth, wrap_pi
 from qcs.core.viz import (
     BlochOptions,
@@ -63,6 +71,7 @@ from qcs.core.viz import (
     set_bloch_sphere_opacity,
     update_bloch_figure,
 )
+from qcs.core.viz.entanglement_plot import curve_step_at, entanglement_figure, set_curve_cursor
 from qcs.gui.jobs.inspector_job import InspectorRunner, wait_for_jobs
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import current_tokens
@@ -82,7 +91,8 @@ PHASE_HIGHLIGHT = 1e-6  # 相位差超過這個值才標示（浮點誤差不算
 MAX_PHASE_ROWS = 32
 ANIM_MS = 520  # 柔和一點：太短會有「彈」過去的生硬感
 INITIAL_BLOCH_VIEW = (30.0, 40.0)
-PAGES = ("metrics", "prob", "phase")
+PAGES = ("metrics", "prob", "phase", "entangle")
+PARTITION_LIST_MAX = 4  # A、B 的位元超過這麼多個就縮寫成「q0…q7（8 個）」
 TIP_ROLE = Qt.ItemDataRole.UserRole + 1  # 表格格子的提示：(標題, 內文)
 _CONNECTED = False
 
@@ -169,6 +179,8 @@ class StepInspectorPanel(QWidget):
         self._phase_row = 0  # 相位轉盤正在看哪一列（基底態的索引）
         self._phase_basis: list[int] = []
         self._phase_anim: QVariantAnimation | None = None
+        # 目前的曲線圖是哪份資料（CurveData 本身）、哪種量畫的；主題改了就清掉
+        self._curve_fig_key: tuple | None = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -204,16 +216,27 @@ class StepInspectorPanel(QWidget):
             self.speed_box.addItem(f"{speed}×", speed)
         self.speed_box.currentIndexChanged.connect(self._speed_changed)
         bar.addWidget(self.speed_box)
+        # 圖釘：把目前這一步設成基準（並切到固定基準模式）。放在步驟條旁邊：基準就畫在步驟條上
+        self.pin_button = QToolButton()
+        self.pin_button.setObjectName("InspectPinBase")
+        self.pin_button.setProperty("qcsRole", "transport")
+        self.pin_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.pin_button.setIconSize(QSize(18, 18))
+        self.pin_button.setToolTip(self._command_tip("inspect.pin_base"))
+        self.pin_button.clicked.connect(lambda _c=False: ctx.run_command("inspect.pin_base"))
+        bar.addWidget(self.pin_button)
         self.slider = StepTrack(ctx)  # 每一步一個圓點的步驟條（仍然是 QSlider，objectName 照舊）
         # TabFocus：鍵盤 Tab 走得到、方向鍵可以逐步移動；滑鼠點擊不取得焦點（不搶畫布的焦點）
         self.slider.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.slider.valueChanged.connect(self._slider_changed)
-        bar.addWidget(self.slider, 1)
+        bar.addWidget(self.slider, 2)
         self.step_label = ElidedLabel()
         self.step_label.setObjectName("InspectStepLabel")
         self.step_label.setProperty("qcsRole", "muted")
-        # 文字比步驟條更需要寬度（步驟少時步驟條用不到那麼寬）；3 → 6：預設視窗下才放得下「初始態 |0…0⟩（共 N 步）」
-        bar.addWidget(self.step_label, 6)
+        # 剩下的寬度步驟條：文字＝2：3（寬度和文字長短無關，移動游標時步驟條不會忽寬忽窄）。
+        # 以前是 1：6，停靠時步驟條只剩約 50 px、看起來像開關；現在步驟條至少 MIN_TRACK_WIDTH，
+        # 停靠在 1280×720 時文字仍放得下「初始態 |0…0⟩（共 N 步）」，閘的長說明放不下就用「…」
+        bar.addWidget(self.step_label, 3)
         body.addLayout(bar)
 
         # ── 第二列：模式、位元、狀態說明 ──
@@ -222,12 +245,24 @@ class StepInspectorPanel(QWidget):
             [
                 (MODE_BEFORE_AFTER, tr("inspect.mode.before_after")),
                 (MODE_IDEAL_NOISY, tr("inspect.mode.ideal_noisy")),
+                (MODE_PINNED, tr("inspect.mode.pinned")),
             ],
             MODE_BEFORE_AFTER,
         )
         self.mode_control.setObjectName("InspectMode")
         self.mode_control.changed.connect(lambda mode: ctx.run_command(f"inspect.mode_{mode}"))
         row.addWidget(self.mode_control)
+        # 固定基準比理想態還是雜訊態：只在固定基準模式出現；沒有雜訊態時「雜訊」停用。
+        # 用下拉選單（和位元選單一樣窄）：分段按鈕在英文＋最大字級時會讓這一列超出停靠區，
+        # 放第一列又會把步驟條擠到幾乎沒有
+        self.pinned_kind_box = QComboBox()
+        self.pinned_kind_box.setObjectName("InspectPinnedKind")
+        self.pinned_kind_box.setToolTip(tr("inspect.pinned.kind.tip"))
+        for kind in (IDEAL, NOISY):
+            self.pinned_kind_box.addItem(tr(f"inspect.pinned.{kind}"), kind)
+        self.pinned_kind_box.currentIndexChanged.connect(self._pinned_kind_changed)
+        self.pinned_kind_box.setVisible(False)
+        row.addWidget(self.pinned_kind_box)
         self.qubit_box = QComboBox()
         self.qubit_box.setObjectName("InspectQubit")
         self.qubit_box.setToolTip(tr("inspect.qubit"))
@@ -304,6 +339,7 @@ class StepInspectorPanel(QWidget):
         self.dial = PhaseDial()
         pv.addWidget(self.dial)
         self.pages.addWidget(phase_page)
+        self.pages.addWidget(self._make_entangle_page())
         self.stack.addWidget(content)
         body.addWidget(host, 1)
 
@@ -312,6 +348,7 @@ class StepInspectorPanel(QWidget):
         # 否則之後的編輯會呼叫已經刪除的 Qt 物件
         disconnectors = [
             insp.changed.connect(self._on_changed),
+            insp.curve_changed.connect(self._on_curve_changed),
             ctx.settings.changed.connect(self._on_setting),
         ]
         self.destroyed.connect(lambda *_a, d=disconnectors, i=insp: _teardown(d, i))
@@ -363,6 +400,60 @@ class StepInspectorPanel(QWidget):
         # 捲軸是隱藏的：右邊還有欄（例如「作用後」「變化」）時，右緣淡出提示可以左右捲
         ScrollFade(table, self.ctx, match_background=True, edge="right")
         return table
+
+    def _make_entangle_page(self) -> QWidget:
+        """「糾纏」頁：上面是量（S／E_N）與二分，中間是曲線（或計算中／不適用的說明），下面是說明文字。"""
+        ctx, tr = self.ctx, self.ctx.tr
+        page = QWidget()
+        page.setObjectName("InspectEntanglePage")
+        v = QVBoxLayout(page)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(6)
+        top = QHBoxLayout()
+        self.measure_control = SegmentedControl(
+            [(ENTROPY, tr("inspect.curve.entropy")), (NEGATIVITY, tr("inspect.curve.negativity"))],
+            ENTROPY,
+        )
+        self.measure_control.setObjectName("InspectCurveMeasure")
+        self.measure_control.changed.connect(lambda m: ctx.run_command(f"inspect.curve_{m}"))
+        top.addWidget(self.measure_control)
+        # 和布洛赫球的「顯示」一樣用帶選單的 QPushButton：QSS 右邊留位置給 ▾，字不會被箭頭蓋住
+        self.partition_button = QPushButton()
+        self.partition_button.setObjectName("InspectPartition")
+        self.partition_button.setProperty("qcsHasMenu", True)
+        self.partition_button.setToolTip(tr("inspect.curve.partition.tip"))
+        self.partition_menu = QMenu(self.partition_button)
+        self.partition_menu.setObjectName("InspectPartitionMenu")
+        self.partition_menu.aboutToShow.connect(self._fill_partition_menu)
+        self.partition_button.setMenu(self.partition_menu)
+        top.addWidget(self.partition_button)
+        top.addStretch(1)
+        v.addLayout(top)
+        host = QWidget()
+        self.curve_stack = QStackedLayout(host)
+        self.curve_empty = EmptyState(
+            tr("inspect.curve.loading.title"), tr("inspect.curve.loading.body")
+        )
+        self.curve_stack.addWidget(self.curve_empty)
+        self.curve_view = FigureView()
+        self.curve_view.setObjectName("InspectCurve")
+        self.curve_stack.addWidget(self.curve_view)
+        v.addWidget(host, 1)
+        self.curve_note = QLabel()
+        self.curve_note.setObjectName("InspectCurveNote")
+        self.curve_note.setProperty("qcsRole", "muted")
+        self.curve_note.setWordWrap(True)
+        v.addWidget(self.curve_note)
+        return page
+
+    def _side(self, pair: PairView, side: str) -> str:
+        """左／右的標籤（固定基準模式帶步驟：「基準 · 第 3 步」）。"""
+        key, step = (
+            (pair.left_label, pair.left_step)
+            if side == "left"
+            else (pair.right_label, pair.right_step)
+        )
+        return self.ctx.tr(key, step=step) if step is not None else self.ctx.tr(key)
 
     # ── 可見性：看不到就不畫 ────────────────────────────
     def showEvent(self, event) -> None:
@@ -439,6 +530,11 @@ class StepInspectorPanel(QWidget):
             self._sync_speed_box()
             if self.insp.playing:
                 self._play_timer.setInterval(self.insp.interval_ms)
+        elif key == "inspect.curve_measure":
+            self._curve_fig_key = None
+            self._page_dirty["entangle"] = True
+            if self.isVisible() and self.page_control.value == "entangle":
+                self._render_page("entangle")
         elif key.startswith("bloch.") or key == "edit.angle_unit":
             self._invalidate_all()
             if self.isVisible():
@@ -448,6 +544,7 @@ class StepInspectorPanel(QWidget):
         self._dirty = True
         self._page_dirty = dict.fromkeys(PAGES, True)
         self._last_vectors = []  # 圖的結構可能變了：下次整張重建
+        self._curve_fig_key = None
 
     def _theme_changed(self) -> None:
         self._invalidate_all()
@@ -469,6 +566,7 @@ class StepInspectorPanel(QWidget):
             ("end", "step_end"),
         ):
             self.buttons[key].setIcon(glyph_icon(glyph, color, disabled))
+        self.pin_button.setIcon(glyph_icon("pin_step", color, disabled))
 
     def _sync_playback_timer(self) -> None:
         if self.insp.playing and self.isVisible():
@@ -493,6 +591,11 @@ class StepInspectorPanel(QWidget):
     def _slider_changed(self, value: int) -> None:
         if not self._syncing:
             self.insp.set_step(value)
+
+    def _pinned_kind_changed(self, index: int) -> None:
+        kind = self.pinned_kind_box.itemData(index)
+        if not self._syncing and kind in (IDEAL, NOISY):
+            self.ctx.run_command(f"inspect.pinned_{kind}")
 
     def _qubit_changed(self, index: int) -> None:
         if not self._syncing and index >= 0:
@@ -557,6 +660,13 @@ class StepInspectorPanel(QWidget):
             self.qubit_box.setCurrentIndex(min(insp.qubit, max(qubits - 1, 0)))
             for key in ("reset", "prev", "next", "end", "play"):
                 self.buttons[key].setEnabled(usable)
+            self.pin_button.setEnabled(usable)
+            self.pinned_kind_box.setVisible(insp.mode == MODE_PINNED)
+            self.pinned_kind_box.setCurrentIndex((IDEAL, NOISY).index(insp.pinned_effective_kind))
+            noisy_item = self.pinned_kind_box.model().item(1)  # type: ignore[attr-defined]
+            noisy_item.setEnabled(has_noise or tl is None)
+            pinned = usable and insp.mode == MODE_PINNED
+            self.slider.set_base(min(insp.base_step, maximum) if pinned else None)
             self.buttons["play"].setText("⏸" if insp.playing else "⏵")
             self._sync_transport_icons()
             self.buttons["reset"].setEnabled(usable and insp.step > 0)
@@ -602,7 +712,12 @@ class StepInspectorPanel(QWidget):
         parts: list[str] = []
         if tl.blocked_reason:
             parts.append(tr(f"inspect.blocked.{tl.blocked_reason}", step=tl.last_step + 1))
-        if insp.mode == MODE_IDEAL_NOISY and not tl.has_noisy:
+        if insp.mode == MODE_PINNED:
+            parts.append(tr("inspect.pinned.status", step=min(insp.base_step, tl.last_step)))
+        wants_noisy = insp.mode == MODE_IDEAL_NOISY or (
+            insp.mode == MODE_PINNED and insp.pinned_kind == NOISY
+        )
+        if wants_noisy and not tl.has_noisy:
             parts.append(tr(f"inspect.noisy_missing.{tl.noisy_reason}"))
         elif any(s.gate in ("measure", "reset") for s in tl.steps[: max(insp.step, 0)]):
             parts.append(tr("inspect.ensemble"))
@@ -623,10 +738,10 @@ class StepInspectorPanel(QWidget):
         q = min(self.insp.qubit, self.ctx.document.model.num_qubits - 1)
         vectors: list[tuple[float, float, float]] = []
         names: list[str] = []
-        for snap, key in ((pair.left, pair.left_label), (pair.right, pair.right_label)):
+        for snap, side in ((pair.left, "left"), (pair.right, "right")):
             if snap is not None and q < len(snap.bloch):
                 vectors.append(snap.bloch[q])
-                names.append(f"{tr(key)} · {self.ctx.document.model.qubit_label(q)}")
+                names.append(f"{self._side(pair, side)} · {self.ctx.document.model.qubit_label(q)}")
         if not vectors:
             return
         labels = {
@@ -778,9 +893,12 @@ class StepInspectorPanel(QWidget):
         if pair is None:
             return
         self._page_dirty[page] = False
-        {"metrics": self._render_metrics, "prob": self._render_prob, "phase": self._render_phase}[
-            page
-        ](pair)
+        {
+            "metrics": self._render_metrics,
+            "prob": self._render_prob,
+            "phase": self._render_phase,
+            "entangle": self._render_entangle,
+        }[page](pair)
 
     def _angle_unit(self) -> str:
         return self.ctx.settings.get("edit.angle_unit")
@@ -843,8 +961,8 @@ class StepInspectorPanel(QWidget):
         self.metrics.setHorizontalHeaderLabels(
             [
                 tr("inspect.col.metric"),
-                tr(pair.left_label),
-                tr(pair.right_label),
+                self._side(pair, "left"),
+                self._side(pair, "right"),
                 tr("inspect.col.change"),
             ]
         )
@@ -966,9 +1084,9 @@ class StepInspectorPanel(QWidget):
         tr = self.ctx.tr
         n = self.ctx.document.model.num_qubits
         series: dict[str, dict[str, float]] = {}
-        for snap, key in ((pair.left, pair.left_label), (pair.right, pair.right_label)):
+        for snap, side in ((pair.left, "left"), (pair.right, "right")):
             if snap is not None:
-                series[tr(key)] = {
+                series[self._side(pair, side)] = {
                     format(i, f"0{n}b"): float(p) for i, p in enumerate(snap.probabilities)
                 }
         if not series:
@@ -1029,10 +1147,10 @@ class StepInspectorPanel(QWidget):
         table.setHorizontalHeaderLabels(
             [
                 tr("inspect.col.state"),
-                f"p · {tr(pair.left_label)}",
-                f"p · {tr(pair.right_label)}",
-                f"φ · {tr(pair.left_label)}",
-                f"φ · {tr(pair.right_label)}",
+                f"p · {self._side(pair, 'left')}",
+                f"p · {self._side(pair, 'right')}",
+                f"φ · {self._side(pair, 'left')}",
+                f"φ · {self._side(pair, 'right')}",
                 tr("inspect.col.dphi"),
             ]
         )
@@ -1119,6 +1237,156 @@ class StepInspectorPanel(QWidget):
             anim.finished.connect(anim.deleteLater)
             self.dial.set_progress(0.0)
             anim.start()
+
+    # 糾纏 ---------------------------------------------------
+    def _on_curve_changed(self) -> None:
+        """曲線算好了、或二分改了：在看「糾纏」頁就重畫，不然等切過去再畫。"""
+        self._page_dirty["entangle"] = True
+        if self.isVisible() and self.page_control.value == "entangle":
+            self._render_page("entangle")
+
+    def _partition_text(self) -> str:
+        model = self.ctx.document.model
+        part = self.insp.partition
+        rest = [q for q in range(model.num_qubits) if q not in part]
+
+        def names(qubits: list[int]) -> str:
+            labels = [model.qubit_label(q) for q in qubits]
+            if len(labels) <= PARTITION_LIST_MAX:
+                return ",".join(labels)
+            return self.ctx.tr(
+                "inspect.curve.partition.more", first=labels[0], last=labels[-1], count=len(labels)
+            )
+
+        return self.ctx.tr("inspect.curve.partition", a=names(list(part)), b=names(rest))
+
+    def _fill_partition_menu(self) -> None:
+        """每個量子位元一個勾選項（勾＝在 A）；最後一項還原預設。"""
+        menu, model = self.partition_menu, self.ctx.document.model
+        menu.clear()
+        part = set(self.insp.partition)
+        for q in range(model.num_qubits):
+            action = QAction(model.qubit_label(q), menu)
+            action.setCheckable(True)
+            action.setChecked(q in part)
+            action.setObjectName(f"InspectPartition_{q}")
+            action.toggled.connect(lambda on, q=q: self._toggle_partition(q, on))
+            menu.addAction(action)
+        menu.addSeparator()
+        reset = QAction(self.ctx.tr("inspect.curve.partition_reset"), menu)
+        reset.setObjectName("InspectPartitionReset")
+        reset.triggered.connect(
+            lambda _c=False: self.insp.set_partition(default_partition(model.num_qubits))
+        )
+        menu.addAction(reset)
+
+    def _toggle_partition(self, qubit: int, on: bool) -> None:
+        part = set(self.insp.partition)
+        part = part | {qubit} if on else part - {qubit}
+        # 不合法（A 空了或變成全部）就不改：下次打開選單，勾選狀態會照實際的二分重建
+        self.insp.set_partition(part)
+        self.partition_button.setText(self._partition_text())
+
+    def _show_curve_message(self, title: str, body: str) -> None:
+        self.curve_empty.title_label.setText(title)
+        self.curve_empty.set_body(body)
+        self.curve_stack.setCurrentIndex(0)
+        self.curve_note.setText("")
+        self._curve_fig_key = None
+
+    def _render_entangle(self, _pair: PairView | None = None) -> None:
+        insp, tr = self.insp, self.ctx.tr
+        n = self.ctx.document.model.num_qubits
+        measure = insp.curve_measure
+        if self.measure_control.value != measure:
+            self.measure_control.set_value(measure)
+        self.partition_button.setText(self._partition_text() if n >= 2 else "")
+        self.partition_button.setEnabled(n >= 2)
+        if n < 2:
+            self._show_curve_message(
+                tr("inspect.curve.one_qubit.title"), tr("inspect.curve.one_qubit.body")
+            )
+            return
+        if insp.curve_failed():
+            self._show_curve_message(
+                tr("inspect.curve.error.title"),
+                tr("inspect.curve.error.body", detail=insp.curve_error or ""),
+            )
+            return
+        if not insp.curve_ready():
+            self.runner.ensure_curve()
+            self._show_curve_message(
+                tr("inspect.curve.loading.title"), tr("inspect.curve.loading.body")
+            )
+            self._page_dirty["entangle"] = True  # 算好時 curve_changed 會再畫
+            return
+        data = insp.curve
+        assert data is not None
+        step = min(insp.step, int(data.ideal.steps[-1]))
+        key = (data, measure)  # 存資料本身（不是 id）：舊資料被回收後 id 可能被新資料重用
+        fig = self.curve_view.figure
+        old = self._curve_fig_key
+        if old is None or old[0] is not data or old[1] != measure or fig is None:
+            y_key = (
+                "inspect.curve.y.negativity" if measure == NEGATIVITY else "inspect.curve.y.entropy"
+            )
+            fig = entanglement_figure(
+                data.ideal,
+                data.noisy,
+                measure,
+                n,
+                current_tokens(self.ctx),
+                cursor=step,
+                labels={
+                    "ideal": tr("inspect.curve.ideal"),
+                    "noisy": tr("inspect.curve.noisy"),
+                    "x": tr("inspect.curve.axis"),
+                    "y": tr(y_key),
+                    "mixed": tr("inspect.curve.mixed"),
+                },
+            )
+            self.curve_view.set_figure(fig)
+            assert self.curve_view.canvas is not None
+            self.curve_view.canvas.mpl_connect("button_press_event", self._curve_clicked)
+            self._curve_fig_key = key
+        else:
+            set_curve_cursor(fig, step)
+            if self.curve_view.canvas is not None:
+                self.curve_view.canvas.draw_idle()
+        self.curve_stack.setCurrentIndex(1)
+        self.curve_note.setText(self._curve_note(data, measure, step))
+
+    def _curve_note(self, data, measure: str, step: int) -> str:
+        """游標那一步的數值，加上這種量該怎麼讀。"""
+        tr = self.ctx.tr
+        symbol = "E_N" if measure == NEGATIVITY else "S"
+        values = []
+        for curve, label in (
+            (data.ideal, "inspect.curve.ideal"),
+            (data.noisy, "inspect.curve.noisy"),
+        ):
+            point = curve.at(step) if curve is not None else None
+            if point is not None:
+                value = point.negativity if measure == NEGATIVITY else point.entropy
+                values.append(f"{tr(label)} {symbol} = {format_number(value)}")
+        lines = [tr("inspect.curve.value", step=step, values=" · ".join(values))] if values else []
+        if measure == NEGATIVITY:
+            lines.append(tr("inspect.curve.note.negativity"))
+        else:
+            mixed = (~data.ideal.pure).any() or (
+                data.noisy is not None and (~data.noisy.pure).any()
+            )
+            lines.append(tr("inspect.curve.note.mixed" if mixed else "inspect.curve.note.pure"))
+        return "\n".join(lines)
+
+    def _curve_clicked(self, event) -> None:
+        """點曲線：游標跳到最近的那一步。"""
+        fig = self.curve_view.figure
+        if fig is None or event.inaxes is None or self.insp.status != READY:
+            return
+        step = curve_step_at(fig, event.xdata)
+        if step is not None:
+            self.insp.set_step(step)
 
     # ── 畫布上的游標標線 ────────────────────────────────
     def _apply_marker(self) -> None:

@@ -174,6 +174,8 @@ RIBBON_TABS: tuple[Tab, ...] = (
                             "inspect.speed_down",
                             "inspect.mode_before_after",
                             "inspect.mode_ideal_noisy",
+                            "inspect.mode_pinned",
+                            "inspect.pin_base",
                         ),
                         glyph="more",
                     ),

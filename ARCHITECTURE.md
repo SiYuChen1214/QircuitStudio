@@ -830,6 +830,14 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 
 **其他面板同步**：`StepInspector.override()` 在「使用者動過游標（engaged）、同步開著、時間軸已是目前版本、游標不在最後一步」時回傳游標那一步的理想態（純態一維、測量後二維）與雜訊態；狀態向量、布洛赫球、進階圖表、量子資訊面板改讀 `displayed_ideal(ctx)`／`displayed_noisy(ctx)`（沒有 override 就是原本的 `results.statevector`／執行結果的 ρ），並在上方放 `StepBanner`。override 的內容改變時，StepInspector 發出 `results.statevector_changed`，各面板走原本的重畫路徑。`engaged` 讓檢視器面板被別的分頁蓋住時仍然同步；面板真的被關掉（停靠系統的 `closed`，由 `on_dock_closed` 接）或按「回到最後結果」才放開。
 
+**任意兩步比較（階段 5f）**：第三種模式「固定基準」（`MODE_PINNED`）。`inspect.pin_base` 把目前的游標記成基準 `base_step`，之後左邊永遠是基準、右邊是游標；`Timeline.compare_steps(a, b, kind)` 用和「前／後」同一套 `metrics`（保真度、跡距離、TVD、相位差），結果有自己的快取。`pinned_kind` 選比理想態或雜訊態（兩步的 ρ）；時間軸沒有雜訊態時 `pinned_effective_kind` 退回理想，使用者的選擇保留，雜訊開了就回來。電路變短時基準會夾到最後一步以內。基準存在 `StepInspector`，不寫進專案檔（第 2 批才有存檔的檢查項目）。步驟條上用空心圓圈標出基準。
+
+**糾纏曲線（階段 5f）**：`core/inspector/entanglement.py` 是「一串態 → 一條曲線」的通用函式，不綁電路（階段 8 的時間演化可以直接用）。對二分 A｜B 算兩種量，一次都算好，介面切換只重畫：
+- 子系統熵 S(ρ_A)（位元）：純態用 Schmidt 係數（SVD），s 是奇異值，S = −Σ s² log₂ s²；混態用部分跡（`einsum`）後的 von Neumann 熵。**混態時 S 也包含古典混合**（測量後的整體態、雜訊態），不是純粹的糾纏，介面上會註明；每一點帶 `pure` 旗標，圖上混態的點是空心的。
+- 對數負性 E_N = log₂‖ρ^(T_A)‖₁：純態有閉式 2 log₂(Σ s)（等於 ½ 階 Rényi 熵，一般**不等於** S）；混態用部分轉置後的特徵值。E_N 是糾纏單調量，古典混合不會讓它變大。
+- 理想曲線用 `Timeline.iter_states(IDEAL)`：只讀建好後就不再改的檢查點，從檢查點往前推，**不碰**介面執行緒在用的重算快取，所以可以放在背景執行緒（`gui/jobs/inspector_job.py` 的 `CurveJob`）；雜訊曲線直接讀每一步的 ρ。結果帶 `(時間軸序號, 二分)` 的鍵，時間軸換了或二分改了就取消、丟掉舊的。二分預設 A＝編號較小的 ⌊n/2⌋ 個位元，可在面板上改。
+- 驗證：每一點和 `info.entanglement_entropy`、`logarithmic_negativity`、`von_neumann_entropy(reduced_state)` 比對；Bell 曲線 [0, 0, 1]、GHZ 任意切法都是 1；純態 S_A = S_B（hypothesis）。
+
 **介面**：雙布洛赫球在同一張 matplotlib 圖裡，所以視角、縮放永遠同步（`set_bloch_view` 對所有 3D 軸生效）；結構不變時用 `update_bloch_figure` 原地更新。縮放：滾輪／右鍵拖曳由 `FigureView` 自己處理，對圖裡所有 3D 軸套同一個倍率（`set_bloch_zoom`），並停用 matplotlib 各軸各做各的縮放與平移；換圖時倍率會帶到新的圖。播放時的重繪有節流（最多約 30 fps，手動單步不節流）。動畫（`appearance.motion` 為 on 才有）只改箭頭（沿球面內插）與相位轉盤指針，數字永遠是快照的值。
 
 ## 9b. 轉譯檢視（階段 6a）
@@ -876,13 +884,13 @@ QCircuitStudio/
 │  │  ├─ convert/                #   to_qiskit.py、from_qiskit.py
 │  │  ├─ sim/                    #   backends.py、service.py、worker.py、device.py、scan.py、sweep.py、compare.py、channel.py、transpile_view.py
 │  │  ├─ analysis/               #   basic.py、bloch.py、info.py、pauli_expr.py、reference.py
-│  │  ├─ inspector/              #   timeline.py（逐步時間軸）、metrics.py、branching.py
+│  │  ├─ inspector/              #   timeline.py（逐步時間軸）、metrics.py、branching.py、entanglement.py
 │  │  ├─ noise/                  #   build.py、channels.py、fake.py、plan.py、profile_io.py
 │  │  ├─ mitigation/             #   readout.py、service.py
 │  │  ├─ io/                     #   project.py、migrations.py、qasm.py、codegen.py、exports.py、latex.py
 │  │  ├─ exporters.py            #   匯出格式註冊
 │  │  ├─ templates/              #   bell.py、library.py、registry.py、user.py
-│  │  ├─ viz/                    #   figures.py、quantum_plots.py、scan_plot.py
+│  │  ├─ viz/                    #   figures.py、quantum_plots.py、scan_plot.py、entanglement_plot.py
 │  │  ├─ messages/               #   zh_TW.json、en.json（程式產生的說明文字）
 │  │  ├─ resources.py            #   記憶體估算
 │  │  ├─ registry.py

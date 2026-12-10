@@ -142,6 +142,10 @@ GLYPHS: dict[str, str] = {
     "chart_line": '<path d="M4 4v16h16"/><path d="M8 15l3.5-4.5 3 2.5 4.5-6"/>',
     "before_after": '<path d="M4 20v-7M9 20V9"/><path d="M13.5 15h6.5M17.5 12l3 3-3 3"/>',
     "workspace_code": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 9.5l-2.5 2.5 2.5 2.5M14 9.5l2.5 2.5-2.5 2.5"/>',
+    # 固定基準：時間軸上兩個標記，中間的弧線是「這兩步比較」
+    "compare_steps": '<path d="M3 18h18"/><path d="M7 18v-4M17 18v-4"/><path d="M7 10.5c1.5-4 8.5-4 10 0"/><circle cx="7" cy="12" r="1.2" fill="C"/><circle cx="17" cy="12" r="1.2" fill="C"/>',
+    # 設為基準：圖釘
+    "pin_step": '<path d="M9 4h6l-1 5 3 3H7l3-3z"/><path d="M12 12v8"/>',
     "workspace_list": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 9h8M8 12h8M8 15h8"/>',
     "workspace_edit": '<rect x="3" y="5" width="12" height="14" rx="2"/><path d="M13.5 20l.8-3 6-6 2.2 2.2-6 6z"/>',
     "rule_add": '<path d="M4 6h9M4 12h6M4 18h9"/><path d="M17 11v7M13.5 14.5h7"/>',
@@ -180,7 +184,8 @@ _BY_COMMAND: dict[str, str] = {
     "inspect.play_toggle": "play_pause", "inspect.release": "forward",
     "inspect.toggle_sync": "link_views", "inspect.speed_up": "fast_forward",
     "inspect.speed_down": "fast_back", "inspect.mode_before_after": "before_after",
-    "inspect.mode_ideal_noisy": "noise",
+    "inspect.mode_ideal_noisy": "noise", "inspect.mode_pinned": "compare_steps",
+    "inspect.pin_base": "pin_step",
     "noise.add_rule": "rule_add", "noise.pick_backend": "chip", "noise.clear_source": "noise_off",
     "noise.toggle_mitigation": "shield", "noise.save_profile": "profile_save", "noise.load_profile": "profile_load",
     "noise.import_profile": "profile_import", "noise.export_profile": "profile_export",

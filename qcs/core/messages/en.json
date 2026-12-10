@@ -201,6 +201,7 @@
   "core.gates.custom.14": "Every row of the matrix must have the same number of entries",
   "core.gates.custom.15": "The matrix must be a 2ⁿ×2ⁿ square matrix (2×2 for 1 qubit, 4×4 for 2 qubits, …)",
   "core.gates.registry.01": "{label} needs {num_params} parameters",
+  "core.inspector.entanglement.01": "Subsystem A must contain 1 to {n} − 1 distinct qubits that exist",
   "core.inspector.metrics.01": "The dimension of a state must be a power of 2",
   "core.inspector.metrics.02": "The qubit number is out of range",
   "core.inspector.timeline.01": "The step inspector supports at most {MAX_IDEAL_QUBITS} qubits (currently {n})",

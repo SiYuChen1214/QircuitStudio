@@ -2,6 +2,28 @@
 
 格式：依日期由新到舊，分「新增」「修改」「修正」。
 
+## 2026-12-10（階段 5f 第 1 批：任意兩步比較、糾纏變化曲線）
+
+使用者決定現在就做 5f（逐步檢視擴充），分三批各自驗收。這是第 1 批；擴充現有的逐步檢視，沒有新增面板。
+
+### 新增
+
+- **固定基準（任意兩步比較）**：逐步檢視的第三種模式。圖釘按鈕（第一列速度選單右邊）或 Ctrl+Alt+B 把游標那一步設成基準，之後左邊固定是基準、右邊是游標；指標、機率、相位三頁都比較這兩步。「固定基準」右邊的下拉選單（理想／雜訊）決定比兩步的理想態還是雜訊態（預設理想；雜訊沒開時「雜訊」停用，狀態列說明原因）。表頭與圖例寫明「基準 · 第 k 步」「游標 · 第 m 步」，步驟條上基準那一步畫空心圓圈。電路變短時基準自動退到最後一步。核心是 `Timeline.compare_steps(a, b, kind)`。
+- **「糾纏」頁**（逐步檢視右邊第四頁）：整條電路每一步的糾纏量畫成一條曲線，直線標出游標，點曲線跳到那一步。量可切換：子系統熵 S（預設）或對數負性 E_N，兩種一次算好，切換只重畫。二分用選單勾選哪些位元在 A（預設編號較小的一半；A 不能空、不能是全部）。開雜訊時有理想（虛線）與含雜訊（實線）兩條；混態的點畫成空心，下方說明「混態時 S 含古典混合，要只看糾纏請看 E_N」。只有 1 個位元時頁面說明沒有二分。曲線在背景執行緒計算，電路或二分改了就取消舊的。
+- 通用函式 `qcs/core/inspector/entanglement.py`：「一串態 → 糾纏曲線」（子系統熵、對數負性、純態旗標），不綁電路，階段 8 的 S_A(t) 直接用它。`Timeline.iter_states(kind)` 給背景執行緒逐步取態（只讀檢查點，不碰介面執行緒的快取）。圖在 `qcs/core/viz/entanglement_plot.py`（顏色讀主題權杖）。
+- 命令：`inspect.mode_pinned`、`inspect.pin_base`（Ctrl+Alt+B，也在功能區「逐步」的「更多」選單）、`inspect.pinned_ideal`、`inspect.pinned_noisy`、`inspect.curve_entropy`、`inspect.curve_negativity`；設定 `inspect.curve_measure`。
+- 樣式選擇器（公開的 API）：`#InspectPinBase`（`qcsRole="transport"`）、`#InspectPinnedKind`、`#InspectEntanglePage`、`#InspectCurveMeasure`、`#InspectPartition`、`#InspectPartitionMenu`、`#InspectCurve`、`#InspectCurveNote`（`qcsRole="muted"`）。
+- 測試：`tests/reference/test_inspector_entanglement.py`（任意兩步的保真度、跡距離、機率差對 Qiskit，理想態與雜訊密度矩陣都比；曲線每一點對 `entanglement_entropy`、`logarithmic_negativity`、`von_neumann_entropy(reduced_state)`；Bell [0, 0, 1]、GHZ 任意切法＝1；純態 S_A＝S_B 的 hypothesis；只存檢查點時的逐步取態）、`tests/core/test_entanglement_plot.py`（各主題、游標、點圖找步驟）、`tests/gui/test_step_inspector_5f.py`（固定基準、理想／雜訊切換與沒開雜訊時退回理想、基準夾回、曲線跟游標、切換量不重算、改二分重算、1 個位元、點圖跳步、雜訊曲線、過期結果丟棄）。文件截圖 `step-inspector-pinned.png`、`step-inspector-entangle.png`（`tools\screenshot_docs.py step_pinned step_entangle`）。
+
+### 修改
+
+- **逐步檢視的步驟條變寬**（使用者回報「拉桿怪怪的」）：以前剩下的寬度步驟條只分到 1/7，停靠在 1280×720 時只有約 50 px，白色圓鈕幾乎蓋滿軌道，看起來像開關。現在步驟條至少 156 px（六顆圓鈕寬），剩下的寬度步驟條：文字＝2：3（停靠時步驟條 156 px、文字約 210 px；面板 1076 px 寬時步驟條 236 px）。寬度仍和文字長短無關，移動游標時不會忽寬忽窄。
+
+### 修正
+
+- `tools\screenshot_docs.py` 一啟動就失敗：`QMessageBox` 被寫成從 `tests.preset` 匯入，改回從 PySide6 匯入。
+- 固定基準的空心圈落在白色圓鈕上時（例如基準和游標都在第 0 步），深色主題看不見（圈是文字色，接近白色）：落在圓鈕上時改用強調色。
+
 ## 2026-12-10（路線圖：外部建議的取捨）
 
 只改規劃（`ROADMAP.md`），程式沒有變。依使用者貼上的外部建議逐項對照現況後，使用者選了三點：

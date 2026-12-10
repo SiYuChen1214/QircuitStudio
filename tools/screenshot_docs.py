@@ -21,9 +21,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
-from tests.preset import QMessageBox, apply_bell_noise_preset
+from tests.preset import apply_bell_noise_preset
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -312,6 +312,48 @@ def autosave_restore(env: Env) -> None:
         box.close()
 
 
+def _inspector(env: Env) -> Any:
+    panel = float_panel(env, "results.steps", (1100, 640))
+    insp = panel.insp
+    wait_until(
+        env,
+        lambda: insp.status == "ready" and insp.timeline is not None and insp.timeline.has_noisy,
+        90,
+        "逐步時間軸",
+    )
+    return panel
+
+
+def _show_page(env: Env, panel: Any, page: str) -> None:
+    panel.page_control.set_value(page)
+    panel._page_changed(page)
+    pump(env.app, 0.6)
+
+
+def step_pinned(env: Env) -> None:
+    """固定基準（階段 5f）：基準＝初始態 |00⟩，游標＝Bell 態，指標頁。"""
+    panel = _inspector(env)
+    env.ctx.run_command("inspect.step_reset")
+    env.ctx.run_command("inspect.pin_base")
+    env.ctx.run_command("inspect.step_end")
+    _show_page(env, panel, "metrics")
+    pump(env.app, 1.5)
+    save(panel, "step-inspector-pinned.png")
+
+
+def step_entangle(env: Env) -> None:
+    """糾纏頁（階段 5f）：Bell 電路、作業雜訊，理想與含雜訊兩條子系統熵曲線。"""
+    panel = _inspector(env)
+    env.ctx.run_command("inspect.mode_before_after")
+    env.ctx.run_command("inspect.curve_entropy")
+    env.ctx.run_command("inspect.step_end")
+    _show_page(env, panel, "entangle")
+    wait_until(env, panel.insp.curve_ready, 90, "糾纏曲線")
+    _show_page(env, panel, "entangle")
+    pump(env.app, 1.5)
+    save(panel, "step-inspector-entangle.png")
+
+
 SHOTS: dict[str, Callable[[Env], None]] = {
     "advanced": advanced,
     "info": info,
@@ -326,6 +368,8 @@ SHOTS: dict[str, Callable[[Env], None]] = {
     "plugin_export": plugin_export,
     "ibm_demo": ibm_demo,
     "autosave": autosave_restore,
+    "step_pinned": step_pinned,
+    "step_entangle": step_entangle,
 }
 
 

@@ -6,17 +6,30 @@
 - 點哪裡就跳到最近的一步，按住左右拖動可以一路掃過去（拖動中每走到新的一步就送 valueChanged，
   逐步檢視是即時預覽，不寫進文件，所以不用等放開）；按下去圓鈕立刻放大；
 - 目前的位置用彈簧滑過去（動態設定不是「開」就直接到位）：播放時圓鈕是流動的，不是一格一格跳；
-- 步數太多、圓點排不下（間距太小）就只畫其中幾個，不會糊成一條粗線。
+- 步數太多、圓點排不下（間距太小）就只畫其中幾個，不會糊成一條粗線；
+- 逐步檢視在「固定基準」模式時，基準那一步多畫一個空心圈（set_base）。
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
-from qcs.gui.widgets.anim import SpringValue
-from qcs.gui.widgets.apple_slider import MARK_GAP_MIN, AppleSlider
+from qcs.gui.widgets.anim import SpringValue, tokens_of
+from qcs.gui.widgets.apple_slider import (
+    DISABLED_OPACITY,
+    MARK_GAP_MIN,
+    THUMB_R,
+    THUMB_W,
+    AppleSlider,
+)
+
+BASE_RING_R = THUMB_R * 0.75  # 比圓鈕小一點：圓鈕停在基準上時，圈畫在圓鈕裡面
+# 至少六顆圓鈕寬：再窄，白色圓鈕幾乎蓋滿整條軌道，看起來像開關而不是滑桿（使用者回報）
+MIN_TRACK_WIDTH = int(THUMB_W * 6)
 
 
 class StepTrack(AppleSlider):
@@ -24,10 +37,42 @@ class StepTrack(AppleSlider):
         super().__init__(ctx, parent)
         self.setObjectName("InspectSlider")
         self.setProperty("qcsRole", "step-track")
+        self.setMinimumWidth(MIN_TRACK_WIDTH)
         self._head = SpringValue(ctx, 0.0, response=0.22, parent=self)
         self._head.changed.connect(lambda _v: self.update())
         self.valueChanged.connect(lambda v: self._head.retarget(float(v)))
         self.rangeChanged.connect(lambda *_a: self._head.jump(float(self.value())))
+        self._base: int | None = None
+
+    def set_base(self, step: int | None) -> None:
+        """固定基準模式的基準步驟（畫一個空心圈）；None＝不畫。"""
+        if step != self._base:
+            self._base = step
+            self.update()
+
+    def base(self) -> int | None:
+        return self._base
+
+    def base_ring_color_key(self) -> str:
+        """基準圈的顏色權杖。圓鈕永遠是白的：圈落在圓鈕上時用強調色；
+        其他地方用文字色（深色主題的文字色接近白色，畫在白圓鈕上會看不見）。"""
+        if self._base is None:
+            return "color.text"
+        gap = abs(self._x_of(self._base) - self._x_of(self.head()))
+        return "color.accent" if gap < THUMB_W / 2 * self.thumb_scale() else "color.text"
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if self._base is None or not self.minimum() <= self._base <= self.maximum():
+            return
+        t = tokens_of(self._ctx)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setOpacity(1.0 if self.isEnabled() else DISABLED_OPACITY)
+        p.setPen(QPen(QColor(t[self.base_ring_color_key()]), 1.8))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(QPointF(self._x_of(self._base), self.height() / 2), BASE_RING_R, BASE_RING_R)
+        p.end()
 
     def head(self) -> float:
         """圓鈕現在畫在第幾步（彈簧途中是小數）。"""
