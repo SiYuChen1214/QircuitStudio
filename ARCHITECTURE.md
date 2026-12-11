@@ -830,7 +830,13 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 
 **其他面板同步**：`StepInspector.override()` 在「使用者動過游標（engaged）、同步開著、時間軸已是目前版本、游標不在最後一步」時回傳游標那一步的理想態（純態一維、測量後二維）與雜訊態；狀態向量、布洛赫球、進階圖表、量子資訊面板改讀 `displayed_ideal(ctx)`／`displayed_noisy(ctx)`（沒有 override 就是原本的 `results.statevector`／執行結果的 ρ），並在上方放 `StepBanner`。override 的內容改變時，StepInspector 發出 `results.statevector_changed`，各面板走原本的重畫路徑。`engaged` 讓檢視器面板被別的分頁蓋住時仍然同步；面板真的被關掉（停靠系統的 `closed`，由 `on_dock_closed` 接）或按「回到最後結果」才放開。
 
-**任意兩步比較（階段 5f）**：第三種模式「固定基準」（`MODE_PINNED`）。`inspect.pin_base` 把目前的游標記成基準 `base_step`，之後左邊永遠是基準、右邊是游標；`Timeline.compare_steps(a, b, kind)` 用和「前／後」同一套 `metrics`（保真度、跡距離、TVD、相位差），結果有自己的快取。`pinned_kind` 選比理想態或雜訊態（兩步的 ρ）；時間軸沒有雜訊態時 `pinned_effective_kind` 退回理想，使用者的選擇保留，雜訊開了就回來。電路變短時基準會夾到最後一步以內。基準存在 `StepInspector`，不寫進專案檔（第 2 批才有存檔的檢查項目）。步驟條上用空心圓圈標出基準。
+**任意兩步比較（階段 5f）**：第三種模式「固定基準」（`MODE_PINNED`）。`inspect.pin_base` 把目前的游標記成基準 `base_step`，之後左邊永遠是基準、右邊是游標；`Timeline.compare_steps(a, b, kind)` 用和「前／後」同一套 `metrics`（保真度、跡距離、TVD、相位差），結果有自己的快取。`pinned_kind` 選比理想態或雜訊態（兩步的 ρ）；時間軸沒有雜訊態時 `pinned_effective_kind` 退回理想，使用者的選擇保留，雜訊開了就回來。電路變短時基準會夾到最後一步以內。基準存在 `StepInspector`，存檔時用閘的編號（op id）記，開檔後再轉回步驟（見下面「檢查」）。步驟條上用空心圓圈標出基準。
+
+**檢查：條件式斷點與量子態斷言（階段 5f 第 2 批）**：核心 `core/inspector/checks.py`（不依賴 Qt、不用 eval）；狀態在 `StepInspector`（`breakpoints`、`assertions`、`break_hit`），畫面在 `gui/panels/inspector_checks.py`（`ChecksPage`）。
+- 條件是一行文字，手寫解析成 `Condition(kind, op, value)`；量一律用 `Timeline.snapshot()` 的解析值（機率、布洛赫向量）或 `measure_state()`（S、E_N），不取樣。斷點**邊緣觸發**：`breakpoint_hits(step)` 只在「step − 1 不成立、step 成立」時回報，`StepInspector.tick()` 播放時前進一步就檢查，有命中就停在那一步（不多走）；手動切步驟不檢查。閘斷點用 op id 當錨（`Timeline.step_of_op`），電路改了仍指到同一個閘。
+- 預期的態：把每個 `|…⟩` 代成 1（其他代成 0）用 `core.expr.evaluate_complex` 各算一次，得到各基底態的振幅；再用「全部代成 0＝0」「代成 2＝2 倍」「全部代成 1＝振幅總和」確認算式對 `|…⟩` 是線性的，擋掉 `|0⟩|1⟩`、`1+|0⟩`、`|00⟩*|00⟩`。斷言的保真度用 `qiskit.quantum_info.state_fidelity`，雜訊態用 `DensityMatrix`；斷言結果以（時間軸序號，斷言版本）當快取鍵。
+- 存檔：專案檔第 6 版的 `inspector` 欄位（`InspectorData`；`to_dict` 沒內容就不寫，`from_dict` 逐欄驗證型別、列舉、id 唯一、門檻 0～1、數量上限，壞了拋 `ValueError`，`project.from_dict` 轉成 `FormatError`）。斷點、斷言、基準都用 op id 記，不用步驟編號。`StepInspector.export_data()`／`load_data()` 由 `current_project`、`open_project_from`、`new_project`、當機復原 `restore_into` 呼叫（`load_data` 要在電路載入之後，基準才找得到步驟）。
+- 「改了斷點但電路沒動」：`Document.touch_extras()` 把 `extras_revision` 加 1 並標成未存變更，**不動 `revision`**（動了時間軸與所有結果都會被當成過期重算）；自動儲存用 `Document.version_key = (revision, extras_revision)` 判斷寫過沒有。
 
 **糾纏曲線（階段 5f）**：`core/inspector/entanglement.py` 是「一串態 → 一條曲線」的通用函式，不綁電路（階段 8 的時間演化可以直接用）。對二分 A｜B 算兩種量，一次都算好，介面切換只重畫：
 - 子系統熵 S(ρ_A)（位元）：純態用 Schmidt 係數（SVD），s 是奇異值，S = −Σ s² log₂ s²；混態用部分跡（`einsum`）後的 von Neumann 熵。**混態時 S 也包含古典混合**（測量後的整體態、雜訊態），不是純粹的糾纏，介面上會註明；每一點帶 `pure` 旗標，圖上混態的點是空心的。

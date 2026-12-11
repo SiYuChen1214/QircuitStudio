@@ -74,6 +74,7 @@ from qcs.core.viz import (
 from qcs.core.viz.entanglement_plot import curve_step_at, entanglement_figure, set_curve_cursor
 from qcs.gui.jobs.inspector_job import InspectorRunner, wait_for_jobs
 from qcs.gui.motion import MotionStackedLayout
+from qcs.gui.panels.inspector_checks import ChecksPage
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
@@ -91,7 +92,7 @@ PHASE_HIGHLIGHT = 1e-6  # 相位差超過這個值才標示（浮點誤差不算
 MAX_PHASE_ROWS = 32
 ANIM_MS = 520  # 柔和一點：太短會有「彈」過去的生硬感
 INITIAL_BLOCH_VIEW = (30.0, 40.0)
-PAGES = ("metrics", "prob", "phase", "entangle")
+PAGES = ("metrics", "prob", "phase", "entangle", "checks")
 PARTITION_LIST_MAX = 4  # A、B 的位元超過這麼多個就縮寫成「q0…q7（8 個）」
 TIP_ROLE = Qt.ItemDataRole.UserRole + 1  # 表格格子的提示：(標題, 內文)
 _CONNECTED = False
@@ -340,6 +341,8 @@ class StepInspectorPanel(QWidget):
         pv.addWidget(self.dial)
         self.pages.addWidget(phase_page)
         self.pages.addWidget(self._make_entangle_page())
+        self.checks_page = ChecksPage(ctx, self.insp)
+        self.pages.addWidget(self.checks_page)
         self.stack.addWidget(content)
         body.addWidget(host, 1)
 
@@ -349,6 +352,7 @@ class StepInspectorPanel(QWidget):
         disconnectors = [
             insp.changed.connect(self._on_changed),
             insp.curve_changed.connect(self._on_curve_changed),
+            insp.checks_changed.connect(self._on_checks_changed),
             ctx.settings.changed.connect(self._on_setting),
         ]
         self.destroyed.connect(lambda *_a, d=disconnectors, i=insp: _teardown(d, i))
@@ -721,6 +725,11 @@ class StepInspectorPanel(QWidget):
             parts.append(tr(f"inspect.noisy_missing.{tl.noisy_reason}"))
         elif any(s.gate in ("measure", "reset") for s in tl.steps[: max(insp.step, 0)]):
             parts.append(tr("inspect.ensemble"))
+        if insp.break_hit is not None and insp.break_hit.step == insp.step:
+            parts.insert(0, tr("inspect.checks.status.stopped", step=insp.step))
+        failed = insp.failed_assertions()
+        if failed:
+            parts.append(tr("inspect.checks.status.failed", count=len(failed)))
         return "  ".join(parts)
 
     # 球 ----------------------------------------------------
@@ -898,6 +907,7 @@ class StepInspectorPanel(QWidget):
             "prob": self._render_prob,
             "phase": self._render_phase,
             "entangle": self._render_entangle,
+            "checks": lambda _pair: self.checks_page.refresh(),
         }[page](pair)
 
     def _angle_unit(self) -> str:
@@ -1239,6 +1249,14 @@ class StepInspectorPanel(QWidget):
             anim.start()
 
     # 糾纏 ---------------------------------------------------
+    def _on_checks_changed(self) -> None:
+        """斷點、斷言改了（不動 revision，所以不會經過一般的重畫）：重畫檢查頁與狀態列。"""
+        self._page_dirty["checks"] = True
+        if self.isVisible():
+            if self.page_control.value == "checks":
+                self._render_page("checks")
+            self.status_label.setText(self._status_text())
+
     def _on_curve_changed(self) -> None:
         """曲線算好了、或二分改了：在看「糾纏」頁就重畫，不然等切過去再畫。"""
         self._page_dirty["entangle"] = True

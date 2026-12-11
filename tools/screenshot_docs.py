@@ -354,6 +354,28 @@ def step_entangle(env: Env) -> None:
     save(panel, "step-inspector-entangle.png")
 
 
+def step_checks(env: Env) -> None:
+    """檢查頁（階段 5f 第 2 批）：一個條件斷點、一個閘斷點、一個過和一個失敗的斷言。"""
+    from qcs.core.inspector import checks
+
+    panel = _inspector(env)
+    insp = panel.insp
+    env.ctx.run_command("inspect.mode_before_after")
+    insp.add_condition("P(|11⟩) > 0.4")
+    insp.set_step(1)
+    insp.toggle_gate_breakpoint()
+    bell_text = r"\frac{1}{\sqrt{2}}(|00\rangle+|11\rangle)"
+    insp.add_assertion(2, checks.EXPECTED_TEXT, bell_text)
+    insp.add_assertion(1, checks.EXPECTED_TEXT, bell_text)
+    insp.set_step(0)
+    insp.set_playing(True)
+    for _ in range(3):  # 播放到條件第一次成立的那一步，會自己停下
+        insp.tick()
+    _show_page(env, panel, "checks")
+    pump(env.app, 1.5)
+    save(panel, "step-inspector-checks.png")
+
+
 SHOTS: dict[str, Callable[[Env], None]] = {
     "advanced": advanced,
     "info": info,
@@ -370,6 +392,7 @@ SHOTS: dict[str, Callable[[Env], None]] = {
     "autosave": autosave_restore,
     "step_pinned": step_pinned,
     "step_entangle": step_entangle,
+    "step_checks": step_checks,
 }
 
 

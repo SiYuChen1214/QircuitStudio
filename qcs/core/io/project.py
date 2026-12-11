@@ -11,11 +11,12 @@ import math
 import os
 import tempfile
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from qcs.core.gates.custom import validate_definition, validate_name
+from qcs.core.inspector import checks
 from qcs.core.io.migrations import CURRENT_VERSION, FormatError, migrate
 from qcs.core.messages import lmsg
 from qcs.core.model.circuit import MAX_QUBITS, CircuitModel
@@ -31,6 +32,8 @@ _REPLACE_LOCK = threading.Lock()
 class Project:
     model: CircuitModel
     experiment: Experiment
+    # 逐步檢視的斷點、斷言等（第 6 版）；舊檔案沒有，就是空的預設
+    inspector: checks.InspectorData = field(default_factory=checks.InspectorData)
 
 
 def experiment_to_dict(exp: Experiment) -> dict[str, Any]:
@@ -85,6 +88,12 @@ def to_dict(project: Project, app_version: str = "") -> dict[str, Any]:
         "app_version": app_version,
         "circuit": project.model.snapshot(),
         "experiment": experiment_to_dict(project.experiment),
+        # 沒有任何內容就不寫這個欄位：只用到基本功能的專案檔和第 5 版長得一樣
+        **(
+            {"inspector": checks.to_dict(project.inspector)}
+            if not project.inspector.is_empty()
+            else {}
+        ),
     }
 
 
@@ -115,9 +124,10 @@ def from_dict(data: dict[str, Any]) -> Project:
             checked.operations.append(op)
         checked.next_id = max(model.next_id, 1 + max((op.id for op in model.operations), default=0))
         experiment = experiment_from_dict(data.get("experiment", {}))
+        inspector = checks.from_dict(data.get("inspector"))
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
         raise FormatError(lmsg("core.io.project.01", exc=exc)) from exc
-    return Project(checked, experiment)
+    return Project(checked, experiment, inspector)
 
 
 def save_project(path: Path, project: Project, app_version: str = "") -> None:

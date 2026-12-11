@@ -19,7 +19,15 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from qcs.core.events import Signal
-from qcs.core.inspector import IDEAL, NOISY, StateDelta, StateSnapshot, Timeline
+from qcs.core.inspector import (
+    IDEAL,
+    NOISY,
+    StateDelta,
+    StateSnapshot,
+    Timeline,
+    checks,
+    execution_order,
+)
 from qcs.core.inspector.entanglement import (
     ENTROPY,
     MEASURES,
@@ -27,6 +35,7 @@ from qcs.core.inspector.entanglement import (
     default_partition,
     valid_partition,
 )
+from qcs.core.messages import lmsg
 
 if TYPE_CHECKING:
     from qcs.app.context import AppContext
@@ -73,6 +82,14 @@ class PairView:
 
 
 @dataclass(frozen=True)
+class BreakHit:
+    """播放在哪一步因為哪些斷點停下（面板的狀態列用；游標離開那一步就不顯示）。"""
+
+    step: int
+    ids: tuple[int, ...]
+
+
+@dataclass(frozen=True)
 class CurveData:
     """糾纏曲線的結果：理想一條，有雜訊態時再一條。"""
 
@@ -102,6 +119,15 @@ class StepInspector:
         # 每份收下的時間軸一個流水號：曲線的鍵不能用 id()，舊的時間軸被回收後位址可能重複
         self._timeline_serial = 0
         self.curve_changed = Signal()  # 曲線算好了、或二分改了（要重算）
+        # 檢查（階段 5f 第 2 批）：斷點與斷言存在專案檔裡（第 6 版），改它們不會動 revision
+        self.breakpoints: list[checks.Breakpoint] = []
+        self.assertions: list[checks.Assertion] = []
+        self._next_check_id = 1
+        self._checks_version = 0  # 斷點、斷言、電路任何一個變了就加 1：斷言結果的快取鍵
+        self.base_pinned = False  # 使用者有沒有按過圖釘（沒按過就不存基準）
+        self.break_hit: BreakHit | None = None
+        self.checks_changed = Signal()
+        self._assertion_cache: tuple[tuple[int, int], list] | None = None
         self._override_key: tuple | None = None
         # 使用者動過游標之後為 True：就算切去看別的分頁（檢視器面板被蓋住），其他面板也繼續顯示游標那一步；
         # 按其他面板上的「回到最後結果」或關掉檢視器面板才解除
@@ -226,7 +252,12 @@ class StepInspector:
             return False
         self.engaged = True
         self.step += 1
-        if self.step >= self.last_step:
+        self.break_hit = None
+        hits = self._breakpoint_hits()
+        if hits:  # 條件第一次成立的那一步：停在這裡（不多走一步）
+            self.playing = False
+            self.break_hit = BreakHit(self.step, tuple(b.id for b in hits))
+        elif self.step >= self.last_step:
             self.playing = False
         self._notify()
         return self.playing
@@ -254,6 +285,7 @@ class StepInspector:
         """把目前這一步（或指定的步）設成基準，並切到固定基準模式：之後移動游標都和它比。"""
         step = self.step if step is None else step
         self.base_step = max(0, min(int(step), self.last_step))
+        self.base_pinned = True
         self.mode = MODE_PINNED
         self._notify()
 
@@ -273,6 +305,176 @@ class StepInspector:
             return
         self.pinned_kind = kind
         self.mode = MODE_PINNED
+        self._notify()
+
+    # ── 檢查：條件式斷點與量子態斷言 ──────────────────
+    def _breakpoint_hits(self) -> list[checks.Breakpoint]:
+        tl = self.timeline
+        if tl is None or tl.revision != self.ctx.document.revision or not self.breakpoints:
+            return []
+        return checks.breakpoint_hits(self.breakpoints, tl, self.step, self.partition)
+
+    def op_id_at(self, step: int) -> int | None:
+        """第 step 步是哪個閘（0＝初始態，沒有閘；超出範圍也是 None）。"""
+        model = self.ctx.document.model
+        if not 1 <= step <= len(model.operations):
+            return None
+        return model.operations[execution_order(model)[step - 1]].id
+
+    def step_of_op_id(self, op_id: int | None) -> int | None:
+        """op_id 對應第幾步（None＝初始態＝0；閘不見了＝None）。"""
+        if op_id is None:
+            return 0
+        model = self.ctx.document.model
+        for position, index in enumerate(execution_order(model), start=1):
+            if model.operations[index].id == op_id:
+                return position
+        return None
+
+    def _touch_checks(self) -> None:
+        """斷點或斷言改了：專案有未存變更（不動 revision，時間軸與結果都不用重算）。"""
+        self._checks_version += 1
+        self.break_hit = None
+        self.ctx.document.touch_extras()
+        self.checks_changed.emit()
+
+    def _new_check_id(self) -> int:
+        if len(self.breakpoints) >= checks.MAX_ITEMS:
+            raise ValueError(lmsg("core.inspector.checks.12", limit=checks.MAX_ITEMS))
+        self._next_check_id += 1
+        return self._next_check_id - 1
+
+    def add_condition(self, text: str, state: str = IDEAL) -> checks.Breakpoint:
+        """新增條件式斷點；寫不通就丟 ValueError（白話訊息），清單不動。"""
+        checks.parse_condition(text, self.ctx.document.model.num_qubits)
+        bp = checks.Breakpoint(
+            self._new_check_id(), checks.KIND_CONDITION, text.strip(), None, state
+        )
+        self.breakpoints.append(bp)
+        self._touch_checks()
+        return bp
+
+    def toggle_gate_breakpoint(self, step: int | None = None) -> bool:
+        """在游標（或指定）這一步之後設／取消「停在這個閘」的斷點。回傳 True＝新增、False＝取消。"""
+        op_id = self.op_id_at(self.step if step is None else step)
+        if op_id is None:
+            raise ValueError(lmsg("app.step_inspector.01"))
+        for bp in self.breakpoints:
+            if bp.kind == checks.KIND_GATE and bp.op_id == op_id:
+                self.breakpoints.remove(bp)
+                self._touch_checks()
+                return False
+        self.breakpoints.append(
+            checks.Breakpoint(self._new_check_id(), checks.KIND_GATE, "", op_id)
+        )
+        self._touch_checks()
+        return True
+
+    def _find(self, items: list, item_id: int):
+        for item in items:
+            if item.id == item_id:
+                return item
+        raise KeyError(item_id)
+
+    def update_breakpoint(
+        self, item_id: int, *, text: str | None = None, state: str | None = None,
+        enabled: bool | None = None,
+    ) -> None:  # fmt: skip
+        bp = self._find(self.breakpoints, item_id)
+        if text is not None and bp.kind == checks.KIND_CONDITION:
+            checks.parse_condition(text, self.ctx.document.model.num_qubits)
+            bp.text = text.strip()
+        if state is not None:
+            bp.state = state
+        if enabled is not None:
+            bp.enabled = enabled
+        self._touch_checks()
+
+    def remove_breakpoint(self, item_id: int) -> None:
+        self.breakpoints.remove(self._find(self.breakpoints, item_id))
+        self._touch_checks()
+
+    def add_assertion(
+        self, step: int, expected_kind: str, expected: str,
+        threshold: float = checks.DEFAULT_THRESHOLD, state: str = IDEAL,
+    ) -> checks.Assertion:  # fmt: skip
+        """新增斷言（在第 step 步檢查）。預期的態寫不通就丟 ValueError，清單不動。"""
+        if len(self.assertions) >= checks.MAX_ITEMS:
+            raise ValueError(lmsg("core.inspector.checks.12", limit=checks.MAX_ITEMS))
+        item = checks.Assertion(
+            0, self.op_id_at(step), expected_kind, expected.strip(), threshold, state
+        )
+        checks.expected_vector(item, self.ctx.document.model.num_qubits)  # 先驗證
+        item.id = self._new_check_id()
+        self.assertions.append(item)
+        self._touch_checks()
+        return item
+
+    def update_assertion(self, item_id: int, **fields) -> None:
+        """可改的欄位：step、expected_kind、expected、threshold、state、enabled。"""
+        item = self._find(self.assertions, item_id)
+        trial = checks.Assertion(**{**item.__dict__})
+        if "step" in fields:
+            trial.op_id = self.op_id_at(int(fields.pop("step")))
+        for key, value in fields.items():
+            setattr(trial, key, value)
+        checks.expected_vector(trial, self.ctx.document.model.num_qubits)
+        item.__dict__.update(trial.__dict__)
+        self._touch_checks()
+
+    def remove_assertion(self, item_id: int) -> None:
+        self.assertions.remove(self._find(self.assertions, item_id))
+        self._touch_checks()
+
+    def assertion_results(self) -> list[tuple[checks.Assertion, checks.AssertionResult]]:
+        """每個斷言現在的結果（時間軸還沒好就是空的）。同一份時間軸與同一組斷言只算一次。"""
+        tl = self.timeline
+        if tl is None or self.status != READY or tl.revision != self.ctx.document.revision:
+            return []
+        key = (self._timeline_serial, self._checks_version)
+        cached = self._assertion_cache
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        out = [(a, checks.check_assertion(a, tl)) for a in self.assertions if a.enabled]
+        out += [
+            (a, checks.AssertionResult(None, None, None, "disabled"))
+            for a in self.assertions
+            if not a.enabled
+        ]
+        out.sort(key=lambda pair: pair[0].id)
+        self._assertion_cache = (key, out)
+        return out
+
+    def failed_assertions(self) -> list[tuple[checks.Assertion, checks.AssertionResult]]:
+        return [(a, r) for a, r in self.assertion_results() if r.passed is False]
+
+    def export_data(self) -> checks.InspectorData:
+        """存進專案檔的內容（斷點、斷言、二分、基準）。基準用閘的編號記，電路編輯後仍指到同一個閘。"""
+        data = checks.InspectorData(
+            breakpoints=[checks.Breakpoint(**b.__dict__) for b in self.breakpoints],
+            assertions=[checks.Assertion(**a.__dict__) for a in self.assertions],
+            next_id=self._next_check_id,
+            partition=list(self._partition) if self._partition is not None else None,
+            base_pinned=self.base_pinned,
+            base_op=self.op_id_at(self.base_step) if self.base_pinned else None,
+            pinned_kind=self.pinned_kind,
+        )
+        return data
+
+    def load_data(self, data: checks.InspectorData) -> None:
+        """開檔、新增專案、還原復原檔時用。要在電路載入之後呼叫（基準要從電路找步驟）。"""
+        self.breakpoints = [checks.Breakpoint(**b.__dict__) for b in data.breakpoints]
+        self.assertions = [checks.Assertion(**a.__dict__) for a in data.assertions]
+        self._next_check_id = max(data.next_id, 1)
+        self._partition = tuple(sorted(data.partition)) if data.partition else None
+        self.pinned_kind = data.pinned_kind
+        self.base_pinned = data.base_pinned
+        found = self.step_of_op_id(data.base_op) if data.base_pinned else 0
+        self.base_step = found if found is not None else 0  # 基準的閘被刪了：回到初始態
+        self.break_hit = None
+        self._checks_version += 1
+        self.checks_changed.emit()
+        self.curve_changed.emit()
         self._notify()
 
     # ── 糾纏曲線 ───────────────────────────────────────

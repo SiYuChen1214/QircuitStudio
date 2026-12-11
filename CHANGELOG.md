@@ -15,6 +15,25 @@
 
 - 樣式片段：`#tabsMenuButton` 的圖示改由樣式表的 `qproperty-icon` 指定，`::menu-indicator` 不畫；要換圖示的片段寫同一個屬性即可。
 
+## 2026-12-10（階段 5f 第 2 批：條件式斷點、量子態斷言、專案檔第 6 版）
+
+### 新增
+
+- **「檢查」頁**（逐步檢視右邊第五頁）：上半是斷點、下半是斷言，輸入時即時顯示「看得懂／看不懂」的回饋。
+  - **條件式斷點**：一行文字寫「量 比較 數字」。量有 `P(|11⟩)`（基底態的解析機率，位元字串最右邊是 q0）、`|r_0|`（某個位元的布洛赫向量長度）、`S`（子系統熵，二分用糾纏頁選的）、`E_N`（對數負性）；比較可寫 `> >= < <=`、`≥ ≤`、`\geq \leq`；數字走 `core.expr` 的白名單算式（`\frac{2}{5}` 也行）。播放時**條件第一次成立的那一步停下**（邊緣觸發：前一步不成立、這一步成立；停下後再按播放會繼續走，不會卡在還成立的條件上）。手動單步不觸發。
+  - **閘斷點**：按「目前這一步」（命令 `inspect.toggle_gate_breakpoint`，Ctrl+Alt+K）在游標所在的閘之後設斷點，再按一次取消；用閘的編號記，前面插入別的閘後仍指到同一個閘，閘被刪了就標「這個閘已經不在電路裡」。
+  - **量子態斷言**：在第 k 步檢查「態應該是這樣」。預期的態寫 |位元字串⟩ 的組合（`\frac{1}{\sqrt{2}}(|00\rangle+|11\rangle)`、`(|00>+|11>)/sqrt(2)`、`\ket{10}` 都可以；自動正規化；|…⟩ 之間不能相乘、不能有常數項），或選「|0…0⟩」「|+…+⟩」；保真度 F 對 Qiskit 的 `state_fidelity`（雜訊態用密度矩陣），低於門檻（預設 0.99，可調）標失敗。點一列，游標跳到那一步；有失敗時狀態列顯示「N 個斷言失敗」。
+  - 斷點、斷言各可勾選停用，各自選看理想態或雜訊態（預設理想）；選雜訊但沒開雜訊時，那一列標明原因，不會悄悄改看理想。各最多 64 個。
+- **專案檔第 6 版**：頂層可以有 `inspector`（斷點、斷言、糾纏曲線的二分、固定基準的基準步與理想／雜訊）。沒用到時不寫這個欄位，檔案和第 5 版一樣；舊檔案照樣能開（`_v5_to_v6`，測試檔 `tests/data/projects/v5_noise_rules.qcs`）；欄位壞掉會用白話說明開不了，不會悄悄丟掉你的斷言。固定基準也一起存了（第 1 批說過「第 2 批處理存檔」）。
+- **只改斷點、斷言也算「有未存變更」**：新的 `Document.extras_revision`／`touch_extras()`，不動電路的 `revision`（時間軸與結果不會因此重算）；自動儲存用 (revision, extras_revision) 判斷，所以只改斷點也會寫進復原檔，當機後還原回來。
+- 核心 `qcs/core/inspector/checks.py`（不依賴 Qt；不用 eval／exec）：條件解析、預期的態解析（把每個 |…⟩ 代成 1 或 0 各算一次、再用「代成 2」與「全部代成 1」檢查算式真的是線性的）、斷點觸發、斷言保真度、存檔驗證。
+- 樣式選擇器（公開的 API）：`#InspectChecksPage`、`#InspectBreakpoints`、`#InspectAssertions`、`#InspectConditionEdit`、`#InspectConditionState`、`#InspectAddCondition`、`#InspectGateBreakpoint`、`#InspectRemoveBreakpoint`、`#InspectConditionMessage`、`#InspectAssertStep`、`#InspectAssertPreset`、`#InspectAssertEdit`、`#InspectAssertThreshold`、`#InspectAssertState`、`#InspectAddAssertion`、`#InspectRemoveAssertion`、`#InspectAssertMessage`。
+- 測試：`tests/reference/test_inspector_checks.py`（預期的態對 `Statevector`、斷點對暴力重算、保真度對 `state_fidelity`、Bell CX 之後 F＝1 誤差 < 1e-10、存檔往返與壞資料、v5 舊檔）、`tests/gui/test_inspector_checks_gui.py`（播放停在第一次成立的那一步、閘斷點開關、只改斷點仍算未存且 revision 不變、介面輸入與即時預覽、存開檔與新專案、自動儲存與當機復原）。截圖 `step-inspector-checks.png`（`tools\screenshot_docs.py step_checks`）。
+
+### 修改
+
+- 專案檔 `format_version` 5 → 6；`tests/core/test_noise_storage.py` 的版本斷言跟著改。
+
 ## 2026-12-10（階段 5f 第 1 批：任意兩步比較、糾纏變化曲線）
 
 使用者決定現在就做 5f（逐步檢視擴充），分三批各自驗收。這是第 1 批；擴充現有的逐步檢視，沒有新增面板。

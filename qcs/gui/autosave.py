@@ -35,7 +35,7 @@ class AutosaveController(QObject):
         super().__init__(window)
         self.window, self.ctx = window, ctx
         self.store = store or RecoveryStore(ctx.paths.recovery_dir)
-        self._written_revision: int | None = None
+        self._written_revision: tuple[int, int] | None = None
         # 啟動時就有復原檔＝上次沒正常結束。在使用者回答「要不要復原」之前，什麼都不動
         # （不能因為一開始是乾淨的新電路，就把還沒問過使用者的復原檔刪掉）
         self._holding = self.store.exists()
@@ -68,7 +68,7 @@ class AutosaveController(QObject):
         if self._holding or not self.enabled():
             return
         document = self.ctx.document
-        if not document.dirty or document.revision == self._written_revision:
+        if not document.dirty or document.version_key == self._written_revision:
             return
         try:
             self.store.write(self.ctx)
@@ -76,7 +76,7 @@ class AutosaveController(QObject):
             log.warning("自動儲存失敗（會在下個間隔再試）", exc_info=True)
             self._on_changed(document.revision)  # The single-shot timer has expired.
             return
-        self._written_revision = document.revision
+        self._written_revision = document.version_key
 
     def finish(self) -> None:
         """正常結束：使用者已經存檔或選了「不儲存」，復原檔不需要了。"""

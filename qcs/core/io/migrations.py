@@ -13,7 +13,7 @@ from typing import Any
 
 from qcs.core.messages import lmsg
 
-CURRENT_VERSION = 5
+CURRENT_VERSION = 6
 
 Migration = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -51,12 +51,22 @@ def _v4_to_v5(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _v5_to_v6(data: dict[str, Any]) -> dict[str, Any]:
+    """第 6 版新增：頂層可以有 inspector（逐步檢視：條件式斷點、量子態斷言、糾纏曲線的二分、
+    固定基準的基準步與比理想態還是雜訊態）。
+
+    舊檔案沒有這個欄位，意思是「沒有任何斷點與斷言，其他用預設」，所以內容不必改。
+    """
+    return data
+
+
 # 鍵是「舊版本」：MIGRATIONS[1] 把 1 版升到 2 版，依此類推。
 MIGRATIONS: dict[int, Migration] = {
     1: _v1_to_v2,
     2: _v2_to_v3,
     3: _v3_to_v4,
     4: _v4_to_v5,
+    5: _v5_to_v6,
 }
 
 

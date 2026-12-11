@@ -140,6 +140,15 @@ def register(api: PluginAPI) -> None:
             in_menu=False,  # 「糾纏」頁上的切換；和布洛赫球的顯示切換一樣只放命令面板
             keywords=("inspector", "entanglement", "curve", "檢視器", "糾纏", "曲線", "熵", "負性"),
         ))  # fmt: skip
+    c.register(Command(
+        id="inspect.toggle_gate_breakpoint", title_key="cmd.inspect.toggle_gate_breakpoint",
+        category="cat.simulation",
+        handler=_act(lambda s: s.toggle_gate_breakpoint()),
+        when=lambda ctx: inspector_of(ctx.app).step >= 1,
+        default_keys=("Ctrl+Alt+K",),
+        in_menu=False,  # 「檢查」頁上的按鈕；游標在第 0 步（初始態）時沒有閘可以設
+        keywords=("inspector", "breakpoint", "檢視器", "斷點", "停下", "逐步"),
+    ))  # fmt: skip
     for cid, direction in (("inspect.speed_up", 1), ("inspect.speed_down", -1)):
         c.register(Command(
             id=cid, title_key=f"cmd.{cid}", category="cat.simulation",

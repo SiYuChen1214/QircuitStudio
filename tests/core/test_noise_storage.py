@@ -79,7 +79,7 @@ def test_project_file_keeps_the_rules(tmp_path) -> None:
     exp = Experiment(bases=("Z",), shots=100, seed=3, noise=RICH)
     save_project(path, Project(CircuitModel(num_qubits=2), exp))
     assert load_project(path).experiment == exp
-    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == CURRENT_VERSION == 5
+    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == CURRENT_VERSION == 6
 
 
 def test_historical_v4_project_opens_with_only_quick_settings() -> None:

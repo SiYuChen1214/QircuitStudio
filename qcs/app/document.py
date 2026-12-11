@@ -29,6 +29,9 @@ class Document:
         self.model = model or CircuitModel()
         self.revision = 0
         self.saved_revision = 0
+        # 不是電路、但存在專案檔裡的東西（逐步檢視的斷點與斷言）改了就加 1。
+        # 不能動 revision：revision 一變，時間軸、結果都會被當成過期而重算
+        self.extras_revision = 0
         self._undo: list[Edit] = []
         self._redo: list[Edit] = []
         self.changed = Signal()  # emit(revision)
@@ -102,6 +105,17 @@ class Document:
         """標成「有未存變更」。從復原檔還原的電路用：內容是載入的，但沒有存進任何檔案。"""
         self.saved_revision = -1  # revision 只會往上加，永遠不會等於 -1
         self.changed.emit(self.revision)
+
+    def touch_extras(self) -> None:
+        """專案檔裡電路以外的內容（斷點、斷言…）改了：標成「有未存變更」，自動儲存也會再寫一次。"""
+        self.extras_revision += 1
+        self.saved_revision = -1
+        self.changed.emit(self.revision)
+
+    @property
+    def version_key(self) -> tuple[int, int]:
+        """自動儲存用來判斷「這個版本寫過了沒」：電路與專案檔其他內容都算。"""
+        return (self.revision, self.extras_revision)
 
     def mark_saved(self) -> None:
         self.saved_revision = self.revision
