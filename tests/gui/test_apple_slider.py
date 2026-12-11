@@ -131,4 +131,9 @@ def test_progress_bars_are_as_thin_as_the_slider_track() -> None:
 
     qss = (Path(theme_pkg.__file__).parent / "base.qss.tpl").read_text(encoding="utf-8")
     block = qss[qss.index("QProgressBar {") :].split("\n}")[0]
-    assert "max-height: 4px" in block
+    assert "max-height: {{slider.track}}px" in block
+    # 權杖的值要和滑桿自己畫的軌道一樣粗
+    from qcs.app.style.tokens import build_tokens
+    from qcs.gui.widgets.apple_slider import TRACK_H
+
+    assert build_tokens("dark")["slider.track"] == TRACK_H

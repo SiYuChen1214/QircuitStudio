@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
 from qcs.app.context import AppContext
 from qcs.app.step_inspector import inspector_of
+from qcs.gui.metrics import space
 
 SourceFn = Callable[[], str | None]  # "ideal"／"noisy"／None（這個面板沒有這個概念）
 BasisFn = Callable[[], str | None]  # "Z"／"X"／None
@@ -45,7 +46,7 @@ class StepBanner(QWidget):
         self._source, self._basis, self._sampled = source, basis, sampled
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(space(self.ctx, 1.5))
         self.step_chip = make_chip("StateChipStep")
         self.source_chip = make_chip("StateChipSource")
         self.basis_chip = make_chip("StateChipBasis")

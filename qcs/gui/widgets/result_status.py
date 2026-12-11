@@ -12,6 +12,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtWidgets import QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QWidget
 
 from qcs.app.context import AppContext
+from qcs.gui.metrics import space
 from qcs.gui.widgets.anim import SpringValue, animation_allowed
 
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -114,7 +115,7 @@ class ResultStatusBar(QWidget):
         self.state = "none"
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(8)
+        row.setSpacing(space(self.ctx, 2))
         self.icon = QLabel("")
         self.icon.setObjectName("ResultStatusIcon")
         self.text = QLabel("")
@@ -173,7 +174,7 @@ def status_row(status: QWidget, banner: QWidget) -> QHBoxLayout:
     """
     row = QHBoxLayout()
     row.setContentsMargins(0, 0, 0, 0)
-    row.setSpacing(12)
+    row.setSpacing(space(None, 3))
     row.addWidget(status, 1)
     row.addWidget(banner, 0)
     return row

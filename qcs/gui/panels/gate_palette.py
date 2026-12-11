@@ -28,6 +28,7 @@ from qcs.core.gates import GATES, GateSpec
 from qcs.core.gates.custom import custom_spec, is_custom
 from qcs.core.messages import lmsg
 from qcs.gui.canvas.view import MIME_GATE, MIME_MOVE, default_qubits
+from qcs.gui.metrics import GATE_TILE_MIN_SIZE, space
 from qcs.gui.widgets.scroll_fade import ScrollFade
 
 COLUMNS = 4  # 緊湊方塊：每列四個
@@ -50,7 +51,7 @@ class GateTile(QToolButton):
         self.setText(spec.label if not is_custom(spec.id) else text)  # 方塊只放短標籤，全名在提示
         self.setObjectName(f"GateTile_{spec.id}")
         self.setProperty("qcsGate", spec.category)  # QSS 依類別上色
-        self.setMinimumSize(44, 40)
+        self.setMinimumSize(*GATE_TILE_MIN_SIZE)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self._press: QPoint | None = None
@@ -208,8 +209,8 @@ class GatePalette(QWidget):
 
         holder = QWidget()
         self.grid = QGridLayout(holder)
-        self.grid.setContentsMargins(0, 4, 0, 4)
-        self.grid.setSpacing(6)
+        self.grid.setContentsMargins(0, space(self.ctx, 1), 0, space(self.ctx, 1))
+        self.grid.setSpacing(space(self.ctx, 1.5))
         for column in range(COLUMNS):  # 四欄等比例伸縮：拉寬面板時同一列的方塊一起變寬
             self.grid.setColumnStretch(column, 1)
         scroll = QScrollArea()

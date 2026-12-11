@@ -26,6 +26,7 @@ from qcs.app.context import AppContext
 from qcs.app.step_inspector import StepInspector
 from qcs.core.analysis.reference import PLUS, ZERO
 from qcs.core.inspector import IDEAL, NOISY, checks
+from qcs.gui.metrics import space
 
 ID_ROLE = Qt.ItemDataRole.UserRole + 2
 CUSTOM = "text"  # 預期的態選單：自己寫
@@ -60,7 +61,7 @@ class ChecksPage(QWidget):
         self.setObjectName("InspectChecksPage")
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(6)
+        v.setSpacing(space(self.ctx, 1.5))
 
         # ── 斷點 ──
         v.addWidget(self._heading(tr("inspect.checks.breakpoints")))

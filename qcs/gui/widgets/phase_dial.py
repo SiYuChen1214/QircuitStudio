@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from qcs.core.inspector.metrics import wrap_pi
 from qcs.core.viz import phase_color
+from qcs.gui.metrics import PHASE_DIAL_MIN_SIZE
 
 
 class PhaseDial(QWidget):
@@ -22,7 +23,7 @@ class PhaseDial(QWidget):
         super().__init__()
         self.setObjectName("PhaseDial")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.setMinimumSize(72, 72)
+        self.setMinimumSize(PHASE_DIAL_MIN_SIZE, PHASE_DIAL_MIN_SIZE)
         self._accent = "#8b5cf6"
         self._text = QColor("#888888")
         self._muted = QColor("#888888")

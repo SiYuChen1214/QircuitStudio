@@ -73,6 +73,7 @@ from qcs.core.viz import (
 )
 from qcs.core.viz.entanglement_plot import curve_step_at, entanglement_figure, set_curve_cursor
 from qcs.gui.jobs.inspector_job import InspectorRunner, wait_for_jobs
+from qcs.gui.metrics import space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.inspector_checks import ChecksPage
 from qcs.gui.panels.results import current_tokens
@@ -297,7 +298,7 @@ class StepInspectorPanel(QWidget):
         content = QWidget()
         h = QHBoxLayout(content)
         h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(16)  # 球的外框和右邊的表格要有距離
+        h.setSpacing(space(self.ctx, 4))  # 球的外框和右邊的表格要有距離
         self.figure = FigureView()
         self.figure.setObjectName("InspectBloch")
         self._glide = ViewGlide(ctx, self.figure)
@@ -412,7 +413,7 @@ class StepInspectorPanel(QWidget):
         page.setObjectName("InspectEntanglePage")
         v = QVBoxLayout(page)
         v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(6)
+        v.setSpacing(space(self.ctx, 1.5))
         top = QHBoxLayout()
         self.measure_control = SegmentedControl(
             [(ENTROPY, tr("inspect.curve.entropy")), (NEGATIVITY, tr("inspect.curve.negativity"))],

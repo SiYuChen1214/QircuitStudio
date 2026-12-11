@@ -38,6 +38,7 @@ from qcs.core.expr import ExprError, evaluate
 from qcs.core.gates import GATES
 from qcs.core.gates.custom import is_custom
 from qcs.core.model.circuit import MAX_CLBITS
+from qcs.gui.metrics import INSPECTOR_SLIDER_MIN_WIDTH, space
 from qcs.gui.motion import enter
 from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.field_state import set_field_state
@@ -69,7 +70,7 @@ class _VariableRow(QWidget):
         self.panel, self.name = panel, name
         row = QVBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(4)
+        row.setSpacing(space(panel.ctx, 1))
         heading = QHBoxLayout()
         label = QLabel(name)
         label.setObjectName("InspectorVariableName")
@@ -78,7 +79,7 @@ class _VariableRow(QWidget):
         # 刻度滑桿：每 π/4 一格，拖到附近會吸上去。拖動中只更新輸入框，放開才寫入（一次可以 Undo 的編輯）
         self.slider = NotchSlider(panel.ctx, major_every=2)
         self.slider.setObjectName(f"VariableSlider_{name}")
-        self.slider.setMinimumWidth(80)
+        self.slider.setMinimumWidth(INSPECTOR_SLIDER_MIN_WIDTH)
         self._fit_slider(value)
         self.edit.setToolTip(panel.ctx.tr("inspector.value.hint"))
         remove = QPushButton(panel.ctx.tr("inspector.remove_variable"))
@@ -87,7 +88,7 @@ class _VariableRow(QWidget):
         heading.addStretch(1)
         heading.addWidget(remove)
         values = QHBoxLayout()
-        values.setSpacing(8)
+        values.setSpacing(space(panel.ctx, 2))
         values.addWidget(self.slider, 2)
         values.addWidget(self.edit, 1)
         row.addLayout(heading)
@@ -155,13 +156,15 @@ class InspectorPanel(QWidget):
         card.body.addWidget(scroll)
         self.fade = ScrollFade(scroll, ctx)
         v = QVBoxLayout(body)
-        v.setContentsMargins(12, 8, 12, 12)
+        v.setContentsMargins(
+            space(self.ctx, 3), space(self.ctx, 2), space(self.ctx, 3), space(self.ctx, 3)
+        )
         v.setSpacing(0)
         gate_section = QFrame()
         gate_section.setObjectName("InspectorGateSection")
         gate_layout = QVBoxLayout(gate_section)
-        gate_layout.setContentsMargins(0, 0, 0, 18)
-        gate_layout.setSpacing(10)
+        gate_layout.setContentsMargins(0, 0, 0, space(self.ctx, 4.5))
+        gate_layout.setSpacing(space(self.ctx, 2.5))
 
         # ── 選取的閘 ──
         self.gate_title = QLabel("")
@@ -178,7 +181,7 @@ class InspectorPanel(QWidget):
         self.unit_row = QWidget()
         unit_layout = QVBoxLayout(self.unit_row)
         unit_layout.setContentsMargins(0, 0, 0, 0)
-        unit_layout.setSpacing(5)
+        unit_layout.setSpacing(space(self.ctx, 1.25))
         unit_label = QLabel(ctx.tr("inspector.angle_unit"))
         unit_label.setObjectName("InspectorFieldLabel")
         unit_layout.addWidget(unit_label)
@@ -190,8 +193,8 @@ class InspectorPanel(QWidget):
         self.unit_box.currentIndexChanged.connect(self._unit_chosen)
         unit_layout.addWidget(self.unit_box)
         self.param_grid = QGridLayout()
-        self.param_grid.setHorizontalSpacing(8)
-        self.param_grid.setVerticalSpacing(5)
+        self.param_grid.setHorizontalSpacing(space(self.ctx, 2))
+        self.param_grid.setVerticalSpacing(space(self.ctx, 1.25))
         self.param_grid.setColumnStretch(0, 1)
         self.param_hint = QLabel(ctx.tr("inspector.params.hint"))
         self.param_hint.setProperty("qcsRole", "muted")
@@ -206,7 +209,7 @@ class InspectorPanel(QWidget):
         gate_layout.addLayout(self.param_grid)
         gate_layout.addWidget(self.param_hint)
         self.extra_box = QVBoxLayout()  # 測量的古典位元、位元數、條件（if）
-        self.extra_box.setSpacing(8)
+        self.extra_box.setSpacing(space(self.ctx, 2))
         gate_layout.addLayout(self.extra_box)
         gate_layout.addWidget(self.error)
         v.addWidget(gate_section)
@@ -215,10 +218,10 @@ class InspectorPanel(QWidget):
         variables_section = QFrame()
         variables_section.setObjectName("InspectorVariablesSection")
         variables_layout = QVBoxLayout(variables_section)
-        variables_layout.setContentsMargins(0, 16, 0, 0)
-        variables_layout.setSpacing(10)
+        variables_layout.setContentsMargins(0, space(self.ctx, 4), 0, 0)
+        variables_layout.setSpacing(space(self.ctx, 2.5))
         header = QHBoxLayout()
-        header.setSpacing(8)
+        header.setSpacing(space(self.ctx, 2))
         title = QLabel(ctx.tr("inspector.variables"))
         title.setObjectName("InspectorVariablesTitle")
         title.setProperty("qcsRole", "heading")
@@ -228,7 +231,7 @@ class InspectorPanel(QWidget):
         hint.setWordWrap(True)
         hint.setToolTip(ctx.tr("inspector.variables.hint.tip"))
         self.var_box = QVBoxLayout()
-        self.var_box.setSpacing(10)
+        self.var_box.setSpacing(space(self.ctx, 2.5))
         add = QPushButton(ctx.tr("inspector.add_variable"))
         add.setObjectName("AddVariableButton")
         add.clicked.connect(self.add_variable)

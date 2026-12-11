@@ -46,6 +46,7 @@ from qcs.core.model.circuit import CircuitModel
 from qcs.core.sim.channel import MAX_CHANNEL_QUBITS, circuit_operator, noisy_channel
 from qcs.core.templates import TEMPLATES
 from qcs.gui.dialogs.template_dialog import template_title
+from qcs.gui.metrics import space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import _ResultPanel, _unavailable_text
 from qcs.gui.widgets.cards import Card, EmptyState
@@ -132,7 +133,7 @@ class QuantumInfoPanel(_ResultPanel):
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         body = QWidget()
         self.form = QVBoxLayout(body)
-        self.form.setContentsMargins(0, 0, 8, 0)
+        self.form.setContentsMargins(0, 0, space(ctx, 2), 0)
         scroll.setWidget(body)
         self.stack.addWidget(self.empty)
         self.stack.addWidget(scroll)

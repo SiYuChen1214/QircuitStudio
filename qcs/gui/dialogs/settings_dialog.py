@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from qcs.app.context import AppContext
 from qcs.app.settings import SettingSpec, validate_value
 from qcs.app.settings_search import SettingsPage, choice_label, search, sections
+from qcs.gui.metrics import SETTINGS_COLOR_FIELD_MAX_WIDTH, SETTINGS_SWATCH_SIZE, space
 from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets.field_state import set_field_state
 
@@ -55,8 +56,8 @@ class SettingRow(QFrame):
         self.setProperty("settingId", spec.id)
         self.editor: QWidget | None = None
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 6, 0, 6)
-        outer.setSpacing(4)
+        outer.setContentsMargins(0, space(self.ctx, 1.5), 0, space(self.ctx, 1.5))
+        outer.setSpacing(space(self.ctx, 1))
 
         head = QHBoxLayout()
         title = QLabel(ctx.tr(spec.title_key))
@@ -108,7 +109,7 @@ class SettingRow(QFrame):
             self.editor = button
             return
         row = QHBoxLayout()
-        row.setSpacing(8)
+        row.setSpacing(space(self.ctx, 2))
         if spec.type == "bool":
             box = QCheckBox(ctx.tr("settings.on"))
             box.toggled.connect(self._commit)
@@ -141,11 +142,11 @@ class SettingRow(QFrame):
             self.editor = combo
         elif spec.type == "color":
             self.swatch = QLabel()
-            self.swatch.setFixedSize(22, 22)
+            self.swatch.setFixedSize(SETTINGS_SWATCH_SIZE, SETTINGS_SWATCH_SIZE)
             row.addWidget(self.swatch)
             line = QLineEdit()
             line.setPlaceholderText(ctx.tr("settings.color.auto"))
-            line.setMaximumWidth(160)
+            line.setMaximumWidth(SETTINGS_COLOR_FIELD_MAX_WIDTH)
             line.textChanged.connect(self._check_typing)
             line.editingFinished.connect(self._commit)
             self.editor = line
@@ -265,7 +266,7 @@ class PageRow(QFrame):
         self.setObjectName("SettingsPageRow")
         self.setProperty("commandId", page.command.id)
         row = QHBoxLayout(self)
-        row.setContentsMargins(0, 4, 0, 4)
+        row.setContentsMargins(0, space(ctx, 1), 0, space(ctx, 1))
         row.addWidget(QLabel(page.title))
         row.addStretch(1)
         button = QPushButton(ctx.tr("settings.open"))
@@ -322,7 +323,9 @@ class SettingsDialog(MotionDialog):
         result = search(ctx, query, show_advanced=self.advanced.isChecked())
         body = QWidget()
         col = QVBoxLayout(body)
-        col.setContentsMargins(4, 4, 12, 4)
+        col.setContentsMargins(
+            space(self.ctx, 1), space(self.ctx, 1), space(self.ctx, 3), space(self.ctx, 1)
+        )
         self.rows, self.page_rows = {}, []
 
         if result.pages:

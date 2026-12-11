@@ -23,6 +23,7 @@ from qcs.app.context import AppContext
 from qcs.core.messages import lmsg
 from qcs.core.templates import TEMPLATES, Template
 from qcs.core.templates.user import USER_OWNER, delete_user_template
+from qcs.gui.metrics import TEMPLATE_LIST_MIN_WIDTH
 from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets import hold_confirm
 
@@ -50,7 +51,7 @@ class TemplateDialog(MotionDialog):
         root = QHBoxLayout(self)
         self.list = QListWidget()
         self.list.setObjectName("TemplateList")
-        self.list.setMinimumWidth(220)
+        self.list.setMinimumWidth(TEMPLATE_LIST_MIN_WIDTH)
         self.list.currentItemChanged.connect(lambda *_: self._show_current())
         root.addWidget(self.list)
 

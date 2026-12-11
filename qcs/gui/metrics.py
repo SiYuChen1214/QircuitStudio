@@ -1,0 +1,72 @@
+"""版面數值的來源：間距與控制項尺寸讀設計權杖，內容尺寸是這裡的具名常數。
+
+為什麼集中在這裡：版面數值散在各元件裡寫死（`setSpacing(8)`、`setFixedWidth(160)`），
+改密度、換字級時就不會跟著變，也沒辦法一次檢查。現在分兩種：
+
+- **間距、邊距、控制項尺寸**：用 `space(ctx, 倍數)`、`control_height(ctx, 尺寸)` 讀權杖。
+  倍數是 4 px 格線的幾倍（`space(ctx, 2)` ＝ 8 px，`space(ctx, 2.5)` ＝ 10 px），會乘上間距密度；
+  控制項尺寸不跟密度縮放。版面是在元件建立時設一次的，所以換密度要重開程式才會套用
+  （樣式表是即時的）。沒有 ctx 的元件（單獨測試、沒有主題引擎）用標準權杖。
+- **內容尺寸**（預覽圖的大小、清單的寬度、說明文字的最大寬度）：不是設計語言的一部分，
+  不跟密度縮放、主題也不能改，下面一個一個具名。`tests/gui/test_no_hardcoded_metrics.py`
+  會檢查其他地方不再有寫死的像素值。
+
+≤ 3 px 的邊線與視覺微調（1 px 分隔線、2 px 的對齊補償）不在這個規則裡，可以直接寫。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from qcs.gui.widgets.anim import tokens_of
+
+
+def _tokens(source: Any) -> Mapping[str, Any]:
+    """source 可以是 AppContext、權杖字典，或 None（用標準權杖）。"""
+    if isinstance(source, Mapping):
+        return source
+    return tokens_of(source)
+
+
+def space(source: Any, steps: float) -> int:
+    """間距（像素）：4 px 格線的 steps 倍，乘上目前的間距密度。steps 是整數或 1.25、1.5、1.75、
+    2.25、2.5、2.75、3.5、4.5 這幾個半格與四分之一格（對應 `space.<倍數>` 權杖）。"""
+    return int(_tokens(source)[f"space.{steps:g}"])
+
+
+def control_height(source: Any, size: str) -> int:
+    """控制項高度（像素）：size 是 xs（20）、sm（22）、md（24）、lg（28）。不跟密度縮放。"""
+    return int(_tokens(source)[f"control.height.{size}"])
+
+
+# ── 內容尺寸（像素）──────────────────────────────────────────────
+# 外觀設定視窗
+THEME_CARD_SIZE = (172, 112)  # 主題卡片（內含一張縮圖）
+APPEARANCE_LABEL_MIN_WIDTH = 96  # 一般列的標籤欄，讓控制項對齊
+APPEARANCE_GATE_LABEL_MIN_WIDTH = 160  # 閘顏色那幾列的標籤欄（名稱比較長）
+APPEARANCE_HEX_WIDTH = 110  # 強調色的 #RRGGBB 輸入框
+APPEARANCE_RADIUS_LABEL_MIN_WIDTH = 40  # 圓角滑桿右邊的數字
+# 其他對話框
+PLUGINS_LIST_MAX_WIDTH = 300
+RIBBON_CUSTOM_BUTTON_MIN_WIDTH = 72
+SETTINGS_SWATCH_SIZE = 22  # 顏色設定旁邊的色塊
+SETTINGS_COLOR_FIELD_MAX_WIDTH = 160
+SNIPPETS_DETAIL_MIN_HEIGHT = 48
+TEMPLATE_LIST_MIN_WIDTH = 220
+HOLD_CONFIRM_MIN_HEIGHT = 40  # 長按確認按鈕
+HOLD_CONFIRM_BODY_MIN_WIDTH = 360
+# 主視窗與面板
+STATUS_PROGRESS_WIDTH = 160
+STATUS_GATES_MAX_WIDTH = 260  # 閘的種類很多時最多佔這麼寬，其餘縮略
+COMPARE_LIST_MIN_HEIGHT = 70
+COMPARE_NOTE_MAX_WIDTH = 210
+INSPECTOR_SLIDER_MIN_WIDTH = 80
+NOISE_QUICK_SLIDER_MIN_WIDTH = 56
+RESULTS_FIGURE_MIN_HEIGHT = 140
+SCAN_NOTE_MAX_WIDTH = 250
+TRANSPILE_LEFT_WIDTH = 300
+RIBBON_LARGE_BUTTON_MIN_WIDTH = 48
+RIBBON_ICON_BUTTON_MIN_WIDTH = 36
+GATE_TILE_MIN_SIZE = (44, 40)  # 閘清單的方塊
+PHASE_DIAL_MIN_SIZE = 72

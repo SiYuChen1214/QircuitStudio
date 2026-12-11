@@ -59,6 +59,7 @@ from qcs.core.noise.fake import (
     source_for,
 )
 from qcs.core.noise.profile_io import NoiseFormatError, rules_from_list, rules_to_list
+from qcs.gui.metrics import NOISE_QUICK_SLIDER_MIN_WIDTH
 from qcs.gui.widgets import hold_confirm
 from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.field_state import set_field_state
@@ -661,7 +662,7 @@ class NoisePanel(QWidget):
             self.quick_spins[key] = spin
             slider = NotchSlider(ctx, major_every=5)
             slider.setObjectName(f"NoiseQuickSlider_{key}")
-            slider.setMinimumWidth(56)
+            slider.setMinimumWidth(NOISE_QUICK_SLIDER_MIN_WIDTH)
             _fit_probability_slider(slider, spin.value())
             # 拖動中只更新旁邊的數字；放開才寫進設定（設定一改，結果就算過期、介面重畫）
             slider.previewed.connect(lambda v, sp=spin: _show_spin(sp, v))

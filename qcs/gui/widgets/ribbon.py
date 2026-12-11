@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from qcs.app.context import AppContext
+from qcs.gui.metrics import RIBBON_ICON_BUTTON_MIN_WIDTH, RIBBON_LARGE_BUTTON_MIN_WIDTH, space
 from qcs.gui.motion import enter, switch
 from qcs.gui.ribbon_layout import (
     HELP_MENU,
@@ -172,7 +173,7 @@ class RibbonButton(FocusRingToolButton):
         if large:
             self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
             self.setIconSize(LARGE_ICON)
-            self.setMinimumWidth(48)
+            self.setMinimumWidth(RIBBON_LARGE_BUTTON_MIN_WIDTH)
             self.setMaximumHeight(LARGE_HEIGHT)
             self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         else:
@@ -230,8 +231,8 @@ class Ribbon(QWidget):
         self.tab_row.setObjectName("RibbonTabRow")
         self.tab_row.setFixedHeight(TAB_CONTENT)
         row = QHBoxLayout(self.tab_row)
-        row.setContentsMargins(8, 0, 8, 0)
-        row.setSpacing(4)
+        row.setContentsMargins(space(self.ctx, 2), 0, space(self.ctx, 2), 0)
+        row.setSpacing(space(self.ctx, 1))
         for widget in leading or []:
             row.addWidget(self._lift(widget))
         if leading:
@@ -244,7 +245,7 @@ class Ribbon(QWidget):
         tab_box.setMinimumWidth(0)
         tab_row = QHBoxLayout(tab_box)
         tab_row.setContentsMargins(0, 0, 0, 0)
-        tab_row.setSpacing(4)
+        tab_row.setSpacing(space(self.ctx, 1))
         for tab in self._tabs:
             button = FocusRingToolButton()
             button.setObjectName("RibbonTab")
@@ -432,10 +433,10 @@ class Ribbon(QWidget):
         # 上下離外框線一樣遠（看得到的內容：上面是圖示頂端，下面是群組名稱的字底）：
         # 圖示上方本來就多約 3.5 px 內距，群組名稱字底下方約 2.5 px，所以上 3、下 4
         row.setContentsMargins(
-            8,
-            FULL_PAD_TOP if self.mode == "full" else 5,
-            8,
-            FULL_PAD_BOTTOM if self.mode == "full" else 5,
+            space(self.ctx, 2),
+            FULL_PAD_TOP if self.mode == "full" else space(self.ctx, 1.25),
+            space(self.ctx, 2),
+            FULL_PAD_BOTTOM if self.mode == "full" else space(self.ctx, 1.25),
         )
         row.setSpacing(0)
         for i, group in enumerate(tab.groups):
@@ -456,7 +457,7 @@ class Ribbon(QWidget):
         box = QWidget()
         box.setObjectName("RibbonGroup")
         column = QVBoxLayout(box)
-        column.setContentsMargins(6, 0, 6, 0)
+        column.setContentsMargins(space(self.ctx, 1.5), 0, space(self.ctx, 1.5), 0)
         column.setSpacing(0)
         compact = self.mode == "compact"
         host = QWidget()
@@ -526,7 +527,7 @@ class Ribbon(QWidget):
             button.setProperty("qcsIconOnly", True)
             button.setToolTip(self._tooltip(action))  # 完整標題＋快捷鍵
             if large:
-                button.setMinimumWidth(36)
+                button.setMinimumWidth(RIBBON_ICON_BUTTON_MIN_WIDTH)
         if command_id == "sim.run":
             button.setProperty("qcsVariant", "primary")
         if command_id != "ribbon.customize":

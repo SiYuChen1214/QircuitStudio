@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from qcs.app.context import AppContext
 from qcs.core.noise.fake import fake_backend_name
 from qcs.core.sim.backends import SAMPLING_BACKENDS, effective_backend_id
+from qcs.gui.metrics import space
 from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.field_state import set_field_state
@@ -61,7 +62,7 @@ class ExperimentCard(QWidget):
         outer.addWidget(scroll)
         form = QFormLayout()
         self._form = form
-        form.setSpacing(10)
+        form.setSpacing(space(self.ctx, 2.5))
         card.body.addLayout(form)
 
         self.basis = SegmentedControl([("Z", "Z"), ("X", "X")], s.get("sim.basis"))

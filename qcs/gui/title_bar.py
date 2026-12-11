@@ -12,6 +12,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QThread
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenuBar, QToolButton, QWidget
 
+from qcs.gui.metrics import control_height, space
 from qcs.gui.widgets.focus_ring import FocusRingToolButton
 
 EDGE = 6  # 視窗邊緣多少像素內算「縮放區」
@@ -24,7 +25,7 @@ class TitleBar(QWidget):
         self._window = window
         row = QHBoxLayout(self)
         row.setContentsMargins(
-            8, 2, 4, 0
+            space(None, 2), 2, space(None, 1), 0
         )  # 上面 2（原本 4），配合選單列：標題列高度從 44 縮到約 32
         row.setSpacing(0)
         menubar.setParent(self)
@@ -46,7 +47,7 @@ class TitleBar(QWidget):
             button.setObjectName("TitleButton")
             button.setProperty("qcsTitleButton", key)
             button.setText(text)
-            button.setFixedHeight(24)
+            button.setFixedHeight(control_height(None, "md"))
             button.clicked.connect(lambda _checked=False, h=handler: h())
             row.addWidget(button)
             self.buttons[key] = button

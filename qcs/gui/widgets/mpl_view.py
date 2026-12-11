@@ -21,6 +21,7 @@ from qcs.core.viz import (
     set_bloch_view,
     set_bloch_zoom,
 )
+from qcs.gui.metrics import space
 
 MIN_DEG_PER_PX, MAX_DEG_PER_PX = 0.15, 1.5  # 球很小或很大時，每像素轉的角度不要太極端
 
@@ -82,7 +83,9 @@ class FigureView(QWidget):
         self.setProperty("qcsRole", "figure")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._layout = QVBoxLayout(self)
-        self._layout.setContentsMargins(6, 6, 6, 6)  # 讓出框線的位置，圖表才不會蓋住圓角
+        self._layout.setContentsMargins(
+            space(None, 1.5), space(None, 1.5), space(None, 1.5), space(None, 1.5)
+        )  # 讓出框線的位置，圖表才不會蓋住圓角
         self.canvas: FigureCanvasQTAgg | None = None
         self.figure: Figure | None = None
         self._drag: _Drag | None = None

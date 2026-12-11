@@ -5,6 +5,8 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from qcs.gui.metrics import space
+
 
 class Card(QFrame):
     """圓角卡片。樣式見 base.qss.tpl 的 QFrame[qcsRole="card"]。"""
@@ -16,7 +18,7 @@ class Card(QFrame):
             self.setObjectName(object_name)
         self.body = QVBoxLayout(self)
         self.body.setContentsMargins(0, 0, 0, 0)
-        self.body.setSpacing(12)
+        self.body.setSpacing(space(None, 3))
 
 
 WORD_JOINER = "⁠"  # 看不見的「不換行連接符」（U+2060）：前後兩個字不會被拆到兩行
@@ -64,7 +66,7 @@ class EmptyState(QWidget):
         super().__init__(parent)
         self.setObjectName("EmptyState")
         layout = QVBoxLayout(self)
-        layout.setSpacing(8)
+        layout.setSpacing(space(None, 2))
         # 用上下的彈性空白置中，而不是對 layout 設定置中：
         # 後者會讓自動換行的標籤高度算錯，窄面板裡的文字會被切掉
         layout.addStretch(1)

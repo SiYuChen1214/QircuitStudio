@@ -31,6 +31,7 @@ from qcs.gui.commands.palette import CommandPalette
 from qcs.gui.docking.host import DockingHost
 from qcs.gui.file_actions import FileController
 from qcs.gui.jobs.runner import JobRunner
+from qcs.gui.metrics import STATUS_GATES_MAX_WIDTH, STATUS_PROGRESS_WIDTH, space
 from qcs.gui.panels.experiment_card import stage_text
 from qcs.gui.startup import QiskitLoader
 from qcs.gui.title_bar import EdgeResizer, TitleBar
@@ -251,7 +252,7 @@ class MainWindow(QMainWindow):
         self.progress = QProgressBar()
         self.progress.setObjectName("StatusProgress")
         self.progress.setRange(0, 1000)
-        self.progress.setFixedWidth(160)
+        self.progress.setFixedWidth(STATUS_PROGRESS_WIDTH)
         self.progress.setTextVisible(False)
         self.progress.hide()
         self.busy = BusyIndicator(self.ctx)  # 背景在算的時候起伏的小長條（動態不是「開」就靜止）
@@ -276,18 +277,20 @@ class MainWindow(QMainWindow):
         # 電路結構（位元、深度、閘）維持自己需要的寬度：不夠寬時縮略的是中間那段執行摘要，
         # 不是這裡（實測 1360 px 寬時閘統計被擠成 0 px，整段看不到）
         left.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
-        self.gates_label.setMaximumWidth(260)  # 閘的種類很多時最多佔這麼寬，其餘縮略
+        self.gates_label.setMaximumWidth(
+            STATUS_GATES_MAX_WIDTH
+        )  # 閘的種類很多時最多佔這麼寬，其餘縮略
         # ElidedLabel 預設是 Ignored（不參與版面的大小計算），這裡要讓它的建議寬度算進左邊那段
         self.gates_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         left_row = QHBoxLayout(left)
         left_row.setContentsMargins(0, 0, 0, 0)
-        left_row.setSpacing(8)
+        left_row.setSpacing(space(self.ctx, 2))
         for w in (self.qubits_label, separator(), self.depth_label, separator(), self.gates_label):
             left_row.addWidget(w)
         right = QWidget()
         right_row = QHBoxLayout(right)
         right_row.setContentsMargins(0, 0, 0, 0)
-        right_row.setSpacing(8)
+        right_row.setSpacing(space(self.ctx, 2))
         for w in (
             self.stage_label,
             self.busy,
@@ -300,8 +303,8 @@ class MainWindow(QMainWindow):
         # 三段放在同一個容器裡（QStatusBar 的普通項目遇到訊息會被暫時藏起來，永久項目又靠右）
         row = QWidget()
         layout = QHBoxLayout(row)
-        layout.setContentsMargins(8, 0, 8, 0)
-        layout.setSpacing(12)
+        layout.setContentsMargins(space(self.ctx, 2), 0, space(self.ctx, 2), 0)
+        layout.setSpacing(space(self.ctx, 3))
         layout.addWidget(left, 0)
         layout.addWidget(self.run_label, 1)
         layout.addWidget(right, 0)

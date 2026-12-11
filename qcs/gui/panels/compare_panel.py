@@ -39,6 +39,7 @@ from qcs.core.sim.compare import (
 )
 from qcs.core.sim.worker import WorkerProcess
 from qcs.core.viz import histogram_figure
+from qcs.gui.metrics import COMPARE_LIST_MIN_HEIGHT, COMPARE_NOTE_MAX_WIDTH, space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.noise_panel import FakeBackendDialog
 from qcs.gui.panels.results import current_tokens
@@ -163,7 +164,7 @@ class ComparePanel(QWidget):
         self.entries_box.setObjectName("CompareEntries")
         self.entries_layout = QVBoxLayout(self.entries_box)
         self.entries_layout.setContentsMargins(0, 0, 0, 0)
-        self.entries_layout.setSpacing(4)
+        self.entries_layout.setSpacing(space(self.ctx, 1))
         self.entry_boxes: dict[str, QCheckBox] = {}
         scroll = QScrollArea()
         scroll.setObjectName("CompareEntriesScroll")
@@ -173,7 +174,7 @@ class ComparePanel(QWidget):
         scroll.setWidget(self.entries_box)
         scroll.viewport().setAutoFillBackground(False)
         self.entries_box.setAutoFillBackground(False)
-        scroll.setMinimumHeight(70)
+        scroll.setMinimumHeight(COMPARE_LIST_MIN_HEIGHT)
         left.addWidget(scroll, 1)
         self.entries_fade = ScrollFade(scroll, ctx)  # 下面還有內容時，底緣淡出提示
         self.add_backend = QPushButton(tr("compare.add_backend"))
@@ -195,7 +196,7 @@ class ComparePanel(QWidget):
         self.note.setObjectName("CompareNote")
         self.note.setWordWrap(True)
         self.note.setProperty("qcsRole", "muted")
-        self.note.setMaximumWidth(210)
+        self.note.setMaximumWidth(COMPARE_NOTE_MAX_WIDTH)
         left.addWidget(self.note)
         left.addStretch(0)
 

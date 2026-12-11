@@ -17,6 +17,7 @@ from qcs.app.commands import Command
 from qcs.app.context import AppContext
 from qcs.app.search import best_score
 from qcs.core.messages import lmsg
+from qcs.gui.metrics import space
 from qcs.gui.motion import MotionDialog
 
 _ID_ROLE = Qt.ItemDataRole.UserRole
@@ -87,7 +88,9 @@ class CommandPalette(MotionDialog):
         self.resize(600, 420)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setContentsMargins(
+            space(self.ctx, 3), space(self.ctx, 3), space(self.ctx, 3), space(self.ctx, 3)
+        )
         self.input = QLineEdit()
         self.input.setObjectName("CommandPaletteInput")
         self.input.setPlaceholderText(ctx.tr("palette.placeholder"))
@@ -138,7 +141,7 @@ class CommandPalette(MotionDialog):
     def _row(self, cmd: Command) -> QWidget:
         row = QWidget()
         h = QHBoxLayout(row)
-        h.setContentsMargins(4, 2, 4, 2)
+        h.setContentsMargins(space(self.ctx, 1), 2, space(self.ctx, 1), 2)
         title = QLabel(self.ctx.command_title(cmd))
         title.setObjectName("PaletteTitle")
         category = QLabel(self.ctx.tr(cmd.category))

@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from qcs.app.context import AppContext
 from qcs.app.plugins import API_VERSION, PluginInfo, PluginInUseError
+from qcs.gui.metrics import PLUGINS_LIST_MAX_WIDTH
 from qcs.gui.motion import MotionDialog
 
 STATUS_KEYS = {
@@ -82,7 +83,7 @@ class PluginsDialog(MotionDialog):
         body = QHBoxLayout()
         self.list = QListWidget()
         self.list.setObjectName("PluginsList")
-        self.list.setMaximumWidth(300)
+        self.list.setMaximumWidth(PLUGINS_LIST_MAX_WIDTH)
         self.list.currentRowChanged.connect(self._show_details)
         body.addWidget(self.list)
 

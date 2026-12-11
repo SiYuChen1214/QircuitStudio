@@ -13,6 +13,8 @@ from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from qcs.gui.metrics import space
+
 TIP_GAP = 16  # 卡片離滑鼠的距離（像素）
 
 
@@ -65,10 +67,12 @@ class BlochTip(QFrame):
         # （連最簡單的 QFrame 都一樣），所以底色與邊框改在 paintEvent 自己畫
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(7, 7, 7, 8)
-        layout.setSpacing(5)
+        layout.setContentsMargins(
+            space(None, 1.75), space(None, 1.75), space(None, 1.75), space(None, 2)
+        )
+        layout.setSpacing(space(None, 1.25))
         head = QHBoxLayout()
-        head.setSpacing(10)
+        head.setSpacing(space(None, 2.5))
         self.title = QLabel()
         self.title.setObjectName("BlochTipTitle")
         self.badge = QLabel()
@@ -81,7 +85,7 @@ class BlochTip(QFrame):
         self._cell_row.setSpacing(3)
         layout.addLayout(self._cell_row)
         self._rows = QGridLayout()
-        self._rows.setHorizontalSpacing(10)
+        self._rows.setHorizontalSpacing(space(None, 2.5))
         self._rows.setVerticalSpacing(2)
         layout.addLayout(self._rows)
         self.cell_labels: list[tuple[QLabel, QLabel]] = []
@@ -102,7 +106,7 @@ class BlochTip(QFrame):
             cell = QFrame()
             cell.setObjectName("BlochTipCell")
             box = QVBoxLayout(cell)
-            box.setContentsMargins(3, 3, 3, 4)
+            box.setContentsMargins(3, 3, 3, space(None, 1))
             box.setSpacing(0)
             axis_label = QLabel(axis)
             axis_label.setObjectName("BlochTipAxis")

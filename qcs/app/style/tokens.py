@@ -27,6 +27,9 @@ Mode = Literal["light", "dark"]
 Tokens = dict[str, Any]
 
 DENSITY_FACTOR = {"compact": 0.75, "standard": 1.0, "comfortable": 1.25}
+# 4 px 格線之間的間距（格數）。版面裡有不少 5、6、7、10、11、14、18 px 的間距，不在整數格上；
+# 補成權杖，這些地方才讀得到權杖，標準密度下的像素和以前一樣（同樣乘上間距密度）
+SPACE_FRACTIONS = (1.25, 1.5, 1.75, 2.25, 2.5, 2.75, 3.5, 4.5)
 # 動態效果（毫秒）：開／減少／關。關＝0，讓動畫立刻結束
 MOTION_MS = {"on": (120, 220), "reduced": (60, 110), "off": (0, 0)}
 # 介面切換的彈簧（阻尼比, 響應時間秒）。阻尼比 1.0＝不過衝：只有「帶著動量的手勢」才該有彈跳，切換分頁沒有手勢
@@ -283,6 +286,49 @@ def _input_tokens(t: Tokens, *, high: bool, non_text_min: float) -> None:
         t[f"{key}.ring"] = max(int(t[key]) - 1, 0)
 
 
+def _metric_tokens(t: Tokens) -> None:
+    """控制項、指示器、滑桿與捲軸的尺寸（像素）。
+
+    這些尺寸**不跟間距密度縮放**（緊湊、寬鬆下按鈕高度和以前一樣）；要讓它跟著變，改這裡的算法就好。
+    用 setdefault：主題與使用者片段指定了就用它的，依它推出來的圓角、邊距也會一起變。
+    """
+    # 控制項的高度。膠囊形按鈕、工具列按鈕、輸入框、下拉選單的最小高度
+    t.setdefault("control.height.xs", 20)
+    t.setdefault("control.height.sm", 22)
+    t.setdefault("control.height.md", 24)
+    t.setdefault("control.height.lg", 28)
+    # 按鈕的上下內距：和 control.height 一起決定按鈕的高度，所以也不跟密度縮放
+    t.setdefault("control.pad-y", 4)
+    # 完整半圓端的圓角＝高度的一半。Qt 的 QSS 圓角超過高度一半會退回方角，所以不能比這個大
+    for size in ("xs", "sm", "md"):
+        t.setdefault(f"control.radius.{size}", int(t[f"control.height.{size}"]) // 2)
+    # 指示器（勾選框、下拉箭頭、分頁關閉鈕、滑桿圓鈕）的邊長與圓角
+    t.setdefault("indicator.size.sm", 12)
+    t.setdefault("indicator.size.md", 16)
+    t.setdefault("indicator.size.lg", 18)
+    t.setdefault("indicator.radius.md", int(t["indicator.size.md"]) // 2)
+    t.setdefault("indicator.radius.lg", int(t["indicator.size.lg"]) // 2)
+    # 滑桿與進度條的軌道粗細；圓鈕比軌道大，上下（左右）各凸出一半的差，邊距是負的
+    t.setdefault("slider.track", 4)
+    t.setdefault(
+        "slider.handle-margin", (int(t["slider.track"]) - int(t["indicator.size.md"])) // 2
+    )
+    # 捲軸：粗細（一般／程式碼編輯框的細版）、把手最短長度、把手圓角
+    t.setdefault("scrollbar.width", 10)
+    t.setdefault("scrollbar.width-thin", 8)
+    t.setdefault("scrollbar.handle-min", 28)
+    t.setdefault("scrollbar.handle-radius", 3)
+    # 功能區帶選單的按鈕：右內距留給自己畫的 V 形箭頭（RibbonButton.paintEvent）；標題列按鈕的最小寬度
+    t.setdefault("ribbon.menu-pad", 22)
+    t.setdefault("title.button-width", 34)
+    # 下拉選單右邊箭頭區的寬度；帶選單的按鈕（箭頭自己畫在右邊）右內距＝箭頭＋離邊距離＋和字的間距
+    t.setdefault("combo.arrow-width", 28)
+    t.setdefault(
+        "button.menu-pad",
+        int(t["indicator.size.sm"]) + int(t["space.2.5"]) + int(t["space.2"]),
+    )
+
+
 def _neutral(lightness: float, hue: float) -> str:
     """中性色。純白與純黑不帶色調，否則「最高對比」會變成帶一點色的灰。"""
     return neutral(lightness, hue, 0.0 if lightness in (0.0, 1.0) else NEUTRAL_C)
@@ -530,6 +576,8 @@ def build_tokens(
     factor = DENSITY_FACTOR.get(density, 1.0)
     for i in range(1, 9):
         t[f"space.{i}"] = round(4 * i * factor)
+    for i in SPACE_FRACTIONS:
+        t[f"space.{i}"] = round(4 * i * factor)
     t["density"] = density
 
     # ── 動態 ──────────────────────────────────────────
@@ -555,4 +603,5 @@ def build_tokens(
     t["inset.lg"] = math.ceil(float(t["radius.lg"]) * 0.3)
     t["inset.md"] = math.ceil(float(t["radius.md"]) * 0.3)
     _input_tokens(t, high=high, non_text_min=non_text_min)
+    _metric_tokens(t)
     return t

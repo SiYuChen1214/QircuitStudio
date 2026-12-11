@@ -77,7 +77,7 @@ QComboBox#AngleUnitBox, QLineEdit[inspectorParam="true"] {
     border-radius: {{radius.md}}px;
 }
 QPushButton#InspectorRemoveVariable {
-    min-height: 20px;
+    min-height: {{control.height.xs}}px;
     padding: 2px {{space.3}}px;
     color: {{color.text-muted}};
     background: transparent;
@@ -136,11 +136,11 @@ QMenu::separator {
 
 /* ── 按鈕（膠囊形）── */
 QPushButton {
-    min-height: 24px;
+    min-height: {{control.height.md}}px;
     background: {{glass.fill-strong}};
     border: 1px solid {{color.border-strong}};
     border-radius: {{radius.pill}}px;
-    padding: 4px {{space.4}}px;
+    padding: {{control.pad-y}}px {{space.4}}px;
 }
 /* 只有一個符號的按鈕（例如雜訊規則的 ↑ ↓）：左右內距縮小，接近正方形。
    文字說明放在工具提示與無障礙名稱（程式設定） */
@@ -151,14 +151,14 @@ QPushButton[qcsRole="icon"] {
 /* 帶選單的按鈕：箭頭和下拉選單一樣是 ▾，放在右邊中間，右側內距留給它（不然字會被切） */
 QPushButton::menu-indicator {
     image: url("{{icon.chevron-down}}");
-    width: 12px;
-    height: 12px;
+    width: {{indicator.size.sm}}px;
+    height: {{indicator.size.sm}}px;
     subcontrol-origin: padding;
     subcontrol-position: center right;
-    right: 10px;
+    right: {{space.2.5}}px;
 }
 QPushButton[qcsHasMenu="true"] {
-    padding-right: 30px;
+    padding-right: {{button.menu-pad}}px;
 }
 /* 互動狀態（全介面統一）：滑過＝淡灰底、按下＝深一階的灰（glass.pressed）、停用＝淡字淡框。
    強調色只留給「主要動作、已選、焦點」，一般按鈕滑過、按下都不變藍 */
@@ -198,7 +198,7 @@ QPushButton[qcsVariant="primary"]:disabled {
    淺色與高對比主題就是 border-strong。焦點環 2 px、平常 1 px，所以有焦點時內距少 1 px（*.ring），
    字不會往內跳一格 */
 QLineEdit {
-    min-height: 24px;
+    min-height: {{control.height.md}}px;
     background: {{glass.hover}};
     border: 1px solid {{color.input-border}};
     border-radius: {{radius.pill}}px;
@@ -263,23 +263,23 @@ QToolTip {
 /* ── 捲軸（細長膠囊）── */
 QScrollBar:vertical {
     background: transparent;
-    width: 10px;
-    margin: 4px 2px;
+    width: {{scrollbar.width}}px;
+    margin: {{space.1}}px 2px;
 }
 QScrollBar:horizontal {
     background: transparent;
-    height: 10px;
-    margin: 2px 4px;
+    height: {{scrollbar.width}}px;
+    margin: 2px {{space.1}}px;
 }
 QScrollBar::handle:vertical {
     background: {{color.border-strong}};
-    border-radius: 3px;
-    min-height: 28px;
+    border-radius: {{scrollbar.handle-radius}}px;
+    min-height: {{scrollbar.handle-min}}px;
 }
 QScrollBar::handle:horizontal {
     background: {{color.border-strong}};
-    border-radius: 3px;
-    min-width: 28px;
+    border-radius: {{scrollbar.handle-radius}}px;
+    min-width: {{scrollbar.handle-min}}px;
 }
 QScrollBar::handle:hover {
     background: {{color.text-muted}};
@@ -332,13 +332,13 @@ QSplitter::handle:vertical, ads--CDockSplitter::handle:vertical {
 QSplitter::handle:vertical:hover, ads--CDockSplitter::handle:vertical:hover,
 QSplitter::handle:vertical:pressed, ads--CDockSplitter::handle:vertical:pressed {
     background: {{color.accent}};
-    margin: 3px 24px;
+    margin: 3px {{space.6}}px;
     border-radius: 1px;
 }
 QSplitter::handle:horizontal:hover, ads--CDockSplitter::handle:horizontal:hover,
 QSplitter::handle:horizontal:pressed, ads--CDockSplitter::handle:horizontal:pressed {
     background: {{color.accent}};
-    margin: 24px 3px;
+    margin: {{space.6}}px 3px;
     border-radius: 1px;
 }
 ads--CDockSplitter {
@@ -364,11 +364,11 @@ ads--CDockWidgetTab QPushButton#tabCloseButton {
     background: transparent;
     border: none;
     padding: 0;
-    min-width: 18px;
-    max-width: 18px;
-    min-height: 18px;
-    max-height: 18px;
-    border-radius: 9px;
+    min-width: {{indicator.size.lg}}px;
+    max-width: {{indicator.size.lg}}px;
+    min-height: {{indicator.size.lg}}px;
+    max-height: {{indicator.size.lg}}px;
+    border-radius: {{indicator.radius.lg}}px;
     font-size: {{font.size.lg}}px;
     color: {{color.text-muted}};
 }
@@ -424,7 +424,7 @@ QLabel#BlochTipBadge {
     color: {{color.text-muted}};
     border: 1px solid {{color.border-strong}};
     border-radius: {{radius.pill}}px;
-    padding: 0px 8px;
+    padding: 0px {{space.2}}px;
     font-size: {{font.size.xs}}px;
 }
 QLabel#BlochTipBadge[qcsKind="pure"] {
@@ -618,7 +618,7 @@ QToolButton[qcsRole="transport"] {
     border: 1px solid {{color.border-strong}};
     border-radius: {{radius.pill}}px;
     padding: {{space.1}}px {{space.3}}px;
-    min-width: 22px;
+    min-width: {{control.height.sm}}px;
 }
 QToolButton[qcsRole="transport"]:hover {
     background: {{glass.hover}};
@@ -637,7 +637,7 @@ QSpinBox, QDoubleSpinBox, QComboBox {
     border: 1px solid {{color.input-border}};
     border-radius: {{radius.pill}}px;
     padding: {{input.pad-y}}px {{space.3}}px;
-    min-height: 24px;
+    min-height: {{control.height.md}}px;
     selection-background-color: {{color.accent}};
     selection-color: {{color.on-accent}};
 }
@@ -657,7 +657,7 @@ QSpinBox:focus, QDoubleSpinBox:focus {
 QComboBox::drop-down {
     subcontrol-origin: padding;
     subcontrol-position: center right;
-    width: 28px;
+    width: {{combo.arrow-width}}px;
     border: none;
     background: transparent;
 }
@@ -665,8 +665,8 @@ QComboBox::down-arrow {
     /* 路徑一定要加引號：暫存資料夾的路徑可能含大括號、空白等字元（例如使用者名稱），不加引號時
        Qt 會把整份樣式表丟掉（只印一行警告），介面整個失去樣式 */
     image: url("{{icon.chevron-down}}");
-    width: 12px;
-    height: 12px;
+    width: {{indicator.size.sm}}px;
+    height: {{indicator.size.sm}}px;
 }
 QComboBox QAbstractItemView {
     background: {{color.surface-raised}};
@@ -683,8 +683,8 @@ QCheckBox {
 /* 明確畫出方框：未勾選＝空框，勾選＝填滿主色＋打勾（不能只靠顏色分辨勾了沒有）。
    勾是主題引擎用對比夠的顏色畫成的小圖（icon.check*），和填色成對 */
 QCheckBox::indicator {
-    width: 16px;
-    height: 16px;
+    width: {{indicator.size.md}}px;
+    height: {{indicator.size.md}}px;
     border: 2px solid {{color.text-muted}};
     border-radius: {{radius.xs}}px;
     background: transparent;
@@ -786,7 +786,7 @@ QTableWidget[qcsRole="inspect-table"] QHeaderView::section {
 /* 滑桿：細軌道、圓形把手。沒定義的話 Qt 畫方形的把手，在圓角的介面裡很突兀。
    把手的圓角必須剛好是邊長（16）的一半 8：超過的話 Qt 會退回方角。不隨 radius.* 變：圓角設成 0 的主題（Emerald）也用圓形把手比較好抓 */
 QSlider::groove:horizontal {
-    height: 4px;
+    height: {{slider.track}}px;
     background: {{color.border-strong}};
     border-radius: 2px;
 }
@@ -795,12 +795,12 @@ QSlider::sub-page:horizontal {
     border-radius: 2px;
 }
 QSlider::handle:horizontal {
-    width: 16px;
-    height: 16px;
-    margin: -6px 0;
+    width: {{indicator.size.md}}px;
+    height: {{indicator.size.md}}px;
+    margin: {{slider.handle-margin}}px 0;
     background: {{color.accent}};
     border: 2px solid {{color.card}};
-    border-radius: 8px;
+    border-radius: {{indicator.radius.md}}px;
 }
 QSlider::handle:horizontal:disabled {
     background: {{color.text-disabled}};
@@ -810,24 +810,24 @@ QSlider::sub-page:horizontal:disabled {
     background: {{color.text-disabled}};
 }
 QSlider::groove:vertical {
-    width: 4px;
+    width: {{slider.track}}px;
     background: {{color.border-strong}};
     border-radius: 2px;
 }
 QSlider::handle:vertical {
-    width: 16px;
-    height: 16px;
-    margin: 0 -6px;
+    width: {{indicator.size.md}}px;
+    height: {{indicator.size.md}}px;
+    margin: 0 {{slider.handle-margin}}px;
     background: {{color.accent}};
     border: 2px solid {{color.card}};
-    border-radius: 8px;
+    border-radius: {{indicator.radius.md}}px;
 }
 /* 進度條：和滑桿的軌道一樣細（4 px），蘋果的畫法；沒有把手，因為不能拉 */
 QProgressBar {
     background: {{color.border-strong}};
     border: none;
     border-radius: 2px;
-    max-height: 4px;
+    max-height: {{slider.track}}px;
 }
 QProgressBar::chunk {
     background: {{color.accent}};
@@ -838,7 +838,7 @@ QProgressBar::chunk {
 QToolButton#ToolbarButton {
     background: transparent;
     border: none;
-    border-radius: 11px;  /* 按鈕高 22：半徑不能超過一半，否則 Qt 會畫成方的 */
+    border-radius: {{control.radius.sm}}px;  /* 按鈕高 22：半徑不能超過一半，否則 Qt 會畫成方的 */
     padding: 0 {{space.3}}px;
 }
 QToolButton#ToolbarButton:hover {
@@ -886,12 +886,12 @@ QWidget#ToolbarModes QPushButton[qcsRole="segment"] {
     min-height: 0;
 }
 QWidget#ToolbarModes QPushButton[qcsSegment="first"] {
-    border-top-left-radius: 11px;
-    border-bottom-left-radius: 11px;
+    border-top-left-radius: {{control.radius.sm}}px;
+    border-bottom-left-radius: {{control.radius.sm}}px;
 }
 QWidget#ToolbarModes QPushButton[qcsSegment="last"] {
-    border-top-right-radius: 11px;
-    border-bottom-right-radius: 11px;
+    border-top-right-radius: {{control.radius.sm}}px;
+    border-bottom-right-radius: {{control.radius.sm}}px;
 }
 
 /* 功能區（Word 式）：上面一排分頁，點哪個就在下面的長方形展開那個分頁的按鈕群組 */
@@ -922,7 +922,7 @@ QToolButton#RibbonTab:checked {
 QToolButton#RibbonCollapse {
     background: transparent;
     border: none;
-    border-radius: 11px;  /* 按鈕高 22：半徑不能超過一半 */
+    border-radius: {{control.radius.sm}}px;  /* 按鈕高 22：半徑不能超過一半 */
     padding: 0 {{space.2}}px;
     margin-left: {{space.2}}px;
 }
@@ -980,7 +980,7 @@ QToolButton#RibbonTab::menu-indicator {
     width: 0;
 }
 QToolButton#RibbonButton[qcsMenu="true"] {
-    padding-right: 22px;  /* 右邊的 V 形箭頭是按鈕自己畫的（RibbonButton.paintEvent） */
+    padding-right: {{ribbon.menu-pad}}px;  /* 右邊的 V 形箭頭是按鈕自己畫的（RibbonButton.paintEvent） */
 }
 QToolButton#RibbonButton[qcsLarge="true"] {
     padding: 1px {{space.1}}px;
@@ -990,7 +990,7 @@ QToolButton#RibbonButton[qcsLarge="true"] {
 /* 大按鈕的樣式在上面、比 [qcsMenu] 晚出現，會把右邊的留白蓋回去：下拉的大按鈕要再寫一次，
    文字才不會壓到右邊自己畫的箭頭 */
 QToolButton#RibbonButton[qcsLarge="true"][qcsMenu="true"] {
-    padding-right: 22px;
+    padding-right: {{ribbon.menu-pad}}px;
 }
 QToolButton#RibbonButton[qcsVariant="primary"], QToolButton#RibbonButton[qcsVariant="primary"]:hover {
     background: {{color.accent}};
@@ -1029,9 +1029,9 @@ QWidget#TitleBar {
 QToolButton#TitleButton {
     background: transparent;
     border: none;
-    border-radius: 10px;  /* 按鈕高 24：半徑不能超過一半，否則 Qt 會畫成方的 */
-    min-width: 34px;
-    min-height: 22px;
+    border-radius: {{control.radius.xs}}px;  /* 按鈕高 24：半徑不能超過一半，否則 Qt 會畫成方的 */
+    min-width: {{title.button-width}}px;
+    min-height: {{control.height.sm}}px;
     margin: 0 2px;
 }
 QToolButton#TitleButton:hover {
@@ -1059,10 +1059,10 @@ ads--CTitleBarButton {
 /* 唯一例外：分頁多到擠出視窗時，出現「分頁清單」按鈕（旗標 DockAreaDynamicTabsMenuButtonVisibility
    讓它只在分頁溢出時才顯示），使用者才知道後面還有分頁（比較、掃描…） */
 ads--CTitleBarButton#tabsMenuButton {
-    min-width: 24px;
-    max-width: 24px;
-    min-height: 22px;
-    max-height: 22px;
+    min-width: {{control.height.md}}px;
+    max-width: {{control.height.md}}px;
+    min-height: {{control.height.sm}}px;
+    max-height: {{control.height.sm}}px;
     border-radius: {{radius.sm}}px;
     /* 圖示換成和下拉選單同一個 ▾（跟著主題的淡色字）：QtAds 內建的是不跟主題的深灰三角形 */
     qproperty-icon: url("{{icon.chevron-down}}");
@@ -1339,10 +1339,10 @@ QPlainTextEdit[qcsRole="code"] {
     font-size: {{font.size.base}}px;
 }
 QPlainTextEdit[qcsRole="code"] QScrollBar:vertical {
-    width: 8px;
+    width: {{scrollbar.width-thin}}px;
 }
 QPlainTextEdit[qcsRole="code"] QScrollBar:horizontal {
-    height: 8px;
+    height: {{scrollbar.width-thin}}px;
 }
 
 /* 底部狀態列：左（電路結構）｜中（模擬摘要）｜右（版本與程式狀態），用細線分隔 */
@@ -1352,7 +1352,7 @@ QFrame#StatusSeparator {
 }
 QStatusBar QLabel, QLabel#TitleText {
     font-family: "{{font.sans}}", "{{font.cjk}}";
-    font-size: 12px;
+    font-size: {{font.size.sm}}px;
 }
 QLabel#RunSummary {
     font-family: "{{font.mono}}", "SF Mono", "JetBrains Mono", "Cascadia Mono", Consolas, monospace;

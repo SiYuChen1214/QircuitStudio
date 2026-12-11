@@ -52,6 +52,7 @@ from qcs.core.sim.transpile_view import (
     setup_from_backend,
     summary_rows,
 )
+from qcs.gui.metrics import TRANSPILE_LEFT_WIDTH, space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card
@@ -145,7 +146,7 @@ class TranspilePanel(QWidget):
         # 面板放在比較矮的停靠區時，左邊的選項一頁放不下：用捲動區包起來
         left_box = QWidget()
         left, right = QVBoxLayout(left_box), QVBoxLayout()
-        left.setContentsMargins(0, 0, 8, 0)
+        left.setContentsMargins(0, 0, space(self.ctx, 2), 0)
         left_scroll = QScrollArea()
         left_scroll.setObjectName("TranspileOptionsScroll")
         left_scroll.setWidgetResizable(True)
@@ -154,7 +155,7 @@ class TranspilePanel(QWidget):
         left_scroll.setWidget(left_box)
         left_scroll.viewport().setAutoFillBackground(False)
         left_box.setAutoFillBackground(False)
-        left_scroll.setFixedWidth(300)
+        left_scroll.setFixedWidth(TRANSPILE_LEFT_WIDTH)
         columns.addWidget(left_scroll, 0)
         columns.addLayout(right, 1)
 

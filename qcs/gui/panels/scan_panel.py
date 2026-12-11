@@ -46,6 +46,7 @@ from qcs.core.sim.scan import (
 )
 from qcs.core.sim.worker import WorkerProcess
 from qcs.core.viz.scan_plot import available_metrics, scan_figure
+from qcs.gui.metrics import SCAN_NOTE_MAX_WIDTH
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card, EmptyState
@@ -171,7 +172,7 @@ class ScanPanel(QWidget):
         self.range_hint.setObjectName("ScanRangeHint")
         self.range_hint.setProperty("qcsRole", "muted")
         self.range_hint.setWordWrap(True)
-        self.range_hint.setMaximumWidth(250)
+        self.range_hint.setMaximumWidth(SCAN_NOTE_MAX_WIDTH)
         left.addWidget(self.range_hint)
         self.pauli = QLineEdit()
         self.pauli.setObjectName("ScanPauli")
@@ -201,7 +202,7 @@ class ScanPanel(QWidget):
         self.note.setObjectName("ScanNote")
         self.note.setWordWrap(True)
         self.note.setProperty("qcsRole", "muted")
-        self.note.setMaximumWidth(250)
+        self.note.setMaximumWidth(SCAN_NOTE_MAX_WIDTH)
         left.addWidget(self.note)
         left.addStretch(1)
 

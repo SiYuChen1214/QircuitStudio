@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from qcs.gui.metrics import HOLD_CONFIRM_BODY_MIN_WIDTH, HOLD_CONFIRM_MIN_HEIGHT, space
 from qcs.gui.widgets.anim import SpringValue, tokens_of
 
 HOLD_MS = 900
@@ -57,7 +58,7 @@ class HoldToConfirmButton(QPushButton):
         self._timer = QTimer(self)
         self._timer.setInterval(TICK_MS)
         self._timer.timeout.connect(self._tick)
-        self.setMinimumHeight(40)
+        self.setMinimumHeight(HOLD_CONFIRM_MIN_HEIGHT)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     # ── 狀態 ──
@@ -204,11 +205,11 @@ class HoldConfirmDialog(QDialog):
         self.setWindowTitle(title)
         self.setModal(True)
         layout = QVBoxLayout(self)
-        layout.setSpacing(12)
+        layout.setSpacing(space(None, 3))
         self.body = QLabel(text)
         self.body.setObjectName("HoldConfirmText")
         self.body.setWordWrap(True)
-        self.body.setMinimumWidth(360)
+        self.body.setMinimumWidth(HOLD_CONFIRM_BODY_MIN_WIDTH)
         layout.addWidget(self.body)  # 說明（例如 Open Plan 的 QPU 時間有限）一直看得到
         self.hold = HoldToConfirmButton(action, ctx, hold_ms=hold_ms, danger=danger)
         self.hold.confirmed.connect(self.accept)

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from qcs.app.context import AppContext
+from qcs.gui.metrics import RIBBON_CUSTOM_BUTTON_MIN_WIDTH
 from qcs.gui.motion import MotionDialog
 
 ID_ROLE = Qt.ItemDataRole.UserRole
@@ -64,7 +65,7 @@ class RibbonCustomDialog(MotionDialog):
             (self.up_button, lambda: self._move(-1)),
             (self.down_button, lambda: self._move(1)),
         ):
-            button.setMinimumWidth(72)
+            button.setMinimumWidth(RIBBON_CUSTOM_BUTTON_MIN_WIDTH)
             button.clicked.connect(lambda _c=False, h=handler: h())
             middle.addWidget(button)
         middle.addStretch(1)

@@ -17,6 +17,8 @@ from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
+from qcs.gui.metrics import space
+
 TIP_GAP = 18  # 離滑鼠的距離（像素）
 MAX_WIDTH = 380  # 說明很長時換行的寬度
 
@@ -35,8 +37,10 @@ class RoundedTip(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._tokens: dict | None = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(11, 8, 11, 9)
-        layout.setSpacing(4)
+        layout.setContentsMargins(
+            space(None, 2.75), space(None, 2), space(None, 2.75), space(None, 2.25)
+        )
+        layout.setSpacing(space(None, 1))
         self.title_label = QLabel()
         self.title_label.setObjectName("RoundedTipTitle")
         self.title_label.setWordWrap(True)

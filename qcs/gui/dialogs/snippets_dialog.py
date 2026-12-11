@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from qcs.app.context import AppContext
 from qcs.app.style.snippets import Kind, Snippet, SnippetError
 from qcs.core.messages import lmsg
+from qcs.gui.metrics import SNIPPETS_DETAIL_MIN_HEIGHT
 from qcs.gui.motion import MotionDialog
 
 COL_ON, COL_NAME, COL_KIND, COL_STATUS, COL_EDIT = range(5)
@@ -125,7 +126,7 @@ class SnippetsDialog(MotionDialog):
         self.detail.setObjectName("SnippetsDetail")
         self.detail.setWordWrap(True)
         self.detail.setProperty("qcsRole", "muted")
-        self.detail.setMinimumHeight(48)
+        self.detail.setMinimumHeight(SNIPPETS_DETAIL_MIN_HEIGHT)
         self.detail.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.detail)
 

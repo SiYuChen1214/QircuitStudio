@@ -43,6 +43,14 @@ from qcs.app.context import AppContext
 from qcs.app.style.themes import ThemeError, ThemeSpec
 from qcs.app.style.tokens import GATE_HUES
 from qcs.core.messages import lmsg
+from qcs.gui.metrics import (
+    APPEARANCE_GATE_LABEL_MIN_WIDTH,
+    APPEARANCE_HEX_WIDTH,
+    APPEARANCE_LABEL_MIN_WIDTH,
+    APPEARANCE_RADIUS_LABEL_MIN_WIDTH,
+    THEME_CARD_SIZE,
+    space,
+)
 from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets.apple_slider import AppleSlider
 from qcs.gui.widgets.cards import Card
@@ -77,7 +85,7 @@ class ThemeCard(QAbstractButton):
         self.title = title
         self.tokens: dict[str, Any] = {}
         self.setCheckable(True)
-        self.setFixedSize(172, 112)
+        self.setFixedSize(*THEME_CARD_SIZE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setObjectName(f"ThemeCard_{spec.id}")
         self.setToolTip(description)
@@ -185,8 +193,8 @@ class AppearanceDialog(MotionDialog):
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         body = QWidget()
         self.body = QVBoxLayout(body)
-        self.body.setContentsMargins(0, 0, 8, 0)
-        self.body.setSpacing(12)
+        self.body.setContentsMargins(0, 0, space(self.ctx, 2), 0)
+        self.body.setSpacing(space(self.ctx, 3))
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
 
@@ -222,8 +230,10 @@ class AppearanceDialog(MotionDialog):
     def _section(self, title_key: str) -> tuple[Card, QVBoxLayout]:
         card = Card(object_name=f"AppearanceSection_{title_key.rsplit('.', 1)[-1]}")
         layout = QVBoxLayout()
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(
+            space(self.ctx, 4), space(self.ctx, 3.5), space(self.ctx, 4), space(self.ctx, 3.5)
+        )
+        layout.setSpacing(space(self.ctx, 2.5))
         card.body.addLayout(layout)
         heading = QLabel(self.ctx.tr(title_key))
         heading.setProperty("qcsRole", "heading")
@@ -234,7 +244,7 @@ class AppearanceDialog(MotionDialog):
     def _row(self, label_key: str, widget: QWidget, *, stretch: bool = False) -> QHBoxLayout:
         row = QHBoxLayout()
         label = QLabel(self.ctx.tr(label_key))
-        label.setMinimumWidth(96)
+        label.setMinimumWidth(APPEARANCE_LABEL_MIN_WIDTH)
         row.addWidget(label)
         row.addWidget(widget, 1 if stretch else 0)
         if not stretch:
@@ -245,7 +255,7 @@ class AppearanceDialog(MotionDialog):
     def _build_theme_section(self) -> None:
         _card, layout = self._section("appearance.section.theme")
         self.theme_grid = QGridLayout()
-        self.theme_grid.setSpacing(10)
+        self.theme_grid.setSpacing(space(self.ctx, 2.5))
         layout.addLayout(self.theme_grid)
         self.theme_cards: dict[str, ThemeCard] = {}
         buttons = QHBoxLayout()
@@ -332,7 +342,7 @@ class AppearanceDialog(MotionDialog):
     def _build_color_section(self) -> None:
         _card, layout = self._section("appearance.section.color")
         swatches = QHBoxLayout()
-        swatches.setSpacing(8)
+        swatches.setSpacing(space(self.ctx, 2))
         self.accent_swatches: dict[str, ColorSwatch] = {}
         for color in ACCENT_SUGGESTIONS:
             swatch = ColorSwatch(color)
@@ -363,7 +373,7 @@ class AppearanceDialog(MotionDialog):
         self.accent_hex.setObjectName("AppearanceAccentHex")
         self.accent_hex.setMaxLength(7)
         self.accent_hex.setValidator(_hex_validator())
-        self.accent_hex.setFixedWidth(110)
+        self.accent_hex.setFixedWidth(APPEARANCE_HEX_WIDTH)
         self.accent_hex.editingFinished.connect(self._accent_hex_edited)
         self.accent_pick = QPushButton(self.ctx.tr("appearance.accent.pick"))
         self.accent_pick.setObjectName("AppearanceAccentPick")
@@ -449,7 +459,7 @@ class AppearanceDialog(MotionDialog):
         self.radius.setObjectName("AppearanceRadius")
         self.radius.setRange(0, 24)
         self.radius_label = QLabel("")
-        self.radius_label.setMinimumWidth(40)
+        self.radius_label.setMinimumWidth(APPEARANCE_RADIUS_LABEL_MIN_WIDTH)
         self.radius.valueChanged.connect(self._radius_changed)
         radius_row = self._row("appearance.radius", self.radius, stretch=True)
         radius_row.addWidget(self.radius_label)
@@ -517,7 +527,7 @@ class AppearanceDialog(MotionDialog):
         for category in GATE_HUES:
             row = QHBoxLayout()
             label = QLabel(self.ctx.tr(f"setting.appearance.gate.{category}"))
-            label.setMinimumWidth(160)
+            label.setMinimumWidth(APPEARANCE_GATE_LABEL_MIN_WIDTH)
             swatch = ColorSwatch("#000000", 30)
             swatch.setObjectName(f"GateSwatch_{category}")
             swatch.setCheckable(False)

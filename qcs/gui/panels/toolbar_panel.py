@@ -7,6 +7,7 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QToolButton, QVBoxLayout, QWidget
 
 from qcs.app.context import AppContext
+from qcs.gui.metrics import space
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.ribbon import ITEM_HEIGHT, Ribbon
 from qcs.gui.widgets.ribbon_icons import command_icon, glyph_icon
@@ -38,7 +39,7 @@ class ToolbarPanel(QWidget):
         self.ribbon: Ribbon | None = None
         self._workspaces_disconnect = None
         self._column = QVBoxLayout(self)
-        self._column.setContentsMargins(4, 0, 4, 0)
+        self._column.setContentsMargins(space(self.ctx, 1), 0, space(self.ctx, 1), 0)
         self._column.setSpacing(0)
         self._current_tab: str | None = None
         self._collapsed = False

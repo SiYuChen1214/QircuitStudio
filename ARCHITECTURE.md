@@ -673,6 +673,8 @@ def register(api: PluginAPI) -> None:
 | 字型 | `font.ui`（預設 Noto Sans TC，備援微軟正黑體）、`font.mono`（Cascadia Mono，備援 Consolas）、`font.size.base`（預設 14 px） | 字級階梯：xs、sm、base、lg、xl、2xl，以 1.125 倍等比 |
 | 圓角 | `radius.sm`、`radius.md`、`radius.lg`、`radius.xl` | 由「圓角大小」滑桿（0～24 px）推算 |
 | 間距 | `space.1`～`space.8` | 4 px 格線乘上密度係數：緊湊 0.75、標準 1.0、寬鬆 1.25 |
+| 間距的半格 | `space.1.25`、`space.1.5`… `space.4.5` | 4 px 格線之間的值（5、6、7、9、10、11、14、18 px），一樣乘上密度係數 |
+| 控制項尺寸 | `control.height.*`、`control.radius.*`、`control.pad-y`、`indicator.*`、`slider.*`、`scrollbar.*` | **不跟密度縮放**（緊湊、寬鬆的按鈕一樣高）；圓角＝高度的一半。Python 版面用 `qcs/gui/metrics.py` 的 `space()`、`control_height()` 讀，內容尺寸（預覽圖、清單寬度）是同一個檔案裡的具名常數；`tests/app/test_no_hardcoded_metrics.py` 擋住新的寫死值（≤ 3 px 的邊線除外） |
 | 層次 | `elevation.0`～`elevation.3` | 用「表面色明度差＋細邊框」表現。陰影為選用 |
 | 動態 | `motion.fast`、`motion.normal` | 面板切換、卡片展開的動畫時間，可以設為 0（減少動態效果） |
 

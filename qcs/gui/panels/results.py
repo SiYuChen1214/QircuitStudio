@@ -43,6 +43,7 @@ from qcs.core.viz import (
     update_bloch_figure,
 )
 from qcs.core.viz.figures import MONO_FONTS
+from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.widgets.bloch_tip import BlochTip, TipData
 from qcs.gui.widgets.cards import Card, EmptyState
@@ -502,7 +503,7 @@ class StatevectorPanel(_ResultPanel):
         bottom = QWidget()
         bottom_box = QVBoxLayout(bottom)
         bottom_box.setContentsMargins(0, 0, 0, 0)
-        bottom_box.setSpacing(4)
+        bottom_box.setSpacing(space(self.ctx, 1))
         bottom_box.addLayout(controls)
         bottom_box.addWidget(self.table, 1)
         self._bottom = bottom
@@ -612,7 +613,7 @@ class StatevectorPanel(_ResultPanel):
         # 表格保證露出這麼多列（不被圖擠掉）；圖拿剩下的，但至少留一點高度
         extra = self._controls.sizeHint().height() + 4
         self._bottom.setMinimumHeight(self._table_height(min(rows, self.MIN_ROWS)) + extra)
-        self.figure.setMinimumHeight(140)
+        self.figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT)
         if rows != self._last_rows:
             # 預設的分隔位置：表格露出 VISIBLE_ROWS 列，圖拿剩下的。只在列數改變時重設，
             # 否則每改一次電路，使用者自己拖好的分隔線就被蓋掉
@@ -973,10 +974,10 @@ class NumbersPanel(_ResultPanel):
         content = QWidget()
         v = QVBoxLayout(content)
         v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(10)
+        v.setSpacing(space(self.ctx, 2.5))
         grid = QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(10)
+        grid.setHorizontalSpacing(space(self.ctx, 2.5))
+        grid.setVerticalSpacing(space(self.ctx, 2.5))
         self.values: dict[str, QLabel] = {}
         self.subtitles: dict[str, QLabel] = {}
         self.stat_cards: dict[str, QFrame] = {}
@@ -986,7 +987,9 @@ class NumbersPanel(_ResultPanel):
             stat.setProperty("qcsRole", "stat-card")
             stat.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             box = QVBoxLayout(stat)
-            box.setContentsMargins(14, 8, 14, 8)
+            box.setContentsMargins(
+                space(self.ctx, 3.5), space(self.ctx, 2), space(self.ctx, 3.5), space(self.ctx, 2)
+            )
             box.setSpacing(0)
             caption = QLabel(ctx.tr(f"numbers.{key}"))
             caption.setProperty("qcsRole", "muted")

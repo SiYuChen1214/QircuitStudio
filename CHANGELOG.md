@@ -2,6 +2,31 @@
 
 格式：依日期由新到舊，分「新增」「修改」「修正」。
 
+## 2026-12-11（介面重構 P2 第 3b 批：寫死的間距、圓角、尺寸改讀權杖）
+
+畫面不變：標準密度、預設字級下，樣式表與 Python 版面的每一個數值都和改之前一樣（見下面的驗證）。
+
+### 新增
+
+- **控制項與間距的權杖**（`docs/樣式片段指南.md` 的權杖表有完整說明）：
+  - `space.1.25`、`space.1.5`、`space.1.75`、`space.2.25`、`space.2.5`、`space.2.75`、`space.3.5`、`space.4.5`：4 px 格線之間的間距（5、6、7、9、10、11、14、18 px），乘上間距密度。
+  - `control.height.xs/sm/md/lg`（20／22／24／28）、`control.pad-y`、`control.radius.xs/sm/md`（膠囊圓角＝高度的一半）：**不跟密度縮放**。
+  - `indicator.size.sm/md/lg`、`indicator.radius.md/lg`、`slider.track`、`slider.handle-margin`、`scrollbar.width`、`scrollbar.width-thin`、`scrollbar.handle-min`、`scrollbar.handle-radius`、`combo.arrow-width`、`button.menu-pad`、`ribbon.menu-pad`、`title.button-width`。
+- `qcs/gui/metrics.py`：Python 版面讀權杖的入口（`space(ctx, 倍數)`、`control_height(ctx, 尺寸)`），以及內容尺寸（預覽圖、清單寬度、說明文字最大寬度）的具名常數。
+- 防回歸測試 `tests/app/test_no_hardcoded_metrics.py`：樣式表與 `qcs/gui` 的 Python 版面呼叫（`setSpacing`、`setContentsMargins`、`setFixed*`、`setMinimum*`、`setMaximum*`）裡，≥ 4 px 的寫死數字就失敗；≤ 3 px 的邊線與視覺微調放行。
+
+### 修改
+
+- 樣式表約 60 行寫死的像素值（按鈕與輸入框高度、膠囊圓角 10／11、勾選框與滑桿圓鈕、捲軸粗細、分頁關閉鈕、分隔線的內縮…）改讀權杖；Python 約 90 處版面數值改用 `space()`、`control_height()` 或具名常數。
+- **兩個和以前不同的地方**（畫面在預設狀態下沒變，下面這兩種設定才看得到）：
+  - 樣式表裡原本寫死的**橫向間距**（捲軸邊距、分隔線滑過時的內縮、帶選單按鈕的右內距、標籤的內距）現在**跟間距密度走**：緊湊小一點、寬鬆大一點。按鈕、輸入框的高度不受影響。
+  - 狀態列與標題文字（原本寫死 12 px）改用 `font.size.sm`，**跟「字級」設定走**（預設字級 14 時一樣是 12 px；字級 20 時變大）。
+- Python 版面是在視窗建立時設一次，換密度要**重開程式**才套用（樣式表是即時的，和以前一樣）；即時更新留到之後。
+
+### 驗證（不是看截圖，是逐項比對）
+
+- 樣式表：16 個內建主題（11 個品牌款＋5 個基本款）× 3 種密度 × 3 種字級（11、14、20）× 4 種圓角（0、8、16、24）＝ 576 組，改前改後逐字比對。標準密度＋預設字級：全部相同；其餘組合只有上面兩項差異。
+- Python 版面：主視窗全部面板（含功能區、標題列、狀態列）與 9 個對話框／提示的 1565 筆版面（間距、邊距、元件最小／最大尺寸）逐項比對，標準密度下 0 筆不同；同一份比對在緊湊密度下有 452 筆變動，證明它抓得到差異。
 ## 2026-12-10（修正：分頁列左邊空一段、分頁清單按鈕兩個箭頭、實驗設定被切）
 
 ### 修正
