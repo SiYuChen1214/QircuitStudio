@@ -81,7 +81,8 @@ def test_the_experiment_card_points_to_the_panel(gui) -> None:
     gui.ctx.settings.set("sim.noise_enabled", True)
     assert "雜訊」面板" in card.noise_hint.text()
     gui.ctx.settings.set("sim.noise_source", "fake_backend:FakeManilaV2")
-    assert "FakeManilaV2" in card.noise_hint.text()
+    assert "FakeManilaV2" in card.noise_notice.title()
+    assert "雜訊」面板" in card.noise_notice.text()
 
 
 # ── 規則 ────────────────────────────────────────────────────────────────
@@ -217,7 +218,9 @@ def test_picking_a_fake_backend_locks_the_rules_and_clearing_returns_them(gui) -
     assert gui.ctx.settings.get("sim.noise_enabled") is True  # 選了後端就會開雜訊
     assert not panel.table.isEnabled() and not panel.btn["add"].isEnabled()
     assert panel.clear_source.isVisibleTo(panel) and "FakeManilaV2" in panel.source_label.text()
-    assert "不套用" in panel.quick.text()
+    # 用假後端時是行內提示說「不套用」（第四份審查第 3 點），灰字摘要收起來
+    assert panel.backend_notice.isVisibleTo(panel) and "不套用" in panel.backend_notice.text()
+    assert not panel.quick.isVisibleTo(panel)
     noise_panel.clear_source(gui.ctx)
     assert panel.table.isEnabled() and panel.btn["add"].isEnabled()
     assert len(rules(gui)) == 1  # 規則一直都在
@@ -381,11 +384,13 @@ def test_quick_values_say_why_they_do_not_apply_while_a_fake_backend_is_the_sour
 
     panel = panel_of(gui)
     gui.ctx.settings.set("sim.noise_source", "fake_backend:FakeManilaV2")
-    assert panel.quick.property("qcsRole") == "notice"
-    assert "FakeManilaV2" in panel.quick.text()
+    notice = panel.backend_notice
+    assert notice.isVisibleTo(panel) and notice.tone() == "info"
+    assert "FakeManilaV2" in notice.title() and "FakeManilaV2" in notice.accessibleName()
+    assert not panel.quick.isVisibleTo(panel)
     for spin in panel.quick_spins.values():
         assert field_state(spin) == "inactive"
         assert "FakeManilaV2" in spin.accessibleDescription()
     gui.ctx.settings.set("sim.noise_source", "")
-    assert panel.quick.property("qcsRole") == "muted"
+    assert panel.quick.isVisibleTo(panel) and not notice.isVisibleTo(panel)
     assert all(field_state(spin) is None for spin in panel.quick_spins.values())

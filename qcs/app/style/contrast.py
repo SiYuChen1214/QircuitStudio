@@ -9,6 +9,9 @@ NON_TEXT_MIN = 3.0
 # 高對比主題用 WCAG 的 AAA 等級：文字 7:1；元件邊界也拉高到 4.5:1
 HIGH_TEXT_MIN = 7.0
 HIGH_NON_TEXT_MIN = 4.5
+# 深色一般主題的停用字：3:1 時深底上的淡灰字要費力才認得出（第四份設計審查第 2 點），提高到 4:1。
+# 淺色主題維持 3:1：Clay 淺色的次要文字只有 3.9:1，停用字再亮就和唯讀（次要文字色）分不出來
+DARK_DISABLED_MIN = 4.0
 
 
 def _lin(c: float) -> float:

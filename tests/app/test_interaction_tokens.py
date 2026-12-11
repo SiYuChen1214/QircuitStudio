@@ -8,6 +8,7 @@ import random
 import pytest
 
 from qcs.app.style.contrast import (
+    DARK_DISABLED_MIN,
     HIGH_NON_TEXT_MIN,
     HIGH_TEXT_MIN,
     NON_TEXT_MIN,
@@ -100,7 +101,11 @@ def test_black_and_white_brand_accents_still_show_a_pressed_state(theme_id: str)
 
 # ── 停用的字：不能操作，但要讀得到 ─────────────────────────
 def disabled_minimum(theme_id: str) -> float:
-    return HIGH_NON_TEXT_MIN if BUILTIN_THEMES[theme_id].contrast == "high" else NON_TEXT_MIN
+    """高對比 4.5、深色一般主題 4（第四份審查第 2 點：深色 3:1 還是要費力辨認）、淺色 3。"""
+    spec = BUILTIN_THEMES[theme_id]
+    if spec.contrast == "high":
+        return HIGH_NON_TEXT_MIN
+    return NON_TEXT_MIN if spec.mode == "light" else DARK_DISABLED_MIN
 
 
 @pytest.mark.parametrize("theme_id", THEME_IDS)
@@ -124,10 +129,13 @@ def test_disabled_text_stays_fainter_than_secondary_text(theme_id: str) -> None:
 
 @pytest.mark.parametrize("theme_id", THEME_IDS)
 def test_selected_disabled_segment_label_is_readable(theme_id: str) -> None:
-    """已選但停用的分段按鈕底色是 glass.pressed（較深），字用次要文字色，也要達到停用字的門檻。"""
+    """已選但停用的分段按鈕底色是 glass.pressed（較深），字用次要文字色，至少 3:1（高對比 4.5:1）。
+    深色主題停用字提高到 4:1 的規則不套用在這裡：那裡是次要文字色，本來就比停用字亮。"""
     t = theme_tokens(theme_id)
     pressed = solid_color(t, "glass.pressed")
-    assert contrast_ratio(t["color.text-muted"], pressed) >= disabled_minimum(theme_id)
+    high = BUILTIN_THEMES[theme_id].contrast == "high"
+    minimum = HIGH_NON_TEXT_MIN if high else NON_TEXT_MIN
+    assert contrast_ratio(t["color.text-muted"], pressed) >= minimum
 
 
 DERIVED = [i for i, s in BUILTIN_THEMES.items() if "color.text-disabled" not in dict(s.overrides)]

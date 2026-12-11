@@ -10,6 +10,7 @@ import math
 from typing import Any, Literal
 
 from qcs.app.style.contrast import (
+    DARK_DISABLED_MIN,
     HIGH_NON_TEXT_MIN,
     HIGH_TEXT_MIN,
     NON_TEXT_MIN,
@@ -50,6 +51,9 @@ GATE_HUES: dict[str, float] = {
 # 測試逐項檢查，也檢查 QSS 樣板裡用作文字色的權杖都在這張表裡。
 _TEXT_BGS = ("color.bg", "color.surface", "color.card", "color.surface-raised")
 
+# 行內提示（qcs/gui/widgets/inline_notice.py）的五種語氣：提示、成功、警告、錯誤、中性
+NOTICE_TONES = ("info", "success", "warning", "error", "neutral")
+
 CONTRAST_PAIRS: tuple[tuple[str, str, float], ...] = (
     *(
         (fg, bg, TEXT_MIN)
@@ -76,7 +80,8 @@ CONTRAST_PAIRS: tuple[tuple[str, str, float], ...] = (
     ("color.focus-ring", "color.card", NON_TEXT_MIN),
     ("color.focus-ring", "color.bg", NON_TEXT_MIN),
     # 停用的字：WCAG 不要求，但「不能操作」不等於「不能讀」（例如用假後端時的 p₁、p₂ 仍有參考價值）。
-    # 用「大字／介面元件」的門檻 3:1（高對比 4.5:1），仍明顯比一般文字淡。
+    # 用「大字／介面元件」的門檻 3:1（深色一般主題 4:1、高對比 4.5:1，見 disabled_minimum），
+    # 仍明顯比一般文字淡。
     # 輸入框與按鈕的底色（液態玻璃主題是半透明的）另外由 disabled_text_backgrounds 檢查
     *(("color.text-disabled", bg, NON_TEXT_MIN) for bg in _TEXT_BGS),
     # 輸入框的狀態：唯讀的字（次要文字色）、滑過時清楚的外框、不合法的紅框與驚嘆號、數字框的上下箭頭。
@@ -85,6 +90,9 @@ CONTRAST_PAIRS: tuple[tuple[str, str, float], ...] = (
     ("color.input-border-hover", "color.input-hover", NON_TEXT_MIN),
     ("color.error", "color.input-hover", NON_TEXT_MIN),
     ("color.text", "color.stepper", NON_TEXT_MIN),
+    # 行內提示：字對底色要能讀（4.5:1），圖示要看得出形狀（3:1）
+    *((f"notice.{tone}.text", f"notice.{tone}.bg", TEXT_MIN) for tone in NOTICE_TONES),
+    *((f"notice.{tone}.icon", f"notice.{tone}.bg", NON_TEXT_MIN) for tone in NOTICE_TONES),
 )
 
 
@@ -170,6 +178,51 @@ def _mix_until(start: str, toward: str, backgrounds: list[str], minimum: float) 
         if all(contrast_ratio(candidate, bg) >= minimum for bg in backgrounds):
             return candidate
     return toward
+
+
+def disabled_minimum(mode: str, contrast: str) -> float:
+    """停用字至少要多少對比：高對比 4.5、深色一般主題 4、淺色一般主題 3。"""
+    if contrast == "high":
+        return HIGH_NON_TEXT_MIN
+    return NON_TEXT_MIN if mode == "light" else DARK_DISABLED_MIN
+
+
+def _notice_tokens(
+    t: Tokens, overrides: dict[str, Any], *, text_min: float, non_text_min: float
+) -> None:
+    """行內提示五種語氣的底色、字色、圖示色（notice.<語氣>.bg／text／icon），依「最後的」權杖推出來。
+
+    提示（info）用強調色的容器色，和舊的說明框（qcsRole="notice"）一樣；成功、警告、錯誤取狀態色的
+    色相，做成很淡（淺色主題）或很暗（深色主題）的底，圖示用狀態色本身；中性用卡片色往文字色靠一點。
+    字至少 text_min、圖示至少 non_text_min（高對比 7:1、4.5:1）。主題或片段自己指定了就用它的。"""
+    light = t["mode"] == "light"
+    high = t["theme.contrast"] == "high"
+
+    def put(key: str, value: str) -> None:
+        if key not in overrides:
+            t[key] = value
+
+    def finish(tone: str, bg: str, text: OKLCH, icon: str) -> None:
+        put(f"notice.{tone}.bg", bg)
+        bg = str(t[f"notice.{tone}.bg"])
+        put(f"notice.{tone}.text", ensure_contrast(text, [bg], text_min))
+        put(f"notice.{tone}.icon", ensure_contrast(hex_to_oklch(icon), [bg], non_text_min))
+
+    container = str(t["color.accent-container"])
+    finish(
+        "info", container, hex_to_oklch(str(t["color.on-accent-container"])), t["color.accent-text"]
+    )
+    if light:
+        lightness, chroma = (0.975, 0.03) if high else (0.955, 0.035)
+    else:
+        lightness, chroma = (0.24, 0.05) if high else (0.30, 0.055)
+    for tone in ("success", "warning", "error"):
+        hue = hex_to_oklch(str(t[f"color.{tone}"]))[2]
+        bg = oklch_to_hex((lightness, chroma, hue))
+        finish(tone, bg, (0.30 if light else 0.92, 0.06, hue), str(t[f"color.{tone}"]))
+    card, text = str(t["color.card"]), str(t["color.text"])
+    neutral_bg = _mix_hex(card, text, 0.06 if light else 0.08) if _is_hex(card) else card
+    finish("neutral", neutral_bg, hex_to_oklch(text), str(t["color.text-muted"]))
 
 
 def _readable_disabled(t: Tokens, minimum: float) -> str:
@@ -452,8 +505,11 @@ def build_tokens(
         "icon.alert-stepper",
         "icon.stepper-up",
         "icon.stepper-down",
+        # 行內提示的圖示（五種語氣各一張，顏色是 notice.<語氣>.icon）
+        *(f"icon.notice-{tone}" for tone in NOTICE_TONES),
     ):
         t[key] = ""
+    t["notice.icon-size"] = round(font_size * 1.15)  # 行內提示的圖示邊長（預設字級 14 時是 16）
     t["font.size.base"] = font_size
     for step, power in (("xs", -2), ("sm", -1), ("base", 0), ("lg", 1), ("xl", 2), ("2xl", 3)):
         t[f"font.size.{step}"] = round(font_size * 1.125**power)
@@ -491,7 +547,8 @@ def build_tokens(
     # 停用字依「最後的」底色調到讀得到（片段可能改了 glass.hover）。主題或片段自己指定了就用它的
     # （內建品牌主題的值是照同一個規則算好寫進檔案的，測試會驗）
     if "color.text-disabled" not in (overrides or {}):
-        t["color.text-disabled"] = _readable_disabled(t, non_text_min)
+        t["color.text-disabled"] = _readable_disabled(t, disabled_minimum(mode, contrast))
+    _notice_tokens(t, overrides or {}, text_min=text_min, non_text_min=non_text_min)
     # 方形內容放進圓角框時要往內縮多少：圓弧在 45° 離邊 r × (1 − cos45°) ≈ 0.29 r，縮進這麼多，
     # 內容的方角就剛好不超出圓弧。依「最後的」圓角算（主題與使用者片段可能改了 radius.*），
     # 所以換主題、改圓角時表格與文字框的內縮會一起變，不用一個一個元件去調

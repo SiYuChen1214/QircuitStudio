@@ -142,6 +142,12 @@ QPushButton {
     border-radius: {{radius.pill}}px;
     padding: 4px {{space.4}}px;
 }
+/* 只有一個符號的按鈕（例如雜訊規則的 ↑ ↓）：左右內距縮小，接近正方形。
+   文字說明放在工具提示與無障礙名稱（程式設定） */
+QPushButton[qcsRole="icon"] {
+    padding-left: {{space.2}}px;
+    padding-right: {{space.2}}px;
+}
 /* 帶選單的按鈕：箭頭和下拉選單一樣是 ▾，放在右邊中間，右側內距留給它（不然字會被切） */
 QPushButton::menu-indicator {
     image: url("{{icon.chevron-down}}");
@@ -1229,6 +1235,81 @@ QLabel[qcsRole="notice"], QFrame[qcsRole="card"] QLabel[qcsRole="notice"] {
     color: {{color.on-accent-container}};
     border-radius: {{radius.md}}px;
     padding: {{space.2}}px {{space.3}}px;
+}
+
+/* ── 行內提示（InlineNotice，qcs/gui/widgets/inline_notice.py）：圖示＋標題＋一行說明 ──
+   五種語氣 qcsTone＝info（提示）／success（成功）／warning（警告）／error（錯誤）／neutral（中性），
+   底色、字色、圖示色是 notice.<語氣>.bg／text／icon 權杖（字對底色 4.5:1、圖示 3:1；高對比 7:1、4.5:1）。
+   內距寫在外框的 padding（元件裡的版面配置邊界是 0）；圖示和文字的間距是圖示的 margin-right。
+   舊的 QLabel[qcsRole="notice"] 說明框保留給樣式片段與外掛用，內建介面已改用這個元件 */
+QFrame[qcsRole="inline-notice"] {
+    border: none;
+    border-radius: {{radius.md}}px;
+    padding: {{space.2}}px {{space.3}}px;
+}
+/* 卡片裡也要透明：卡片有一條 QFrame[qcsRole="card"] QLabel，這裡的屬性選擇器多一個，優先度較高 */
+QFrame[qcsRole="inline-notice"] QLabel[qcsRole="notice-title"],
+QFrame[qcsRole="inline-notice"] QLabel[qcsRole="notice-text"] {
+    background: transparent;
+    border: none;
+    padding: 0px;
+}
+QLabel[qcsRole="notice-title"] {
+    font-weight: 600;
+}
+/* 圖示的高度由程式設成第一行文字的行高（圖片垂直置中＝和第一行對齊），這裡只管寬度。
+   圖片寫在下面各語氣的規則，要用完整的 background 寫法（含 no-repeat、center）：Qt 不會把
+   不同規則裡的 background-* 合併，分開寫的話圖片會上下重複貼 */
+QLabel[qcsRole="notice-icon"] {
+    border: none;
+    min-width: {{notice.icon-size}}px;
+    max-width: {{notice.icon-size}}px;
+    margin-right: {{space.2}}px;
+}
+QFrame[qcsRole="inline-notice"][qcsTone="info"] {
+    background: {{notice.info.bg}};
+}
+QFrame[qcsRole="inline-notice"][qcsTone="info"] QLabel {
+    color: {{notice.info.text}};
+}
+QLabel[qcsRole="notice-icon"][qcsTone="info"] {
+    background: transparent url("{{icon.notice-info}}") no-repeat center;
+}
+QFrame[qcsRole="inline-notice"][qcsTone="success"] {
+    background: {{notice.success.bg}};
+}
+QFrame[qcsRole="inline-notice"][qcsTone="success"] QLabel {
+    color: {{notice.success.text}};
+}
+QLabel[qcsRole="notice-icon"][qcsTone="success"] {
+    background: transparent url("{{icon.notice-success}}") no-repeat center;
+}
+QFrame[qcsRole="inline-notice"][qcsTone="warning"] {
+    background: {{notice.warning.bg}};
+}
+QFrame[qcsRole="inline-notice"][qcsTone="warning"] QLabel {
+    color: {{notice.warning.text}};
+}
+QLabel[qcsRole="notice-icon"][qcsTone="warning"] {
+    background: transparent url("{{icon.notice-warning}}") no-repeat center;
+}
+QFrame[qcsRole="inline-notice"][qcsTone="error"] {
+    background: {{notice.error.bg}};
+}
+QFrame[qcsRole="inline-notice"][qcsTone="error"] QLabel {
+    color: {{notice.error.text}};
+}
+QLabel[qcsRole="notice-icon"][qcsTone="error"] {
+    background: transparent url("{{icon.notice-error}}") no-repeat center;
+}
+QFrame[qcsRole="inline-notice"][qcsTone="neutral"] {
+    background: {{notice.neutral.bg}};
+}
+QFrame[qcsRole="inline-notice"][qcsTone="neutral"] QLabel {
+    color: {{notice.neutral.text}};
+}
+QLabel[qcsRole="notice-icon"][qcsTone="neutral"] {
+    background: transparent url("{{icon.notice-neutral}}") no-repeat center;
 }
 
 /* 圖例開關：勾選時的顏色＝圖表系列色（理想＝主色、含雜訊＝橘色），打勾圖示另外在程式裡畫 */

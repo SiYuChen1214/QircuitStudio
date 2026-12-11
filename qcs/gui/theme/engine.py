@@ -42,7 +42,7 @@ from qcs.app.style.themes import (
     load_user_themes,
     resolve_theme,
 )
-from qcs.app.style.tokens import FIXED_PHASE0, GATE_HUES, Tokens, build_tokens
+from qcs.app.style.tokens import FIXED_PHASE0, GATE_HUES, NOTICE_TONES, Tokens, build_tokens
 from qcs.core.messages import lmsg
 from qcs.gui.motion import crossfade
 from qcs.gui.theme.fonts import (
@@ -194,6 +194,67 @@ def alert_icon_path(color: str, margin_right: int = 11) -> str:
     return _shape_icon_path("alert", color, 14, margin_right, _draw_alert)
 
 
+def _notice_pen(painter, color: QColor, s: float) -> None:
+    from PySide6.QtGui import QPen
+
+    pen = QPen(color, s * 0.09)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+
+def _draw_info(painter, color: QColor, s: float) -> None:
+    """圓圈裡的 i（提示、中性）。"""
+    from PySide6.QtCore import QPointF, QRectF
+
+    _notice_pen(painter, color, s)
+    painter.drawEllipse(QRectF(s * 0.08, s * 0.08, s * 0.84, s * 0.84))
+    painter.drawLine(QPointF(s * 0.5, s * 0.45), QPointF(s * 0.5, s * 0.72))
+    painter.setBrush(color)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawEllipse(QPointF(s * 0.5, s * 0.29), s * 0.065, s * 0.065)
+
+
+def _draw_success(painter, color: QColor, s: float) -> None:
+    """圓圈裡的勾（成功）。"""
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtGui import QPolygonF
+
+    _notice_pen(painter, color, s)
+    painter.drawEllipse(QRectF(s * 0.08, s * 0.08, s * 0.84, s * 0.84))
+    points = [(0.3, 0.52), (0.44, 0.65), (0.7, 0.37)]
+    painter.drawPolyline(QPolygonF([QPointF(s * x, s * y) for x, y in points]))
+
+
+def _draw_warning(painter, color: QColor, s: float) -> None:
+    """三角形裡的驚嘆號（警告）：和錯誤的圓圈形狀不同，色弱的人也分得出來。"""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QPolygonF
+
+    _notice_pen(painter, color, s)
+    triangle = [(0.5, 0.1), (0.93, 0.86), (0.07, 0.86)]
+    painter.drawPolygon(QPolygonF([QPointF(s * x, s * y) for x, y in triangle]))
+    painter.drawLine(QPointF(s * 0.5, s * 0.38), QPointF(s * 0.5, s * 0.6))
+    painter.setBrush(color)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.drawEllipse(QPointF(s * 0.5, s * 0.73), s * 0.06, s * 0.06)
+
+
+_NOTICE_DRAW = {
+    "info": _draw_info,
+    "success": _draw_success,
+    "warning": _draw_warning,
+    "error": _draw_alert,
+    "neutral": _draw_info,
+}
+
+
+def notice_icon_path(tone: str, color: str, size: int) -> str:
+    """行內提示的圖示（size × size，右邊不留白：和文字的間距由樣式表的 margin 決定）。"""
+    return _shape_icon_path(f"notice-{tone}", color, size, 0, _NOTICE_DRAW[tone])
+
+
 ACCENT_TOKENS = (
     "color.accent",
     "color.on-accent",
@@ -302,6 +363,15 @@ def tokens_from_settings(
         ),
         "icon.stepper-up": lambda: chevron_icon_path(tokens["color.text"], up=True),
         "icon.stepper-down": lambda: chevron_icon_path(tokens["color.text"]),
+        # 行內提示的圖示：顏色是 notice.<語氣>.icon（對提示底色至少 3:1，CONTRAST_PAIRS 會驗）
+        **{
+            f"icon.notice-{tone}": (
+                lambda tone=tone: notice_icon_path(
+                    tone, tokens[f"notice.{tone}.icon"], int(tokens["notice.icon-size"])
+                )
+            )
+            for tone in NOTICE_TONES
+        },
     }
     for key, paint in painters.items():
         if not tokens.get(key):

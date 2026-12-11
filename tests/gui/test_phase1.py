@@ -721,11 +721,13 @@ def test_experiment_card_marks_noise_values_inactive_under_a_fake_backend(gui) -
     s.set("sim.noise_source", "fake_backend:FakeManilaV2")
     for spin in card.noise_spins.values():
         assert not spin.isEnabled() and field_state(spin) == "inactive"
-    assert card.noise_hint.property("qcsRole") == "notice"
+    # 說明改成行內提示（第四份審查第 3 點），灰字的一般說明收起來
+    assert card.noise_notice.isVisibleTo(card) and card.noise_notice.tone() == "info"
+    assert not card.noise_hint.isVisibleTo(card)
     s.set("sim.noise_source", "")
     for spin in card.noise_spins.values():
         assert spin.isEnabled() and field_state(spin) is None
-    assert card.noise_hint.property("qcsRole") == "muted"
+    assert card.noise_hint.isVisibleTo(card) and not card.noise_notice.isVisibleTo(card)
 
 
 def test_only_the_parameter_box_with_the_bad_expression_turns_red(gui) -> None:

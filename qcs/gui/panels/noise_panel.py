@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QGraphicsOpacityEffect,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -59,12 +61,16 @@ from qcs.core.noise.fake import (
 from qcs.core.noise.profile_io import NoiseFormatError, rules_from_list, rules_to_list
 from qcs.gui.widgets import hold_confirm
 from qcs.gui.widgets.cards import Card
-from qcs.gui.widgets.field_state import set_field_state, set_role
+from qcs.gui.widgets.field_state import set_field_state
+from qcs.gui.widgets.flow_layout import FlowLayout
+from qcs.gui.widgets.inline_notice import InlineNotice
 from qcs.gui.widgets.notch_slider import NotchSlider
 from qcs.gui.widgets.scroll_fade import ScrollFade
 from qcs.gui.widgets.switch import InkSwitch
 
 DASH = "—"
+# 規則「上移」「下移」按鈕只顯示箭頭（文字放在工具提示與無障礙名稱），進階規則那排才不會撐寬面板
+MOVE_GLYPHS = {"up": "↑", "down": "↓"}
 PREWARM_DELAY_MS = 6000  # 啟動後這麼久才在背景載入假後端名單（避免和建視窗搶 CPU）
 
 
@@ -521,6 +527,21 @@ def export_profile_file(
 
 
 # ── 面板 ───────────────────────────────────────────────────────────────
+_SUBSCRIPT_DIGITS = {chr(0x2080 + d): str(d) for d in range(10)}
+
+
+def _symbol_markup(text: str) -> str:
+    """「p₁」→「p<sub>1</sub>」。介面字型沒有下標數字（₁），系統借別的字型來畫，和 p 之間會空一格；
+    改用 HTML 的 <sub>，下標用同一個字型縮小畫，就貼著 p。"""
+    out: list[str] = []
+    for char in text:
+        if char in _SUBSCRIPT_DIGITS:
+            out.append(f"<sub>{_SUBSCRIPT_DIGITS[char]}</sub>")
+        else:
+            out.append(html.escape(char))
+    return "".join(out)
+
+
 def _show_spin(spin: QDoubleSpinBox, value: float) -> None:
     """拖動滑桿中：只換數字框顯示的值，不觸發它的 valueChanged（那會寫進設定）。"""
     spin.blockSignals(True)
@@ -578,7 +599,7 @@ class NoisePanel(QWidget):
         self.source_label.setWordWrap(True)
         self.source_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         body.addWidget(self.source_label)
-        row = QHBoxLayout()
+        row = FlowLayout()  # 英文的兩顆按鈕並排超過 365 px：放不下就換行
         self.pick_backend = QPushButton(tr("noise.backend.pick_button"))
         self.pick_backend.setObjectName("NoisePickBackend")
         self.pick_backend.clicked.connect(lambda: pick_fake_backend(ctx, self.window()))
@@ -587,7 +608,6 @@ class NoisePanel(QWidget):
         self.clear_source.clicked.connect(lambda: clear_source(ctx))
         row.addWidget(self.pick_backend)
         row.addWidget(self.clear_source)
-        row.addStretch(1)
         body.addLayout(row)
         self.warnings = QLabel("")
         self.warnings.setObjectName("NoiseWarnings")
@@ -597,26 +617,47 @@ class NoisePanel(QWidget):
 
         # ── 快速設定（摘要）──
         body.addWidget(self._title("noise.section.quick"))
-        self.quick = QLabel("")
+        self.quick = QLabel(tr("noise.quick.summary"))
         self.quick.setObjectName("NoiseQuick")
         self.quick.setWordWrap(True)
         self.quick.setProperty("qcsRole", "muted")
+        self.quick.setToolTip(tr("noise.quick.summary.tip"))
         body.addWidget(self.quick)
-        # 開關、來源、數值原本分散在「實驗設定」卡片與這個面板：在這裡直接改，和卡片是同一組設定
-        self.quick_form = QFormLayout()
+        # 用假後端時改成醒目的行內提示（設計審查第 7 點、第四份審查第 3 點），上面的灰字摘要收起來
+        self.backend_notice = InlineNotice("info", object_name="NoiseBackendNotice")
+        self.backend_notice.setVisible(False)
+        body.addWidget(self.backend_notice)
+        # 開關、來源、數值原本分散在「實驗設定」卡片與這個面板：在這裡直接改，和卡片是同一組設定。
+        # 四欄「符號｜說明｜數值｜滑桿」（第四份審查第 3 點）：符號和說明分開，數值欄才會上下對齊，
+        # 說明短（「單位元閘」），窄的停靠區也放得下；完整說明在摘要與工具提示
+        self.quick_grid = QGridLayout()
+        self.quick_grid.setColumnStretch(3, 1)
         self.quick_spins: dict[str, QDoubleSpinBox] = {}
         self.quick_sliders: dict[str, NotchSlider] = {}
-        for key, label in (
-            ("p1", "experiment.p1"),
-            ("p2", "experiment.p2"),
-            ("readout", "experiment.e"),
+        for row, (key, label) in enumerate(
+            (
+                ("p1", "experiment.p1"),
+                ("p2", "experiment.p2"),
+                ("readout", "experiment.e"),
+            )
         ):
+            plain = tr(f"noise.quick.symbol.{key}")
+            symbol = QLabel(_symbol_markup(plain))
+            symbol.setObjectName(f"NoiseQuickSymbol_{key}")
+            symbol.setTextFormat(Qt.TextFormat.RichText)
+            symbol.setAccessibleName(plain)  # 螢幕閱讀器念「p₁」，不念標記
+            describe = QLabel(tr(f"noise.quick.desc.{key}"))
+            describe.setObjectName(f"NoiseQuickDesc_{key}")
+            describe.setProperty("qcsRole", "muted")
+            # 大字級（20 px）或英文時四欄會比停靠區寬：說明欄放不下就換行，其他三欄不動
+            describe.setWordWrap(True)
             spin = QDoubleSpinBox()
             spin.setObjectName(f"NoiseQuick_{key}")
             spin.setDecimals(4)
             spin.setSingleStep(0.01)
             spin.setRange(0.0, 1.0)
             spin.valueChanged.connect(lambda v, k=key: ctx.settings.set(f"sim.{k}", float(v)))
+            spin.setAccessibleName(tr(label))  # 螢幕閱讀器念「p₁（單位元閘）」，不是只念數字
             self.quick_spins[key] = spin
             slider = NotchSlider(ctx, major_every=5)
             slider.setObjectName(f"NoiseQuickSlider_{key}")
@@ -625,13 +666,13 @@ class NoisePanel(QWidget):
             # 拖動中只更新旁邊的數字；放開才寫進設定（設定一改，結果就算過期、介面重畫）
             slider.previewed.connect(lambda v, sp=spin: _show_spin(sp, v))
             slider.committed.connect(lambda v, k=key: ctx.settings.set(f"sim.{k}", round(v, 6)))
+            slider.setAccessibleName(tr(label))
             self.quick_sliders[key] = slider
-            cell = QHBoxLayout()
-            cell.setContentsMargins(0, 0, 0, 0)
-            cell.addWidget(spin)
-            cell.addWidget(slider, 1)
-            self.quick_form.addRow(tr(label), cell)
-        body.addLayout(self.quick_form)
+            self.quick_grid.addWidget(symbol, row, 0)
+            self.quick_grid.addWidget(describe, row, 1)
+            self.quick_grid.addWidget(spin, row, 2)
+            self.quick_grid.addWidget(slider, row, 3)
+        body.addLayout(self.quick_grid)
 
         # ── 進階規則 ──
         body.addWidget(self._title("noise.section.rules"))
@@ -655,7 +696,8 @@ class NoisePanel(QWidget):
         empty_layout = QVBoxLayout(self.table.viewport())
         empty_layout.addWidget(self.rules_empty)
         body.addWidget(self.table)
-        buttons = QHBoxLayout()
+        # 放不下就換行（英文、大字級、寬鬆密度時），面板最小寬度不會被這排按鈕撐大
+        buttons = FlowLayout()
         self.btn: dict[str, QPushButton] = {}
         for key, handler in (
             ("add", lambda: add_rule(ctx, self.window())),
@@ -664,13 +706,16 @@ class NoisePanel(QWidget):
             ("up", lambda: self.move_selected(-1)),
             ("down", lambda: self.move_selected(1)),
         ):
-            button = QPushButton(tr(f"noise.rule.{key}"))
+            button = QPushButton(MOVE_GLYPHS.get(key) or tr(f"noise.rule.{key}"))
             button.setObjectName(f"NoiseRule_{key}")
+            if key in MOVE_GLYPHS:  # 只有箭頭：說明放工具提示，螢幕閱讀器念「上移」不是念箭頭
+                button.setProperty("qcsRole", "icon")
+                button.setToolTip(tr(f"noise.rule.{key}"))
+                button.setAccessibleName(tr(f"noise.rule.{key}"))
             button.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # 滑鼠點擊不取得焦點
             button.clicked.connect(handler)
             buttons.addWidget(button)
             self.btn[key] = button
-        buttons.addStretch(1)
         body.addLayout(buttons)
         self.rules_note = QLabel(tr("noise.note.compose"))
         self.rules_note.setObjectName("NoiseRulesNote")
@@ -712,7 +757,7 @@ class NoisePanel(QWidget):
         prow.addWidget(self.load_button)
         prow.addWidget(self.delete_profile_button)
         body.addLayout(prow)
-        prow2 = QHBoxLayout()
+        prow2 = FlowLayout()  # 英文的「Save current settings…」一排放不下 365 px：換行
         for key, handler in (
             ("save", lambda: save_profile(ctx, self.window())),
             ("import", lambda: import_profile_file(ctx, self.window())),
@@ -722,7 +767,6 @@ class NoisePanel(QWidget):
             button.setObjectName(f"NoiseProfile_{key}")
             button.clicked.connect(handler)
             prow2.addWidget(button)
-        prow2.addStretch(1)
         body.addLayout(prow2)
         self.profile_warnings = QLabel("")
         self.profile_warnings.setObjectName("NoiseProfileWarnings")
@@ -804,11 +848,12 @@ class NoisePanel(QWidget):
             _fit_probability_slider(slider, spin.value())
             slider.setEnabled(not using_backend)
             set_field_state(slider, "inactive" if using_backend else None, reason)
-        self.quick.setText(
-            tr("noise.quick.ignored", name=name) if using_backend else tr("noise.quick.summary")
-        )
-        self.quick.setToolTip("" if using_backend else tr("noise.quick.summary.tip"))
-        set_role(self.quick, "notice" if using_backend else "muted")
+        if using_backend:
+            self.backend_notice.set_message(
+                "info", tr("noise.quick.ignored.title", name=name), tr("noise.quick.ignored")
+            )
+        self.backend_notice.setVisible(using_backend)
+        self.quick.setVisible(not using_backend)
 
     def _gates_text(self, rule: NoiseRule) -> str:
         if rule.channel == READOUT:

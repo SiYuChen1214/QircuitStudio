@@ -26,7 +26,8 @@ from qcs.core.noise.fake import fake_backend_name
 from qcs.core.sim.backends import SAMPLING_BACKENDS, effective_backend_id
 from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.controls import SegmentedControl
-from qcs.gui.widgets.field_state import set_field_state, set_role
+from qcs.gui.widgets.field_state import set_field_state
+from qcs.gui.widgets.inline_notice import InlineNotice
 from qcs.gui.widgets.scroll_fade import ScrollFade
 from qcs.gui.widgets.switch import InkSwitch
 
@@ -135,6 +136,9 @@ class ExperimentCard(QWidget):
         self.noise_hint.setWordWrap(True)
         self.noise_hint.setProperty("qcsRole", "muted")
         form.addRow("", self.noise_hint)
+        # 用假後端時改顯示行內提示（和「雜訊」面板同一個元件）：p₁、p₂、e 不作用要一眼看得出來
+        self.noise_notice = InlineNotice("info", object_name="NoiseHintNotice")
+        form.addRow(self.noise_notice)  # 橫跨兩欄：放在欄位那一欄太窄，英文標題會折成兩行
 
         self.progress = QProgressBar()
         self.progress.setRange(0, 1000)
@@ -200,13 +204,16 @@ class ExperimentCard(QWidget):
                 spin, bool(s.get("sim.noise_enabled")) and self.advanced.isChecked()
             )
         self._form.setRowVisible(self.advanced, bool(s.get("sim.noise_enabled")))
-        self.noise_hint.setText(
-            self.ctx.tr("experiment.noise.hint.backend", name=backend)
-            if backend
-            else self.ctx.tr("experiment.noise.hint")
-        )
-        set_role(self.noise_hint, "notice" if backend else "muted")
-        self._form.setRowVisible(self.noise_hint, bool(s.get("sim.noise_enabled")))
+        self.noise_hint.setText(self.ctx.tr("experiment.noise.hint"))
+        if backend:
+            self.noise_notice.set_message(
+                "info",
+                self.ctx.tr("noise.quick.ignored.title", name=backend),
+                self.ctx.tr("experiment.noise.hint.backend"),
+            )
+        noise_on = bool(s.get("sim.noise_enabled"))
+        self._form.setRowVisible(self.noise_hint, noise_on and not backend)
+        self._form.setRowVisible(self.noise_notice, noise_on and bool(backend))
         arrow = "▾" if self.advanced.isChecked() else "▸"
         self.advanced.setText(f"{arrow} {self.ctx.tr('experiment.advanced')}")
         for w in widgets:

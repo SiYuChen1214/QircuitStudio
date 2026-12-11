@@ -34,7 +34,8 @@ def test_a_very_long_gate_summary_is_capped_not_pushing_everything_away(gui) -> 
 
 
 def test_noise_panel_fits_a_365px_wide_dock(gui) -> None:
-    """實測：設定檔下拉選單的最小寬度被名稱撐到 252 px，整個面板最小寬度 400 px，右邊被切掉。"""
+    """實測：設定檔下拉選單的最小寬度被名稱撐到 252 px，整個面板最小寬度 400 px，右邊被切掉。
+    第四份審查要求留出真正的餘裕：英文、寬鬆密度的版本見 test_noise_panel_layout.py。"""
     shown_window(gui)
     dock = gui.window.docking.docks["noise.editor"]
     dock.toggleView(True)
@@ -42,9 +43,9 @@ def test_noise_panel_fits_a_365px_wide_dock(gui) -> None:
     QApplication.processEvents()
     panel = dock.widget()
     scroll = panel.findChild(QScrollArea)
-    assert scroll.widget().minimumSizeHint().width() <= 365
+    assert scroll.widget().minimumSizeHint().width() <= 340
     panel.profiles.addItem("一個名稱非常非常非常非常長的雜訊設定檔")
-    assert scroll.widget().minimumSizeHint().width() <= 365
+    assert scroll.widget().minimumSizeHint().width() <= 340
 
 
 def test_histogram_legend_sits_above_the_axes_not_over_the_bars() -> None:
