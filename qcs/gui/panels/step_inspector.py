@@ -76,6 +76,7 @@ from qcs.gui.jobs.inspector_job import InspectorRunner, wait_for_jobs
 from qcs.gui.metrics import space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.inspector_checks import ChecksPage
+from qcs.gui.panels.inspector_optimize import OptimizePage
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
@@ -93,7 +94,7 @@ PHASE_HIGHLIGHT = 1e-6  # 相位差超過這個值才標示（浮點誤差不算
 MAX_PHASE_ROWS = 32
 ANIM_MS = 520  # 柔和一點：太短會有「彈」過去的生硬感
 INITIAL_BLOCH_VIEW = (30.0, 40.0)
-PAGES = ("metrics", "prob", "phase", "entangle", "checks")
+PAGES = ("metrics", "prob", "phase", "entangle", "checks", "optimize")
 PARTITION_LIST_MAX = 4  # A、B 的位元超過這麼多個就縮寫成「q0…q7（8 個）」
 TIP_ROLE = Qt.ItemDataRole.UserRole + 1  # 表格格子的提示：(標題, 內文)
 _CONNECTED = False
@@ -344,6 +345,8 @@ class StepInspectorPanel(QWidget):
         self.pages.addWidget(self._make_entangle_page())
         self.checks_page = ChecksPage(ctx, self.insp)
         self.pages.addWidget(self.checks_page)
+        self.optimize_page = OptimizePage(ctx, self.insp)
+        self.pages.addWidget(self.optimize_page)
         self.stack.addWidget(content)
         body.addWidget(host, 1)
 
@@ -354,6 +357,7 @@ class StepInspectorPanel(QWidget):
             insp.changed.connect(self._on_changed),
             insp.curve_changed.connect(self._on_curve_changed),
             insp.checks_changed.connect(self._on_checks_changed),
+            ctx.document.changed.connect(self._on_document_for_hints),
             ctx.settings.changed.connect(self._on_setting),
         ]
         self.destroyed.connect(lambda *_a, d=disconnectors, i=insp: _teardown(d, i))
@@ -909,6 +913,7 @@ class StepInspectorPanel(QWidget):
             "phase": self._render_phase,
             "entangle": self._render_entangle,
             "checks": lambda _pair: self.checks_page.refresh(),
+            "optimize": lambda _pair: self.optimize_page.refresh(),
         }[page](pair)
 
     def _angle_unit(self) -> str:
@@ -1250,6 +1255,15 @@ class StepInspectorPanel(QWidget):
             anim.start()
 
     # 糾纏 ---------------------------------------------------
+    def _on_document_for_hints(self, _revision: int) -> None:
+        """最佳化頁只看電路、不等時間軸：電路一改就重畫（不然新時間軸算好前會顯示過期的提示）。"""
+        if (
+            self.isVisible()
+            and self.page_control.value == "optimize"
+            and self.stack.currentIndex() == 1
+        ):
+            self.optimize_page.refresh()
+
     def _on_checks_changed(self) -> None:
         """斷點、斷言改了（不動 revision，所以不會經過一般的重畫）：重畫檢查頁與狀態列。"""
         self._page_dirty["checks"] = True

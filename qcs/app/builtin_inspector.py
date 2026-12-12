@@ -43,6 +43,11 @@ def _step_speed(ctx: CommandContext, direction: int) -> None:
     ctx.app.settings.set("inspect.speed", SPEEDS[max(0, min(len(SPEEDS) - 1, i + direction))])
 
 
+def _can_optimize(ctx: CommandContext, only_selected: bool) -> bool:
+    insp = inspector_of(ctx.app)
+    return insp.selected_hint is not None if only_selected else bool(insp.hints())
+
+
 def register(api: PluginAPI) -> None:
     api.settings.register(SettingSpec(
         id="inspect.speed", type="enum", default="1", choices=SPEEDS,
@@ -149,6 +154,17 @@ def register(api: PluginAPI) -> None:
         in_menu=False,  # 「檢查」頁上的按鈕；游標在第 0 步（初始態）時沒有閘可以設
         keywords=("inspector", "breakpoint", "檢視器", "斷點", "停下", "逐步"),
     ))  # fmt: skip
+    for cid, only_selected in (
+        ("inspect.optimize_selected", True),
+        ("inspect.optimize_all", False),
+    ):
+        c.register(Command(
+            id=cid, title_key=f"cmd.{cid}", category="cat.simulation",
+            handler=lambda ctx, o=only_selected: _show(ctx).apply_hints(only_selected=o),
+            when=lambda ctx, o=only_selected: _can_optimize(ctx, o),
+            in_menu=False,  # 「最佳化」頁上的按鈕；只放命令面板
+            keywords=("inspector", "optimize", "cancel", "merge", "檢視器", "最佳化", "抵消", "合併"),
+        ))  # fmt: skip
     for cid, direction in (("inspect.speed_up", 1), ("inspect.speed_down", -1)):
         c.register(Command(
             id=cid, title_key=f"cmd.{cid}", category="cat.simulation",

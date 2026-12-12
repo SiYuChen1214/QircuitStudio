@@ -376,6 +376,23 @@ def step_checks(env: Env) -> None:
     save(panel, "step-inspector-checks.png")
 
 
+def step_optimize(env: Env) -> None:
+    """最佳化頁（階段 5f 第 3 批）：兩組可抵消、一組可合併，點一列時畫布上那兩個閘被選取。"""
+    from qcs.app.edits import AddOperation
+
+    panel = _inspector(env)
+    for gate, qubits, params in (
+        ("h", (0,), None), ("h", (0,), None), ("rz", (1,), ("0.25",)), ("rz", (1,), ("pi/4",)),
+        ("s", (0,), None), ("sdg", (0,), None), ("cx", (0, 1), None),
+    ):  # fmt: skip
+        env.ctx.document.execute(AddOperation(gate, qubits, params=params))
+    pump(env.app, 1.0)
+    _show_page(env, panel, "optimize")
+    panel.optimize_page.table.selectRow(1)
+    pump(env.app, 1.5)
+    save(panel, "step-inspector-optimize.png")
+
+
 SHOTS: dict[str, Callable[[Env], None]] = {
     "advanced": advanced,
     "info": info,
@@ -393,6 +410,7 @@ SHOTS: dict[str, Callable[[Env], None]] = {
     "step_pinned": step_pinned,
     "step_entangle": step_entangle,
     "step_checks": step_checks,
+    "step_optimize": step_optimize,
 }
 
 

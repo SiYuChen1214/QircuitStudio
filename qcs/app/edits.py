@@ -16,6 +16,7 @@ from qcs.core.gates.custom import (
     validate_definition,
     validate_name,
 )
+from qcs.core.inspector.optimize import Hint, apply_hints
 from qcs.core.messages import lmsg
 from qcs.core.model import CircuitModel
 from qcs.core.model.circuit import MAX_QUBITS
@@ -662,3 +663,16 @@ class PasteOperations(SnapshotEdit):
             op = model.new_operation(gate, qubits, params, clbits=clbits, condition=condition)
             model.operations.append(op)
             self.created_ids.append(op.id)
+
+
+class ApplyOptimization(SnapshotEdit):
+    """套用逐步檢視的最佳化提示（抵消或合併相鄰的閘）。一次可以套用好幾筆，Undo 一次全部還原。"""
+
+    label_key = "edit.optimize"
+
+    def __init__(self, hints: list[Hint]) -> None:
+        super().__init__()
+        self.hints = list(hints)
+
+    def _mutate(self, model: CircuitModel) -> None:
+        apply_hints(model, self.hints)

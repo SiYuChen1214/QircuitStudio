@@ -840,6 +840,8 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 - 存檔：專案檔第 6 版的 `inspector` 欄位（`InspectorData`；`to_dict` 沒內容就不寫，`from_dict` 逐欄驗證型別、列舉、id 唯一、門檻 0～1、數量上限，壞了拋 `ValueError`，`project.from_dict` 轉成 `FormatError`）。斷點、斷言、基準都用 op id 記，不用步驟編號。`StepInspector.export_data()`／`load_data()` 由 `current_project`、`open_project_from`、`new_project`、當機復原 `restore_into` 呼叫（`load_data` 要在電路載入之後，基準才找得到步驟）。
 - 「改了斷點但電路沒動」：`Document.touch_extras()` 把 `extras_revision` 加 1 並標成未存變更，**不動 `revision`**（動了時間軸與所有結果都會被當成過期重算）；自動儲存用 `Document.version_key = (revision, extras_revision)` 判斷寫過沒有。
 
+**電路最佳化提示（階段 5f 第 3 批）**：`core/inspector/optimize.py`（不依賴 Qt）。`find_hints(model)` 依 `execution_order` 掃過操作，用「每條線上最後碰到它的操作」判斷緊鄰：一個操作的所有位元，最後碰到它們的必須是同一個操作、而且位元集合一樣，才拿來比對（所以隔板、測量、其他閘都會擋住；帶條件的閘與自訂閘不碰）。比對規則是資料表：`SELF_INVERSE`、`INVERSE_OF`、`MERGEABLE`（角度相加）、`SYMMETRIC`（CZ、SWAP、CP、RXX/RYY/RZZ 位元可對調）。已經配成一組的操作不再配第二次，所以提示互不重疊，而且每一筆各自成立。為什麼不判斷交換：寧可少標、不能錯，保證套用前後 Operator 完全相同（測試用 Qiskit 與 hypothesis 驗證）。套用走 `ApplyOptimization`（`SnapshotEdit`，所以可以 Undo）：`apply_hints` 先對**原本的電路**驗證整組提示、再依序套用，不能每套一筆就重新找（前一筆套用後會出現新的相鄰組合，讓後面的提示被重新分組而失效）。`StepInspector.hints()` 以 revision 快取；`select_hint()` 用一般的 `ctx.selection` 高亮畫布上的兩個閘，沒有新的畫布繪圖程式。
+
 **糾纏曲線（階段 5f）**：`core/inspector/entanglement.py` 是「一串態 → 一條曲線」的通用函式，不綁電路（階段 8 的時間演化可以直接用）。對二分 A｜B 算兩種量，一次都算好，介面切換只重畫：
 - 子系統熵 S(ρ_A)（位元）：純態用 Schmidt 係數（SVD），s 是奇異值，S = −Σ s² log₂ s²；混態用部分跡（`einsum`）後的 von Neumann 熵。**混態時 S 也包含古典混合**（測量後的整體態、雜訊態），不是純粹的糾纏，介面上會註明；每一點帶 `pure` 旗標，圖上混態的點是空心的。
 - 對數負性 E_N = log₂‖ρ^(T_A)‖₁：純態有閉式 2 log₂(Σ s)（等於 ½ 階 Rényi 熵，一般**不等於** S）；混態用部分轉置後的特徵值。E_N 是糾纏單調量，古典混合不會讓它變大。

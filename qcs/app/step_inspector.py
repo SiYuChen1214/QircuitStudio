@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from qcs.app.edits import ApplyOptimization
 from qcs.core.events import Signal
 from qcs.core.inspector import (
     IDEAL,
@@ -27,6 +28,7 @@ from qcs.core.inspector import (
     Timeline,
     checks,
     execution_order,
+    optimize,
 )
 from qcs.core.inspector.entanglement import (
     ENTROPY,
@@ -127,6 +129,8 @@ class StepInspector:
         self.base_pinned = False  # 使用者有沒有按過圖釘（沒按過就不存基準）
         self.break_hit: BreakHit | None = None
         self.checks_changed = Signal()
+        self._hints_cache: tuple[int, list[optimize.Hint]] | None = None
+        self.selected_hint: int | None = None
         self._assertion_cache: tuple[tuple[int, int], list] | None = None
         self._override_key: tuple | None = None
         # 使用者動過游標之後為 True：就算切去看別的分頁（檢視器面板被蓋住），其他面板也繼續顯示游標那一步；
@@ -306,6 +310,32 @@ class StepInspector:
         self.pinned_kind = kind
         self.mode = MODE_PINNED
         self._notify()
+
+    # ── 最佳化提示（階段 5f 第 3 批）──────────────────
+    def hints(self) -> list[optimize.Hint]:
+        """目前電路裡可抵消、可合併的相鄰閘；同一個 revision 只找一次。"""
+        revision = self.ctx.document.revision
+        if self._hints_cache is None or self._hints_cache[0] != revision:
+            self._hints_cache = (revision, optimize.find_hints(self.ctx.document.model))
+        return self._hints_cache[1]
+
+    def select_hint(self, index: int | None) -> None:
+        """面板上點了第 index 筆提示：畫布上高亮那兩個閘（用一般的選取，沒有新的畫布程式）。"""
+        hints = self.hints()
+        self.selected_hint = index if index is not None and 0 <= index < len(hints) else None
+        ids = set(hints[self.selected_hint].op_ids) if self.selected_hint is not None else set()
+        self.ctx.selection.set(ids)
+
+    def apply_hints(self, *, only_selected: bool) -> int:
+        """套用提示（一次編輯，Undo 一次全部還原）；回傳套用了幾筆。"""
+        hints = self.hints()
+        if only_selected:
+            hints = [hints[self.selected_hint]] if self.selected_hint is not None else []
+        if not hints:
+            raise ValueError(lmsg("core.inspector.optimize.01"))
+        self.ctx.document.execute(ApplyOptimization(hints))
+        self.selected_hint = None
+        return len(hints)
 
     # ── 檢查：條件式斷點與量子態斷言 ──────────────────
     def _breakpoint_hits(self) -> list[checks.Breakpoint]:

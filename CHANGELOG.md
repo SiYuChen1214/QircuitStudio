@@ -40,6 +40,19 @@
 
 - 樣式片段：`#tabsMenuButton` 的圖示改由樣式表的 `qproperty-icon` 指定，`::menu-indicator` 不畫；要換圖示的片段寫同一個屬性即可。
 
+## 2026-12-10（階段 5f 第 3 批：電路最佳化提示）
+
+### 新增
+
+- **「最佳化」頁**（逐步檢視右邊第六頁）：列出電路裡可以簡化的相鄰閘，每列有類型（可抵消／可合併）、說明與步驟。只提示、不自動改；**點一列**，畫布上那兩個閘被選取高亮（用一般的選取，不新增畫布繪圖程式；選兩個閘不會移動逐步檢視的游標）；「套用選取」或「全部套用」才改電路，各是一次編輯，**Undo 一次全部還原**。
+  - **可抵消**：相鄰、同位元的自逆閘（H、X、Y、Z、CX、CY、CZ、CH、SWAP、ECR、CCX、CSWAP、C³X、MCX）兩個一樣的，或互逆閘 S·S†、T·T†、√X·√X†。CZ、SWAP 對調位元仍算同一個閘。S·S 不是抵消（是 Z），不會標。
+  - **可合併**：相鄰、同位元的 RX、RY、RZ、P、CRX、CRY、CRZ、CP、RXX、RYY、RZZ，角度相加；兩邊都是數字就直接算，否則寫成 `(a)+(b)`（之後照常由 `core.expr` 解析）。
+  - **很保守**：兩個閘要在每一條共同的線上緊鄰；中間隔著任何碰到這些位元的操作（隔板、測量、重置、別的閘）就不提示；帶條件的閘、自訂閘不碰；不去判斷交換（commute）。寧可少標、不能標錯。提示之間互不重疊，每一筆各自成立。
+  - 套用前會對目前的電路重新驗證：電路已經改了、提示失效就說明並拒絕，不亂改。一次套用多筆時，先對原電路全部驗證再依序套用（前一筆套用後會出現新的相鄰組合，不能每筆都重新分組）。
+- 核心 `qcs/core/inspector/optimize.py`（不依賴 Qt）：`find_hints(model)`、`apply_hints`、`describe`；編輯命令 `ApplyOptimization`（`qcs/app/edits.py`）。命令 `inspect.optimize_selected`、`inspect.optimize_all`（只放命令面板）。
+- 樣式選擇器（公開的 API）：`#InspectOptimizePage`、`#InspectHints`、`#InspectOptimizeNote`（`qcsRole="muted"`）、`#InspectOptimizeEmpty`（`qcsRole="muted"`）、`#InspectOptimizeApply`、`#InspectOptimizeApplyAll`。
+- 測試：`tests/reference/test_inspector_optimize.py`（每一種規則的預期提示；每一筆提示套用前後的 Operator 用 Qiskit 驗證完全相同（< 1e-12）；不該標的 13 種情況（被隔開、隔板、測量、不同軸、CX 反過來、S·S、控制位元順序不同…）；hypothesis 隨機電路（含互逆、對調位元、旋轉）每一筆單獨與全部套用後 Operator 不變、提示互不重疊；套用全部遇到新相鄰組合；舊提示失效時拒絕；Undo 還原快照）、`tests/gui/test_inspector_optimize_gui.py`（列表、點列選取畫布上的閘且不動游標、套用選取＋Undo、全部套用一次 Undo、沒東西時命令停用）。截圖 `step-inspector-optimize.png`（`tools\screenshot_docs.py step_optimize`）。
+
 ## 2026-12-10（階段 5f 第 2 批：條件式斷點、量子態斷言、專案檔第 6 版）
 
 ### 新增
