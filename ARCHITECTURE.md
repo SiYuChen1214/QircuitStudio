@@ -592,7 +592,7 @@ plugins/
 # plugin.toml
 id = "com.example.my-gates"
 name = "我的自訂閘"
-version = "0.1.0"
+version = "1.0.0"
 api_version = "1"             # 和主程式的外掛 API 主版本相符才會載入
 description = "新增 √SWAP 閘和一個 W 態範本"
 gui = false                   # true 表示會用到 Qt（可以註冊面板）

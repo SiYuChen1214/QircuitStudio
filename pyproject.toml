@@ -1,6 +1,6 @@
 [project]
 name = "qcircuitstudio"
-version = "0.1.0"
+version = "1.0.0"
 description = "Windows 桌面量子電路編輯與模擬程式"
 requires-python = ">=3.11"
 
