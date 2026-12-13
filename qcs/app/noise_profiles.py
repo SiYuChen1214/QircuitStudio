@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -19,13 +20,14 @@ from qcs.core.noise.profile_io import NoiseFormatError, from_file_dict, to_file_
 
 _BAD_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 EXTENSION = ".json"
+_MAX_STEM = 60
 
 
 def slugify(name: str) -> str:
     slug = _BAD_CHARS.sub("", name).strip().strip(".")
     if not slug or slug.lower() in ("con", "nul", "prn", "aux"):
         raise ValueError(lmsg("app.noise_profiles.01"))
-    return slug[:60]
+    return slug[:_MAX_STEM]
 
 
 def read_profile(path: Path) -> NoiseProfile:
@@ -44,45 +46,71 @@ class NoiseProfileStore:
         self.folder = folder
         self.changed = Signal()
 
-    def _path(self, name: str) -> Path:
-        return self.folder / f"{slugify(name)}{EXTENSION}"
-
-    def list_profiles(self) -> tuple[list[NoiseProfile], list[str]]:
-        """（依名稱排序的雜訊設定, 壞掉的檔案的警告）。"""
-        found: list[NoiseProfile] = []
-        warnings: list[str] = []
+    def _entries(self, warnings: list[str]) -> Iterator[tuple[Path, NoiseProfile]]:
         if not self.folder.is_dir():
-            return found, warnings
+            return
         for path in sorted(self.folder.glob(f"*{EXTENSION}")):
             try:
                 profile = read_profile(path)
             except NoiseFormatError as exc:
                 warnings.append(lmsg("app.noise_profiles.04", name=path.name, exc=exc))
                 continue
-            found.append(profile if profile.name else replace(profile, name=path.stem))
+            yield path, profile if profile.name else replace(profile, name=path.stem)
+
+    def _existing_path(self, name: str) -> Path | None:
+        # 只能依檔內的完整名稱認定同一份設定；清理過的檔名不一定唯一。
+        return next((path for path, profile in self._entries([]) if profile.name == name), None)
+
+    def _new_path(self, slug: str) -> Path:
+        # 壞檔也會占用檔名。保留大小寫不同的名稱，即使資料夾日後搬到 Windows。
+        taken = (
+            {p.name.casefold() for p in self.folder.iterdir()} if self.folder.is_dir() else set()
+        )
+        path = self.folder / f"{slug}{EXTENSION}"
+        number = 2
+        while path.name.casefold() in taken or path.exists():
+            suffix = f"-{number}"
+            path = self.folder / f"{slug[: _MAX_STEM - len(suffix)]}{suffix}{EXTENSION}"
+            number += 1
+        return path
+
+    def list_profiles(self) -> tuple[list[NoiseProfile], list[str]]:
+        """（依名稱排序的雜訊設定, 壞掉的檔案的警告）。"""
+        warnings: list[str] = []
+        found = [profile for _, profile in self._entries(warnings)]
         found.sort(key=lambda p: p.name.lower())
         return found, warnings
 
     def get(self, name: str) -> NoiseProfile | None:
-        return next((p for p in self.list_profiles()[0] if p.name == name), None)
+        return next((p for _, p in self._entries([]) if p.name == name), None)
 
     def save(self, profile: NoiseProfile, name: str | None = None) -> Path:
         """用 name（沒給就用設定自己的名稱）存成檔案；同名的會被取代。"""
         name = (name if name is not None else profile.name).strip()
-        path = self._path(name)
+        slug = slugify(name)
+        path = self._existing_path(name) or self._new_path(slug)
         write_json(path, to_file_dict(replace(profile, name=name)))
         self.changed.emit()
         return path
 
     def delete(self, name: str) -> None:
-        self._path(name).unlink(missing_ok=True)
+        path = self._existing_path(name)
+        if path is None:
+            return
+        path.unlink(missing_ok=True)
         self.changed.emit()
 
-    def import_file(self, path: Path) -> NoiseProfile:
-        """把別人給的雜訊設定檔存進自己的清單。名稱用檔案裡的，沒有就用檔名。"""
+    def import_file(
+        self, path: Path, *, confirm_overwrite: Callable[[str], bool] | None = None
+    ) -> NoiseProfile | None:
+        """匯入前確認同名取代；未同意就回傳 None，不寫入也不套用。"""
         profile = read_profile(path)
-        if not profile.name:
-            profile = replace(profile, name=path.stem)
+        name = profile.name.strip() or path.stem.strip()
+        if self._existing_path(name) is not None and (
+            confirm_overwrite is None or not confirm_overwrite(name)
+        ):
+            return None
+        profile = replace(profile, name=name)
         self.save(profile)
         return profile
 

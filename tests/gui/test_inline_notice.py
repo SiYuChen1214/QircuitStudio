@@ -71,6 +71,16 @@ def test_each_tone_paints_its_own_background_and_icon(themed, qtbot, theme_id, c
         assert len(icon_pixels(notice, t[f"notice.{tone}.icon"])) >= 8, tone
 
 
+def assert_first_line_aligned(notice: InlineNotice) -> None:
+    # 中英混排的標題在窄欄可能換行。先確認文字沒有被壓扁或拉高，再量第一行而非整段的中心。
+    first = notice.title_label if notice.title() else notice.text_label
+    for label in (notice.title_label, notice.text_label):
+        if label.isVisible():
+            assert label.height() == label.heightForWidth(label.width())
+    first_mid = first.geometry().top() + (first.fontMetrics().height() - 1) // 2
+    assert abs(notice.icon.geometry().center().y() - first_mid) <= 1
+
+
 def test_the_icon_is_drawn_once_and_lines_up_with_the_first_line(themed, qtbot) -> None:
     """回歸：background-repeat 寫在另一條規則時，Qt 不合併，圖示會上下重複貼兩次。"""
     ctx, theme = themed
@@ -80,10 +90,11 @@ def test_the_icon_is_drawn_once_and_lines_up_with_the_first_line(themed, qtbot) 
     _root = stage(qtbot, notice)
     size = int(t["notice.icon-size"])
     rows = sorted({y for _, y in icon_pixels(notice, t["notice.info.icon"])})
-    assert rows and rows[-1] - rows[0] <= size, rows
-    icon_mid = notice.icon.geometry().center().y()
-    title_mid = notice.title_label.geometry().center().y()
-    assert abs(icon_mid - title_mid) <= 1
+    # grab 的列號是實體像素，樣式權杖和元件的幾何位置則是邏輯像素。
+    dpr = notice.icon.devicePixelRatioF()
+    assert rows and (rows[-1] - rows[0]) / dpr <= size, rows
+    assert abs((rows[0] + rows[-1] + 1) / (2 * dpr) - notice.icon.height() / 2) <= 1
+    assert_first_line_aligned(notice)
     # 圖示和文字之間有間距（樣式表的 margin-right），文字不會貼著圖示
     gap = notice.title_label.geometry().left() - (notice.icon.geometry().left() + size)
     assert gap >= int(t["space.2"]) - 1
@@ -158,4 +169,24 @@ def test_the_icon_stays_aligned_after_the_font_size_changes(themed, qtbot) -> No
     margins = icon.contentsMargins()
     assert icon.width() - margins.left() - margins.right() == size
     assert icon.height() == max(notice.title_label.fontMetrics().height(), size)
-    assert abs(icon.geometry().center().y() - notice.title_label.geometry().center().y()) <= 1
+    assert_first_line_aligned(notice)
+
+
+def test_extra_height_stays_below_the_text_and_wrapping_can_shrink(themed, qtbot) -> None:
+    notice = InlineNotice("info", "標題", "說明")
+    root = stage(qtbot, notice)
+    root.resize(root.width(), 360)
+    QApplication.processEvents()
+    # 單行標題仍直接比兩個元件的中心；多餘高度不可讓標題垂直置中而離開圖示。
+    icon_mid = notice.icon.geometry().center().y()
+    assert abs(icon_mid - notice.title_label.geometry().center().y()) <= 1
+    assert_first_line_aligned(notice)
+
+    notice.set_message("info", "", "這段文字在窄欄需要換行。" * 5)
+    QApplication.processEvents()
+    assert_first_line_aligned(notice)
+    narrow_height = notice.minimumSizeHint().height()
+    root.setFixedWidth(720)
+    QApplication.processEvents()
+    assert_first_line_aligned(notice)
+    assert notice.minimumSizeHint().height() < narrow_height

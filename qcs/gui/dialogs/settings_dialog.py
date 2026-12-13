@@ -7,9 +7,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QColorDialog,
     QComboBox,
@@ -21,6 +22,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QStyle,
+    QStyleOptionComboBox,
     QVBoxLayout,
     QWidget,
 )
@@ -28,8 +31,16 @@ from PySide6.QtWidgets import (
 from qcs.app.context import AppContext
 from qcs.app.settings import SettingSpec, validate_value
 from qcs.app.settings_search import SettingsPage, choice_label, search, sections
-from qcs.gui.metrics import SETTINGS_COLOR_FIELD_MAX_WIDTH, SETTINGS_SWATCH_SIZE, space
+from qcs.gui.metrics import (
+    SETTINGS_CHOICE_MAX,
+    SETTINGS_COLOR_FIELD_MAX_WIDTH,
+    SETTINGS_EDITOR_MAX,
+    SETTINGS_SWATCH_SIZE,
+    SETTINGS_WIDE_ROW,
+    space,
+)
 from qcs.gui.motion import MotionDialog
+from qcs.gui.widgets.anim import tokens_of
 from qcs.gui.widgets.field_state import set_field_state
 
 INT_MIN, INT_MAX = -2_147_483_648, 2_147_483_647
@@ -46,6 +57,27 @@ def constraint_text(ctx: AppContext, spec: SettingSpec) -> str:
     return ctx.tr("settings.invalid.generic")
 
 
+class _SettingChoice(QComboBox):
+    """依套完樣式後的實際文字區計算寬度；Qt 的預設提示可能少算箭頭或中文標點。"""
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        option.rect = QRect(0, 0, hint.width(), hint.height())
+        style = self.style()
+        text_area = style.subControlRect(
+            QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, self
+        )
+        metrics = self.fontMetrics()
+        text_width = max(
+            (metrics.horizontalAdvance(self.itemText(i)) for i in range(self.count())), default=0
+        )
+        margin = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, option, self)
+        hint.setWidth(hint.width() + max(0, text_width + 2 * margin - text_area.width()))
+        return hint
+
+
 class SettingRow(QFrame):
     """一項設定：標題、說明、編輯器、還原預設。編輯器依型別產生。"""
 
@@ -59,11 +91,19 @@ class SettingRow(QFrame):
         outer.setContentsMargins(0, space(self.ctx, 1.5), 0, space(self.ctx, 1.5))
         outer.setSpacing(space(self.ctx, 1))
 
+        self._row = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self._row.setSpacing(space(ctx, 2))
+        outer.addLayout(self._row)
+        self._labels = QWidget(self)
+        labels = QVBoxLayout(self._labels)
+        labels.setContentsMargins(0, 0, 0, 0)
+        labels.setSpacing(space(ctx, 1))
         head = QHBoxLayout()
         title = QLabel(ctx.tr(spec.title_key))
         title.setObjectName("SettingTitle")
         title.setProperty("qcsRole", "title")
-        head.addWidget(title)
+        title.setWordWrap(True)
+        head.addWidget(title, 1)
         if spec.requires_restart:
             badge = QLabel(ctx.tr("settings.restart"))
             badge.setProperty("qcsRole", "muted")
@@ -71,32 +111,76 @@ class SettingRow(QFrame):
         if spec.owner != "builtin":
             badge = QLabel(ctx.tr("settings.owner", owner=spec.owner))
             badge.setProperty("qcsRole", "muted")
+            badge.setWordWrap(True)
             head.addWidget(badge)
-        head.addStretch(1)
-        self.reset_button = QPushButton(ctx.tr("settings.reset"))
-        self.reset_button.setObjectName("SettingReset")
-        self.reset_button.setFlat(True)
-        self.reset_button.clicked.connect(self._reset)
-        head.addWidget(self.reset_button)
-        outer.addLayout(head)
-
+        labels.addLayout(head)
         if spec.description_key:
             desc = QLabel(ctx.tr(spec.description_key))
             desc.setWordWrap(True)
             desc.setProperty("qcsRole", "muted")
-            outer.addWidget(desc)
+            labels.addWidget(desc)
+        self._row.addWidget(self._labels, 1)
+
+        self._actions = QWidget(self)
+        editor_layout = QVBoxLayout(self._actions)
+        editor_layout.setContentsMargins(0, 0, 0, 0)
+        editor_layout.setSpacing(space(ctx, 1))
+        self._build_editor(editor_layout)
+        title.setBuddy(self.editor)
+        self.reset_button = QPushButton(ctx.tr("settings.reset"))
+        self.reset_button.setObjectName("SettingReset")
+        self.reset_button.setFlat(True)
+        self.reset_button.setProperty("qcsRole", "secondary-action")
+        self.reset_button.clicked.connect(self._reset)
+        if not spec.page:
+            editor_layout.addWidget(self.reset_button, 0, Qt.AlignmentFlag.AlignRight)
+        else:
+            self.reset_button.hide()
+        self._row.addWidget(
+            self._actions, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
 
         self.error = QLabel("")
         self.error.setObjectName("SettingError")
-        self.error.setProperty("qcsRole", "error")  # 和打錯那一格的紅框同色
+        self.error.setProperty("qcsRole", "error")
         self.error.setWordWrap(True)
         self.error.hide()
-
-        self._build_editor(outer)
         outer.addWidget(self.error)
         self.sync()
 
     # ── 編輯器 ─────────────────────────────────────────
+    def minimumSizeHint(self) -> QSize:
+        # 讓可捲動區的寬度能縮到改排上下兩列，不要被橫排時的最小寬度撐住。
+        hint = super().minimumSizeHint()
+        hint.setWidth(self._actions.minimumSizeHint().width())
+        return hint
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        width = event.size().width()
+        threshold = max(
+            SETTINGS_WIDE_ROW,
+            self._labels.minimumSizeHint().width()
+            + self._actions.sizeHint().width()
+            + space(self.ctx, 4),
+        )
+        direction = (
+            QBoxLayout.Direction.LeftToRight
+            if width >= threshold
+            else QBoxLayout.Direction.TopToBottom
+        )
+        if self._row.direction() != direction:
+            self._row.setDirection(direction)
+            align = (
+                Qt.AlignmentFlag.AlignRight
+                if direction == QBoxLayout.Direction.LeftToRight
+                else Qt.AlignmentFlag.AlignLeft
+            )
+            self._row.setAlignment(self._actions, align | Qt.AlignmentFlag.AlignTop)
+            self._row.setSpacing(
+                space(self.ctx, 4 if direction == QBoxLayout.Direction.LeftToRight else 2)
+            )
+
     def _build_editor(self, layout: QVBoxLayout) -> None:
         spec, ctx = self.spec, self.ctx
         if spec.page:
@@ -135,7 +219,7 @@ class SettingRow(QFrame):
             dspin.valueChanged.connect(self._commit)
             self.editor = dspin
         elif spec.type == "enum":
-            combo = QComboBox()
+            combo = _SettingChoice()
             for choice in spec.choices or ():
                 combo.addItem(choice_label(ctx, spec, choice), choice)
             combo.currentIndexChanged.connect(self._commit)
@@ -150,6 +234,7 @@ class SettingRow(QFrame):
             line.textChanged.connect(self._check_typing)
             line.editingFinished.connect(self._commit)
             self.editor = line
+            line.setObjectName("SettingEditor")
             pick = QPushButton(ctx.tr("settings.color.pick"))
             pick.clicked.connect(self._pick_color)
             row.addWidget(line)
@@ -166,9 +251,23 @@ class SettingRow(QFrame):
                 line.editingFinished.connect(self._commit)
             self.editor = line
         self.editor.setObjectName("SettingEditor")
-        row.addWidget(self.editor, 1 if isinstance(self.editor, QLineEdit) else 0)
-        row.addStretch(1 if not isinstance(self.editor, QLineEdit) else 0)
+        self.editor.setMaximumWidth(
+            SETTINGS_CHOICE_MAX if spec.type == "enum" else SETTINGS_EDITOR_MAX
+        )
+        if spec.id in ("appearance.font_ui", "appearance.font_mono"):
+            # 留空才是自動，不能把實際字型寫進欄位，否則會在按 Enter 後變成手選。
+            self._refresh_font_hint()
+            if theme := ctx.services.get("theme"):
+                theme.changed.connect(self._refresh_font_hint)
+        row.addWidget(self.editor)
         layout.addLayout(row)
+
+    def _refresh_font_hint(self, *_args) -> None:
+        key = "font.sans" if self.spec.id == "appearance.font_ui" else "font.mono"
+        family = tokens_of(self.ctx)[key]
+        self.editor.setPlaceholderText(family)
+        width = self.editor.fontMetrics().horizontalAdvance(family) + space(self.ctx, 8)
+        self.editor.setMinimumWidth(min(width, SETTINGS_EDITOR_MAX))
 
     # ── 值 ↔ 編輯器 ────────────────────────────────────
     def sync(self) -> None:
@@ -195,7 +294,7 @@ class SettingRow(QFrame):
             editor.blockSignals(False)
 
     def _paint_swatch(self, value: str) -> None:
-        pix = QPixmap(22, 22)
+        pix = QPixmap(SETTINGS_SWATCH_SIZE, SETTINGS_SWATCH_SIZE)
         pix.fill(QColor(value) if value else Qt.GlobalColor.transparent)
         self.swatch.setPixmap(pix)
         self.swatch.setProperty("auto", not value)
@@ -362,5 +461,5 @@ class SettingsDialog(MotionDialog):
     @staticmethod
     def _heading(text: str) -> QLabel:
         label = QLabel(text)
-        label.setProperty("qcsRole", "heading")
+        label.setProperty("qcsRole", "muted")
         return label

@@ -53,6 +53,26 @@ def test_builtin_workspaces_show_the_right_panels(gui) -> None:
     assert "app.toolbar" in open_ids(gui)  # 回到別的工作區，工具列又出現
 
 
+def test_switching_away_does_not_reveal_result_tabs_about_to_close(gui, qtbot) -> None:
+    m, docking = manager(gui), gui.window.docking
+    assert m.switch("builtin.analysis")
+    assert docking.show_panel("results.statevector")
+    qtbot.waitUntil(lambda: docking.docks["results.statevector"].isVisible())
+    area = docking.docks["results.statevector"].dockAreaWidget()
+    became_visible = []
+    for name, dock in docking.docks.items():
+        if name != "results.statevector" and dock.dockAreaWidget() is area:
+            dock.visibilityChanged.connect(
+                lambda visible, name=name: became_visible.append(name) if visible else None
+            )
+
+    assert m.switch("builtin.code")
+    assert not became_visible
+    assert open_ids(gui) == {"app.toolbar", "circuit.canvas", "code.view"}
+    assert m.switch("builtin.analysis")
+    assert m._results_tab() == "results.statevector"
+
+
 def test_report_mode_uses_paper_theme_and_restores_it(gui) -> None:
     s = gui.ctx.settings
     s.set("appearance.theme", "dark")
@@ -135,6 +155,29 @@ def test_save_overwrite_needs_confirmation(gui, monkeypatch) -> None:
     monkeypatch.setattr(m, "_confirm_overwrite", lambda name: True)
     assert m.prompt_and_save()
     assert "code.view" not in m.ctx.workspaces.get("X").layout["open_panels"]
+
+
+def test_save_dialog_and_manager_preserve_an_existing_file_with_a_different_title(gui, monkeypatch):
+    m = manager(gui)
+    m.save_current("AB")
+    original = gui.ctx.workspaces.get("AB")
+    errors = []
+    monkeypatch.setattr(gui.ctx, "report_error", lambda _where, exc: errors.append(str(exc)))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_a, **_kw: ("A:B", True))
+    gui.window.docking.hide_panel("code.view")
+    assert not m.prompt_and_save()
+    assert errors and m.current == "user.AB"
+    assert gui.ctx.workspaces.get("AB") == original
+
+    dialog = WorkspaceDialog(m, gui.window)
+    dialog.fill(select="user.AB")
+    dialog.rename_selected()
+    assert m.current == "user.A:B" and dialog.selected() == ("user.A:B", False)
+    assert gui.ctx.workspaces.get("A:B").layout == original.layout
+    assert gui.ctx.workspaces.get("AB") is None
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *_a, **_kw: ("A:B", True))
+    gui.window.actions.actions["workspace.switch"].trigger()
+    assert m.current == "user.A:B" and "code.view" in open_ids(gui)
 
 
 def test_cannot_use_a_builtin_name(gui, monkeypatch) -> None:

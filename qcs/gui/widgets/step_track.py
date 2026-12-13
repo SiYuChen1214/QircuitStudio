@@ -1,5 +1,5 @@
 """步驟條：逐步檢視的步驟滑桿。蘋果形式的軌道（見 `apple_slider.py`），每一步（每個閘）一個圓點，
-走過的部分用強調色填滿，目前這一步是一顆白色大圓鈕。
+走過的部分用強調色填滿，目前這一步是帶光暈的藍色圓鈕。
 
 繼承 QSlider（objectName 照舊 "InspectSlider"）：range／value／valueChanged／方向鍵／Tab 焦點都照舊，
 原本把它當 QSlider 用的程式與測試不用改。差別只有畫法與滑鼠：
@@ -54,12 +54,13 @@ class StepTrack(AppleSlider):
         return self._base
 
     def base_ring_color_key(self) -> str:
-        """基準圈的顏色權杖。圓鈕永遠是白的：圈落在圓鈕上時用強調色；
-        其他地方用文字色（深色主題的文字色接近白色，畫在白圓鈕上會看不見）。"""
+        """基準圈壓在圓鈕上時用它自己的對比色；移開時用面板文字色。"""
         if self._base is None:
             return "color.text"
         gap = abs(self._x_of(self._base) - self._x_of(self.head()))
-        return "color.accent" if gap < THUMB_W / 2 * self.thumb_scale() else "color.text"
+        if gap < THUMB_W / 2 * self.thumb_scale():
+            return "slider.thumb.on" if self.isEnabled() else "color.accent"
+        return "color.text"
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)

@@ -47,3 +47,14 @@ def test_smoke_does_not_touch_real_data_folder() -> None:
     source = (ROOT / "qcs" / "smoke.py").read_text(encoding="utf-8")
     assert "resolve_paths(" not in source  # resolve_paths 會建立真正的 data\ 資料夾
     assert "keyring.set_password" not in source and "get_password" not in source
+
+
+def test_resource_check_names_missing_style_even_when_others_load(monkeypatch) -> None:
+    from qcs import smoke
+    from qcs.app.style import themes
+
+    available = themes.load_brand_themes()
+    del available["halo-light"]
+    monkeypatch.setattr(themes, "load_brand_themes", lambda: available)
+    with pytest.raises(AssertionError, match="halo-light"):
+        smoke.check_resources()

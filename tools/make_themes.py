@@ -1,15 +1,15 @@
-"""產生內建的主題（Studio、Emerald、Mono、Clay、Orbit、Arcade），並逐項驗證對比度。
+"""產生內建的風格主題，並逐項驗證對比度。
 
 用法（在專案資料夾）：
-    .venv\\Scripts\\python.exe tools\\make_themes.py            # 只檢查、印報告
-    .venv\\Scripts\\python.exe tools\\make_themes.py --write    # 寫到 qcs\\app\\style\\brand_themes\\
+    .venv\\Scripts\\python.exe -m tools.make_themes            # 只檢查、印報告
+    .venv\\Scripts\\python.exe -m tools.make_themes --write    # 寫到 qcs\\app\\style\\brand_themes\\
 
 資料來源：色碼、圓角尺度與字型是參考常見的產品設計語言後自行訂定的；這些主題和任何公司、產品都沒有關係。
 本程式是桌面的科學工具，所以只取「顏色、圓角、字型與字距、平面的色塊層次」。
 
 設計原則（apple-design 技能，WWDC 設計演講）：
 - 克制：每個主題只有一個強調色，其餘是中性色。
-- 層次靠色塊與髮絲線，不靠陰影與漸層（各家文件都明說沒有裝飾性漸層）→ 一律平面（不透明）面板。
+- 層次靠色塊與髮絲線，不靠陰影與漸層→ 一律平面（不透明）面板。
 - 圓角用各家自己的尺度。Qt 的樣式表不會把過大的圓角夾到高度一半（會變成方的），所以「全圓」
   （9999px）不能直接用：pill 取 14，搭配控制項至少 28 px 高，剛好是完整的半圓端。
 - 所有文字與元件邊界都通過對比度檢查（文字 ≥ 4.5、邊界 ≥ 3）：品牌色如果不夠，
@@ -27,7 +27,13 @@ from typing import Any
 
 from qcs.app.style.contrast import contrast_ratio, ensure_contrast, readable_on
 from qcs.app.style.oklch import hex_to_oklch
-from qcs.app.style.tokens import GATE_HUES, build_tokens, contrast_pairs
+from qcs.app.style.tokens import (
+    GATE_HUES,
+    build_tokens,
+    contrast_pairs,
+    disabled_minimum,
+    disabled_text_backgrounds,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "qcs" / "app" / "style" / "brand_themes"
@@ -63,7 +69,7 @@ THEMES: dict[str, dict[str, Any]] = {
             "color.border-strong": "#7a7a7a",  # ink-muted-48
             "color.text": "#1d1d1f",  # ink
             "color.text-muted": "#595959",
-            "color.text-disabled": "#a1a1a6",
+            "color.text-disabled": "#89898e",
         },
         "hover": "#f0f0f2",
         "edge": "#d2d2d7",
@@ -89,7 +95,7 @@ THEMES: dict[str, dict[str, Any]] = {
             "color.border-strong": "#8e8e93",
             "color.text": "#ffffff",
             "color.text-muted": "#cccccc",  # body-muted
-            "color.text-disabled": "#6e6e73",
+            "color.text-disabled": "#8e8e92",
         },
         "hover": "#2f2f31",
         "edge": "#3a3a3c",
@@ -116,7 +122,7 @@ THEMES: dict[str, dict[str, Any]] = {
             "color.border-strong": "#5e5e5e",  # hairline-strong
             "color.text": "#000000",  # ink
             "color.text-muted": "#757575",  # mute
-            "color.text-disabled": "#a7a7a7",  # ash
+            "color.text-disabled": "#878787",  # ash
         },
         "hover": "#ebebeb",
         "edge": "#cccccc",
@@ -150,7 +156,7 @@ THEMES: dict[str, dict[str, Any]] = {
             "color.border-strong": "#898989",  # stone
             "color.text": "#ffffff",
             "color.text-muted": "#b3b3b3",  # on-dark-mute（70% 白）
-            "color.text-disabled": "#5e5e5e",
+            "color.text-disabled": "#888888",
         },
         "hover": "#2a2a2a",
         "edge": "#5e5e5e",
@@ -185,7 +191,7 @@ THEMES: dict[str, dict[str, Any]] = {
             "color.border-strong": "#7d8187",
             "color.text": "#ffffff",
             "color.text-muted": "#9a9ea5",  # body 與 mute 之間（卡片上要 ≥ 4.5）
-            "color.text-disabled": "#4a4d52",
+            "color.text-disabled": "#85878b",
         },
         "hover": "#26292e",
         "edge": "#363a3f",  # canvas-mid
@@ -220,7 +226,8 @@ THEMES: dict[str, dict[str, Any]] = {
             "color.border-strong": "#87867f",  # Cloud Dark
             "color.text": "#141413",  # Slate Dark（不是純黑）
             "color.text-muted": "#6b6a64",  # Cloud Medium 的對比不夠，取較深的暖灰
-            "color.text-disabled": "#b0aea5",  # Cloud Medium
+            "color.phase0": "",  # 保留已發佈的相位色環設定
+            "color.text-disabled": "#7d7b75",  # Cloud Medium
         },
         "hover": "#e3dacc",  # Oat Warm
         "edge": "#cccbc8",
@@ -259,7 +266,8 @@ THEMES: dict[str, dict[str, Any]] = {
             "color.border-strong": "#87867f",
             "color.text": "#faf9f5",
             "color.text-muted": "#b0aea5",  # Cloud Medium
-            "color.text-disabled": "#6b6a64",
+            "color.phase0": "",  # 保留已發佈的相位色環設定
+            "color.text-disabled": "#8e8d87",
         },
         "hover": "#302f2c",
         "edge": "#4a4944",
@@ -300,7 +308,7 @@ THEMES: dict[str, dict[str, Any]] = {
             "color.border-strong": "#8a8a90",
             "color.text": "#ffffff",
             "color.text-muted": "#a8a8b0",
-            "color.text-disabled": "#5a5a5f",
+            "color.text-disabled": "#858589",
         },
         "hover": "#26262a",
         "edge": "#3a3a3f",
@@ -334,7 +342,7 @@ THEMES: dict[str, dict[str, Any]] = {
             "color.border-strong": "#5a5a5f",  # ink-mute
             "color.text": "#000000",
             "color.text-muted": "#5a5a5f",
-            "color.text-disabled": "#b0b0b8",
+            "color.text-disabled": "#84848a",
         },
         "hover": "#e6e6f2",
         "edge": "#e0e0e8",
@@ -369,7 +377,7 @@ THEMES: dict[str, dict[str, Any]] = {
             "color.border-strong": "#6b6b6b",  # mute-light
             "color.text": "#000000",  # ink
             "color.text-muted": "#6b6b6b",
-            "color.text-disabled": "#cccccc",  # ash-light
+            "color.text-disabled": "#898989",  # ash-light
         },
         "hover": "#ebeef2",
         "edge": "#e0e0e0",
@@ -403,7 +411,7 @@ THEMES: dict[str, dict[str, Any]] = {
             "color.border-strong": "#8a8c91",
             "color.text": "#ffffff",  # on-dark
             "color.text-muted": "#b8b8bc",
-            "color.text-disabled": "#5c5e63",
+            "color.text-disabled": "#888a8d",
         },
         "hover": "#2a2b30",
         "edge": "#43454b",
@@ -422,6 +430,319 @@ THEMES: dict[str, dict[str, Any]] = {
         "font_prefer": "Roboto",
         "tracking": 0.0,
         "note": "Arcade 深色：純黑底、近黑卡片、連結用 #53b1ff",
+    },
+    # 車系靈感：保留緊湊的面板圓角，互動控制項沿用膠囊。
+    "aurum-dark": {
+        "mode": "dark",
+        "accent": "#ffc000",
+        "focus": "#ffce3e",
+        "link": "#ffce3e",
+        "neutral": {
+            "color.bg": "#000000",
+            "color.surface": "#181818",
+            "color.card": "#202020",
+            "color.surface-raised": "#282828",
+            "color.border": "#363636",
+            "color.border-strong": "#969696",
+            "color.text": "#ffffff",
+            "color.text-muted": "#c9c9c9",
+            "color.text-disabled": "#828282",
+        },
+        "hover": "#2c2c2c",
+        "edge": "#454545",
+        "container": "#3e310e",
+        "on_container": "#ffe7a3",
+        "gates": dict(
+            pauli="#ef5b5b",
+            clifford="#29abe2",
+            phase="#70c787",
+            rotation="#bc94f6",
+            multi="#ff8249",
+            measure="#a7a7a7",
+            custom="#46d5ca",
+        ),
+        "radii": dict(xs=2, sm=4, md=6, lg=8, xl=12, tab=5, pill=14),
+        "font_prefer": "Open Sans, Segoe UI",
+        "tracking": 0.15,
+        "note": "Aurum 曜金：純黑底配琥珀金，炭灰面板和俐落小圓角。",
+    },
+    "sable-dark": {
+        "mode": "dark",
+        "accent": "#ffffff",
+        "focus": "#c3d9f3",
+        "link": "#c3d9f3",
+        "neutral": {
+            "color.bg": "#000000",
+            "color.surface": "#0d0d0d",
+            "color.card": "#141414",
+            "color.surface-raised": "#1f1f1f",
+            "color.border": "#262626",
+            "color.border-strong": "#999999",
+            "color.text": "#ffffff",
+            "color.text-muted": "#cccccc",
+            "color.text-disabled": "#7c7c7c",
+        },
+        "hover": "#252525",
+        "edge": "#3a3a3a",
+        "container": "#202d3e",
+        "on_container": "#dceaf8",
+        "gates": dict(
+            pauli="#e89192",
+            clifford="#a3c6ea",
+            phase="#75bf88",
+            rotation="#b79ddb",
+            multi="#d4a017",
+            measure="#999999",
+            custom="#70c2c3",
+        ),
+        "radii": dict(xs=2, sm=4, md=6, lg=6, xl=8, tab=4, pill=14),
+        "font_prefer": "Inter, Segoe UI",
+        "tracking": 0.2,
+        "note": "Sable 夜幕：黑底白色膠囊，搭配冰藍連結與細灰邊線。",
+    },
+    "rosso-dark": {
+        "mode": "dark",
+        "accent": "#da291c",
+        "focus": "#ff7765",
+        "link": "#ff8679",
+        "neutral": {
+            "color.bg": "#181818",
+            "color.surface": "#202020",
+            "color.card": "#262626",
+            "color.surface-raised": "#303030",
+            "color.border": "#3d3d3d",
+            "color.border-strong": "#a7a7a7",
+            "color.text": "#ffffff",
+            "color.text-muted": "#c2bdbc",
+            "color.text-disabled": "#909090",
+        },
+        "hover": "#343434",
+        "edge": "#4b4747",
+        "container": "#461f1d",
+        "on_container": "#ffd5ca",
+        "gates": dict(
+            pauli="#ff7270",
+            clifford="#56a1ce",
+            phase="#53c787",
+            rotation="#c59bea",
+            multi="#f6e500",
+            measure="#a5a5a5",
+            custom="#50c6c6",
+        ),
+        "radii": dict(xs=2, sm=4, md=6, lg=8, xl=12, tab=6, pill=14),
+        "font_prefer": "Inter, Segoe UI",
+        "tracking": 0.05,
+        "note": "Rosso 烈紅：石墨灰底配賽車紅，多位元閘用亮黃標示。",
+    },
+    "apex-dark": {
+        "mode": "dark",
+        "accent": "#1c69d4",
+        "focus": "#65b9ff",
+        "link": "#83c3ff",
+        "neutral": {
+            "color.bg": "#000000",
+            "color.surface": "#0d0d0d",
+            "color.card": "#1a1a1a",
+            "color.surface-raised": "#262626",
+            "color.border": "#3c3c3c",
+            "color.border-strong": "#9ea7b5",
+            "color.text": "#ffffff",
+            "color.text-muted": "#bbbbbb",
+            "color.text-disabled": "#787e88",
+        },
+        "hover": "#2b2b2b",
+        "edge": "#454b56",
+        "container": "#0f2c4c",
+        "on_container": "#c9e5ff",
+        "gates": dict(
+            pauli="#e84839",
+            clifford="#56abef",
+            phase="#4dc577",
+            rotation="#a488eb",
+            multi="#f4b400",
+            measure="#8fa1b4",
+            custom="#3fcac9",
+        ),
+        "radii": dict(xs=2, sm=3, md=4, lg=6, xl=8, tab=4, pill=14),
+        "font_prefer": "Roboto, Segoe UI",
+        "tracking": 0.1,
+        "note": "Apex 競速藍：碳黑面板與競速藍，紅、淺藍兩色區分常用閘。",
+    },
+    # 閱讀介面靈感：保留淺底、文字色與各自的圓角尺度。
+    "cove-light": {
+        "mode": "light",
+        "accent": "#016a71",
+        "focus": "#016a71",
+        "link": "#016a71",
+        "neutral": {
+            "color.bg": "#fbfbfb",
+            "color.surface": "#f3f3f3",
+            "color.card": "#ffffff",
+            "color.surface-raised": "#ffffff",
+            "color.border": "#d7dbdd",
+            "color.border-strong": "#657c82",
+            "color.text": "#0b2833",
+            "color.text-muted": "#475d65",
+            "color.text-disabled": "#839297",
+        },
+        "hover": "#eef1f1",
+        "edge": "#d7dbdd",
+        "container": "#dbeaea",
+        "on_container": "#0b3b40",
+        "gates": dict(
+            pauli="#a23544",
+            clifford="#326193",
+            phase="#287341",
+            rotation="#8157a2",
+            multi="#bb6b21",
+            measure="#647477",
+            custom="#32b8c6",
+        ),
+        "radii": dict(xs=4, sm=6, md=8, lg=12, xl=16, tab=8, pill=14),
+        "font_prefer": "Inter, Segoe UI",
+        "headline_prefer": "Source Serif Pro, Georgia",
+        "tracking": -0.05,
+        "note": "Cove 青灣：墨青文字、白色卡片和淺青選取底，標題用襯線字。",
+    },
+    "folio-light": {
+        "mode": "light",
+        "accent": "#000000",
+        "focus": "#3b82f6",
+        "link": "#333333",
+        "neutral": {
+            "color.bg": "#ffffff",
+            "color.surface": "#f1f1f1",
+            "color.card": "#ffffff",
+            "color.surface-raised": "#fafafa",
+            "color.border": "#e5e7eb",
+            "color.border-strong": "#707070",
+            "color.text": "#000000",
+            "color.text-muted": "#47484f",
+            "color.text-disabled": "#767881",
+        },
+        "hover": "#eeeeee",
+        "edge": "#d9dce1",
+        "container": "#ecedef",
+        "on_container": "#151515",
+        "gates": dict(
+            pauli="#c93b00",
+            clifford="#3b82f6",
+            phase="#32714c",
+            rotation="#8a3a6f",
+            multi="#c08514",
+            measure="#707070",
+            custom="#1b8692",
+        ),
+        "radii": dict(xs=4, sm=6, md=12, lg=20, xl=24, tab=10, pill=14),
+        "font_prefer": "Inter, Segoe UI",
+        "tracking": -0.1,
+        "note": "Folio 紙墨：白紙黑墨、霧灰層次與藍色鍵盤焦點框。",
+    },
+    # 原始天空藍留給選取底；用於細框和圖表時加深，使它與白底對比至少 3:1。
+    "halo-light": {
+        "mode": "light",
+        "accent": "#3a8fd2",
+        "focus": "#0b57d0",
+        "link": "#0b57d0",
+        "neutral": {
+            "color.bg": "#faf9f9",
+            "color.surface": "#f2f0f0",
+            "color.card": "#ffffff",
+            "color.surface-raised": "#ffffff",
+            "color.border": "#dedde2",
+            "color.border-strong": "#737373",
+            "color.text": "#1f1f1f",
+            "color.text-muted": "#444746",
+            "color.text-disabled": "#868b90",
+        },
+        "hover": "#ecf1f9",
+        "edge": "#c2e2fd",
+        "container": "#9dd2ff",
+        "on_container": "#123d62",
+        "gates": dict(
+            pauli="#ce5360",
+            clifford="#0b57d0",
+            phase="#2a8051",
+            rotation="#8e57c7",
+            multi="#c77622",
+            measure="#727676",
+            custom="#187f8a",
+        ),
+        "radii": dict(xs=6, sm=10, md=14, lg=24, xl=28, tab=10, pill=14),
+        "font_prefer": "Roboto, Segoe UI",
+        "tracking": 0,
+        "note": "Halo 天光：天空藍搭配淡藍底與大圓角，選取線加深以利辨識。",
+    },
+    "tide-light": {
+        "mode": "light",
+        "accent": "#4176e6",
+        "focus": "#315eb9",
+        "link": "#285aba",
+        "neutral": {
+            "color.bg": "#f9f8f8",
+            "color.surface": "#ebf2f9",
+            "color.card": "#ffffff",
+            "color.surface-raised": "#ffffff",
+            "color.border": "#c3ccd9",
+            "color.border-strong": "#687a97",
+            "color.text": "#152443",
+            "color.text-muted": "#575757",
+            "color.text-disabled": "#81858c",
+        },
+        "hover": "#e9eef7",
+        "edge": "#bac5d6",
+        "container": "#c0d0ee",
+        "on_container": "#152443",
+        "gates": dict(
+            pauli="#bf4255",
+            clifford="#295bc1",
+            phase="#1e805d",
+            rotation="#805bbc",
+            multi="#c4732d",
+            measure="#61718c",
+            custom="#1a8797",
+        ),
+        "radii": dict(xs=4, sm=10, md=12, lg=16, xl=24, tab=9, pill=14),
+        "font_prefer": "DM Sans, Segoe UI",
+        "headline_prefer": "Montserrat, Segoe UI",
+        "tracking": 0,
+        "note": "Tide 藍潮：海軍藍標題、霧藍面板與鈷藍按鈕。",
+    },
+    # Harness 是設計文件中另有整套配色的產品頁：近黑底、白色主按鈕，非淺色首頁反相。
+    "tide-dark": {
+        "mode": "dark",
+        "accent": "#ffffff",
+        "focus": "#becfea",
+        "link": "#c0d0ee",
+        "neutral": {
+            "color.bg": "#0a0a0a",
+            "color.surface": "#0f0f0f",
+            "color.card": "#0f0f0f",
+            "color.surface-raised": "#1d1d1d",
+            "color.border": "#1d1d1d",
+            "color.border-strong": "#858585",
+            "color.text": "#ffffff",
+            "color.text-muted": "#b2b8c1",
+            "color.text-disabled": "#858585",
+        },
+        "hover": "#1e293a",
+        "edge": "#254163",
+        "container": "#254163",
+        "on_container": "#ffffff",
+        "gates": dict(
+            pauli="#e57c77",
+            clifford="#4176e6",
+            phase="#61c390",
+            rotation="#b999e3",
+            multi="#eca657",
+            measure="#9298a2",
+            custom="#64c6cf",
+        ),
+        "radii": dict(xs=4, sm=10, md=12, lg=16, xl=24, tab=9, pill=14),
+        "font_prefer": "DM Sans, Segoe UI",
+        "headline_prefer": "Montserrat, Segoe UI",
+        "tracking": 0.0,
+        "note": "Tide 藍潮（Harness 深色）：近黑卡片、白色主要按鈕與深藍色膠囊。",
     },
 }
 
@@ -455,6 +776,9 @@ def build(theme_id: str) -> tuple[dict, dict, list[str]]:
 
     fix("color.text", 4.5, surfaces)
     fix("color.text-muted", 4.5, surfaces)
+    fix(
+        "color.text-disabled", disabled_minimum(mode, "standard"), disabled_text_backgrounds(tokens)
+    )
     fix("color.border-strong", 3.0, [tokens["color.card"], tokens["color.bg"]])
 
     # 強調色：填色是品牌色；填色上的字挑黑或白中對比較高的（保證 ≥ 4.5）
@@ -482,20 +806,51 @@ def build(theme_id: str) -> tuple[dict, dict, list[str]]:
     tokens["font.cjk.serif.prefer"] = spec.get("cjk_serif_prefer", "")
     tokens["font.headline.prefer"] = spec.get("headline_prefer", "")
 
+    # 只輸出設計者指定的權杖。按下、輸入框等衍生色要由最終底色計算，
+    # 不能把第一輪 build_tokens 的預設值寫死，否則使用者換色、套用片段時不會跟著變。
     keep = (
-        "color.",
-        "glass.",
-        "gate.",
-        "radius.",
-        "font.ui.prefer",
-        "font.display.prefer",
-        "font.mono.prefer",
-        "font.headline.prefer",
-        "font.cjk.prefer",
-        "font.cjk.serif.prefer",
-        "font.tracking",
+        "color.bg",
+        "color.surface",
+        "color.card",
+        "color.surface-raised",
+        "color.border",
+        "color.bg-top",
+        "color.bg-bottom",
+        "color.text",
+        "color.text-muted",
+        "color.text-disabled",
+        "color.frame",
+        *(("color.phase0",) if "color.phase0" in spec["neutral"] else ()),
+        "color.border-strong",
+        "glass.fill",
+        "glass.fill-strong",
+        "glass.hover",
+        "glass.border",
+        "glass.edge",
+        "color.accent",
+        "color.on-accent",
+        "color.accent-text",
+        "color.accent-container",
+        "color.on-accent-container",
+        "color.focus-ring",
+        "color.success",
+        "color.on-success",
+        "color.warning",
+        "color.on-warning",
+        "color.error",
+        "color.on-error",
     )
-    overrides = {k: v for k, v in tokens.items() if k.startswith(keep)}
+    overrides = {k: tokens[k] for k in keep}
+    overrides.update(
+        {
+            k: v
+            for k, v in tokens.items()
+            if k.startswith(("gate.", "radius."))
+            or k == "font.tracking"
+            or (k.endswith(".prefer") and v)
+        }
+    )
+    tokens = build_tokens(mode, surface="flat", overrides=overrides)
     return tokens, overrides, adjusted
 
 
@@ -532,7 +887,10 @@ def main(write: bool) -> int:
         if write:
             OUT.mkdir(parents=True, exist_ok=True)
             text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
-            (OUT / f"{theme_id}.json").write_text(text, encoding="utf-8")
+            path = OUT / f"{theme_id}.json"
+            payload = text.encode("utf-8")
+            if not path.exists() or path.read_bytes() != payload:
+                path.write_bytes(payload)
     if write:
         print(f"已寫入 {OUT}")
     return 1 if failed else 0

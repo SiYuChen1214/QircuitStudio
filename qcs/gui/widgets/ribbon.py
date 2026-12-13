@@ -18,7 +18,7 @@ import fnmatch
 import re
 from collections.abc import Callable
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QFrame,
@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 
 from qcs.app.context import AppContext
 from qcs.gui.metrics import RIBBON_ICON_BUTTON_MIN_WIDTH, RIBBON_LARGE_BUTTON_MIN_WIDTH, space
-from qcs.gui.motion import enter, switch
+from qcs.gui.motion import crossfade, enter, switch
 from qcs.gui.ribbon_layout import (
     HELP_MENU,
     MINE_GROUP_KEY,
@@ -47,7 +47,7 @@ from qcs.gui.ribbon_layout import (
     Tab,
 )
 from qcs.gui.widgets.focus_ring import FocusRingToolButton
-from qcs.gui.widgets.ribbon_icons import glyph_for_command
+from qcs.gui.widgets.ribbon_icons import PanelIconMenu, glyph_for_command
 
 TAB_ROW_HEIGHT = 32  # 分頁區總高（含上面的 TAB_TOP_PAD）
 TAB_TOP_PAD = 4  # 視窗上緣到分頁頂端：分頁凸起的上緣離視窗上緣留這一段
@@ -124,20 +124,249 @@ class _DragRow(QWidget):
         super().mouseDoubleClickEvent(event)
 
 
+def _command_windows(
+    spans: list[tuple[int, int]], available: int, width: int
+) -> list[tuple[int, int]]:
+    """每次露出完整群組（精簡模式是一顆按鈕）；最後一屏盡量補滿。"""
+    windows = []
+    i = 0
+    while i < len(spans):
+        left = spans[i][0] if i else 0
+        j = i + 1
+        while j < len(spans) and spans[j][1] - left <= available:
+            j += 1
+        right = spans[j - 1][1]
+        if j == len(spans):
+            right = min(width, max(right, left + available))
+            while i > 0 and right - spans[i - 1][0] <= available:
+                i -= 1
+                left = spans[i][0]
+        # 僅單一外掛按鈕就比整個視窗寬時，仍能向右讀完，不會卡住。
+        while right - left > available:
+            windows.append((left, left + available))
+            left = min(left + available, right - available)
+        windows.append((left, right))
+        i = j
+    return windows
+
+
 class _HScroll(QScrollArea):
-    """展開區放不下時左右捲動；捲軸是隱藏的，所以滾輪要能直接橫向捲。"""
+    """只在需要時顯示左右箭頭，依照實際群組寬度分屏，不把按鈕或標題切成兩半。"""
+
+    def __init__(self, ctx: AppContext, glyph_for: Callable[[str], object]) -> None:
+        super().__init__()
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._page: QWidget | None = None
+        self._windows: list[tuple[int, int]] = []
+        self._index = 0
+        self._wheel = 0
+        self._pad = space(ctx, 1)
+        self._group_pad = space(ctx, 1.5)
+        self._refresh = QTimer(self)
+        self._refresh.setSingleShot(True)
+        self._refresh.timeout.connect(self._fit)
+        self.previous_button, self.next_button = (
+            FocusRingToolButton(self),
+            FocusRingToolButton(self),
+        )
+        for button, step, glyph, key in (
+            (self.previous_button, -1, "chevron_left", "ribbon.previous_commands"),
+            (self.next_button, 1, "chevron_right", "ribbon.next_commands"),
+        ):
+            button.setObjectName("RibbonIconButton")
+            button.setFixedSize(ROW_HEIGHT + space(ctx, 2), ROW_HEIGHT)
+            icon = glyph_for(glyph)
+            if icon is not None:
+                button.setIcon(icon)
+            else:
+                button.setArrowType(Qt.ArrowType.LeftArrow if step < 0 else Qt.ArrowType.RightArrow)
+            button.setAccessibleName(ctx.tr(key))
+            button.setToolTip(ctx.tr(key))
+            button.clicked.connect(lambda _c=False, d=step: self._move(d))
+            button.hide()
+
+    def select_page(self, page: QWidget) -> None:
+        if self._page is not page:
+            self._page = page
+            self._index = 0
+            self._wheel = 0
+            self.horizontalScrollBar().setValue(0)
+            self._refresh.start()
+
+    def event(self, event) -> bool:
+        result = super().event(event)
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.LayoutRequest):
+            self._refresh.start()
+        return result
+
+    def reveal_focus(self) -> None:
+        # Qt 的預設 ensureWidgetVisible 會多捲 50px，等它完成再對齊。
+        if self._windows:
+            self._refresh.start()
+
+    @staticmethod
+    def _spans(page: QWidget, available: int) -> list[tuple[int, int]]:
+        spans = []
+        for group in page.findChildren(QWidget, "RibbonGroup"):
+            label = group.findChild(QLabel)
+            if label is not None and group.width() <= available:
+                spans.append((group.x(), group.x() + group.width()))
+                continue
+            # 精簡模式沒有群組名稱；自訂群組也可能比整屏長，按整欄分。
+            columns = []
+            for button in group.findChildren(RibbonButton):
+                x = button.mapTo(page, QPoint()).x()
+                columns.append((x, x + button.width()))
+            if label is not None:
+                x = (
+                    label.mapTo(page, QPoint()).x()
+                    + (label.width() - label.sizeHint().width()) // 2
+                )
+                columns.append((x, x + label.sizeHint().width()))
+            for x, right in sorted(columns):
+                if spans and x < spans[-1][1]:
+                    spans[-1] = (spans[-1][0], max(spans[-1][1], right))
+                else:
+                    spans.append((x, right))
+        return spans
+
+    def _measure(self, page: QWidget) -> int:
+        """差一點就放得下：只收窄群組內側留白，不縮按鈕、外框邊距或文字。"""
+        groups = page.findChildren(QWidget, "RibbonGroup")
+        natural = page.sizeHint().width()
+        if not groups:
+            return natural
+        current = groups[0].layout().contentsMargins().left()
+        pad = min(self._group_pad, current + (self.width() - natural) // (2 * len(groups)))
+        if pad < self._pad // 2:
+            pad = self._group_pad
+        if current != pad:
+            for group in groups:
+                group.layout().setContentsMargins(pad, 0, pad, 0)
+                group.layout().activate()
+            page.layout().invalidate()
+            natural = page.sizeHint().width()
+        return natural
+
+    def _fit(self) -> None:
+        page = self._page
+        if page is None or not self.isVisible():
+            return
+        # 大按鈕的 minimumSizeHint 可能只剩「…」，須保留原始文字所需的寬度。
+        natural = self._measure(page)
+        self.widget().setMinimumWidth(natural)
+        self.widget().layout().activate()
+        page.layout().activate()
+        side = self._pad + self.previous_button.width()
+        room = max(1, self.width() - 2 * side)
+        self._windows = []
+        if natural > self.width():
+            self._windows = _command_windows(self._spans(page, room), room, natural)
+        self._index = min(self._index, max(0, len(self._windows) - 1))
+        focus = page.focusWidget()
+        if self._windows and focus is not None and focus.hasFocus():
+            x = focus.mapTo(page, QPoint()).x()
+            left, right = self._windows[self._index]
+            if x < left or x + focus.width() > right:
+                for i, (left, right) in enumerate(self._windows):
+                    if left <= x < right:
+                        self._index = i
+                        break
+        self._position()
+
+    def _position(self) -> None:
+        back, ahead = self.previous_button, self.next_button
+        if not self._windows:
+            back.hide()
+            ahead.hide()
+            self.setViewportMargins(0, 0, 0, 0)
+            self.horizontalScrollBar().setValue(0)
+            return
+        left, right = self._windows[self._index]
+        side = self._pad + back.width()
+        y = (self.height() - back.height()) // 2
+        back.move(self._pad, y)
+        ahead.move(self.width() - side, y)
+        back.show()
+        ahead.show()
+        can_back = self._index > 0
+        can_advance = self._index + 1 < len(self._windows)
+        gap = self.width() - (right - left)
+        self.setViewportMargins(gap // 2, 0, gap - gap // 2, 0)
+        self.horizontalScrollBar().setValue(left)
+        self._keep_focus(left, right, can_back, can_advance)
+        back.setEnabled(can_back)
+        ahead.setEnabled(can_advance)
+
+    def _keep_focus(self, left: int, right: int, can_back: bool, can_advance: bool) -> None:
+        """翻屏時不讓焦點留在畫面外，或因停用箭頭而跳回第一屏。"""
+        focus = self.focusWidget()
+        if not focus or not focus.hasFocus():
+            return
+        if focus is self.previous_button and not can_back:
+            self.next_button.setEnabled(True)
+            self.next_button.setFocus(Qt.FocusReason.TabFocusReason)
+        elif focus is self.next_button and not can_advance:
+            self.previous_button.setEnabled(True)
+            self.previous_button.setFocus(Qt.FocusReason.TabFocusReason)
+        elif isinstance(focus, RibbonButton):
+            page = self._page
+            x = focus.mapTo(page, QPoint()).x()
+            if not left <= x < right:
+                buttons = [
+                    b
+                    for b in page.findChildren(RibbonButton)
+                    if b.isEnabled() and left <= b.mapTo(page, QPoint()).x() < right
+                ]
+                if buttons:
+                    buttons[0 if x < left else -1].setFocus(Qt.FocusReason.TabFocusReason)
+                else:
+                    focus.clearFocus()
+
+    def _move(self, step: int) -> None:
+        if not 0 <= self._index + step < len(self._windows):
+            return
+        self._index += step
+        self._position()
+
+    def keyPressEvent(self, event) -> None:
+        if self._windows:
+            key = event.key()
+            if key in (Qt.Key.Key_Left, Qt.Key.Key_PageUp):
+                self._move(-1)
+                return
+            if key in (Qt.Key.Key_Right, Qt.Key.Key_PageDown):
+                self._move(1)
+                return
+        super().keyPressEvent(event)
 
     def wheelEvent(self, event) -> None:
-        bar = self.horizontalScrollBar()
-        if bar.maximum() > 0:
-            delta = event.angleDelta().y() or event.angleDelta().x()
-            bar.setValue(bar.value() - delta)
-            event.accept()
-        else:
+        if not self._windows:
             super().wheelEvent(event)
+            return
+        # 滑鼠一格切一屏；觸控板把一格拆成多個事件，累計而非每個事件都翻屏。
+        delta = event.angleDelta()
+        threshold = 120
+        if delta.isNull():
+            delta = event.pixelDelta()
+            threshold = ROW_HEIGHT * 2
+        movement = delta.y() or delta.x()
+        if event.phase() == Qt.ScrollPhase.ScrollBegin or self._wheel * movement < 0:
+            self._wheel = 0
+        self._wheel += movement
+        if abs(self._wheel) >= threshold:
+            self._move(-1 if self._wheel > 0 else 1)
+            self._wheel = 0
+        event.accept()
 
 
 class RibbonButton(FocusRingToolButton):
+    focus_received = Signal()
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        self.focus_received.emit()
+
     CHEVRON_RIGHT = 12  # 下拉箭頭離按鈕右緣
 
     def paintEvent(self, event) -> None:
@@ -261,6 +490,8 @@ class Ribbon(QWidget):
         self.more_button.setObjectName("RibbonTab")
         self.more_button.setFixedHeight(TAB_CONTENT)
         self.more_button.setText(self.ctx.tr("ribbon.more"))
+        self.more_button.setCheckable(True)
+        self.more_button.setToolTip(self.ctx.tr("ribbon.more"))
         self._chevron(self.more_button, "chevron_down")
         self.more_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.more_button.setMenu(QMenu(self.more_button))
@@ -268,7 +499,7 @@ class Ribbon(QWidget):
         tab_row.addWidget(self.more_button)
         tab_row.addStretch(1)
         self._tab_box = tab_box
-        self._tab_spacing = 4
+        self._tab_spacing = tab_row.spacing()
         row.addWidget(tab_box, 1)
         # 設定、說明：圖示按鈕，展開選單
         self.settings_button = self._menu_icon_button("gear", SETTINGS_MENU, "ribbon.settings")
@@ -297,7 +528,7 @@ class Ribbon(QWidget):
         column.addSpacing(STRIP_GAP)
 
         # ── 展開區：每個分頁一頁，橫向放不下時可以左右捲動 ──
-        self.strip = _HScroll()
+        self.strip = _HScroll(ctx, self._glyph_for)
         self.strip.setObjectName("RibbonStrip")
         self.strip.setWidgetResizable(True)
         self.strip.setFrameShape(QFrame.Shape.NoFrame)
@@ -433,9 +664,9 @@ class Ribbon(QWidget):
         # 上下離外框線一樣遠（看得到的內容：上面是圖示頂端，下面是群組名稱的字底）：
         # 圖示上方本來就多約 3.5 px 內距，群組名稱字底下方約 2.5 px，所以上 3、下 4
         row.setContentsMargins(
-            space(self.ctx, 2),
+            space(self.ctx, 3),
             FULL_PAD_TOP if self.mode == "full" else space(self.ctx, 1.25),
-            space(self.ctx, 2),
+            space(self.ctx, 3),
             FULL_PAD_BOTTOM if self.mode == "full" else space(self.ctx, 1.25),
         )
         row.setSpacing(0)
@@ -500,6 +731,7 @@ class Ribbon(QWidget):
     def _make_button(self, item: Item | MenuItem, *, large: bool) -> RibbonButton:
         compact = self.mode == "compact"
         button = RibbonButton(large=large, compact=compact)
+        button.focus_received.connect(self.strip.reveal_focus)
         if isinstance(item, MenuItem):
             icon = self._glyph_for(item.glyph)
             if icon is not None:
@@ -510,7 +742,9 @@ class Ribbon(QWidget):
             button.setText(label)
             button.setProperty("qcsMenu", True)  # 右邊留位置給 V 形箭頭
             button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-            menu = QMenu(button)
+            menu = (
+                PanelIconMenu(button) if item.label_key == "ribbon.menu.panels" else QMenu(button)
+            )
             for command_id in item.commands:
                 menu.addAction(self._actions[command_id])
             button.setMenu(menu)
@@ -581,7 +815,9 @@ class Ribbon(QWidget):
     def _tooltip(action: QAction) -> str:
         title = action.text().replace("&", "")
         keys = action.shortcut().toString()
-        return f"{title} ({keys})" if keys else title
+        heading = f"{title} ({keys})" if keys else title
+        description = action.whatsThis()
+        return f"{heading}\n{description}" if description else heading
 
     # ── 分頁與展開／收合 ─────────────────────────────────
     def select(self, key: str, *, expand: bool = False) -> None:
@@ -590,6 +826,7 @@ class Ribbon(QWidget):
         old_key = getattr(self, "current", None)
         for k, page in self._page_widgets.items():
             page.setVisible(k == key)
+        self.strip.select_page(self._page_widgets[key])
         self._tab_buttons[key].setChecked(True)
         changed = key != getattr(self, "current", None)
         self.current = key
@@ -615,7 +852,21 @@ class Ribbon(QWidget):
             return
         buttons = list(self._tab_buttons.items())
         available = self._tab_box.width()
+        more = self.ctx.tr("ribbon.more")
+        self.more_button.setText(more)
         more_w = self.more_button.sizeHint().width() + self._tab_spacing
+        # 大字級又窄到「更多」都會被擠掉時，收合指令只保留原本的箭頭。
+        collapse = self.collapse_button
+        if not collapse.icon().isNull():
+            if (
+                available < more_w
+                and collapse.toolButtonStyle() != Qt.ToolButtonStyle.ToolButtonIconOnly
+            ):
+                width = collapse.sizeHint().width()
+                collapse.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+                self._collapse_extra = width - collapse.sizeHint().width()
+            elif available >= more_w + getattr(self, "_collapse_extra", 0):
+                collapse.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         total = sum(b.sizeHint().width() + self._tab_spacing for _k, b in buttons)
         budget = available if total <= available else available - more_w
         used, hidden = 0, []
@@ -627,6 +878,20 @@ class Ribbon(QWidget):
             else:
                 hidden.append(key)
                 button.setVisible(False)
+        current = getattr(self, "current", None)
+        self.more_button.setChecked(current in hidden)
+        if current in hidden:
+            # 狹窄時仍看得出目前的分頁，毋須打開「更多」確認。
+            self.more_button.setText(self._tab_buttons[current].text())
+            if self.more_button.sizeHint().width() > available:
+                self.more_button.setText(more)
+            while used + self.more_button.sizeHint().width() > available and len(hidden) < len(
+                buttons
+            ):
+                key, button = buttons[len(buttons) - len(hidden) - 1]
+                used -= button.sizeHint().width() + self._tab_spacing
+                hidden.insert(0, key)
+                button.hide()
         self.more_button.setVisible(bool(hidden))
         menu = self.more_button.menu()
         menu.clear()
@@ -640,9 +905,11 @@ class Ribbon(QWidget):
     def set_collapsed(self, collapsed: bool) -> None:
         if collapsed == self.collapsed:
             return
-        self.collapsed = collapsed
-        self._apply_collapsed()
-        self.height_changed.emit()
+        # 高度只更新一次，快照在原處淡出，不要把鄰近面板來回推動。
+        with crossfade(self.window() if collapsed else None, self.ctx, response=0.15):
+            self.collapsed = collapsed
+            self._apply_collapsed()
+            self.height_changed.emit()
 
     def _lift(self, widget: QWidget) -> QWidget:
         """放進一個和分頁列一樣高的盒子，底下留 TAB_BOTTOM_PAD：東西的垂直中線在整條
@@ -683,7 +950,7 @@ class Ribbon(QWidget):
         self._layout_row()
         self.strip.setVisible(not self.collapsed)
         if not self.collapsed:
-            enter(self.strip, self.ctx, 0)  # 展開時淡入（收合是版面高度的變化，不做動畫）
+            enter(self.strip, self.ctx, 0)  # 展開時浮現；收合由外層快照淡出
         self.collapse_button.setText(
             self.ctx.tr("ribbon.expand.label" if self.collapsed else "ribbon.collapse.label")
         )
@@ -696,9 +963,8 @@ class Ribbon(QWidget):
     def folder_geometry(self):
         """給 FolderOutline 畫外框用（座標是功能區自己的）：(卡片＝展開區的矩形, (分頁左, 分頁右, 分頁頂))。
 
-        收合時沒有卡片，回傳 None，外框退回整個面板一個圓角框。選中的分頁收在「更多」裡時沒有凸起的標籤，
-        卡片照畫。"""
-        from PySide6.QtCore import QPoint, QRect
+        收合時外框退回圓角框。選中的分頁收在「更多」裡時，標籤跟著下拉鈕。"""
+        from PySide6.QtCore import QRect
 
         if self.collapsed or not self.strip.isVisible():
             # 收合：只有一列，外框就是這一列的圓角框（上下留白一樣，裡面的東西置中）
@@ -706,7 +972,11 @@ class Ribbon(QWidget):
         origin = self.strip.mapTo(self, QPoint(0, 0))
         card = QRect(origin, self.strip.size())
         tab = None
-        button = self._tab_buttons.get(self.current)
+        button = (
+            self.more_button
+            if self.current in self.hidden_tabs
+            else self._tab_buttons.get(self.current)
+        )
         if button is not None and button.isVisibleTo(self):
             tl = button.mapTo(self, QPoint(0, 0))
             tab = (tl.x(), tl.x() + button.width(), tl.y())

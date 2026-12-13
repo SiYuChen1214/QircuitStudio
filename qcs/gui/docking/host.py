@@ -16,18 +16,21 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import PySide6QtAds as ads  # noqa: N813 - 慣例上 QtAds 都簡稱 ads
-from PySide6.QtCore import QByteArray, QEvent, QObject, Qt, QTimer
+from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QObject, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QMainWindow, QSplitter, QWidget
+from PySide6.QtWidgets import QMainWindow, QMenu, QSplitter, QWidget
 
 from qcs.app.commands import Command
 from qcs.app.context import AppContext
 from qcs.app.panels import PanelSpec
 from qcs.app.settings import write_json
+from qcs.app.workspaces import ALL_PANELS
+from qcs.gui.corners import CANVAS_DOCK_MARGIN, DOCK_MARGIN, DOCK_STROKE_INSET, corner_arc
+from qcs.gui.docking.saved_layout import matching_layout, splitters_for
+from qcs.gui.docking.tab_drag import TabDragPreview
 from qcs.gui.motion import _transition_active, install_content_reveal, switch
 
 TOOLBAR_MARGIN = 5  # 功能區卡片的內縮（要薄一點）
-DOCK_MARGIN = 12  # 面板內容往內縮的距離（圓角卡片的角才不會被蓋住）
 log = logging.getLogger(__name__)
 
 LAYOUT_FORMAT_VERSION = 5
@@ -141,8 +144,7 @@ class FolderOutline(QWidget):
     就多畫一次，舊的留在原地，卡片上緣就長出一排鋸齒狀的刻痕（放開滑鼠之後還在）。
     頁籤移動只會讓頁籤自己的範圍重畫，那條圓弧在範圍之外，所以還要監看每個頁籤的移動。"""
 
-    CONCAVE = 6.0  # 分頁與卡片連接處的內凹圓角
-    TAB_RADIUS = 10.0
+    SHOULDER_RATIO = 0.6  # 分頁與卡片相接的內凹圓角，比上方圓角小
 
     @property
     def area(self):
@@ -158,6 +160,7 @@ class FolderOutline(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self._watched_tabs: set[int] = set()
+        self._tab_drag = TabDragPreview(self, ctx.settings)
         self._signature: tuple | None = None
         self._attached: int | None = None
         self._paint_retries = 0
@@ -223,6 +226,8 @@ class FolderOutline(QWidget):
         self.sync()
 
     def eventFilter(self, obj, event) -> bool:
+        if isinstance(obj, ads.CDockWidgetTab) and self._tab_drag.observe(obj, event):
+            return True
         if event.type() in (
             QEvent.Type.Resize,
             QEvent.Type.Move,  # 拖動分頁時，分頁每動一下都會送來
@@ -272,6 +277,15 @@ class FolderOutline(QWidget):
             bar.rangeChanged.connect(self._on_tab_scroll)
 
     def _on_tab_scroll(self, *_args) -> None:
+        bar = self.sender()
+        if bar is not None and bar.property("qcsTabPeeking"):
+            # 每一幀只擦掉頁籤和它與卡片相接的兩角，不要重畫下方整張圖表。
+            area = self.area
+            title = _title_bar(area)
+            if title is not None:
+                radius = self.ctx.services["theme"].tokens["radius.lg"]
+                area.update(0, 0, area.width(), title.height() + int(radius) + 2)
+                return
         self._schedule_sync()
 
     def _measurable(self, dock, tab) -> bool:
@@ -329,7 +343,15 @@ class FolderOutline(QWidget):
             self._attach()  # 面板區域的物件換了就重新掛上監看（沒換就什麼也不做）
             self._watch_tabs()
             rect = self.area.rect()
-            signature = (rect.width(), rect.height(), self._outline_signature())
+            theme = self.ctx.services.get("theme")
+            tokens = getattr(theme, "tokens", {})
+            signature = (
+                rect.width(),
+                rect.height(),
+                tokens.get("radius.lg"),
+                tokens.get("radius.tab"),
+                self._outline_signature(),
+            )
             changed = signature != self._signature or self.geometry() != rect
             self.setGeometry(rect)
             self.raise_()
@@ -351,12 +373,12 @@ class FolderOutline(QWidget):
         if not self._measurable(dock, dock.tabWidget()):
             return None, False
         top_left = dock.mapTo(self.area, dock.rect().topLeft())
-        card = QRectF(top_left.x(), top_left.y(), dock.width(), dock.height()).adjusted(
-            0.75, 0.75, -0.75, -0.75
-        )
+        card = QRectF(top_left.x(), top_left.y(), dock.width(), dock.height())
         ribbon = self._ribbon_geometry(dock)  # 功能區：卡片是展開區，分頁在卡片上面
         if ribbon is not None:
-            card = QRectF(ribbon[0]).adjusted(0.75, 0.75, -0.75, -0.75)
+            card = QRectF(ribbon[0])
+        inset = DOCK_STROKE_INSET
+        card.adjust(inset, inset, -inset, -inset)
         t = self.ctx.services["theme"].tokens
         rc = min(float(t["radius.lg"]), card.height() / 2, card.width() / 2)
         tab = dock.tabWidget()
@@ -370,7 +392,12 @@ class FolderOutline(QWidget):
         elif has_tab:
             tl = tab.mapTo(self.area, tab.rect().topLeft())
             tab_geom = (tl.x() + 1.0, tl.x() + tab.width() - 1.0, tl.y() + 0.75)
-        c = self.CONCAVE
+        radius = max(0.0, float(t["radius.tab"]))
+        rise = card.top() - tab_geom[2] if tab_geom is not None else 0.0
+        if rise <= 0:
+            tab_geom = None
+        # 放大圓角時限制在可用的高度內，避免整個頁籤凸起消失或線條折返。
+        c = min(radius * self.SHOULDER_RATIO, max(0.0, rise / 2))
         # 分頁的右邊緣貼近卡片右邊（最後一個分頁、或只有一個分頁而且很寬）：和左邊貼邊一樣，
         # 卡片的右邊線一路往上接到分頁頂端。不處理的話，內凹的曲線會畫到卡片外面，
         # 再折回右上角，多出一個鉤子
@@ -388,35 +415,32 @@ class FolderOutline(QWidget):
         if tab_geom is not None and tab_geom[0] - c <= card.left() + rc:
             # 分頁靠在最左邊：像資料夾的標籤，左邊線一路往上接到分頁頂端
             _x0, x1, y0 = tab_geom
-            r = min(self.TAB_RADIUS, (x1 - card.left()) / 2)
+            r = max(0.0, min(radius, (x1 - card.left()) / 2, rise - c))
             path.lineTo(card.left(), y0 + r)
             path.quadTo(card.left(), y0, card.left() + r, y0)
             path.lineTo(x1 - r, y0)
             finish_tab_right(x1, y0, r)
         else:
             path.lineTo(card.left(), card.top() + rc)
-            path.quadTo(card.left(), card.top(), card.left() + rc, card.top())
+            corner_arc(path, card, rc, "top-left")
             if tab_geom is not None:
                 x0, x1, y0 = tab_geom
-                r = min(self.TAB_RADIUS, (x1 - x0) / 2)
-                if card.top() - y0 > c + r:
-                    path.lineTo(x0 - c, card.top())
-                    path.quadTo(x0, card.top(), x0, card.top() - c)
-                    path.lineTo(x0, y0 + r)
-                    path.quadTo(x0, y0, x0 + r, y0)
-                    path.lineTo(x1 - r, y0)
-                    finish_tab_right(x1, y0, r)
-                else:
-                    right_attached = False  # 分頁沒有畫出來（太矮）：照一般的卡片外框收尾
+                r = max(0.0, min(radius, (x1 - x0) / 2, rise - c))
+                path.lineTo(x0 - c, card.top())
+                path.quadTo(x0, card.top(), x0, card.top() - c)
+                path.lineTo(x0, y0 + r)
+                path.quadTo(x0, y0, x0 + r, y0)
+                path.lineTo(x1 - r, y0)
+                finish_tab_right(x1, y0, r)
         if right_attached:
             path.lineTo(card.right(), card.bottom() - rc)
         else:
             path.lineTo(card.right() - rc, card.top())
-            path.quadTo(card.right(), card.top(), card.right(), card.top() + rc)
+            corner_arc(path, card, rc, "top-right")
             path.lineTo(card.right(), card.bottom() - rc)
-        path.quadTo(card.right(), card.bottom(), card.right() - rc, card.bottom())
+        corner_arc(path, card, rc, "bottom-right")
         path.lineTo(card.left() + rc, card.bottom())
-        path.quadTo(card.left(), card.bottom(), card.left(), card.bottom() - rc)
+        corner_arc(path, card, rc, "bottom-left")
         path.closeSubpath()
         focused = tab.property("focused") in (True, "true")
         if ribbon is not None:
@@ -557,11 +581,32 @@ class FolderOutline(QWidget):
             gradient.setColorAt(1.0, base if solid_on_right else clear)
             painter.fillRect(band, gradient)
 
+        bar = strip.horizontalScrollBar()
+        travel = bar.property("qcsTabPeeking")
+
+        def fade_moving_tab(cut: QRect, *, right: bool) -> bool:
+            if not travel:
+                return False
+            # 只讓途中能完整出現的分頁漸顯／漸隱。全程被切到的下一頁維持遮住，
+            # 否則它會在動畫結束前閃出半個標題。
+            clipped = cut.right() - rect.right() if right else rect.left() - cut.left()
+            edge = bar.value() + (clipped if right else -clipped)
+            low, high = sorted(travel)
+            if not low <= edge <= high:
+                return False
+            distance = edge - low if right else high - edge
+            veil = QColor(base)
+            veil.setAlphaF(min(1.0, clipped / max(1, min(cut.width(), distance))))
+            painter.fillRect(cut.intersected(rect), veil)
+            return True
+
         width = min(self.TAB_FADE_WIDTH, rect.width() // 3)
         if cut_right is not None:
             cut, is_current = cut_right
-            if is_current:
-                fade(rect.right() + 1 - width, rect.right() + 1, solid_on_right=True)
+            if is_current or fade_moving_tab(cut, right=True):
+                fade(
+                    max(cut.left(), rect.right() + 1 - width), rect.right() + 1, solid_on_right=True
+                )
             else:
                 start = max(cut.left(), rect.left())
                 # 露出的部分很窄（不到漸層的兩倍）時整段實心蓋掉，不然還會看到一小條字
@@ -572,8 +617,8 @@ class FolderOutline(QWidget):
                                        rect.height()), base)  # fmt: skip
         if cut_left is not None:
             cut, is_current = cut_left
-            if is_current:
-                fade(rect.left(), rect.left() + width, solid_on_right=False)
+            if is_current or fade_moving_tab(cut, right=False):
+                fade(rect.left(), min(cut.right() + 1, rect.left() + width), solid_on_right=False)
             else:
                 end = min(cut.right() + 1, rect.right() + 1)
                 solid = end - lead if end - rect.left() > 2 * lead else end
@@ -583,16 +628,13 @@ class FolderOutline(QWidget):
 
 
 class TabOverflowWatcher(QObject):
-    """分頁多到擠不下時，才顯示標題列右邊的「分頁清單」按鈕。
+    """結果區常駐「開啟已關閉面板」選單；其他區域僅在分頁放不下時顯示。"""
 
-    QtAds 內建的 DockAreaDynamicTabsMenuButtonVisibility 在我們的設定下沒有觸發（按鈕一直是藏的），
-    結果分頁被切一半、使用者不知道後面還有分頁。所以自己盯：分頁列或分頁容器的大小一變，
-    就重新比一次「分頁總寬度是否超過可見寬度」。
-    """
-
-    def __init__(self, area) -> None:
+    def __init__(self, area, host=None) -> None:
         super().__init__(area)
         self._area = area
+        self._host = host
+        self._menu: QMenu | None = None
         self._bar = None
         self._targets: list[QWidget] = []
         bar = _title_bar(area)
@@ -608,7 +650,37 @@ class TabOverflowWatcher(QObject):
         self._bar = bar
         for w in self._targets:
             w.installEventFilter(self)
+        self._install_closed_panels_menu()
         QTimer.singleShot(0, self.update)
+
+    def _install_closed_panels_menu(self) -> None:
+        """把按鈕的選單換成「目前沒開著的面板」清單：點一項就打開那個面板。
+
+        QtAds 原本列的是這一列已有的分頁，使用者要的是找回被關掉的面板。選單每次展開才重建，
+        所以不管面板是在哪裡被開關的，清單都是最新的。"""
+        if self._host is None:
+            return
+        try:
+            button = self._bar.button(ads.TitleBarButtonTabsMenu)
+            if button is None:
+                return
+            menu = QMenu(button)
+            menu.aboutToShow.connect(lambda m=menu: self._fill_closed_menu(m))
+            button.setMenu(menu)
+            self._menu = menu
+        except RuntimeError:
+            return
+
+    def _fill_closed_menu(self, menu: QMenu) -> None:
+        host = self._host
+        menu.clear()
+        closed = [pid for pid in host.docks if not host.is_panel_open(pid)]
+        if not closed:
+            menu.addAction(host.ctx.tr("panel.closed_menu.empty")).setEnabled(False)
+            return
+        for pid in closed:
+            dock = host.docks[pid]
+            menu.addAction(dock.windowTitle(), lambda p=pid: host.show_panel(p))
 
     def eventFilter(self, obj, event) -> bool:
         if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest, QEvent.Type.Show):
@@ -628,8 +700,17 @@ class TabOverflowWatcher(QObject):
             if container is None or button is None:
                 return
             overflow = container.sizeHint().width() > tab_bar.width() + 1
-            if button.isVisibleTo(self._bar) != overflow:
-                button.setVisible(overflow)
+            # 還原版面時區域有時只是 QWidget，直接從分頁取面板，不依賴 area.dockWidgets()。
+            visible = overflow or (
+                self._menu is not None
+                and any(
+                    (dock := tab.dockWidget()) is not None
+                    and dock.objectName().startswith("results.")
+                    for tab in container.findChildren(ads.CDockWidgetTab)
+                )
+            )
+            if button.isVisibleTo(self._bar) != visible:
+                button.setVisible(visible)
         except RuntimeError:  # 面板區域正在被 QtAds 銷毀
             return
 
@@ -656,11 +737,14 @@ def snap_tab_scroll(
     viewport: int,
     direction: int = 0,
     keep: tuple[int, int] | None = None,
+    previous_lefts: tuple[int, ...] = (),
+    next_rights: tuple[int, ...] = (),
 ) -> int:
     """分頁列的捲動位置停在哪裡：一律停在某個分頁的左緣（或兩端），最左邊才永遠是完整的分頁。
 
     direction > 0（往右捲）停在右邊下一個分頁的左緣，否則停在左邊那一個：照捲動的方向走，
-    滾輪一格（QtAds 一格只捲 60 px）才不會被拉回原位。keep 是一定要完整露出的範圍（剛切換到的分頁）。"""
+    滾輪一格（QtAds 一格只捲 60 px）才不會被拉回原位。keep 是一定要完整露出的範圍（剛切換到的分頁）。
+    previous_lefts、next_rights 是左右鄰居的外緣（由近至遠）；兩邊各露出至多兩個完整分頁。"""
     value = min(max(value, 0), maximum)
     stops = sorted({0, maximum, *(x for x in lefts if 0 < x < maximum)})
     if value in stops:
@@ -671,11 +755,18 @@ def snap_tab_scroll(
         target = max(s for s in stops if s < value)
     if keep is not None:
         left, right = keep
-        if left < target:
-            target = max(s for s in stops if s <= left)
-        elif right > target + viewport:
-            fits = [s for s in stops if s >= target and s + viewport >= right]
-            target = min(fits) if fits else maximum
+        fits = [s for s in stops if s <= left and s + viewport >= right]
+        if not fits:  # 分頁比視窗還寬，至少讓標題開頭可見。
+            return max(s for s in stops if s <= left)
+        # 寬度不足以同時露出兩邊時，先顧點選那一側；同樣多就只捲必要的距離。
+        prefer_left = left - target < target + viewport - right
+
+        def rank(stop: int) -> tuple[int, int, int]:
+            before = sum(stop <= edge for edge in previous_lefts[:2])
+            after = sum(stop + viewport >= edge for edge in next_rights[:2])
+            return (before if prefer_left else after, before + after, -abs(stop - target))
+
+        return max(fits, key=rank)
     return target
 
 
@@ -688,14 +779,25 @@ class TabScrollSnap(QObject):
 
     捲到最右邊也要停得住：分頁容器右邊撐出一段空白（tab_strip_min_width），最後一個分頁才能在
     左邊對齊的狀態下完整露出。撐的是容器的最小寬度，不影響 sizeHint，TabOverflowWatcher 判斷
-    「有沒有溢出」照舊。"""
+    「有沒有溢出」照舊。只有點選或切換分頁才滑動露出鄰居；滾輪、拖曳、縮放都不套動畫。"""
 
-    def __init__(self, area) -> None:
+    def __init__(self, area, settings) -> None:
         super().__init__(area)
         self._area = area
+        self._settings = settings
+        self._moving_bar = None
+        self._animation = QVariantAnimation(self)
+        self._animation.setDuration(215)
+        self._animation.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self._animation.valueChanged.connect(self._step)
+        self._animation.finished.connect(self._stop)
+        self._pressed = False
+        self._realign = False
         self._ready = False
         self._busy = False  # 自己在改捲動位置：不要再觸發一次
         self._pending = False
+        self._reveal_pending = False
+        self._last_peek: tuple | None = None
         self._last = 0
         area = self._area  # 留著用到最後（見 _title_bar）
         strip = _tab_strip(area)
@@ -709,6 +811,7 @@ class TabScrollSnap(QObject):
             # 換分頁聽分頁列自己的訊號，不聽區域的：還原版面時區域可能只是普通的 QWidget 包裝，
             # 沒有 currentChanged（分頁列一定是 CDockAreaTabBar）
             strip.currentChanged.connect(self._on_current_changed)
+            strip.tabBarClicked.connect(self._on_current_changed)  # 手動捲動後也能再按同一頁
             bar.valueChanged.connect(self._on_scrolled)
             bar.rangeChanged.connect(self._schedule)
             for w in (strip, strip.viewport(), container):
@@ -720,7 +823,38 @@ class TabScrollSnap(QObject):
         self._schedule()
 
     def eventFilter(self, obj, event) -> bool:
-        if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest, QEvent.Type.Show):
+        kind = event.type()
+        if isinstance(obj, ads.CDockWidgetTab):
+            if (
+                kind == QEvent.Type.MouseButtonRelease
+                and event.button() == Qt.MouseButton.LeftButton
+            ):
+                obj.removeEventFilter(self)
+                self._pressed = False
+                if obj.dragState() == ads.DraggingMousePressed and obj.isActiveTab():
+                    self._queue_reveal()
+                else:
+                    # QtAds 在放下重排後也會送 currentChanged；這不是再點選一次。
+                    self._realign = True
+                    self._reveal_pending = False
+                    self._schedule()
+            elif kind in (QEvent.Type.UngrabMouse, QEvent.Type.Hide, QEvent.Type.ParentChange):
+                obj.removeEventFilter(self)
+                self._pressed = False
+                self._schedule()
+        elif kind in (QEvent.Type.Wheel, QEvent.Type.Hide):
+            self._reveal_pending = self._realign = False
+            self._stop()
+        elif kind in (QEvent.Type.Resize, QEvent.Type.LayoutRequest, QEvent.Type.Show):
+            # 換頁會移動關閉鈕、改變容器右方補白，這不是使用者調整視窗寬度。
+            if (
+                kind == QEvent.Type.Resize
+                and self._moving_bar is not None
+                and obj.objectName() != "tabsContainerWidget"
+                and event.size().width() != event.oldSize().width()
+            ):
+                self._stop()
+                self._realign = True
             self._schedule()
         return False
 
@@ -732,20 +866,78 @@ class TabScrollSnap(QObject):
 
     def _refresh(self) -> None:
         self._pending = False
-        self._apply(direction=0, reveal_current=False)
+        if self._moving_bar is not None or self._pressed or self._reveal_pending:
+            return
+        realign, self._realign = self._realign, False
+        self._apply(direction=0, reveal_current=False, keep_selected=realign)
 
     def _on_scrolled(self, value: int) -> None:
         if self._busy:
             return
+        self._stop()
+        self._last_peek = None
         self._apply(direction=value - self._last, reveal_current=False)
 
     def _on_current_changed(self, *_args) -> None:
+        # QtAds 在按下時已經選中分頁，放開前不能移走拖曳的起點。
+        self._stop()
+        strip = self.sender()
+        tab = strip.currentTab() if isinstance(strip, ads.CDockAreaTabBar) else None
+        if tab is not None and tab.dragState() != ads.DraggingInactive:
+            self._reveal_pending = False
+            if tab.dragState() == ads.DraggingMousePressed:
+                self._realign = False
+                self._pressed = True
+                tab.installEventFilter(self)
+            return
+        if not self._realign:
+            self._queue_reveal()
+
+    def _queue_reveal(self) -> None:
         # QtAds 換分頁時，捲到新分頁的動作也是排在下一輪事件（singleShot(0)）才做；
         # 這裡排在它後面，確定新分頁捲完之後完整露出
-        if self._ready:
-            QTimer.singleShot(0, lambda: self._apply(direction=0, reveal_current=True))
+        if self._ready and not self._reveal_pending:
+            self._reveal_pending = True
+            QTimer.singleShot(0, self._reveal)
 
-    def _apply(self, *, direction: int, reveal_current: bool) -> None:
+    def _reveal(self) -> None:
+        if not self._reveal_pending:
+            return
+        self._reveal_pending = False
+        self._apply(direction=0, reveal_current=True)
+
+    def _stop(self) -> None:
+        bar, self._moving_bar = self._moving_bar, None
+        if bar is None:
+            return
+        self._animation.stop()
+        if _alive(bar):
+            bar.setProperty("qcsTabPeeking", None)
+        if _alive(self._area):
+            self._area.update()
+
+    def _set_scroll(self, bar, value: int) -> None:
+        # 每一幀都須略過 valueChanged 的吸附，只在終點貼齊分頁左緣。
+        self._busy = True
+        try:
+            bar.setValue(value)
+            self._last = bar.value()
+        finally:
+            self._busy = False
+
+    def _step(self, value: float) -> None:
+        bar = self._moving_bar
+        if bar is None:
+            return
+        if not _alive(bar) or not _alive(self._area):
+            self._stop()
+            return
+        if self._settings.get("appearance.motion") != "on":
+            value = self._animation.endValue()
+            self._stop()
+        self._set_scroll(bar, round(value))
+
+    def _apply(self, *, direction: int, reveal_current: bool, keep_selected: bool = False) -> None:
         if not _alive(self) or not self._ready:
             return
         area = self._area  # 留著用到最後（見 _title_bar）
@@ -768,23 +960,58 @@ class TabScrollSnap(QObject):
                 if tab.isActiveTab():  # 目前的分頁（不經過區域物件，原因同上）
                     current_span = span
             need = tab_strip_min_width(spans, viewport)
+            # 重開一整排分頁時，Qt 會先把新分頁擠進上次的寬度。若照這批暫時的寬度
+            # 回寫，取整誤差會使容器在相差一像素的兩個寬度間不停重排、重畫。
+            # 先容納分頁本來的最小寬度，再由下一輪按實際的左緣補足右側空白。
+            if need:
+                need = max(need, container.minimumSizeHint().width())
             if container.minimumWidth() != need:
                 container.setMinimumWidth(need)  # 捲動範圍會跟著變，rangeChanged 會再排一次
+                if reveal_current:
+                    # 重開已關閉面板時撐寬容器可能使原本擠窄的頁籤回復自然寬度。
+                    # 下一輪重新量位置，不要把舊的左緣當成動畫終點。
+                    self._queue_reveal()
+                    return
+            previous_lefts = next_rights = ()
+            if reveal_current and current_span is not None:
+                spans.sort()
+                left, right = current_span
+                previous_lefts = tuple(x for x, end in reversed(spans) if end <= left)[:2]
+                next_rights = tuple(end for x, end in spans if x >= right)[:2]
+                # 窄視窗若只能露出一側，再點同一頁不能往回跳；手動捲動後就重新計算。
+                peek = (current_span, previous_lefts, next_rights, viewport)
+                if self._last_peek == (peek, bar.value()):
+                    return
             target = snap_tab_scroll(
                 bar.value(),
                 [left for left, _right in spans],
                 maximum=bar.maximum(),
                 viewport=viewport,
                 direction=direction,
-                keep=current_span if reveal_current else None,
+                keep=current_span if reveal_current or keep_selected else None,
+                previous_lefts=previous_lefts,
+                next_rights=next_rights,
             )
-            if target != bar.value():
-                self._busy = True
-                try:
-                    bar.setValue(target)
-                finally:
-                    self._busy = False
-            self._last = bar.value()
+            if reveal_current and current_span is not None:
+                # 連按同一頁時從中途接著走，不因目前位置更靠近另一側而反向。
+                if self._last_peek is not None and self._last_peek[0] == peek:
+                    target = self._last_peek[1]
+                self._last_peek = (peek, target)
+                if (
+                    target != bar.value()
+                    and self._settings.get("appearance.motion") == "on"
+                    and strip.isVisible()
+                    and not _transition_active(strip.window())
+                    and bar.value() <= left < right <= bar.value() + viewport
+                ):
+                    self._animation.setStartValue(float(bar.value()))
+                    self._animation.setEndValue(float(target))
+                    self._animation.setCurrentTime(0)
+                    self._moving_bar = bar
+                    bar.setProperty("qcsTabPeeking", (bar.value(), target))
+                    self._animation.start()
+                    return
+            self._set_scroll(bar, target)
         except (RuntimeError, AttributeError):  # 面板區域正在被 QtAds 銷毀
             return
 
@@ -985,7 +1212,14 @@ class DoubleClickFilter(QObject):
 # 使用者在這些分頁時按 F5，跑完要把畫面帶回直方圖（原本會停在最後加進去的分頁，
 # 結果在可見範圍之外）
 TOOL_RESULT_TABS = frozenset(
-    {"results.compare", "results.steps", "results.scan", "results.transpile"}
+    {
+        "results.compare",
+        "results.steps",
+        "results.scan",
+        "results.transpile",
+        "physics.model",
+        "results.vqe",
+    }
 )
 
 
@@ -993,21 +1227,20 @@ class DockingHost:
     def __init__(self, window: QMainWindow, ctx: AppContext) -> None:
         self.window = window
         self.ctx = ctx
+        # 由 TabOverflowWatcher 決定按鈕可見性。啟用 QtAds 的動態選單旗標會在
+        # markTabsMenuOutdated() 排隊更新時，把仍有用途的結果區選單再次藏起來。
         ads.CDockManager.setConfigFlags(
             ads.CDockManager.DefaultOpaqueConfig
             | ads.CDockManager.FocusHighlighting
             | ads.CDockManager.EqualSplitOnInsertion
             | ads.CDockManager.AlwaysShowTabs
-            | ads.CDockManager.DockAreaDynamicTabsMenuButtonVisibility
         )
         self.manager = ads.CDockManager(window)
         self.apply_outer_margins()
         theme = ctx.services.get("theme")
-        if theme is not None:
-            theme.changed.connect(
-                lambda _t: self.apply_outer_margins()
-            )  # 介面縮放改變，縫的寬度也變
         self._outlines: list = []
+        if theme is not None:
+            theme.changed.connect(self._on_theme_changed)
         self._grips: list = []
         self._ratio_before_max: float | None = None
         self._saved_sizes: dict[str, list[int]] = {}
@@ -1024,6 +1257,7 @@ class DockingHost:
         self._center_area = None
         self.areas: dict[str, object] = {}
         self._default_state: QByteArray | None = None
+        self._default_topology: tuple | None = None
         # 內建工作區的版面快取：{打開的面板集合: QtAds 狀態}。第一次切過去才慢（要全開再關），
         # 之後直接還原那份狀態，不必每次把二十幾個面板全部開了又關
         self._workspace_states: dict[frozenset[str], QByteArray] = {}
@@ -1032,6 +1266,16 @@ class DockingHost:
         self._pristine = False
         self._panels_connected = False
         self._was_running = False
+        # 啟動時已載入的外掛不會再觸發 panels.changed。趁 CommandActions 還沒建立，
+        # 補齊「顯示面板」，避免每個外掛都重建一次整份選單。內建命令會自動略過。
+        for spec in ctx.panels:
+            self._register_show_command(spec)
+
+    def _on_theme_changed(self, _tokens) -> None:
+        self.apply_outer_margins()  # 介面縮放改變，縫的寬度也變
+        for outline in self._outlines:
+            if _alive(outline):
+                outline._schedule_sync()  # 只改圓角也要擦去底下舊的外框
 
     OUTER_GAP_FALLBACK = 8
 
@@ -1074,11 +1318,38 @@ class DockingHost:
         self.apply_default_sizes()
         self.tidy_title_bars()
         self._default_state = self.manager.saveState()  # 「重設版面」直接還原這份
+        self._default_topology = self._dock_topology()
         self._pristine = True  # 剛建好的就是預設結構，第一次切換不必再還原一次
         if not self._panels_connected:  # 之後外掛啟用或停用，面板跟著長出或收掉
             self._panels_connected = True
             self.ctx.panels.changed.connect(self.sync_panels)
             self.ctx.results.run_state_changed.connect(self._on_run_state)
+
+    def _dock_topology(self) -> tuple | None:
+        """記錄分割方向及各區域的面板；不看分頁順序、開關狀態、選取分頁或欄寬。"""
+        panels: set[str] = set()
+
+        def walk(widget) -> tuple:
+            if isinstance(widget, ads.CDockAreaWidget):
+                tabs = tuple(sorted(dock.objectName() for dock in widget.dockWidgets()))
+                panels.update(tabs)
+                return "area", tabs, widget.dockAreaFlags().value, widget.allowedAreas().value
+            if isinstance(widget, QSplitter):
+                return (
+                    "split",
+                    widget.orientation(),
+                    tuple(walk(widget.widget(i)) for i in range(widget.count())),
+                )
+            raise ValueError("Unexpected docking layout node")
+
+        try:
+            # 浮動／自動隱藏面板不在主視窗的分割樹裡，不能走快速路徑。
+            if len(self.manager.dockContainers()) != 1:
+                return None
+            tree = walk(self.manager.rootSplitter())
+            return tree if panels == set(self.docks) else None
+        except (RuntimeError, ValueError):
+            return None
 
     @staticmethod
     def _find_column_splitter(splitter) -> QSplitter | None:
@@ -1112,9 +1383,11 @@ class DockingHost:
         # 內容往內縮一圈，圓角面板的角才不會被方形的內容蓋住
         layout = dock.layout()
         if layout is not None:
-            m = (
-                TOOLBAR_MARGIN if spec.id == "app.toolbar" else DOCK_MARGIN
-            )  # 功能區卡片的邊留小一點
+            m = DOCK_MARGIN
+            if spec.id == "app.toolbar":
+                m = TOOLBAR_MARGIN
+            elif spec.id == CENTER_PANEL_ID:
+                m = CANVAS_DOCK_MARGIN  # 功能區卡片的邊留小一點
             top = 0 if spec.id == "app.toolbar" else m  # 功能區的分頁列貼著視窗上緣，不留空
             layout.setContentsMargins(m, top, m, m)
         if spec.id == CENTER_PANEL_ID:
@@ -1202,6 +1475,9 @@ class DockingHost:
                 log.warning("面板 %s 所在的區域已不存在，略過調整大小", panel_id)
 
         if columns is not None:  # 最外層：左 | 中 | 右
+            # 開關整欄後 Qt 會等到下一輪才增減分隔把手。先同步一次，讓稍後
+            # 還原記憶比例時拿到扣掉「目前」把手的可用寬度。
+            columns.refresh()
             total = columns.width() if columns.isVisible() and columns.width() > 300 else width
             columns.setSizes([int(total * p) for p in (0.21, 0.50, 0.29)])
             width = int(total * 0.50)  # 下面各行用「畫布欄」的寬度來分
@@ -1349,8 +1625,8 @@ class DockingHost:
         self._grips.append(BottomGrip(area, self.ctx))
         # 一定要保留參照：Python 物件被回收後，事件回呼拿到的是沒有屬性的空殼（切換主題時就會當掉）
         self._tab_watchers = [w for w in getattr(self, "_tab_watchers", []) if _alive(w)]
-        self._tab_watchers.append(TabOverflowWatcher(area))
-        self._tab_watchers.append(TabScrollSnap(area))
+        self._tab_watchers.append(TabOverflowWatcher(area, self))
+        self._tab_watchers.append(TabScrollSnap(area, self.ctx.settings))
 
     # ── 版面比例預設 ───────────────────────────────────
     CANVAS_RATIOS: ClassVar[dict[str, float]] = {
@@ -1447,11 +1723,14 @@ class DockingHost:
         auto=True 是程式自己調的；其他情況視為使用者的選擇，之後不再自動改。
         animate=True：用彈簧滑過去（畫布最大化／還原）。"""
         splitter, index = self._center_splitter()
-        if splitter is None or splitter.count() != 2 or sum(splitter.sizes()) <= 0:
+        if splitter is None or splitter.count() != 2:
+            return False
+        splitter.refresh()  # 結果區剛開啟或收起，分隔把手也會改變可用高度
+        total = sum(splitter.sizes())
+        if total <= 0:
             return False
         self._watch_center(splitter)
-        total = sum(splitter.sizes())
-        top = int(total * min(max(fraction, 0.1), 0.95))
+        top = round(total * min(max(fraction, 0.1), 0.95))
         sizes = [total - top, top] if index == 1 else [top, total - top]
         self.glide_sizes(splitter, sizes, animate)
         self._auto_ratio = fraction if auto else None
@@ -1548,7 +1827,12 @@ class DockingHost:
         if area is not None and callable(count) and count() == 1:
             bar = _title_bar(area)
             if bar is not None:
+                was_visible = bar.isVisible()
                 bar.hide()
+                # QtAds 還原時短暫顯示空標題列。功能區不受過場遮罩保護，
+                # 要在首幀前收回這一列的高度，不能等下一輪 LayoutRequest。
+                if was_visible and (layout := area.layout()) is not None:
+                    layout.activate()
         self.lock_toolbar_handle()
 
     def lock_toolbar_handle(self) -> None:
@@ -1571,7 +1855,7 @@ class DockingHost:
         except (RuntimeError, AttributeError):
             pass  # 區域正在被 QtAds 重建：下一次版面變動後會再鎖一次
 
-    def apply_panels(self, panel_ids) -> None:
+    def apply_panels(self, panel_ids, *, results_tab: str | None = None) -> None:
         """回到預設版面，再只顯示指定的面板（內建工作區用）。畫布一定保留。"""
         wanted = set(panel_ids) | {CENTER_PANEL_ID}
         key = frozenset(wanted)
@@ -1580,7 +1864,7 @@ class DockingHost:
         was_enabled = self.window.updatesEnabled()  # 外層（切換工作區）可能已經停止重繪了
         self.window.setUpdatesEnabled(False)
         try:
-            if self._pristine and self._toggle_only(wanted):
+            if self._pristine and self._toggle_only(wanted, results_tab):
                 return
             cached = self._workspace_states.get(key)
             if cached is not None and self._restore_cached(cached, wanted):
@@ -1596,17 +1880,91 @@ class DockingHost:
         finally:
             self.window.setUpdatesEnabled(was_enabled)
 
-    def _toggle_only(self, wanted: set[str]) -> bool:
+    def _toggle_only(
+        self, wanted: set[str], results_tab: str | None = None, *, use_defaults: bool = True
+    ) -> bool:
         """快路徑：只開關面板、保留版面結構。開完開著的面板不對就回傳 False，由呼叫端走完整流程。"""
+        closing, visible_closing, opening = [], [], []
         for pid, dock in self.docks.items():
-            if dock.isClosed() == (pid in wanted):
-                dock.toggleView(pid in wanted)
+            if dock.isClosed():
+                if pid in wanted:
+                    opening.append(dock)
+            elif pid not in wanted:
+                (visible_closing if dock.isVisible() else closing).append(dock)
+        # 先收起背景分頁，避免 QtAds 選到即將關閉的另一張圖表。
+        for dock in closing:
+            dock.toggleView(False)
+        primary = self.docks.get("results.histogram")
+        area = _area_of(primary)
+        # 自訂版面可以關掉直方圖，仍直接回到結果區原先選取的分頁。
+        selected = self.docks.get(results_tab) if results_tab in wanted else None
+        if selected is None or _area_of(selected) is not area:
+            selected = primary if "results.histogram" in wanted else None
+        if not isinstance(area, ads.CDockAreaWidget):
+            selected = None
+        if selected is not None:
+            if selected.isClosed():
+                selected.toggleView(True)
+                opening.remove(selected)
+            elif area.currentDockWidget() is not selected:
+                area.setCurrentDockWidget(selected)
+        for dock in visible_closing:
+            dock.toggleView(False)
+        for dock in opening:
+            if not self._open_result_in_background(dock, selected):
+                dock.toggleView(True)
         opened = {pid for pid, dock in self.docks.items() if not dock.isClosed()}
         if opened != wanted:
             return False
+        if not use_defaults:
+            return True  # 自訂版面會依存檔還原每個分隔器和分頁
         self.apply_default_sizes()
         self.tidy_title_bars()
-        self.show_primary_result()
+        if selected is None:
+            self.show_primary_result()
+        elif area.currentDockWidget() is not selected:
+            area.setCurrentDockWidget(selected)  # 完整路徑可能改變目前的分頁
+        return True
+
+    def _open_result_in_background(
+        self, dock: ads.CDockWidget, selected: ads.CDockWidget | None
+    ) -> bool:
+        """還原同一結果區的未選取分頁，不讓 QtAds 依次切到每一張圖表。"""
+        pid = dock.objectName()
+        if (
+            pid not in ALL_PANELS
+            or dock is selected
+            or not (pid.startswith("results.") or pid == "physics.model")
+        ):
+            return False
+        area = _area_of(dock)
+        if (
+            selected is None
+            or selected.isClosed()
+            or not isinstance(area, ads.CDockAreaWidget)
+            or area is not _area_of(selected)
+            or area.window() is not self.window
+            or not area.isVisible()
+            or not hasattr(area, "isAutoHide")
+            or area.isAutoHide()
+            or dock.isVisible()
+            or area.currentDockWidget() is dock
+            or dock.widget() is None
+        ):
+            return False
+        try:
+            # QtAds 的 toggleView(True) 同時會 setCurrentDockWidget。這裡只恢復
+            # 已顯示停靠區內的頁籤及開關狀態，保留使用者原先選取的結果。
+            dock.setClosedState(False)
+            dock.setToggleViewActionChecked(True)
+            dock.tabWidget().show()
+            area.toggleDockWidgetView(dock, True)
+        except (AttributeError, RuntimeError, TypeError):
+            # 有些綁定不能直接還原分頁；把開關交還給 QtAds 的完整路徑。
+            with contextlib.suppress(AttributeError, RuntimeError, TypeError):
+                dock.setClosedState(True)
+            return False
+        dock.viewToggled.emit(True)
         return True
 
     def _restore_cached(self, state, wanted: set[str]) -> bool:
@@ -1663,9 +2021,52 @@ class DockingHost:
             "all_panels": sorted(self.docks),  # 還原時用來偵測「程式多了或少了面板」
         }
 
-    def restore_state(self, data: dict[str, Any]) -> bool:
+    def _restore_in_place(self, state: QByteArray) -> bool:
+        """切回自訂版面，若只是開關面板、選分頁、拖過分隔線，就不重建整棵停靠樹。"""
+        if self.manager.isRestoringState() or any(
+            glide.gliding() for glide in getattr(self, "_glides", {}).values()
+        ):
+            return False
+        layout = matching_layout(bytes(self.manager.saveState()), bytes(state))
+        if (
+            layout is None
+            or CENTER_PANEL_ID not in layout.opened
+            or not layout.opened <= self.docks.keys()
+        ):
+            return False
+        splitters = splitters_for(self.manager.rootSplitter(), layout)
+        if splitters is None:
+            return False
+        results = _area_of(self.docks.get("results.histogram"))
+        tab = next((pid for pid in layout.selected if _area_of(self.docks[pid]) is results), None)
+        was_enabled = self.window.updatesEnabled()
+        self.window.setUpdatesEnabled(False)
+        try:
+            if not self._toggle_only(set(layout.opened), tab, use_defaults=False):
+                return False
+            for pid in layout.selected:
+                dock = self.docks[pid]
+                area = _area_of(dock)
+                if not isinstance(area, ads.CDockAreaWidget):
+                    return False
+                if area.currentDockWidget() is not dock:
+                    area.setCurrentDockWidget(dock)
+                    if area.currentDockWidget() is not dock:
+                        return False
+            for splitter, (_, sizes) in zip(splitters, layout.sizes, strict=True):
+                splitter.setSizes(list(sizes))
+            if layout.focused in layout.selected:
+                self.manager.setDockWidgetFocused(self.docks[layout.focused])
+            self._auto_ratio = None
+            return True
+        except (AttributeError, RuntimeError, TypeError):
+            return False  # 區域被重建或綁定不支援，交給 QtAds 原本的完整流程
+        finally:
+            self.window.setUpdatesEnabled(was_enabled)
+
+    def restore_state(self, data: dict[str, Any], *, restore_window_geometry: bool = True) -> bool:
+        """還原停靠版面；啟動時也還原主視窗，手動切換工作區時則保留目前視窗。"""
         self._pristine = False
-        """還原版面。任何一步失敗都回傳 False，呼叫端改用預設版面。"""
         try:
             if data.get("format_version") != LAYOUT_FORMAT_VERSION:
                 return False
@@ -1676,12 +2077,20 @@ class DockingHost:
                 # 用命令面板的「顯示面板」打開；不能因為新增面板就把使用者排好的版面全部重設
                 return False
             state = QByteArray(base64.b64decode(data["dock_state"]))
-            ok = bool(self.manager.restoreState(state))
+            ok = not restore_window_geometry and self._restore_in_place(state)
+            if not ok:
+                ok = bool(self.manager.restoreState(state))
             geometry = data.get("geometry")
-            if geometry:
+            if restore_window_geometry and geometry:
                 self.window.restoreGeometry(QByteArray(base64.b64decode(geometry)))
             self.restore_panel_states(data.get("panel_states", {}))
             self.tidy_title_bars()
+            # last.json 常只改了欄寬或開著的頁籤；結構相同就不用在第一次切換重建全部面板。
+            self._pristine = (
+                ok
+                and self._default_topology is not None
+                and self._dock_topology() == self._default_topology
+            )
             return ok
         except (KeyError, ValueError, TypeError):
             log.exception("版面資料不完整")

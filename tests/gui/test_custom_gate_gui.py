@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QInputDialog
 
 from qcs.gui.canvas.view import CircuitView
 from qcs.gui.dialogs.matrix_gate_dialog import MatrixGateDialog
 from qcs.gui.panels.gate_palette import GatePalette
+from qcs.gui.widgets.ribbon import RibbonButton
 
 pytestmark = pytest.mark.gui
 
@@ -125,3 +127,46 @@ def test_delete_custom_gate_from_the_palette_right_click_action(gui, monkeypatch
     gui.ctx.run_command("gate.expand_custom")
     palette.delete_custom("xx")
     assert "custom:xx" not in tile_names(gui) and gui.ctx.document.model.definitions == {}
+
+
+def test_custom_gate_ribbon_follows_canvas_selection(gui, qtbot, monkeypatch) -> None:
+    gui.ctx.run_command("template.load.bell.phi_plus")
+    view = panel(gui, "circuit.canvas").findChild(CircuitView)
+    ribbon = gui.window.toolbar.ribbon
+    ribbon._tab_buttons["insert"].click()
+    buttons = {
+        button.property("commandId"): button
+        for button in ribbon._page_widgets["insert"].findChildren(RibbonButton)
+    }
+    make, expand, delete = (buttons[f"gate.{verb}_custom"] for verb in ("make", "expand", "delete"))
+    assert not any(button.isEnabled() for button in (make, expand, delete))
+
+    op = ops(gui)[0]
+    target = view.scene_.op_items[op.id][0].sceneBoundingRect().center()
+    qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=view.mapFromScene(target))
+    assert gui.ctx.selection.ids == {op.id}
+    assert make.isEnabled() and not expand.isEnabled() and not delete.isEnabled()
+
+    cx = ops(gui)[1]
+    target = view.scene_.op_items[cx.id][0].sceneBoundingRect().center()
+    qtbot.mouseClick(
+        view.viewport(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.ShiftModifier,
+        pos=view.mapFromScene(target),
+    )
+    assert gui.ctx.selection.ids == {op.id, cx.id}
+
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("belltile", True))
+    qtbot.mouseClick(make, Qt.MouseButton.LeftButton)
+    assert [o.gate for o in ops(gui)] == ["custom:belltile"]
+    assert expand.isEnabled() and delete.isEnabled()
+
+    qtbot.mouseClick(expand, Qt.MouseButton.LeftButton)
+    assert [o.gate for o in ops(gui)] == ["h", "cx"]
+    assert not expand.isEnabled() and delete.isEnabled()
+
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *a, **k: ("belltile", True))
+    qtbot.mouseClick(delete, Qt.MouseButton.LeftButton)
+    assert gui.ctx.document.model.definitions == {}
+    assert not delete.isEnabled()

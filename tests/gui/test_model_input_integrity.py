@@ -1,0 +1,114 @@
+"""模型面板不可把專案係數或超長輸入默默改成另一個模型。"""
+
+from itertools import islice, product
+
+import pytest
+
+from qcs.app.physics_model import model_of
+from qcs.app.project import new_project, open_project_from, save_project_to
+from qcs.core.analysis.pauli_expr import MAX_TEXT
+from qcs.core.physics.hamiltonian import HamiltonianSpec, preview_terms
+from qcs.gui.panels.model_panel import ModelPanel, PhysicsJob
+
+
+@pytest.fixture
+def model_panel(themed, qtbot, monkeypatch):
+    ctx, _ = themed
+    panel = ModelPanel(ctx)
+    qtbot.addWidget(panel)
+    # 檢查實際送出的 ModelRequest，不執行昂貴工作。
+    monkeypatch.setattr(PhysicsJob, "start", lambda _job: None)
+    yield panel
+    if panel._job is not None:
+        panel._job.finished.emit()
+
+
+@pytest.mark.parametrize("value", [4e-7, 0.123456789, 12000.0, -12345.0])
+def test_running_ground_after_reopen_preserves_coefficients(model_panel, tmp_path, value):
+    panel = model_panel
+    ctx = panel.ctx
+    source = HamiltonianSpec("longitudinal", 2, J=value, h=value, g=value)
+    model_of(ctx).set(source)
+    saved = save_project_to(ctx, tmp_path / "precision")
+    new_project(ctx)
+    open_project_from(ctx, saved)
+    assert not ctx.document.dirty
+    assert all(field.value() == value for field in (panel.j, panel.h, panel.g))
+    panel.start("ground")
+    assert panel._job.request.spec == source
+    assert not ctx.document.dirty and model_of(ctx).spec == source
+    panel._job.finished.emit()
+    panel.qubits.setValue(3)
+    edited = model_of(ctx).spec
+    assert edited.qubits == 3 and edited.J == edited.h == edited.g == value
+
+
+def test_unrepresentable_coefficient_cannot_silently_overwrite_saved_model(model_panel, tmp_path):
+    panel = model_panel
+    ctx = panel.ctx
+    source = HamiltonianSpec("transverse", 1, h=5e-324)
+    model_of(ctx).set(source)
+    path = save_project_to(ctx, tmp_path / "subnormal")
+    new_project(ctx)
+    open_project_from(ctx, path)
+    panel.start("ground")
+    assert panel._job is None
+    assert "5e-324" in panel.status.text()
+    assert model_of(ctx).spec == source and not ctx.document.dirty
+    panel.h.setValue(0.5)
+    assert model_of(ctx).spec.h == 0.5
+    panel.start("ground")
+    assert panel._job.request.spec.h == 0.5
+
+
+def test_expanded_preview_keeps_the_first_and_last_terms(model_panel):
+    panel = model_panel
+    words = ["".join(t) for t in islice(product("IXYZ", repeat=5), 260)]
+    panel.qubits.setValue(5)
+    panel.kind.setCurrentIndex(panel.kind.findData("custom"))
+    panel.expr.setText("+".join(words))
+    lines = panel.preview.toPlainText().splitlines()
+    assert [line.split()[-1] for line in lines] == words
+    assert len(preview_terms(model_of(panel.ctx).spec)) == 260
+
+
+def test_long_paste_does_not_commit_a_valid_but_different_prefix(model_panel):
+    panel = model_panel
+    panel.qubits.setValue(1)
+    panel.kind.setCurrentIndex(panel.kind.findData("custom"))
+    panel.expr.setText("Z")
+    before = model_of(panel.ctx).spec
+    prefix = "10*X" + "+X" * 998
+    assert len(prefix) == MAX_TEXT
+    panel.expr.selectAll()
+    panel.expr.insert(prefix + "-1008*X+Z")
+    assert model_of(panel.ctx).spec == before
+    assert str(MAX_TEXT) in panel.status.text() and not panel.preview.toPlainText()
+    panel.start("ground")
+    assert panel._job is None
+    panel.expr.setText(prefix)
+    assert model_of(panel.ctx).spec.expression == prefix
+
+
+def test_overlong_state_and_subsystem_cannot_silently_submit_a_prefix(model_panel):
+    panel = model_panel
+    panel.qubits.setValue(16)
+    panel.initial.setText("1" + "0" * 16)
+    panel.start("entropy")
+    assert panel._job is None and panel.status.text() == panel.ctx.tr("physics.initial_error")
+    panel.initial.setText("1" + "0" * 15)
+    panel.subsystem.setText("0".ljust(64) + ",0")
+    panel.start("entropy")
+    assert panel._job is None and panel.status.text() == panel.ctx.tr("physics.subsystem_error")
+    panel.subsystem.setText("0,2")
+    panel.start("entropy")
+    assert panel._job.request.initial == "1" + "0" * 15
+    assert panel._job.request.subsystem == (0, 2)
+
+
+def test_unicode_minus_has_the_same_meaning_as_in_vqe(model_panel):
+    panel = model_panel
+    panel.qubits.setValue(2)
+    panel.kind.setCurrentIndex(panel.kind.findData("custom"))
+    panel.expr.setText("−Z_0 Z_1 − 0.5 X_0")
+    assert panel.preview.toPlainText().splitlines() == ["-1  ZZ", "-0.5  IX"]

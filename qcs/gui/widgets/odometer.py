@@ -13,10 +13,20 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QFont, QPainter
 from PySide6.QtWidgets import QLabel, QWidget
 
 from qcs.gui.widgets.anim import SpringValue, animation_allowed
+
+
+def apply_figure_features(widget: QWidget) -> None:
+    """數字用等高（lnum）、等寬（tnum）：等同網頁的 font-variant-numeric: lining-nums tabular-nums。
+
+    QSS 沒有這個屬性，只能在 QFont 上設 OpenType 特性；字型本身沒有這些特性時等於沒設，不會出錯。"""
+    font = widget.font()
+    font.setFeature(QFont.Tag("lnum"), 1)
+    font.setFeature(QFont.Tag("tnum"), 1)
+    widget.setFont(font)
 
 
 def _rolling_columns(old: str, new: str) -> list[tuple[int, int]]:
@@ -39,6 +49,7 @@ class OdometerLabel(QLabel):
         self._columns: list[tuple[int, int]] = []
         self._roll = SpringValue(ctx, 1.0, response=0.32, parent=self)
         self._roll.changed.connect(self._on_roll)
+        apply_figure_features(self)
 
     def rolling(self) -> bool:
         return bool(self._columns) and self._roll.running

@@ -13,7 +13,13 @@ from qcs.app.paths import AppPaths
 from qcs.app.plugins import PluginHost
 from qcs.app.startup import load_user_data
 from qcs.gui import builtin as gui_builtin
-from qcs.gui.early import EarlyStart, begin, install_excepthook, setup_logging  # noqa: F401
+from qcs.gui.early import (  # noqa: F401
+    EarlyStart,
+    begin,
+    install_excepthook,
+    prepare_application,
+    setup_logging,
+)
 from qcs.gui.main_window import MainWindow
 from qcs.gui.splash import (  # noqa: F401  舊的匯入路徑照舊可用
     SPLASH_BASELINE,
@@ -68,6 +74,7 @@ def run(argv: list[str] | None = None, early: EarlyStart | None = None) -> int:
         early = begin(argv)
         if early is None:
             return 0
+        prepare_application(early)
     paths, app, instance, splash = early.paths, early.app, early.instance, early.splash
     safe_mode = early.safe_mode
     early.mark(

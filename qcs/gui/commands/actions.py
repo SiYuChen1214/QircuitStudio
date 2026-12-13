@@ -29,10 +29,12 @@ class CommandActions:
         self.ctx = ctx
         self.actions: dict[str, QAction] = {}
         self.menus: dict[str, QMenu] = {}
+        self._conditional_actions: dict[str, QAction] = {}
         self.rebuilt = Signal()  # 動作重建後通知（工具列要跟著重建）
         ctx.commands.changed.connect(self.rebuild)
         ctx.keymap.changed.connect(self.rebuild)
         ctx.document.changed.connect(lambda _rev: self.refresh_enabled())
+        ctx.selection.changed.connect(self.refresh_enabled)
         self.rebuild()
 
     def rebuild(self) -> None:
@@ -40,6 +42,7 @@ class CommandActions:
             self.window.removeAction(action)
             action.deleteLater()
         self.actions.clear()
+        self._conditional_actions.clear()
         bar = self.window.menuBar()
         bar.clear()
         self.menus.clear()
@@ -48,12 +51,17 @@ class CommandActions:
         for cmd in self.ctx.commands:
             action = QAction(self.ctx.command_title(cmd), self.window)
             action.setObjectName(f"action:{cmd.id}")
+            tip_key = f"{cmd.title_key}.tip"
+            if self.ctx.catalog.has(tip_key):
+                action.setWhatsThis(self.ctx.tr(tip_key))
             keys = self.ctx.keymap.keys_for(cmd)
             if keys:
                 action.setShortcuts([QKeySequence(k) for k in keys])
             action.triggered.connect(lambda _checked=False, cid=cmd.id: self._trigger(cid))
             self.window.addAction(action)
             self.actions[cmd.id] = action
+            if cmd.when is not None:
+                self._conditional_actions[cmd.id] = action
             if cmd.in_menu:
                 categories.setdefault(cmd.category, []).append(cmd)
 
@@ -75,5 +83,8 @@ class CommandActions:
 
     def refresh_enabled(self) -> None:
         cc = self.ctx.command_context
-        for cid, action in self.actions.items():
-            action.setEnabled(self.ctx.commands.is_enabled(cid, cc))
+        # 框選可能頻繁更新，只重算有啟用條件的動作。
+        for cid, action in self._conditional_actions.items():
+            enabled = self.ctx.commands.is_enabled(cid, cc)
+            if action.isEnabled() != enabled:
+                action.setEnabled(enabled)

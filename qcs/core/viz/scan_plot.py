@@ -40,9 +40,9 @@ def scan_figure(
     """metric：fidelity、prob 或 expval。labels：曲線名稱的翻譯（理想、含雜訊、保真度、⟨…⟩）。"""
     labels = labels or {}
     palette = [
-        tokens["color.accent"],
-        tokens["gate.multi"],
-        tokens["gate.phase"],
+        tokens["chart.ideal"],
+        tokens["chart.noisy"],
+        tokens["chart.mitigated"],
         tokens["color.text-muted"],  # 第四條：gate.rotation 和主色太像，改用灰色
     ]
     with matplotlib.rc_context(mpl_rc(tokens)):
@@ -92,3 +92,31 @@ def scan_figure(
             ax.legend(frameon=False, loc="center left", bbox_to_anchor=(1.01, 0.5))
         fig.set_layout_engine("tight")
     return fig
+
+
+def line_figure(x, lines, tokens, xlabel, ylabel, names) -> Figure:
+    """共用掃描圖的主題、線條及座標格式，也可畫能階與熵。"""
+    palette = (
+        tokens.get("chart.ideal") or tokens["color.accent"],
+        tokens.get("chart.noisy") or tokens["gate.multi"],
+        tokens.get("chart.mitigated") or tokens["gate.phase"],
+        tokens.get("chart.reference") or tokens["color.text-muted"],
+    )
+    with matplotlib.rc_context(mpl_rc(tokens)):
+        fig = Figure(figsize=(6, 3.6), constrained_layout=True)
+        ax = fig.subplots()
+        styles = ("-", "--", "-.", ":")
+        for i, (values, name) in enumerate(zip(lines, names, strict=True)):
+            ax.plot(
+                x,
+                values,
+                color=palette[i % len(palette)],
+                linestyle=styles[i // len(palette) % len(styles)],
+                label=name,
+            )
+        ax.set(xlabel=xlabel, ylabel=ylabel)
+        ax.grid(alpha=0.6)
+        ax.set_axisbelow(True)
+        if 1 < len(names) <= 12:
+            ax.legend()
+        return fig

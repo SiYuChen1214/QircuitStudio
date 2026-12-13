@@ -18,6 +18,7 @@ from qcs.app.paths import free_path
 from qcs.app.plugins import PluginAPI
 from qcs.core.io.exports import numbers_rows, write_csv
 from qcs.gui.canvas.view import CircuitView
+from qcs.gui.corners import CANVAS_FRAME_MARGIN
 from qcs.gui.dialogs.export_dialog import ExportDialog
 from qcs.gui.panels import noise_panel
 from qcs.gui.panels.advanced_figures import AdvancedFiguresPanel
@@ -26,6 +27,7 @@ from qcs.gui.panels.compare_panel import ComparePanel
 from qcs.gui.panels.experiment_card import ExperimentCard
 from qcs.gui.panels.gate_palette import GatePalette
 from qcs.gui.panels.inspector import InspectorPanel
+from qcs.gui.panels.model_panel import ModelPanel
 from qcs.gui.panels.noise_panel import NoisePanel
 from qcs.gui.panels.quantum_info import QuantumInfoPanel
 from qcs.gui.panels.results import BlochPanel, HistogramPanel, NumbersPanel, StatevectorPanel
@@ -33,6 +35,7 @@ from qcs.gui.panels.scan_panel import ScanPanel
 from qcs.gui.panels.step_inspector import StepInspectorPanel
 from qcs.gui.panels.toolbar_panel import ToolbarPanel
 from qcs.gui.panels.transpile_panel import TranspilePanel
+from qcs.gui.panels.vqe import VqePanel
 from qcs.gui.widgets.cards import Card
 
 
@@ -67,7 +70,8 @@ def make_canvas(ctx) -> QWidget:
     holder = QWidget()
     holder.setObjectName("CanvasPanel")
     layout = QVBoxLayout(holder)
-    layout.setContentsMargins(1, 1, 1, 1)  # 畫布自己畫圓角底，貼著面板外框；不再多套一層留白
+    margin = CANVAS_FRAME_MARGIN
+    layout.setContentsMargins(margin, margin, margin, margin)
     card = Card(object_name="CanvasCard")
     card.body.setContentsMargins(0, 0, 0, 0)
     card.body.addWidget(CircuitView(ctx))
@@ -108,6 +112,9 @@ PANELS = (
     ("results.compare", "panel.results.compare", ComparePanel, "center", "results.histogram"),
     ("results.scan", "panel.results.scan", ScanPanel, "center", "results.histogram"),
     ("results.transpile", "panel.results.transpile", TranspilePanel, "center", "results.histogram"),
+    # VQE 可直接使用專案的哈密頓量，先放定義模型的分頁。
+    ("physics.model", "panel.physics.model", ModelPanel, "center", "results.histogram"),
+    ("results.vqe", "panel.results.vqe", VqePanel, "center", "results.histogram"),
     ("noise.editor", "panel.noise.editor", NoisePanel, "center", "experiment.card"),
 )
 
@@ -385,12 +392,6 @@ def _zoom(factor: float | None):
     return handler
 
 
-def _radial_menu(ctx: CommandContext) -> None:
-    view = ctx.app.services.get("canvas_view")
-    if view is not None:
-        view.open_radial_menu()
-
-
 def _open_template_dialog(ctx: CommandContext) -> None:
     from qcs.gui.dialogs.template_dialog import TemplateDialog
 
@@ -400,9 +401,10 @@ def _open_template_dialog(ctx: CommandContext) -> None:
 
 
 def _save_current_as_template(ctx: CommandContext) -> None:
-    from PySide6.QtWidgets import QInputDialog
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
 
-    from qcs.core.templates.user import refresh_user_templates, save_user_template
+    from qcs.core.templates.user import TemplateExists, refresh_user_templates, save_user_template
+    from qcs.gui.widgets import hold_confirm
 
     app = ctx.app
     name, ok = QInputDialog.getText(
@@ -411,8 +413,22 @@ def _save_current_as_template(ctx: CommandContext) -> None:
     if not ok or not name.strip():
         return
     try:
-        save_user_template(app.paths.templates_dir, name, app.document.model)
-    except (OSError, ValueError) as exc:
+        try:
+            save_user_template(app.paths.templates_dir, name, app.document.model, overwrite=False)
+        except TemplateExists:
+            if not hold_confirm.confirm_hold(
+                app,
+                app.services.get("window"),
+                app.tr("template.save.title"),
+                app.tr("template.save.replace", name=name.strip()),
+                app.tr("template.save.confirm"),
+            ):
+                return
+            save_user_template(app.paths.templates_dir, name, app.document.model)
+    except ValueError as exc:
+        QMessageBox.warning(app.services.get("window"), app.tr("template.save.title"), str(exc))
+        return
+    except OSError as exc:
         app.report_error("template.save", exc)
         return
     refresh_user_templates(app.paths.templates_dir)
@@ -513,6 +529,17 @@ def _copy(text_fn: Callable[[object], str]) -> Callable[[CommandContext], None]:
     return handler
 
 
+def _model_command(action: str) -> Callable[[CommandContext], None]:
+    def run(cc: CommandContext) -> None:
+        if action in {"ground", "scan", "entropy", "circuit"}:
+            _show_panel("physics.model")(cc)
+        panel = cc.app.services.get("phase8_model_panel")
+        if panel is not None:
+            panel.start(action)
+
+    return run
+
+
 def register(api: PluginAPI) -> None:
     assert api.gui is not None, "GUI 內建功能只能在有介面的環境註冊"
     for panel_id, title_key, factory, area, relative_to in PANELS:
@@ -527,6 +554,11 @@ def register(api: PluginAPI) -> None:
         )
 
     c = api.commands
+    for action in ("ground", "scan", "entropy", "circuit", "export", "cancel"):
+        c.register(Command(
+            id=f"physics.{action}", title_key=f"physics.action.{action}", category="cat.view",
+            handler=_model_command(action),
+        ))  # fmt: skip
     for cid, service, keys, words in (
         ("file.new", "file_new", ("Ctrl+N",), ("new", "新增", "新檔", "專案")),
         ("file.open", "file_open", ("Ctrl+O",), ("open", "開啟", "開檔", "專案")),
@@ -696,11 +728,6 @@ def register(api: PluginAPI) -> None:
             handler=_zoom(factor), default_keys=("Ctrl+=" if factor > 1 else "Ctrl+-",),
             keywords=("zoom", "縮放", "放大", "縮小", "電路圖"),
         ))  # fmt: skip
-    c.register(Command(
-        id="circuit.radial_menu", title_key="cmd.circuit.radial_menu", category="cat.circuit",
-        handler=_radial_menu,
-        keywords=("radial", "menu", "gate", "place", "扇形", "選單", "放閘", "快速", "中鍵"),
-    ))  # fmt: skip
     c.register(Command(
         id="view.zoom_reset", title_key="cmd.view.zoom_reset", category="cat.view",
         handler=_zoom(None), default_keys=("Ctrl+0",),

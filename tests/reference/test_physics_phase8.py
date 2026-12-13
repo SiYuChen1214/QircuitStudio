@@ -1,0 +1,251 @@
+"""以解析值、獨立稠密矩陣與 Qiskit 測試階段 8 的數值行為。"""
+
+from math import sqrt
+
+import numpy as np
+import pytest
+from qiskit.quantum_info import Operator, SparsePauliOp, Statevector
+from scipy.linalg import expm
+
+from qcs.core.analysis.info import entanglement_entropy
+from qcs.core.convert import to_qiskit
+from qcs.core.io.project import Project, from_dict, to_dict
+from qcs.core.model import CircuitModel
+from qcs.core.model.experiment import Experiment
+from qcs.core.physics.evolution import (
+    evolution_states,
+    evolve_exact,
+    model_for_trotter,
+    subsystem_entropy_curve,
+    trotter_circuit,
+)
+from qcs.core.physics.exact import (
+    expectation,
+    gibbs_state,
+    ground_state,
+    level_scan,
+    lowest_eigenpairs,
+)
+from qcs.core.physics.hamiltonian import HamiltonianSpec, build_hamiltonian, transverse_ising
+
+
+def test_open_two_qubit_ising_matches_analytic_ground_and_gap():
+    j, h = 1.3, 0.7
+    op = transverse_ising(2, j, h)
+    report = ground_state(op)
+    expected = -sqrt(j**2 + 4 * h**2)
+    assert report.energy == pytest.approx(expected, abs=1e-10)
+    assert report.gap == pytest.approx(-j - expected, abs=1e-10)
+    assert expectation(op, report.state) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("n", range(2, 11))
+def test_sparse_matches_dense_ground_energy(n):
+    op = transverse_ising(n, 0.81, 0.57, periodic=True)
+    dense, _ = lowest_eigenpairs(op, 1, method="dense")
+    sparse, _ = lowest_eigenpairs(op, 1, method="sparse")
+    np.testing.assert_allclose(sparse, dense, atol=1e-9, rtol=0)
+
+
+@pytest.mark.parametrize("kind", ("transverse", "cluster", "longitudinal"))
+@pytest.mark.parametrize("periodic", (False, True))
+def test_builtin_models_are_hermitian(kind, periodic):
+    h = build_hamiltonian(HamiltonianSpec(kind, 4, -0.7, 0.4, 0.9, periodic))
+    assert np.all((h - h.adjoint()).simplify().coeffs == 0)
+
+
+def test_paper_axis_conventions_and_periodic_bonds():
+    cluster = dict(build_hamiltonian(HamiltonianSpec("cluster", 4, 0.5, 0.2, 1.0, True)).to_list())
+    assert cluster["XIXZ"] == -1  # 穿過週期邊界，中心位元是 q0。
+    assert cluster["XIIX"] == -0.5
+    assert cluster["IIIZ"] == -0.2
+    longitudinal = dict(
+        build_hamiltonian(HamiltonianSpec("longitudinal", 4, 1.0, 0.7, 1.0)).to_list()
+    )
+    assert longitudinal["IIZZ"] == -1
+    assert longitudinal["IIIX"] == -0.7
+    assert longitudinal["IIIZ"] == -1
+    assert "ZIIZ" not in longitudinal
+
+
+def test_custom_latex_and_plain_strings_match_native_sparse_pauli():
+    expected = SparsePauliOp(["IZZ", "ZZI", "IIX"], coeffs=[-1, -1, -0.5])
+    expressions = (r"-Z_0 Z_1 - Z_1 Z_2 - \frac{1}{2}\,X_{0}", "-1*IZZ - 1*ZZI - 0.5*IIX")
+    for expression in expressions:
+        op = build_hamiltonian(HamiltonianSpec("custom", 3, expression=expression))
+        np.testing.assert_allclose(op.to_matrix(), expected.to_matrix())
+    with pytest.raises(ValueError, match="9"):
+        build_hamiltonian(HamiltonianSpec("custom", 3, expression="X_9"))
+
+
+def test_sparse_diagonal_handles_exact_degeneracy():
+    op = transverse_ising(11, 0, 0)
+    values, vectors = lowest_eigenpairs(op, 3)
+    assert np.all(values == 0)
+    np.testing.assert_array_equal(vectors.conj().T @ vectors, np.eye(3))
+
+
+def test_thermal_state_and_field_scan_match_reference():
+    op = transverse_ising(4, 0.8, 0.5)
+    matrix = op.to_matrix()
+    rho = gibbs_state(op, 1.7)
+    reference = expm(-1.7 * matrix)
+    np.testing.assert_allclose(rho, reference / np.trace(reference), atol=1e-10)
+    fields = [0.31, 0.57, 1.08]
+    result = level_scan(HamiltonianSpec(qubits=4, J=0.8), "h", fields, 5)
+    expected = [np.linalg.eigvalsh(transverse_ising(4, 0.8, h).to_matrix())[:5] for h in fields]
+    np.testing.assert_allclose(result, expected, atol=1e-9, rtol=0)
+
+
+@pytest.mark.parametrize(("order", "ratio"), ((1, 0.5), (2, 0.25)))
+def test_trotter_error_order_and_canvas_conversion(order, ratio):
+    op = transverse_ising(4, 0.9, 0.61)
+    t = 0.8
+    exact = expm(-1j * t * op.to_matrix())
+    circuits = [trotter_circuit(op, t, steps=s, order=order) for s in (8, 16)]
+    matrices = [Operator(circuit).data for circuit in circuits]
+    error = [np.linalg.norm(matrix - exact) for matrix in matrices]
+    assert error[1] / error[0] == pytest.approx(ratio, rel=0.30)
+    model = model_for_trotter(op, t, steps=8, order=order)
+    assert model.operations and model.num_qubits == 4
+    assert Operator(to_qiskit(model)).equiv(Operator(circuits[0]))
+
+
+def test_exact_dynamics_and_entropy_curve_match_each_state():
+    label = "0000"
+    initial = Statevector.from_label(label).data
+    spec = HamiltonianSpec(qubits=4, J=0.8)
+    op = build_hamiltonian(spec)
+    times = np.linspace(0, 1.8, 6)
+    states = list(evolution_states(op, initial, times))
+    for t, state in zip(times, states, strict=True):
+        np.testing.assert_allclose(state, expm(-1j * t * op.to_matrix()) @ initial, atol=1e-10)
+        np.testing.assert_allclose(state, evolve_exact(op, initial, t), atol=1e-10)
+    entropy = subsystem_entropy_curve(states, (0, 2))
+    np.testing.assert_allclose(
+        entropy, [entanglement_entropy(s, (0, 2)) for s in states], atol=1e-10
+    )
+    assert entropy[0] == pytest.approx(0)
+    mixed = np.eye(4) / 4
+    assert subsystem_entropy_curve([mixed], (0,))[0] == pytest.approx(1)
+
+
+def test_project_round_trip_and_old_version():
+    spec = HamiltonianSpec(kind="custom", qubits=2, expression="-Z_0 Z_1")
+    payload = to_dict(Project(CircuitModel(), Experiment(), hamiltonian=spec))
+    assert payload["format_version"] == 7
+    assert from_dict(payload).hamiltonian == spec
+    legacy = dict(payload, format_version=6)
+    del legacy["hamiltonian"]
+    assert from_dict(legacy).hamiltonian is None
+
+
+@pytest.mark.parametrize("kind", ("transverse", "cluster", "longitudinal"))
+def test_sparse_eigenspaces_preserve_degeneracies(kind):
+    """週期團簇的前八個能階有重複，單次 eigsh(k=8) 會少算一個方向。"""
+    op = build_hamiltonian(HamiltonianSpec(kind, 9, periodic=True))
+    expected = np.linalg.eigvalsh(op.to_matrix())[:8]
+    energies, states = lowest_eigenpairs(op, 8)
+    np.testing.assert_allclose(energies, expected, atol=1e-9, rtol=0)
+    np.testing.assert_allclose(states.conj().T @ states, np.eye(8), atol=1e-10, rtol=0)
+    np.testing.assert_allclose(op.to_matrix() @ states, states * energies, atol=1e-10, rtol=0)
+
+
+def test_subsystem_curve_handles_large_pure_side_and_does_not_flip_mixed_sides():
+    pure = Statevector.from_label("0" * 16)
+    assert subsystem_entropy_curve([pure], tuple(range(15)))[0] == 0
+    mixed = np.diag([0.5, 0, 0.5, 0])
+    assert subsystem_entropy_curve([mixed], (1,))[0] == pytest.approx(1)
+    assert subsystem_entropy_curve([mixed], (0,))[0] == pytest.approx(0)
+
+
+def test_custom_complex_matrix_preserves_full_degenerate_multiplicity():
+    op = build_hamiltonian(HamiltonianSpec("custom", 5, expression=r"\sqrt{2}\,Y_{1}\cdot X_2"))
+    values, vectors = lowest_eigenpairs(op, 6, method="sparse")
+    np.testing.assert_allclose(values, [-sqrt(2)] * 6, atol=1e-10, rtol=0)
+    np.testing.assert_allclose(vectors.conj().T @ vectors, np.eye(6), atol=1e-10, rtol=0)
+
+
+def test_vqe_can_explicitly_request_larger_operators_without_raising_the_exact_limit():
+    spec = HamiltonianSpec("custom", 18, expression=r"\pi\,X_{17}")
+    with pytest.raises(ValueError):
+        build_hamiltonian(spec)
+    op = build_hamiltonian(spec, limit=18)
+    assert op.num_qubits == 18 and op.to_list()[0][0] == "X" + 17 * "I"
+    assert op.coeffs[0] == pytest.approx(np.pi)
+    with pytest.raises(ValueError):
+        ground_state(op)
+
+
+@pytest.mark.parametrize("bad", ("X_0 X_0", "X_9", r"\sum_i X_i", r"\frac{1}{2", "Z_0 / 0"))
+def test_custom_invalid_input_shows_readable_errors(bad):
+    with pytest.raises(ValueError) as exc:
+        build_hamiltonian(HamiltonianSpec("custom", 2, expression=bad))
+    assert str(exc.value) and "Traceback" not in str(exc.value) and "Error:" not in str(exc.value)
+
+
+def test_v6_file_keeps_its_inspector_and_opens_as_a_modelless_project(tmp_path):
+    from pathlib import Path
+
+    from qcs.core.io.project import load_project, save_project
+
+    old = Path(__file__).resolve().parents[1] / "data" / "projects" / "v6_inspector.qcs"
+    project = load_project(old)
+    assert project.hamiltonian is None and len(project.inspector.breakpoints) == 1
+    assert [op.gate for op in project.model.operations] == ["h", "cx"]
+    path = tmp_path / "converted.qcs"
+    save_project(path, project)
+    assert load_project(path).inspector == project.inspector
+
+
+def test_invalid_model_load_is_atomic_and_recovery_restores_the_spec(ctx, paths):
+    import json
+
+    from qcs.app.edits import AddOperation
+    from qcs.app.physics_model import model_of
+    from qcs.app.project import current_project, new_project, open_project_from
+    from qcs.app.recovery import RecoveryStore, restore_into
+    from qcs.core.io.migrations import FormatError
+
+    ctx.document.execute(AddOperation("h", (0,)))
+    spec = HamiltonianSpec("custom", 3, expression=r"Y_0 X_1 - \frac{1}{2}\,Z_2")
+    model_of(ctx).set(spec)
+    before = ctx.document.model.snapshot()
+    payload = to_dict(current_project(ctx))
+    payload["hamiltonian"]["qubits"] = 19
+    path = paths.data / "invalid-model.qcs"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(FormatError):
+        open_project_from(ctx, path)
+    assert ctx.document.dirty and model_of(ctx).spec == spec
+    assert ctx.document.model.snapshot() == before
+    recovery = RecoveryStore(paths.recovery_dir)
+    recovery.write(ctx)
+    new_project(ctx)
+    assert model_of(ctx).spec is None
+    restore_into(ctx, recovery.read())
+    assert model_of(ctx).spec == spec and ctx.document.dirty
+    assert ctx.document.model.snapshot() == before
+
+
+@pytest.mark.parametrize("kind", ("scan", "entropy"))
+def test_service_bounds_sample_count_before_allocating(kind):
+    from qcs.core.physics.service import ModelRequest, calculate
+
+    with pytest.raises(ValueError):
+        calculate(ModelRequest(HamiltonianSpec(), kind, samples=202))
+
+
+@pytest.mark.parametrize("method", ("lie", "suzuki"))
+def test_zero_time_trotter_checks_parameters_before_yielding_independent_states(method):
+    initial = np.array([1.0, 0.0], dtype=complex)
+    op = SparsePauliOp("X")
+    with pytest.raises(ValueError):
+        next(evolution_states(op, initial, [0.0], method=method, steps=0))
+    with pytest.raises(ValueError):
+        next(evolution_states(1j * op, initial, [0.0, 0.1], method=method))
+    first, second = evolution_states(op, initial, [0.0, 0.0], method=method)
+    np.testing.assert_array_equal(first, initial)
+    first[0] = 0
+    np.testing.assert_array_equal(initial, [1, 0])
+    np.testing.assert_array_equal(second, [1, 0])

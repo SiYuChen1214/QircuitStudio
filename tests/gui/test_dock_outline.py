@@ -132,3 +132,69 @@ def test_a_failed_paint_is_retried_instead_of_staying_blank(gui, qtbot, monkeypa
     monkeypatch.setattr(FolderOutline, "_outline", flaky)
     outline.update()
     qtbot.waitUntil(lambda: len(calls) >= 3 and outline._paint_retries == 0, timeout=3000)
+
+
+def test_the_active_results_tab_geometry_obeys_the_tab_radius_token(
+    gui, qtbot, monkeypatch
+) -> None:
+    from PySide6.QtCore import QPointF
+
+    area, outline, _dock = results_area(gui)
+    bloch = gui.window.docking.docks["results.bloch"]
+    area.setCurrentDockWidget(bloch)
+    qtbot.wait(100)
+    assert area.currentDockWidget() is bloch
+    outline.sync()
+    radius_before = gui.theme.tokens["radius.lg"]
+    calls = count_area_updates(area, monkeypatch)
+
+    def tab_shape(radius: int):
+        gui.theme.tokens["radius.tab"] = radius
+        gui.theme.changed.emit(dict(gui.theme.tokens))
+        path, _focused = outline._outline()
+        assert path is not None
+        bounds = path.boundingRect()
+        tab = bloch.tabWidget()
+        tab_top = tab.mapTo(area, tab.rect().topLeft()).y() + 0.75
+        assert bounds.top() == pytest.approx(tab_top)  # 不能因為圓角太大把頁籤整個畫掉
+        y = tab_top + 0.5
+        return next(x + 0.5 for x in range(area.width()) if path.contains(QPointF(x + 0.5, y)))
+
+    square = tab_shape(0)
+    qtbot.waitUntil(lambda: bool(calls), timeout=2000)
+    calls.clear()
+    rounded = tab_shape(10)
+    qtbot.waitUntil(lambda: bool(calls), timeout=2000)
+    assert rounded >= square + 2  # 上緣起點內縮，是真的畫圓角，而不只是更換權杖
+    assert tab_shape(24) >= rounded
+    assert gui.theme.tokens["radius.lg"] == radius_before
+
+
+def test_bloch_tab_is_drawn_when_following_theme_or_at_maximum_manual_radius(gui, qtbot) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    settings = gui.ctx.settings
+    settings.set("appearance.radius", 24)
+    settings.set("appearance.radius_mode", "theme")
+
+    def assert_tab(radius: int) -> None:
+        assert gui.theme.tokens["radius.tab"] == radius
+        area, outline, _dock = results_area(gui)
+        bloch = gui.window.docking.docks["results.bloch"]
+        area.setCurrentDockWidget(bloch)
+        qtbot.wait(30)
+        QApplication.processEvents()
+        path, _focused = outline._outline()
+        assert path is not None
+        tab = bloch.tabWidget()
+        top = tab.mapTo(area, tab.rect().topLeft()).y() + 0.75
+        assert path.boundingRect().top() == pytest.approx(top)
+
+    settings.set("appearance.theme", "emerald-dark")
+    assert_tab(2)
+    settings.set("appearance.theme", "studio-dark")
+    assert_tab(10)
+    settings.set("appearance.radius_mode", "manual")
+    assert_tab(15)
+    settings.set("appearance.radius", 0)
+    assert_tab(0)

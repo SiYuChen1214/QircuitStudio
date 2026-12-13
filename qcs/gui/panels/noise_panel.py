@@ -438,6 +438,22 @@ def edit_rule(ctx: AppContext, index: int, parent: QWidget | None = None) -> Rul
     return dialog
 
 
+def _confirm_overwrite(ctx: AppContext, parent: QWidget | None, title: str, name: str) -> bool:
+    message = ctx.tr("noise.profile.overwrite", name=name)
+    if "<" in message:
+        message = f"<qt>{html.escape(message)}</qt>"
+    return (
+        QMessageBox.question(
+            parent,
+            title,
+            message,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        == QMessageBox.StandardButton.Yes
+    )
+
+
 def save_profile(
     ctx: AppContext, parent: QWidget | None = None, name: str | None = None
 ) -> Path | None:
@@ -448,12 +464,9 @@ def save_profile(
         if not ok:
             return None
     try:
-        exists = ctx.noise_profiles.get(name.strip()) is not None if name.strip() else False
-        if exists and (
-            QMessageBox.question(
-                parent, tr("noise.profile.save"), tr("noise.profile.overwrite", name=name.strip())
-            )
-            != QMessageBox.StandardButton.Yes
+        name = name.strip()
+        if ctx.noise_profiles.get(name) is not None and not _confirm_overwrite(
+            ctx, parent, tr("noise.profile.save"), name
         ):
             return None
         return ctx.noise_profiles.save(current_noise(ctx), name)
@@ -497,7 +510,14 @@ def import_profile_file(
             return None
         path = Path(chosen)
     try:
-        profile = ctx.noise_profiles.import_file(path)
+        profile = ctx.noise_profiles.import_file(
+            path,
+            confirm_overwrite=lambda name: _confirm_overwrite(
+                ctx, parent, tr("noise.profile.import"), name
+            ),
+        )
+        if profile is None:
+            return None
     except (NoiseFormatError, ValueError, OSError) as exc:
         QMessageBox.warning(
             parent, tr("noise.profile.import"), tr("noise.profile.bad", reason=str(exc))
@@ -740,7 +760,6 @@ class NoisePanel(QWidget):
 
         # ── 設定檔 ──
         body.addWidget(self._title("noise.section.profiles"))
-        prow = QHBoxLayout()
         self.profiles = QComboBox()
         self.profiles.setObjectName("NoiseProfiles")
         # 依「最少字數」決定寬度，不依最長的名稱：設定檔名稱很長時，面板最小寬度不會被撐大
@@ -748,17 +767,19 @@ class NoisePanel(QWidget):
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self.profiles.setMinimumContentsLength(6)
-        prow.addWidget(self.profiles, 1)
+        # 英文、大字級時，清單和「載入」「刪除」並排會超過停靠區。清單獨佔一行，
+        # 按鈕在下一行依可用寬度折行，長名稱也能從提示讀到全名。
+        self.profiles.currentTextChanged.connect(self._show_profile_name)
+        body.addWidget(self.profiles)
         self.load_button = QPushButton(tr("noise.profile.load_button"))
         self.load_button.setObjectName("NoiseProfileLoad")
         self.load_button.clicked.connect(self._load_selected)
         self.delete_profile_button = QPushButton(tr("noise.profile.delete_button"))
         self.delete_profile_button.setObjectName("NoiseProfileDelete")
         self.delete_profile_button.clicked.connect(self._delete_selected_profile)
-        prow.addWidget(self.load_button)
-        prow.addWidget(self.delete_profile_button)
-        body.addLayout(prow)
-        prow2 = FlowLayout()  # 英文的「Save current settings…」一排放不下 365 px：換行
+        profile_actions = FlowLayout()
+        profile_actions.addWidget(self.load_button)
+        profile_actions.addWidget(self.delete_profile_button)
         for key, handler in (
             ("save", lambda: save_profile(ctx, self.window())),
             ("import", lambda: import_profile_file(ctx, self.window())),
@@ -767,8 +788,8 @@ class NoisePanel(QWidget):
             button = QPushButton(tr(f"noise.profile.{key}_button"))
             button.setObjectName(f"NoiseProfile_{key}")
             button.clicked.connect(handler)
-            prow2.addWidget(button)
-        body.addLayout(prow2)
+            profile_actions.addWidget(button)
+        body.addLayout(profile_actions)
         self.profile_warnings = QLabel("")
         self.profile_warnings.setObjectName("NoiseProfileWarnings")
         self.profile_warnings.setWordWrap(True)
@@ -777,9 +798,18 @@ class NoisePanel(QWidget):
         body.addStretch(1)
 
         ctx.settings.changed.connect(lambda k: self.refresh() if k.startswith("sim.") else None)
-        # 背景先載入假後端名單，第一次打開「選擇假後端」不必等。要等視窗出現、穩下來再開始：
-        # 載入 qiskit_ibm_runtime 約 1.2 秒，在建視窗的同時做，會和主執行緒搶 GIL，讓啟動更慢
-        QTimer.singleShot(PREWARM_DELAY_MS, prewarm)
+        # 匯入 IBM 套件時，即使在背景執行緒也會搶 GIL、觸發耗時的垃圾回收。
+        # 切換工作區後重新算閒置時間；只延後預載，直接開假後端挑選器仍會立即載入。
+        warmup = QTimer(self)
+        warmup.setSingleShot(True)
+        warmup.setInterval(PREWARM_DELAY_MS)
+        workspaces = ctx.services.get("workspaces")
+        if workspaces is not None:
+            disconnect = workspaces.changed.connect(warmup.start)
+            warmup.timeout.connect(disconnect)
+            warmup.destroyed.connect(lambda *_: disconnect())
+        warmup.timeout.connect(prewarm)
+        warmup.start()
         ctx.document.changed.connect(lambda _r: self._refresh_source())
         ctx.noise_profiles.changed.connect(lambda *_a: self._refresh_profiles())
         ctx.results.mitigation_changed.connect(lambda *_a: self._refresh_mitigation())
@@ -980,6 +1010,10 @@ class NoisePanel(QWidget):
             text = tr("noise.mitigation.status.idle")
         self.mitigation_status.setText(text)
 
+    def _show_profile_name(self, name: str) -> None:
+        # 名稱可能來自匯入的檔案，不讓 Qt 把它當成 HTML。
+        self.profiles.setToolTip(f"<qt>{html.escape(name)}</qt>" if "<" in name else name)
+
     def _refresh_profiles(self) -> None:
         profiles, warnings = self.ctx.noise_profiles.list_profiles()
         current = self.profiles.currentText()
@@ -988,6 +1022,7 @@ class NoisePanel(QWidget):
         self.profiles.addItems([p.name for p in profiles])
         self.profiles.setCurrentIndex(max(0, self.profiles.findText(current)))
         self.profiles.blockSignals(False)
+        self._show_profile_name(self.profiles.currentText())
         self.load_button.setEnabled(bool(profiles))
         self.delete_profile_button.setEnabled(bool(profiles))
         self.profile_warnings.setText(

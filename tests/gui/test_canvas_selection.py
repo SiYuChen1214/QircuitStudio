@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QImage, QPainter
 
 from qcs.app.style.tokens import build_tokens
@@ -120,3 +121,36 @@ def test_placing_a_gate_rebuilds_only_once(gui, monkeypatch) -> None:
     assert ctx.selection.ids == {new_id}
     tiles = [it for it in view.scene_.op_items[new_id] if it.data(1) == "tile"]
     assert tiles and tiles[0].pen().width() == 3  # 新放的閘有選取外框
+
+
+@pytest.mark.parametrize(
+    "modifier", [Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.ControlModifier]
+)
+def test_click_modifier_toggles_gates_and_plain_click_selects_only_one(
+    gui, qtbot, modifier
+) -> None:
+    from qcs.app.edits import AddOperation
+    from qcs.gui.canvas.scene import column_x, wire_y
+
+    ctx = gui.ctx
+    view = ctx.services["canvas_view"]
+    ctx.document.execute(AddOperation("h", (0,)))
+    ctx.document.execute(AddOperation("cx", (0, 1)))
+    first, second = (op.id for op in ctx.document.model.operations)
+    one = view.mapFromScene(QPointF(column_x(0), wire_y(0)))
+    two = view.mapFromScene(QPointF(column_x(1), wire_y(1)))
+    assert view.op_at(one) == first
+    assert view.op_at(two) == second
+
+    qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=one)
+    assert ctx.selection.ids == {first}
+    qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, modifier, pos=two)
+    assert ctx.selection.ids == {first, second}
+    qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, modifier, pos=one)
+    assert ctx.selection.ids == {second}
+    qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, modifier, pos=one)
+    assert ctx.selection.ids == {first, second}
+    qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=two)
+    assert ctx.selection.ids == {second}
+    qtbot.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, modifier, pos=two)
+    assert ctx.selection.ids == set()

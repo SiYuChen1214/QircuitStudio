@@ -27,14 +27,13 @@ if __name__ == "__main__":
             out = Path(sys.argv[sys.argv.index("--smoke-out") + 1])
         sys.exit(run_smoke(out))
 
-    # 先做前半段（只匯入很輕的東西）：啟動畫面馬上出現；qiskit、matplotlib 等重的東西
-    # 在 qcs.gui.app 裡才匯入（約 1.5～2 秒），那段時間使用者已經看得到畫面，不會以為沒反應
-    from qcs.gui.early import begin, preload_modules
+    # 啟動畫面出現後才匯入介面依賴；Qiskit/Aer 與介面並行載入。
+    from qcs.gui.early import begin, prepare_application
 
     early = begin()
     if early is None:  # 已經有另一個開著（同一個 data\）：它已經被叫到前面了
         sys.exit(0)
-    preload_modules(early)  # 重的模組一個一個匯入，啟動畫面的進度與狀態每一步都是真的
+    prepare_application(early)
     from qcs.gui.app import run
 
     sys.exit(run(early=early))

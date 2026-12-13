@@ -265,13 +265,17 @@ def test_the_orbit_arrow_keys_turn_it(gui, qtbot) -> None:
     assert orbit.hue() != before and len(commits) == 1
 
 
-def test_the_appearance_dialog_applies_the_orbit_only_when_you_let_go(gui, qtbot) -> None:
+def test_the_appearance_dialog_stages_the_orbit_on_release_and_applies_it_on_confirm(
+    gui, qtbot
+) -> None:
     from qcs.gui.dialogs.appearance_dialog import AppearanceDialog
 
     dialog = AppearanceDialog(gui.ctx, gui.window)
     qtbot.addWidget(dialog)
     dialog.show()
+    qtbot.mouseClick(dialog.pages._buttons["colors"], Qt.MouseButton.LeftButton)
     orbit = dialog.accent_orbit
+    assert orbit.isVisible()
     before = gui.ctx.settings.get("appearance.accent")
     center = orbit.rect().center()
     qtbot.mousePress(orbit, Qt.MouseButton.LeftButton, pos=QPoint(center.x() + 45, center.y()))
@@ -279,4 +283,7 @@ def test_the_appearance_dialog_applies_the_orbit_only_when_you_let_go(gui, qtbot
     assert gui.ctx.settings.get("appearance.accent") == before  # 拖動中不套用
     assert dialog.accent_hex.text().lower() != before.lower()  # 色碼欄預覽
     qtbot.mouseRelease(orbit, Qt.MouseButton.LeftButton, pos=QPoint(center.x() - 45, center.y()))
-    assert gui.ctx.settings.get("appearance.accent") != before  # 放開：走 _set_accent
+    assert dialog.draft.get("appearance.accent") != before
+    assert gui.ctx.settings.get("appearance.accent") == before
+    dialog.confirm_button.click()
+    assert gui.ctx.settings.get("appearance.accent") != before

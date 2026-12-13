@@ -116,6 +116,7 @@ class CodePanel(QWidget):
         row = QHBoxLayout()
         self.copy_button = QPushButton(ctx.tr("code.copy"))
         self.copy_button.clicked.connect(self.copy_current)
+        self.tabs.currentChanged.connect(self._sync_copy_button)
         self.expand_button = QPushButton(ctx.tr("code.expand"))
         self.expand_button.setObjectName("CodeExpand")
         self.expand_button.setToolTip(ctx.tr("code.expand.tip"))
@@ -192,15 +193,17 @@ class CodePanel(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
-        self._set_text(self.qiskit_edit, qiskit_code(self.ctx))
         self._set_text(self.qiskit_circuit_edit, qiskit_circuit_code(self.ctx))
         ready = self.ctx.qiskit_ready
+        self._sync_copy_button()
         for edit in (self.qasm_edit, self.qasm2_edit):
             edit.setReadOnly(not ready)  # Qiskit 還沒載入完，沒辦法解析，先不給編輯
         if not ready:
-            for edit in (self.qasm_edit, self.qasm2_edit):
+            # 完整腳本會向 Aer 查詢支援的閘；只有電路的版本不需要等。
+            for edit in (self.qasm_edit, self.qasm2_edit, self.qiskit_edit):
                 self._set_text(edit, self.ctx.tr("code.loading"))
             return
+        self._set_text(self.qiskit_edit, qiskit_code(self.ctx))
         skip = self._source if self._applying else None  # 剛套用的那份文字保持使用者寫的樣子
         for edit, make in ((self.qasm_edit, qasm_code), (self.qasm2_edit, qasm2_code)):
             if edit is skip:
@@ -315,6 +318,13 @@ class CodePanel(QWidget):
     def current_text(self) -> str:
         return self.tabs.currentWidget().toPlainText()  # type: ignore[union-attr]
 
+    def _sync_copy_button(self) -> None:
+        self.copy_button.setEnabled(
+            self.ctx.qiskit_ready or self.tabs.currentWidget() is self.qiskit_circuit_edit
+        )
+
     def copy_current(self) -> None:
+        if not self.copy_button.isEnabled():
+            return
         QApplication.clipboard().setText(self.current_text())
         flash_copied(self.copy_button, self.ctx)

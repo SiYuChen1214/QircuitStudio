@@ -113,13 +113,26 @@ def _pauli_error(terms: list[tuple[str, float]]) -> Any:
     return pauli_error(terms)
 
 
-def _register_builtin() -> None:
-    from qiskit_aer.noise import (
-        amplitude_damping_error,
-        phase_damping_error,
-        thermal_relaxation_error,
-    )
+def _amplitude_damping(p: dict[str, float]) -> QuantumError:
+    from qiskit_aer.noise import amplitude_damping_error
 
+    return amplitude_damping_error(p["gamma"])
+
+
+def _phase_damping(p: dict[str, float]) -> QuantumError:
+    from qiskit_aer.noise import phase_damping_error
+
+    return phase_damping_error(p["gamma"])
+
+
+def _thermal_relaxation(p: dict[str, float]) -> QuantumError:
+    from qiskit_aer.noise import thermal_relaxation_error
+
+    return thermal_relaxation_error(p["t1"], p["t2"], p["gate_time"])
+
+
+def _register_builtin() -> None:
+    # The GUI needs channel metadata before it needs the simulator.
     NOISE_CHANNELS.register(
         ChannelSpec(
             "depolarizing",
@@ -137,7 +150,7 @@ def _register_builtin() -> None:
             "amplitude_damping",
             (_prob("gamma"),),
             lambda p: f"amplitude_damping_error({_num(p['gamma'])})",
-            lambda p: amplitude_damping_error(p["gamma"]),
+            _amplitude_damping,
             identity=lambda p: p["gamma"] == 0.0,
         )
     )
@@ -146,7 +159,7 @@ def _register_builtin() -> None:
             "phase_damping",
             (_prob("gamma"),),
             lambda p: f"phase_damping_error({_num(p['gamma'])})",
-            lambda p: phase_damping_error(p["gamma"]),
+            _phase_damping,
             identity=lambda p: p["gamma"] == 0.0,
         )
     )
@@ -162,7 +175,7 @@ def _register_builtin() -> None:
                 f"thermal_relaxation_error({_num(p['t1'])}, {_num(p['t2'])}, "
                 f"{_num(p['gate_time'])})"
             ),
-            lambda p: thermal_relaxation_error(p["t1"], p["t2"], p["gate_time"]),
+            _thermal_relaxation,
             check=_check_thermal,
         )
     )

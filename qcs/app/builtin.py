@@ -9,12 +9,19 @@ from qcs.app.commands import Command, CommandContext
 from qcs.app.edits import AddQubit, RemoveLastQubit
 from qcs.app.plugins import PluginAPI
 from qcs.app.settings import SettingSpec
-from qcs.app.style.themes import BUILTIN_THEMES, DEFAULT_THEME, is_valid_theme_id, opposite_theme
+from qcs.app.style.themes import (
+    BUILTIN_THEMES,
+    DEFAULT_THEME,
+    is_valid_theme_id,
+    opposite_theme,
+    system_variant,
+)
 from qcs.app.style.tokens import GATE_HUES
 
 DEFAULT_ACCENT = (
     "#0066cc"  # 藍：和 Studio 主題的強調色一致（原本是量子紫，基本款和 Studio 看起來像兩個產品）
 )
+DEFAULT_RADIUS = 16
 SECTION_APPEARANCE = "section.appearance"
 SECTION_GENERAL = "section.general"
 SECTION_RESULTS = "section.results"
@@ -32,6 +39,12 @@ def _register_settings(api: PluginAPI) -> None:
         section=SECTION_APPEARANCE, page="settings.appearance",
         tags=("theme", "dark", "light", "paper", "contrast", "主題", "深色", "淺色", "夜間",
               "高對比", "紙本"),
+    ))  # fmt: skip
+    # 由外觀視窗和主題代號一起確認；舊設定預設固定在原本的版本。
+    s.register(SettingSpec(
+        id="appearance.follow_system", type="bool", default=False,
+        title_key="setting.appearance.follow_system", section=SECTION_APPEARANCE, hidden=True,
+        tags=("system", "light", "dark", "系統", "淺色", "深色"),
     ))  # fmt: skip
     s.register(SettingSpec(
         id="appearance.scale", type="int", default=100, minimum=75, maximum=200,
@@ -114,9 +127,16 @@ def _register_settings(api: PluginAPI) -> None:
         section=SECTION_APPEARANCE, tags=("font", "size", "字型", "字級", "大小"),
     ))  # fmt: skip
     s.register(SettingSpec(
-        id="appearance.radius", type="int", default=16, minimum=0, maximum=24,
+        id="appearance.radius", type="int", default=DEFAULT_RADIUS, minimum=0, maximum=24,
         title_key="setting.appearance.radius", description_key="setting.appearance.radius.desc",
-        section=SECTION_APPEARANCE, tags=("radius", "corner", "圓角", "卡片"),
+        section=SECTION_APPEARANCE, page="settings.appearance",
+        tags=("radius", "corner", "圓角", "卡片", "頁籤"),
+    ))  # fmt: skip
+    # 舊檔沒有模式時沿用原本的圓角選擇；明確切換後才保存 theme 或 manual。
+    s.register(SettingSpec(
+        id="appearance.radius_mode", type="enum", default="legacy", choices=("legacy", "theme", "manual"),
+        title_key="appearance.radius.follow", section=SECTION_APPEARANCE, hidden=True,
+        tags=("radius", "corner", "theme", "manual", "圓角", "跟隨主題", "手動"),
     ))  # fmt: skip
     s.register(SettingSpec(
         id="appearance.density", type="enum", default="standard",
@@ -170,7 +190,7 @@ def _remove_qubit(ctx: CommandContext) -> None:
 
 def _set_theme(theme_id: str):
     def handler(ctx: CommandContext) -> None:
-        ctx.app.settings.set("appearance.theme", theme_id)
+        ctx.app.settings.set_many({"appearance.theme": theme_id, "appearance.follow_system": False})
 
     return handler
 
@@ -190,7 +210,15 @@ def _toggle_density(ctx: CommandContext) -> None:
 def _toggle_theme(ctx: CommandContext) -> None:
     s = ctx.app.settings
     user_themes = ctx.app.services.get("user_themes", {})  # 由主題引擎登記（GUI 才有）
-    s.set("appearance.theme", opposite_theme(s.get("appearance.theme"), user_themes))
+    current = s.get("appearance.theme")
+    if s.get("appearance.follow_system"):
+        current = system_variant(current, ctx.app.services.get("system_theme_mode"))
+    s.set_many(
+        {
+            "appearance.theme": opposite_theme(current, user_themes),
+            "appearance.follow_system": False,
+        }
+    )
 
 
 def _reload_settings(ctx: CommandContext) -> None:
@@ -248,6 +276,24 @@ def _register_commands(api: PluginAPI) -> None:
         "orbit-dark": ("orbit", "太空", "深色", "dark"),
         "arcade-light": ("arcade", "遊戲", "淺色", "light"),
         "arcade-dark": ("arcade", "遊戲", "深色", "dark"),
+        "aurum-dark": ("aurum", "曜金", "lamborghini", "藍寶堅尼", "深色", "dark"),
+        "sable-dark": ("sable", "夜幕", "bugatti", "布加迪", "深色", "dark"),
+        "rosso-dark": ("rosso", "烈紅", "ferrari", "法拉利", "深色", "dark"),
+        "apex-dark": ("apex", "競速藍", "bmw m", "寶馬", "深色", "dark", "bmw", "bmw-m"),
+        "cove-light": ("cove", "青灣", "perplexity", "孔雀綠", "淺色", "light"),
+        "folio-light": ("folio", "紙墨", "openai", "黑白", "淺色", "light"),
+        "halo-light": ("halo", "天光", "gemini", "雙子星", "淺色", "light"),
+        "tide-light": ("tide", "藍潮", "deepseek", "深度求索", "淺色", "light"),
+        # 只搜 DeepSeek 時優先顯示首頁的淺色款；輸入 Harness 仍可直達產品頁的深色款。
+        "tide-dark": (
+            "tide",
+            "藍潮",
+            "tide deepseek harness",
+            "harness",
+            "深度求索",
+            "深色",
+            "dark",
+        ),
     }
     for theme_id in BUILTIN_THEMES:
         c.register(Command(

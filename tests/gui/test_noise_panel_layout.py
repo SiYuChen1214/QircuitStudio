@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 
 import pytest
-from PySide6.QtWidgets import QApplication, QScrollArea
+from PySide6.QtCore import QStandardPaths
+from PySide6.QtGui import QFontDatabase
+from PySide6.QtWidgets import QApplication, QPushButton, QScrollArea
 
 from qcs.app.settings import SETTINGS_FORMAT_VERSION
 from tests.gui.conftest import make_gui
@@ -18,7 +21,26 @@ pytestmark = pytest.mark.gui
 
 DOCK_WIDTH = 365  # 1360×820 視窗時雜訊面板的停靠區寬度
 HEADROOM = 25  # 預設字級時，最小寬度至少比停靠區窄這麼多
-MAX_FONT = 20  # 設定裡字級的上限：這時只要求放得進停靠區（實測最寬是英文＋寬鬆密度的 364 px）
+MAX_FONT = 20  # 設定裡字級的上限：這時只要求放得進停靠區
+
+
+@pytest.fixture(scope="module")
+def layout_font(qapp) -> Iterator[None]:
+    """Windows 的離屏 Qt 有時一個字型都沒有，連英文字母也用全形方塊量寬。
+    只在這個模組借用系統字型，不能靠放寬停靠區或略過測試來掩蓋溢位。
+    """
+    if QFontDatabase.families():
+        yield
+        return
+    for name in ("NotoSansTC-VF.ttf", "IBMPlexSansTC-Regular.ttf", "msjh.ttc", "segoeui.ttf"):
+        path = QStandardPaths.locate(QStandardPaths.StandardLocation.FontsLocation, name)
+        if path and (font_id := QFontDatabase.addApplicationFont(path)) >= 0:
+            try:
+                yield
+            finally:
+                QFontDatabase.removeApplicationFont(font_id)
+            return
+    pytest.fail("Qt 找不到可用字型，無法測量停靠區寬度")
 
 
 def noise_panel(gui):
@@ -35,6 +57,7 @@ def min_width(panel) -> int:
     return panel.findChild(QScrollArea).widget().minimumSizeHint().width()
 
 
+@pytest.mark.usefixtures("layout_font")
 @pytest.mark.parametrize("language", ["zh_TW", "en"])
 @pytest.mark.parametrize("density", ["standard", "comfortable"])
 @pytest.mark.parametrize("font_size", [14, MAX_FONT])
@@ -54,14 +77,46 @@ def test_the_panel_leaves_room_in_a_365px_dock(
     )
     gui = make_gui(qapp, qtbot, paths)
     panel = noise_panel(gui)
+    panel.setFixedWidth(DOCK_WIDTH)
     assert min_width(panel) <= limit
     # 選了假後端：多出行內提示，「選擇假後端…」旁邊多出「清除，改回自訂規則」
     gui.ctx.settings.set("sim.noise_source", "fake_backend:FakeManilaV2")
     assert panel.backend_notice.isVisibleTo(panel)
     assert min_width(panel) <= limit
     # 設定檔名稱很長也不會撐寬（第二輪外部檢查）
-    panel.profiles.addItem("一個名稱非常非常非常非常長的雜訊設定檔")
+    long_name = "一個名稱非常非常非常非常長的雜訊設定檔"
+    panel.profiles.addItem(long_name)
     assert min_width(panel) <= limit
+    assert panel.profiles.toolTip() == long_name
+    # 水平捲軸是關閉的：除了最小寬度，實際排版也不能超出可視區或裁掉動作按鈕。
+    scroll = panel.findChild(QScrollArea)
+    card = scroll.widget()
+    assert card.width() <= scroll.viewport().width()
+    assert panel.profiles.width() == card.body.contentsRect().width()
+    for button in card.findChildren(QPushButton):
+        if button.objectName().startswith("NoiseProfile"):
+            assert card.contentsRect().contains(button.geometry())
+            assert button.width() >= button.sizeHint().width()
+            assert button.y() > panel.profiles.geometry().bottom()
+
+
+def test_profile_actions_use_the_selected_name(gui) -> None:
+    from qcs.gui.panels.noise_panel import save_profile
+
+    panel = noise_panel(gui)
+    gui.ctx.settings.set("sim.p1", 0.04)
+    first = save_profile(gui.ctx, name="A")
+    gui.ctx.settings.set("sim.p1", 0.09)
+    second = save_profile(gui.ctx, name="B")
+    assert first and second
+    panel.profiles.setCurrentText("A")
+    panel.load_button.click()
+    assert gui.ctx.settings.get("sim.p1") == 0.04
+    panel.profiles.setCurrentText("B")
+    assert panel.profiles.toolTip() == "B"
+    panel.delete_profile_button.click()
+    assert first.exists() and not second.exists()
+    assert panel.profiles.currentText() == panel.profiles.toolTip() == "A"
 
 
 def test_quick_settings_are_four_aligned_columns(gui) -> None:

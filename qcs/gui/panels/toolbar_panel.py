@@ -122,7 +122,7 @@ class ToolbarPanel(QWidget):
             quick.append(button)
         # 工作區切換：全面、編輯、看結果、看程式碼，一鍵可達（不用記快捷鍵、不用開命令面板）
         modes = [(key, self.ctx.tr(f"toolbar.mode.{key}")) for key in MODE_WORKSPACES]
-        self.mode_control = SegmentedControl(modes, None)
+        self.mode_control = SegmentedControl(modes, chip_gap=2)
         self.mode_control.setObjectName("ToolbarModes")
         # 分頁列裡放得下，下緣不會被切掉；每顆鈕也要明確給高度，不然會縮成一小條、圓角就變方的
         self.mode_control.setFixedHeight(MODE_HEIGHT)

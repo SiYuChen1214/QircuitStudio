@@ -28,10 +28,10 @@ from qcs import __version__
 from qcs.app.context import AppContext
 from qcs.app.settings import write_json, write_text
 from qcs.app.style.snippets import SnippetError, kind_of, parse_token_snippet
-from qcs.app.style.themes import ThemeError, parse_theme
+from qcs.app.style.themes import ThemeError, ThemeImportBatch, is_theme_redirect
 from qcs.app.workspaces import slugify as workspace_slug
 from qcs.core.messages import lmsg
-from qcs.core.templates.user import refresh_user_templates, template_from_snapshot
+from qcs.core.templates.user import TemplateFiles, read_template, refresh_user_templates
 
 log = logging.getLogger(__name__)
 
@@ -93,12 +93,12 @@ class ApplyReport:
 
 
 # ── 匯出 ───────────────────────────────────────────────
-def _read_texts(folder: Path, accept) -> dict[str, str]:
+def _read_texts(folder: Path, accept, *, themes: bool = False) -> dict[str, str]:
     out: dict[str, str] = {}
-    if not folder.is_dir():
+    if (themes and is_theme_redirect(folder)) or not folder.is_dir():
         return out
     for path in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
-        if not path.is_file() or not accept(path.name):
+        if (themes and is_theme_redirect(path)) or not path.is_file() or not accept(path.name):
             continue
         try:
             out[path.name] = path.read_text(encoding="utf-8-sig")
@@ -122,7 +122,7 @@ def build_profile(ctx: AppContext) -> Profile:
         settings=ctx.settings.export_values(),
         keymap={k: list(v) for k, v in ctx.keymap.overrides.items()},
         workspaces=workspaces,
-        themes=_read_texts(paths.themes_dir, lambda n: n.lower().endswith(".json")),
+        themes=_read_texts(paths.themes_dir, lambda n: n.lower().endswith(".json"), themes=True),
         snippets=_read_texts(paths.snippets_dir, lambda n: kind_of(n) is not None),
         templates=_read_texts(paths.templates_dir, lambda n: n.lower().endswith(".qcs.json")),
         enabled_plugins=enabled,
@@ -279,17 +279,22 @@ def write_backup(ctx: AppContext) -> Path:
 
 
 def _apply_themes(ctx: AppContext, profile: Profile, report: ApplyReport) -> int:
-    count = 0
-    for name, text in profile.themes.items():
-        try:
-            spec = parse_theme(json.loads(text), fallback_id=Path(name).stem.lower())
-        except (ValueError, ThemeError) as exc:
-            report.warnings.append(lmsg("app.profile.20", name=name, exc=exc))
-            continue
-        write_text(ctx.paths.themes_dir / f"{spec.id}.json", text)
-        count += 1
-    report.themes_changed = count > 0
-    return count
+    if not profile.themes:
+        return 0
+    try:
+        batch = ThemeImportBatch(ctx.paths.themes_dir)
+        for name, text in profile.themes.items():
+            try:
+                check_filename(name, lambda n: n.lower().endswith(".json"), lmsg("app.profile.14"))
+                batch.add(name, text)
+            except ValueError as exc:
+                report.warnings.append(lmsg("app.profile.20", name=name, exc=exc))
+        with batch.installed():
+            report.themes_changed = bool(batch)
+            return len(batch)
+    except ThemeError as exc:
+        report.warnings.append(str(exc))
+        return 0
 
 
 def _apply_snippets(ctx: AppContext, profile: Profile, report: ApplyReport) -> int:
@@ -314,11 +319,14 @@ def _apply_snippets(ctx: AppContext, profile: Profile, report: ApplyReport) -> i
 
 def _apply_templates(ctx: AppContext, profile: Profile, report: ApplyReport) -> int:
     count = 0
+    if not profile.templates:
+        return 0
+    files = TemplateFiles(ctx.paths.templates_dir)
     for name, text in profile.templates.items():
         try:
             check_filename(name, lambda n: n.lower().endswith(".qcs.json"), lmsg("app.profile.16"))
-            data = json.loads(text)
-            template_from_snapshot(str(data["name"]), data["circuit"]).build()
+            template = read_template(text)
+            path = files.target(template.title_literal, filename=name)
         except (
             ValueError,
             KeyError,
@@ -327,7 +335,8 @@ def _apply_templates(ctx: AppContext, profile: Profile, report: ApplyReport) -> 
         ) as exc:  # ProfileError 也是 ValueError
             report.warnings.append(lmsg("app.profile.22", name=name, exc=exc))
             continue
-        write_text(ctx.paths.templates_dir / name, text)
+        write_text(path, text)
+        files.remember(path, template.title_literal)
         count += 1
     if count:
         report.warnings += refresh_user_templates(ctx.paths.templates_dir)

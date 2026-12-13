@@ -121,3 +121,28 @@ def test_builtin_settings_have_titles_and_tags_for_search(ctx) -> None:
 def test_nonfinite_float_setting_is_invalid(value):
     spec = SettingSpec(id="ratio", type="float", default=0.5, title_key="t", section="s")
     assert not validate_value(spec, value)
+
+
+def test_setting_batch_validates_everything_before_changing_values() -> None:
+    s = make()
+    s.set("e", "b")
+    notices = []
+    s.committed.connect(notices.append)
+    with pytest.raises(ValueError):
+        s.set_many({"n": 8, "c": "red"}, {"e"})
+    assert (s.get("n"), s.get("e")) == (5, "b")
+    assert notices == []
+
+
+def test_setting_batch_retains_per_key_notices_after_all_keys_are_available() -> None:
+    s = make()
+    s.set("e", "b")
+    notices = []
+    s.committed.connect(lambda keys: notices.append(("batch", *keys)))
+    s.changed.connect(lambda key: notices.append((key, s.get("n"), s.get("e"))))
+    assert s.set_many({"n": 8, "c": "#abcdef"}, {"e"}) == ("e", "n", "c")
+    assert notices == [("batch", "e", "n", "c"), ("e", 8, "a"), ("n", 8, "a"), ("c", 8, "a")]
+    assert s.set_many({"n": 8}, {"e"}) == ()
+    assert len(notices) == 4
+    assert s.set_many({"n": 9}, {"n"}) == ("n",)
+    assert s.get("n") == 9

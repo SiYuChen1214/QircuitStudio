@@ -205,6 +205,8 @@ def test_basis_selector_follows_run_both_checkbox(gui) -> None:
 
 # ── 程式碼面板 ───────────────────────────────────────
 def test_code_panel_updates_live_and_copies(gui, qapp) -> None:
+    # This steady-state fixture does not start the desktop engine loader.
+    gui.window._on_qiskit_ready("test", "test")
     code = panel(gui, "code.view")
     assert isinstance(code, CodePanel)
     assert "qc = QuantumCircuit(2)" in code.qiskit_edit.toPlainText()
@@ -730,16 +732,24 @@ def test_experiment_card_marks_noise_values_inactive_under_a_fake_backend(gui) -
     assert card.noise_hint.isVisibleTo(card) and not card.noise_notice.isVisibleTo(card)
 
 
-def test_only_the_parameter_box_with_the_bad_expression_turns_red(gui) -> None:
+def test_only_the_parameter_box_with_the_bad_expression_turns_red(gui, qtbot) -> None:
     from qcs.gui.widgets.field_state import field_state
 
     canvas(gui).drop_gate("u", column=0, qubit=0)
     insp = inspector(gui)
     assert len(insp.edits) == 3
+    revision = gui.ctx.document.revision
+    params = gui.ctx.document.model.operations[0].params
     insp.edits[1].setText("2*pi/")
+    assert [field_state(e) for e in insp.edits] == [None, None, None]
+    qtbot.waitUntil(lambda: field_state(insp.edits[1]) == "invalid", timeout=1500)
     assert [field_state(e) for e in insp.edits] == [None, "invalid", None]
+    assert "/" in insp.error.text() and ("π/2" in insp.error.text() or "pi/2" in insp.error.text())
     assert not insp.error.isHidden()
     assert insp.edits[1].accessibleDescription() == insp.error.text()
+    insp.edits[1].editingFinished.emit()
+    assert gui.ctx.document.revision == revision
+    assert gui.ctx.document.model.operations[0].params == params
     assert insp.error.property("qcsRole") == "error"  # 原因和紅框同色，不是警告的橘色
     insp.edits[1].setText("pi/2")
     assert [field_state(e) for e in insp.edits] == [None, None, None]

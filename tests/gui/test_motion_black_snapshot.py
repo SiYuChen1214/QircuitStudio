@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
 from qcs.gui.motion import grab_clear
@@ -88,13 +88,14 @@ def test_new_panels_do_not_start_a_transition_over_black(gui, qtbot) -> None:
     gui.window.resize(1360, 820)
     gui.window.show()
     ws = gui.window.workspaces
-    ws.switch("builtin.analysis")
-    qtbot.wait(900)
+    assert ws.switch("builtin.analysis")
+    # 等上一段完全退場；中途改選會沿用當前畫面，並不是只有底色的正常轉場。
+    qtbot.waitUntil(lambda: not motion._transition_active(gui.window), timeout=7000)
     motion._TransitionLayer.__init__ = spy
     try:
-        ws.switch("builtin.edit")
+        assert ws.switch("builtin.edit")
         qtbot.waitUntil(lambda: bool(captured), timeout=5000)
-        qtbot.wait(300)
+        qtbot.waitUntil(lambda: not motion._transition_active(gui.window), timeout=7000)
     finally:
         motion._TransitionLayer.__init__ = original
     expected = motion.base_color(gui.window, gui.ctx)
@@ -107,3 +108,97 @@ def test_new_panels_do_not_start_a_transition_over_black(gui, qtbot) -> None:
             round(center.y() * image.devicePixelRatio()),
         )
         assert color.name() == expected.name(), (pid, color.name())
+
+
+def test_interrupted_switch_keeps_the_visible_frame_without_black_panels(gui, qtbot, monkeypatch):
+    """分析還在播放就切電路：沿用當前可見畫面，不能換成黑底或跳到上一個終點。"""
+    from qcs.gui import motion
+
+    gui.ctx.settings.set("appearance.motion", "on")
+    window = gui.window
+    window.resize(1360, 820)
+    window.show()
+
+    def playing():
+        return any(layer.isVisible() for layer in window.findChildren(motion._TransitionLayer))
+
+    assert window.workspaces.switch("builtin.analysis")
+    qtbot.waitUntil(playing, timeout=7000)
+    visible_frames = []
+    grab = motion.grab_window
+
+    def capture(window, ctx):
+        pixmap = grab(window, ctx)
+        if playing():
+            visible_frames.append(pixmap.toImage())
+        return pixmap
+
+    monkeypatch.setattr(motion, "grab_window", capture)
+    assert window.workspaces.switch("builtin.edit")
+    assert window.findChild(motion._WorkspaceCover).interrupted
+    assert len(visible_frames) == 1
+    qtbot.waitUntil(playing, timeout=7000)
+    (layer,) = (item for item in window.findChildren(motion._TransitionLayer) if item.isVisible())
+    assert layer.background.toImage() == visible_frames[0]
+    (incoming,) = layer.sprites
+    assert incoming.kind == "new" and incoming.rect == window.rect()
+    image = visible_frames[0]
+    for pid in ("gates.palette", "gate.inspector"):
+        area = window.docking.docks[pid].dockAreaWidget()
+        center = area.mapTo(window, area.rect().center())
+        color = image.pixelColor(
+            round(center.x() * image.devicePixelRatio()),
+            round(center.y() * image.devicePixelRatio()),
+        )
+        assert color.alpha() == 255 and color.name() != "#000000", (pid, color.name())
+    qtbot.waitUntil(lambda: not motion._transition_active(window), timeout=7000)
+    assert window.workspaces.current == "builtin.edit"
+
+
+def test_workspace_animation_preserves_the_real_canvas_corners(gui, qtbot, monkeypatch):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QGraphicsView
+
+    from qcs.gui import motion
+
+    gui.ctx.settings.set("appearance.radius_mode", "manual")
+    gui.ctx.settings.set("appearance.radius", 24)
+    gui.ctx.settings.set("appearance.motion", "on")
+    gui.window.resize(1450, 820)
+    gui.window.show()
+    assert gui.window.workspaces.switch("builtin.edit")
+    qtbot.waitUntil(lambda: not motion._transition_active(gui.window), timeout=7000)
+    canvas = gui.window.docking.docks["circuit.canvas"]
+    area = canvas.dockAreaWidget()
+    viewport = canvas.findChild(QGraphicsView, "CircuitView").viewport()
+    inner = viewport.rect().translated(viewport.mapTo(area, QPoint()))
+    expected = QImage()  # updated from the old card's real pixels below
+    captured = []
+
+    old_blank = motion.blank_card
+
+    def capture(pixmap, tab_height, **kwargs):
+        nonlocal expected
+        result = old_blank(pixmap, tab_height, **kwargs)
+        if pixmap.deviceIndependentSize().toSize() == former_size:
+            expected = pixmap.toImage()
+            captured.append(result.toImage())
+        return result
+
+    former_size = area.size()
+    monkeypatch.setattr(motion, "blank_card", capture)
+    assert gui.window.workspaces.switch("builtin.analysis")
+    qtbot.waitUntil(lambda: bool(captured), timeout=7000)
+
+    dpr = expected.devicePixelRatio()
+    for x in (inner.left() + 2, inner.right() - 2):
+        for y in (inner.top() + 2, inner.bottom() - 2):
+            px, py = round(x * dpr), round(y * dpr)
+            assert expected.pixelColor(px, py) == captured[0].pixelColor(px, py)
+    assert (
+        captured[0]
+        .pixelColor(round(inner.center().x() * dpr), round(inner.center().y() * dpr))
+        .name()
+        == gui.theme.tokens["color.card"]
+    )
+    qtbot.waitUntil(lambda: not motion._transition_active(gui.window), timeout=7000)

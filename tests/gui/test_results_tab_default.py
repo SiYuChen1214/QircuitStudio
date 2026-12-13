@@ -29,7 +29,15 @@ def test_a_fresh_layout_shows_the_histogram_not_the_last_added_tab(gui) -> None:
 
 
 @pytest.mark.parametrize(
-    "tool_tab", ["results.transpile", "results.scan", "results.compare", "results.steps"]
+    "tool_tab",
+    [
+        "results.transpile",
+        "results.scan",
+        "results.compare",
+        "results.steps",
+        "physics.model",
+        "results.vqe",
+    ],
 )
 def test_running_from_a_tool_tab_brings_the_histogram_back(gui, qtbot, tool_tab) -> None:
     gui.window.docking.docks[tool_tab].raise_()
@@ -74,5 +82,7 @@ def test_result_tabs_are_ordered_by_how_often_they_are_used(gui) -> None:
         "results.compare",
         "results.scan",
         "results.transpile",
+        "physics.model",
+        "results.vqe",
     ]
     assert names == expected

@@ -1,4 +1,4 @@
-"""閘清單（IBM Composer 的 Operations 面板）：小方塊左邊一條類別色條，可搜尋、可拖曳。"""
+"""閘清單（IBM Composer 的 Operations 面板）：低飽和類別色填充的膠囊，可搜尋、可拖曳。"""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from qcs.core.gates import GATES, GateSpec
 from qcs.core.gates.custom import custom_spec, is_custom
 from qcs.core.messages import lmsg
 from qcs.gui.canvas.view import MIME_GATE, MIME_MOVE, default_qubits
+from qcs.gui.corners import inset_radius
 from qcs.gui.metrics import GATE_TILE_MIN_SIZE, space
 from qcs.gui.widgets.scroll_fade import ScrollFade
 
@@ -35,9 +36,10 @@ COLUMNS = 4  # 緊湊方塊：每列四個
 TILE_HINT_WIDTH = 60  # 方塊的建議寬度（最小寬度仍是 44）
 MAX_RECENT = 4  # 「最近使用」最多幾個
 RECENT_ROW_HEIGHT = 40  # 「最近使用」那一列的高度（和方塊一樣高；空的時候也保留）
-TILE_BORDER = 1.5  # 平常的外框線寬（QSS 畫不出半像素，所以在 paintEvent 畫）
-BAR_LEFT = 6  # 左邊類別色條離方塊左緣的距離
-BAR_WIDTH = 3  # 類別色條的寬度
+TILE_BORDER = 1.5  # 高對比主題的外框線寬（QSS 畫不出半像素，所以在 paintEvent 畫）
+TINT_IDLE = 0.10  # 類別色蓋在方塊底色上的不透明度：一般
+TINT_HOVER = 0.22  # 滑過
+USED_DOT = 5  # 「已使用」小點的直徑（要比閘符號安靜）
 CATEGORY_ORDER = ["pauli", "clifford", "phase", "rotation", "multi", "measure", "custom"]
 
 
@@ -85,33 +87,32 @@ class GateTile(QToolButton):
         filled = self.is_filled()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        radius = float(tokens["radius.lg"])
+        rect = QRectF(self.rect())
         if self.isEnabled() and not filled:
-            # 平常：1.5 px 中性外框（QSS 只能畫整數像素，1.5 會變成 2，和「選取中」一樣粗）。
-            # 選取中的閘 QSS 已經畫了類別色粗框，就不再疊一圈
-            if not self.property("qcsPicked"):
-                radius = float(tokens["radius.lg"])
+            # 類別只用低飽和的底色表示（一般 TINT_IDLE、滑過 TINT_HOVER），不再有色條與粗外框：
+            # 顏色直接融進按鈕，而不是貼在按鈕上的裝飾
+            tint = QColor(tokens[f"gate.{category}"])
+            tint.setAlphaF(TINT_HOVER if self.underMouse() else TINT_IDLE)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(tint)
+            painter.drawRoundedRect(rect, radius, radius)
+            # 高對比主題仍要看得清楚元件邊界；其他主題平常不畫外框（選取中由 QSS 畫 2 px 外框）
+            if tokens.get("theme.contrast") == "high" and not self.property("qcsPicked"):
                 inset = TILE_BORDER / 2
                 painter.setPen(QPen(QColor(tokens["color.border-strong"]), TILE_BORDER))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
+                inner_radius = inset_radius(radius, inset)
                 painter.drawRoundedRect(
-                    QRectF(self.rect()).adjusted(inset, inset, -inset, -inset), radius, radius
+                    rect.adjusted(inset, inset, -inset, -inset), inner_radius, inner_radius
                 )
-            # 類別只用左邊一條細色條表示：幾十顆閘都填滿高彩度色，清單會像調色盤
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(tokens[f"gate.{category}"]))
-            margin = max(8.0, self.height() * 0.24)
-            painter.drawRoundedRect(
-                QRectF(BAR_LEFT, margin, BAR_WIDTH, self.height() - 2 * margin),
-                BAR_WIDTH / 2,
-                BAR_WIDTH / 2,
-            )
         if self.property("qcsUsed"):
             # 「這種閘已經用在電路裡」：右上角一個小點，不整顆填滿（填滿留給「準備放置」）。
             # 填滿時改用填色上的文字色，主色的點在類別色上會看不見
             dot = tokens[f"gate.{category}.on"] if filled else tokens["color.accent"]
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(dot))
-            painter.drawEllipse(self.width() - 12, 5, 7, 7)
+            painter.drawEllipse(self.width() - 11, 6, USED_DOT, USED_DOT)
         painter.end()
 
     def release_if_stuck(self) -> None:
@@ -210,7 +211,8 @@ class GatePalette(QWidget):
         holder = QWidget()
         self.grid = QGridLayout(holder)
         self.grid.setContentsMargins(0, space(self.ctx, 1), 0, space(self.ctx, 1))
-        self.grid.setSpacing(space(self.ctx, 1.5))
+        self.grid.setHorizontalSpacing(space(self.ctx, 1.5))
+        self.grid.setVerticalSpacing(space(self.ctx, 1.5))
         for column in range(COLUMNS):  # 四欄等比例伸縮：拉寬面板時同一列的方塊一起變寬
             self.grid.setColumnStretch(column, 1)
         scroll = QScrollArea()
@@ -312,6 +314,7 @@ class GatePalette(QWidget):
     def _heading(self, text: str) -> QLabel:
         label = QLabel(text)
         label.setProperty("qcsRole", "muted")
+        label.setObjectName("GateGroupHeading")  # 樣式片段 API：小字、降低亮度、上方留白
         self._headings.append(label)
         return label
 

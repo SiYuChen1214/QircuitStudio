@@ -344,6 +344,65 @@ def test_panel_text_is_never_stretched_while_a_panel_resizes(gui) -> None:
     assert max(xs) - min(xs) + 1 == 20 and max(ys) - min(ys) + 1 == 10  # 方塊還是 20x10，沒被拉伸
 
 
+def test_stretch_band_scan_is_exact_at_fractional_dpi(qapp) -> None:
+    import numpy as np
+    from PySide6.QtGui import QImage, QPixmap
+
+    from qcs.gui.motion import BAND_MIN, BAND_TOLERANCE, EDGE_KEEP, _longest_run, stretch_bands
+
+    rng = np.random.default_rng(113)
+    for dpr in (1.0, 1.25, 1.75, 2.0):
+        for textured in (False, True):
+            # 以先前的逐像素四色定義作為對照，包含剛好等於容差、只差一個色階等情形。
+            image = QImage(173, 129, QImage.Format.Format_RGB32)
+            pixels = np.frombuffer(image.bits(), dtype=np.uint8).reshape(129, 173, 4)
+            pixels[:, :, :] = (40, 80, 120, 255)
+            pixels[:, 25:60, 2] += BAND_TOLERANCE
+            pixels[15:45, :, 0] += BAND_TOLERANCE + 1
+            if textured:
+                pixels[57:72, 91:114, :3] = rng.integers(0, 256, (15, 23, 3))
+            pm = QPixmap.fromImage(image)
+            pm.setDevicePixelRatio(dpr)
+            arr = pixels.astype(np.int16)
+            cols = np.abs(arr[:, :-1] - arr[:, 1:]).max(axis=(0, 2)) <= BAND_TOLERANCE
+            rows = np.abs(arr[:-1] - arr[1:]).max(axis=(1, 2)) <= BAND_TOLERANCE
+            keep = round(EDGE_KEEP * dpr)
+            expected = []
+            for flags in (cols, rows):
+                run = _longest_run(flags, keep, flags.size - keep)
+                if run:
+                    a, b = (round(edge / dpr) for edge in run)
+                    run = (a, b) if b - a >= BAND_MIN else None
+                expected.append(run)
+            assert stretch_bands(pm) == tuple(expected)
+
+
+def test_only_resizing_sprites_prepare_stretch_bands(gui, monkeypatch) -> None:
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QPixmap
+
+    from qcs.gui import motion
+
+    gui.ctx.settings.set("appearance.motion", "on")
+    prof = profile(gui.ctx)
+    assert prof is not None
+    scans = []
+
+    def scan(pm):
+        scans.append(pm)
+        return None, None
+
+    monkeypatch.setattr(motion, "stretch_bands", scan)
+    rect = QRect(0, 0, 90, 65)
+    pm = QPixmap(rect.size())
+    _Sprite(pm, rect).start(prof, rect, exit_to=rect.translated(0, 40))
+    _Sprite(pm, rect, "new").start_appear(prof, rect, 0, 40)
+    _Sprite(pm, rect, "new").start_morph_in(prof, QRect(0, 0, 70, 55), rect)
+    assert scans == []
+    _Sprite(pm, rect).start(prof, QRect(0, 0, 105, 80))
+    assert scans == [pm]
+
+
 def test_nested_cross_fade_makes_only_one_overlay(gui) -> None:
     from qcs.gui.motion import crossfade
 
@@ -396,6 +455,25 @@ def test_panels_are_visible_again_after_the_workspace_transition(gui, qtbot) -> 
             for widget in (dock, area):
                 if widget is not None:
                     assert widget.graphicsEffect() is None  # 沒有留下透明效果
+
+
+def test_rapid_layout_switch_restores_visible_areas_and_the_result_tab(gui, qtbot) -> None:
+    gui.ctx.settings.set("appearance.motion", "on")
+    manager = gui.window.workspaces
+    docking = gui.window.docking
+    assert manager.switch("builtin.analysis")
+    assert docking.show_panel("results.statevector")
+    qtbot.waitUntil(lambda: bool(morphs(gui.window)), timeout=6000)
+
+    # 先打斷真正的動畫，再打斷等待版面穩定時的舊畫面蓋板。
+    assert manager.switch("builtin.code")
+    assert manager.switch("builtin.analysis")
+    qtbot.waitUntil(lambda: not morphs(gui.window) and not overlays(gui.window), timeout=8000)
+    assert manager._results_tab() == "results.statevector"
+    assert docking.docks["results.statevector"].isVisible()
+    for pid in ("app.toolbar", "circuit.canvas", "results.statevector"):
+        area = docking.docks[pid].dockAreaWidget()
+        assert area.graphicsEffect() is None
 
 
 def test_the_unit_of_a_workspace_transition_is_the_whole_area_with_its_tabs(gui) -> None:

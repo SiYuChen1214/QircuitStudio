@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -141,6 +141,10 @@ class InspectorPanel(QWidget):
         self._shown: tuple | None = ()
         self._animated_op_id: int | None = None
         self.edits: list[QLineEdit] = []
+        self._validate_timer = QTimer(self)
+        self._validate_timer.setSingleShot(True)
+        self._validate_timer.setInterval(350)
+        self._validate_timer.timeout.connect(self._validate)
         self.rows: dict[str, _VariableRow] = {}
 
         outer = QVBoxLayout(self)
@@ -299,6 +303,7 @@ class InspectorPanel(QWidget):
             if item.widget() is not None:
                 item.widget().deleteLater()
         self._clear_extras()
+        self._validate_timer.stop()
         self.edits = []
         self.error.hide()
         has = op is not None
@@ -335,7 +340,7 @@ class InspectorPanel(QWidget):
             )  # 沒改過的框，套用時保留電路裡原本的寫法（不因為單位換算悄悄改掉）
             edit.setObjectName(f"ParamEdit{row}")
             edit.setProperty("inspectorParam", True)
-            edit.textChanged.connect(self._validate)
+            edit.textChanged.connect(lambda _text, field=edit: self._schedule_validation(field))
             edit.editingFinished.connect(self._apply)
             suffix = QLabel("°" if self.unit == DEG else "rad")
             suffix.setObjectName("InspectorParamUnit")
@@ -470,17 +475,32 @@ class InspectorPanel(QWidget):
                     self.rows[name].set_value(value)
 
     # ── 閘的參數 ───────────────────────────────────────
+    def _schedule_validation(self, edit: QLineEdit) -> None:
+        set_field_state(edit, None)
+        self.error.hide()
+        self._validate_timer.start()
+
+    def _parameter_error(self, text: str, exc: ExprError) -> str:
+        stripped = text.rstrip().rstrip("°").rstrip()
+        if stripped and stripped[-1] in "+-*/^×÷":
+            return self.ctx.tr("inspector.params.error.operator", operator=stripped[-1])
+        if stripped.count("(") > stripped.count(")"):
+            return self.ctx.tr("inspector.params.error.closing")
+        if stripped.count(")") > stripped.count("("):
+            return self.ctx.tr("inspector.params.error.opening")
+        return self.ctx.tr("inspector.params.error.example", reason=str(exc))
+
     def _validate(self) -> bool:
-        """每打一個字就檢查；有問題只顯示原因，不寫入。只把算不出來的那一格標成紅框，
-        其他格照常（三個參數的 U 閘只錯一格時，看得出是哪一格）。"""
+        """停下來或送出時，只在有錯的那一格說明原因；驗證不寫入電路。"""
         variables = self.ctx.document.model.variables
         first: str | None = None
         for edit in self.edits:
             try:
                 evaluate(to_radian_text(edit.text(), self.unit), variables)
             except ExprError as exc:
-                set_field_state(edit, "invalid", str(exc))
-                first = first or str(exc)
+                reason = self._parameter_error(edit.text(), exc)
+                set_field_state(edit, "invalid", reason)
+                first = first or reason
             else:
                 set_field_state(edit, None)
         if first is not None:
@@ -491,6 +511,7 @@ class InspectorPanel(QWidget):
         return True
 
     def _apply(self) -> None:
+        self._validate_timer.stop()
         op = self._selected_op()
         if op is None or not self.edits or not self._validate():
             return

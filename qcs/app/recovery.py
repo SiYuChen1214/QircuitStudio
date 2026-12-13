@@ -24,6 +24,7 @@ from typing import Any
 
 from qcs.app.context import AppContext
 from qcs.app.experiment import apply_experiment
+from qcs.app.physics_model import model_of
 from qcs.app.project import app_version, current_project
 from qcs.app.step_inspector import inspector_of
 from qcs.core.io.migrations import FormatError
@@ -139,6 +140,7 @@ def restore_into(ctx: AppContext, info: RecoveryInfo) -> None:
     apply_experiment(ctx.settings, info.project.experiment)
     ctx.document.load(info.project.model.snapshot())
     inspector_of(ctx).load_data(info.project.inspector)
+    model_of(ctx).load(info.project.hamiltonian)
     ctx.selection.clear()
     ctx.project_path = (
         info.project_path if info.project_path is not None and info.project_path.exists() else None

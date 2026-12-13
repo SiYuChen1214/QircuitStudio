@@ -20,7 +20,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
@@ -34,10 +34,11 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QPainter, QPixmap, QRegion, QTransform
+from PySide6.QtGui import QColor, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import (
     QDialog,
     QGraphicsEffect,
+    QGraphicsView,
     QLabel,
     QMainWindow,
     QStackedLayout,
@@ -47,6 +48,8 @@ from PySide6.QtWidgets import (
 
 from qcs.app.spring import Spring1D
 from qcs.app.style.tokens import MOTION_SPRING
+from qcs.app.workspaces import ALL_PANELS
+from qcs.gui.corners import CANVAS_CORNER_GAP, DOCK_STROKE_INSET, inset_radius
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -107,23 +110,26 @@ class _MotionEffect(QGraphicsEffect):
         self.update()
 
     def draw(self, painter: QPainter) -> None:
+        # 工作區過場已拍好新內容，拍背景時完全透明的面板不必再離屏重繪一次。
+        if self.opacity <= 0.0:
+            return
         offset = QPoint()  # sourcePixmap 把來源左上角的位置寫進這個點
         pixmap = self.sourcePixmap(
-            Qt.CoordinateSystem.DeviceCoordinates, offset, QGraphicsEffect.PixmapPadMode.NoPad
+            Qt.CoordinateSystem.LogicalCoordinates, offset, QGraphicsEffect.PixmapPadMode.NoPad
         )
         if pixmap.isNull():
             return
         dpr = pixmap.devicePixelRatio()
-        restore = painter.worldTransform()
-        painter.setWorldTransform(QTransform())
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         # 只畫在原本的範圍裡：位移出去的部分被裁掉，像容器裡的推進，不會壓到隔壁
         w, h = pixmap.width(), pixmap.height()
-        painter.setClipRect(QRect(offset.x(), offset.y(), w, h))
+        # 繪圖座標是邏輯像素。直接拿高 DPI 點陣圖的實體寬高當中心，按下時會往右偏。
+        bounds = QRectF(QPointF(offset), pixmap.deviceIndependentSize())
+        painter.setClipRect(bounds, Qt.ClipOperation.IntersectClip)
         painter.setOpacity(max(0.0, min(1.0, self.opacity)) * painter.opacity())
-        center = QPointF(offset.x() + w / 2, offset.y() + h / 2)
-        painter.translate(center + QPointF(self.dx * dpr, self.dy * dpr))
+        center = bounds.center()
+        painter.translate(center + QPointF(self.dx, self.dy))
         painter.scale(self.scale, self.scale)
         painter.translate(-center)
         source = pixmap
@@ -145,20 +151,22 @@ class _MotionEffect(QGraphicsEffect):
             source.setDevicePixelRatio(dpr)
         painter.drawPixmap(QPoint(offset.x(), offset.y()), source)
         painter.restore()
-        painter.setWorldTransform(restore)
 
 
 class Ticker(QObject):
     """相當於網頁的 requestAnimationFrame：每一拍用「真正過了多久」推進彈簧。"""
 
-    def __init__(self, parent: QObject, tick: Callable[[float], bool]) -> None:
+    def __init__(
+        self, parent: QObject, tick: Callable[[float], bool], *, interval_ms: int = TICK_MS
+    ) -> None:
         super().__init__(parent)
         self._tick = tick
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
-        self._timer.setInterval(TICK_MS)
+        self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._on_timeout)
         self._clock = QElapsedTimer()
+        self._last_ns = 0
 
     @property
     def running(self) -> bool:
@@ -166,6 +174,7 @@ class Ticker(QObject):
 
     def start(self) -> None:
         if not self._timer.isActive():
+            self._last_ns = 0
             self._clock.start()
             self._timer.start()
 
@@ -173,7 +182,10 @@ class Ticker(QObject):
         self._timer.stop()
 
     def _on_timeout(self) -> None:
-        dt = min(self._clock.restart() / 1000.0, 0.05)  # 卡頓後不要一次跳太大
+        # 每拍都捨去不足一毫秒的部分，在高更新率螢幕上會明顯拖慢彈簧。
+        now = self._clock.nsecsElapsed()
+        dt = min((now - self._last_ns) * 1e-9, 0.05)
+        self._last_ns = now
         if not self._tick(dt):
             self._timer.stop()
 
@@ -240,6 +252,9 @@ class Motion(QObject):
 
     def _apply(self) -> None:
         s = self.springs
+        # setGraphicsEffect 會立即銷毀舊效果；別的元件接手時不能再呼叫原本的 C++ 物件。
+        if self.effect is not None and self.widget.graphicsEffect() is not self.effect:
+            self.effect = None
         if self.effect is not None:
             self.effect.set_state(
                 s["opacity"].value,
@@ -259,6 +274,7 @@ class Motion(QObject):
         return True
 
     def finish(self) -> None:
+        self.ticker.stop()
         for spring in self.springs.values():
             spring.snap()
         self._apply()
@@ -269,7 +285,7 @@ class Motion(QObject):
             and self.springs["scale"].value == 1.0
             and self.springs["blur"].value == 0.0
         )
-        if at_rest and self.widget.graphicsEffect() is self.effect:
+        if at_rest and self.effect is not None and self.widget.graphicsEffect() is self.effect:
             # 靜止就拿掉效果：常駐的離屏繪製會讓 matplotlib 畫布每次重繪都多一層成本
             self.widget.setGraphicsEffect(None)
             self.effect = None
@@ -316,6 +332,28 @@ class _Ghost(QLabel):
         self.setGeometry(geometry)
 
 
+class _WorkspaceCover(_Ghost):
+    """工作區排版期間保留的舊畫面，與一般換頁的快照分開辨識。"""
+
+    interrupted = False
+    previous_content: tuple | None = None
+
+
+def workspace_layout_pending(window: QWidget) -> bool:
+    """舊畫面仍蓋著工作區，QtAds 還在調整各區域大小。"""
+    cover = window.findChild(_WorkspaceCover, options=Qt.FindChildOption.FindDirectChildrenOnly)
+    return cover is not None and cover.isVisible()
+
+
+def _workspace_active(window: QWidget) -> bool:
+    direct = Qt.FindChildOption.FindDirectChildrenOnly
+    return any(
+        overlay.isVisible()
+        for kind in (_WorkspaceCover, _TransitionLayer)
+        for overlay in window.findChildren(kind, options=direct)
+    )
+
+
 def switch(
     old: QWidget | None,
     new: QWidget | None,
@@ -328,6 +366,11 @@ def switch(
 ) -> None:
     """換頁：新頁從 direction 那一側進來，舊頁往反方向離開（進出同一條路徑）。"""
     if new is None:
+        return
+    window = new.window()
+    if id(window) in _CROSSFADING or _workspace_active(window):
+        # 工作區已負責整張卡片的淡入。此時再對內頁啟動一次，會拍到半透明的
+        # 圖表，直到外層過場收掉才突然變亮。
         return
     enter(new, ctx, direction)
     prof = profile(ctx)
@@ -358,7 +401,11 @@ _CROSSFADING: set[int] = set()  # 正在做過場的視窗；巢狀呼叫（工�
 
 @contextmanager
 def crossfade(
-    window: QWidget | None, ctx: AppContext, *, materialize: bool = False
+    window: QWidget | None,
+    ctx: AppContext,
+    *,
+    materialize: bool = False,
+    response: float | None = None,
 ) -> Iterator[None]:
     """包住「會讓整個視窗瞬間換樣子」的操作（換主題、切換工作區）：
 
@@ -386,7 +433,7 @@ def crossfade(
     overlay = _Ghost(window, pixmap, window.rect())
     overlay.show()
     overlay.raise_()
-    m = Motion.of(overlay, prof)
+    m = Motion.of(overlay, replace(prof, response=response) if response is not None else prof)
     m.on_done = overlay.deleteLater
     m.jump(opacity=1.0)
     m.to(opacity=0.0)
@@ -395,7 +442,9 @@ def crossfade(
 
 
 # ── 切換工作區：各個面板各自的過場 ──────────────────────────────────────────────
-WORKSPACE_SLOWDOWN = 1.3  # 切換工作區是大動作：比一般切換慢一點，才看得清楚誰先誰後
+WORKSPACE_SLOWDOWN = 1.56  # 延長逐面板動作，不延後第一拍
+REDUCED_WORKSPACE_SLOWDOWN = 1.3  # 「減少動態」保留原本的短淡入淡出
+WORKSPACE_PHASES = 3  # 讓位、展開、內容淡入共用一次響應時間
 PHASE_GAP = (
     0.75  # 第二階段（變大、新出現）等第一階段（縮小、滑出）走完約 95% 才開始（響應時間的倍數）
 )
@@ -408,10 +457,14 @@ WIDE = 0.6  # 寬（或高）超過視窗這個比例的面板，貼的是上下
 EDGE_KEEP = 8  # 面板四周這麼多像素（邊線、圓角）一定維持原樣，不當成可拉伸的部分
 BAND_MIN = 6  # 可拉伸的空白帶至少要這麼寬（像素），不然就不拉伸
 BAND_TOLERANCE = 3  # 相鄰兩欄（列）每個顏色最多差這麼多，還算「一樣」
-SETTLE_MS = 40  # 切換後先等這麼久，再開始量版面（舊畫面蓋著，看不出來）
-SETTLE_POLL_MS = 30  # 版面還在變就每隔這麼久再量一次，連續兩次一樣才算穩定
-SETTLE_MAX_TRIES = 12  # 最多量這麼多次（一直不穩定也要開始演，免得舊畫面蓋著不放）
+SETTLE_MS = 0  # 下一輪先量一次；仍須隔一拍再量到相同版面才能開始
+SETTLE_POLL_MS = 8  # 先讓 Qt 處理排版事件，再隔半幀確認一次
+SETTLE_MAX_TRIES = 24  # 最多量這麼多次（一直不穩定也要開始演，免得舊畫面蓋著不放）
 SAFETY_MS = 6000  # 動畫最多演這麼久；萬一出問題，一定把真正的面板還原
+
+
+def _workspace_response(prof: Profile) -> float:
+    return prof.response * (WORKSPACE_SLOWDOWN if prof.full else REDUCED_WORKSPACE_SLOWDOWN)
 
 
 def axis_delays(
@@ -468,9 +521,34 @@ def stretch_bands(pixmap: QPixmap) -> tuple[tuple[int, int] | None, tuple[int, i
     if w_px < 4 or h_px < 4:
         return None, None
     raw = np.frombuffer(image.constBits(), dtype=np.uint8, count=image.sizeInBytes())
-    arr = raw.reshape(h_px, image.bytesPerLine() // 4, 4)[:, :w_px, :].astype(np.int16)
-    cols = np.abs(arr[:, :-1] - arr[:, 1:]).max(axis=(0, 2)) <= BAND_TOLERANCE
-    rows = np.abs(arr[:-1] - arr[1:]).max(axis=(1, 2)) <= BAND_TOLERANCE
+    arr = raw.reshape(h_px, image.bytesPerLine() // 4, 4)[:, :w_px, :]
+    # 擦掉卡片內容後，絕大部分相鄰像素完全相同。先以打包的 RGB32 比較，
+    # 只有不同的少數像素才需要逐色檢查容差，不必每次都建六張全尺寸差值圖。
+    packed = arr.view(np.uint32).reshape(h_px, w_px)
+
+    def sparse_lines(a, b, axis):
+        changed = a != b
+        if np.count_nonzero(changed) > changed.size // 16:
+            return None  # 紋理太密時，座標陣列反而比逐通道掃描占用更多記憶體
+        y, x = np.divmod(np.flatnonzero(changed), changed.shape[1])
+        delta = a[y, x].view(np.uint8).reshape(-1, 4).astype(np.int16)
+        delta -= b[y, x].view(np.uint8).reshape(-1, 4)
+        mask = np.ones(changed.shape[1 - axis], dtype=bool)
+        lines = x if axis == 0 else y
+        mask[lines[np.any(np.abs(delta) > BAND_TOLERANCE, axis=1)]] = False
+        return mask
+
+    cols = sparse_lines(packed[:, :-1], packed[:, 1:], 0)
+    rows = sparse_lines(packed[:-1, :], packed[1:, :], 1)
+    if cols is None or rows is None:
+        cols = np.ones(w_px - 1, dtype=bool)
+        rows = np.ones(h_px - 1, dtype=bool)
+        for channel in range(3):
+            plane = arr[:, :, channel].astype(np.int16)
+            cols &= np.all(np.abs(plane[:, :-1] - plane[:, 1:]) <= BAND_TOLERANCE, axis=0)
+            rows &= np.all(np.abs(plane[:-1] - plane[1:]) <= BAND_TOLERANCE, axis=1)
+            if not cols.any() and not rows.any():
+                break
     dpr = pixmap.devicePixelRatio()
     keep = round(EDGE_KEEP * dpr)
     xb = _longest_run(cols, keep, w_px - 1 - keep)
@@ -493,6 +571,12 @@ def _axis_pieces(size: int, band, dst_start: int, dst_size: int):
     if band is None:
         return [(0, size, dst_start, size)]
     b0, b1 = band
+    # 非整數 DPI 下，邏輯切點取整後可能落在最後一筆字上；平滑拉伸還會取樣相鄰像素。
+    # 空白帶有餘裕時，兩端各留一格不伸縮，避免把旁邊的筆畫帶進去。
+    span = b1 - b0
+    if span > 2 and dst_size >= size - span + 2:
+        b0 += 1
+        b1 -= 1
     head, tail = b0, size - b1
     mid = max(0, dst_size - head - tail)
     return [
@@ -520,7 +604,8 @@ class _Sprite:
         self.opacity = 1.0 if kind == "old" else 0.0
         self._springs: dict[str, Spring1D] = {}
         self._delays: dict[str, float] = {}
-        self.xband, self.yband = stretch_bands(pixmap)  # 變形時可以拉伸的空白帶
+        self._bands: tuple[tuple[int, int] | None, tuple[int, int] | None] | None = None
+        self._body: tuple[QPixmap, QRect] | None = None
 
     def _springs_for(self, prof: Profile, resp: float, start: QRect) -> None:
         kw = {"damping": prof.damping, "response": resp}
@@ -542,9 +627,12 @@ class _Sprite:
     ) -> None:
         """舊畫面：變形到 target，或滑到 exit_to（消失）。vacating＝這次切換有面板消失。"""
         r = self.rect
-        resp = prof.response * WORKSPACE_SLOWDOWN
+        resp = _workspace_response(prof)
         leaving = exit_to is not None
-        t = exit_to if leaving else (target if prof.full else r)  # 減少動態：不位移也不縮放
+        t = (exit_to if leaving else target) if prof.full else r  # 減少動態：不位移也不縮放
+        if t.size() != r.size():
+            # 只有真的變形才掃描圖，且在開演前備好，不在第一拍阻塞繪製。
+            self._bands = stretch_bands(self.pixmap)
         self._springs_for(prof, resp, r)
         fast = leaving or not prof.full
         self._springs["opacity"] = Spring1D(
@@ -561,11 +649,21 @@ class _Sprite:
             self._springs["opacity"].jump(1.0)
             self._springs["opacity"].retarget(1.0)
 
+    def fade_body(self, original: QPixmap, body: QRect) -> None:
+        """外框開始移動時，讓舊內容在框內淡出，避免第一幀直接變成一張空卡。"""
+        self._body = original, body
+        moving = [k for k in ("x", "y", "w", "h") if not self._springs[k].settled]
+        self._delays["body"] = min((self._delays[k] for k in moving), default=0.0)
+        self._springs["body"] = Spring1D(
+            1.0, eps=2e-3, response=self._springs["w"].response * self.FADE_FACTOR
+        )
+        self._springs["body"].retarget(0.0)
+
     def start_morph_in(
         self, prof: Profile, old: QRect, new: QRect, *, vacating: bool = False
     ) -> None:
         """變形的面板的新內容：待在最後的位置不動，等外框移動到位，才從後面慢慢出來。"""
-        resp = prof.response * WORKSPACE_SLOWDOWN
+        resp = _workspace_response(prof)
         self._springs_for(prof, resp, new)  # 起點就是終點：不移動、不變形
         self._springs["opacity"] = Spring1D(
             0.0,
@@ -580,7 +678,7 @@ class _Sprite:
 
     def start_appear(self, prof: Profile, rect: QRect, dx: float, dy: float) -> None:
         """新出現的面板：等第一階段走完，從它貼著的那一邊浮上來。"""
-        resp = prof.response * WORKSPACE_SLOWDOWN
+        resp = _workspace_response(prof)
         start = rect.translated(round(dx), round(dy)) if prof.full else rect
         self._springs_for(prof, resp, start)
         self._springs["opacity"] = Spring1D(
@@ -601,8 +699,10 @@ class _Sprite:
     def step(self, dt: float, elapsed: float) -> bool:
         """前進一拍；回傳是否已經結束。"""
         for name, spring in self._springs.items():
-            if elapsed >= self._delays[name]:
-                spring.step(dt)
+            # 這一拍跨過第二階段的起點時，只前進真正輪到它的那段時間。
+            active = elapsed - self._delays[name]
+            if active > 0 and not spring.settled:
+                spring.step(min(dt, active))
         s = self._springs
         self.rect = QRect(
             round(s["x"].value),
@@ -618,6 +718,22 @@ class _Sprite:
     def paint(self, painter: QPainter) -> None:
         """畫在目前的位置。大小和圖一樣就原樣畫；不一樣（變形中）：邊框九宮格、內容不拉伸。"""
         painter.setOpacity(max(0.0, min(1.0, self.opacity)))
+        self._paint_frame(painter)
+        if self._body is not None and self._springs["body"].value > 0.003:
+            original, body = self._body
+            # 舊內容貼著外框左上角，隨縮小的方向裁掉；避免把舊的右邊線或底線帶進來。
+            size = original.deviceIndependentSize().toSize()
+            w = min(self.rect.width(), size.width())
+            h = min(self.rect.height(), size.height())
+            clip = body.adjusted(0, 0, w - size.width(), h - size.height())
+            if not clip.isEmpty():
+                painter.setClipRect(
+                    clip.translated(self.rect.topLeft()), Qt.ClipOperation.IntersectClip
+                )
+                painter.setOpacity(self._springs["body"].value)
+                painter.drawPixmap(self.rect.topLeft(), original)
+
+    def _paint_frame(self, painter: QPainter) -> None:
         pm = self.pixmap
         dpr = pm.devicePixelRatio()
         size = pm.deviceIndependentSize().toSize()
@@ -626,10 +742,13 @@ class _Sprite:
             painter.drawPixmap(r.topLeft(), pm)
             return
         w, h = size.width(), size.height()
-        painter.setClipRect(r)
+        painter.setClipRect(r, Qt.ClipOperation.IntersectClip)
         # 只拉伸「空白帶」：字、線、邊框、圓角都維持原大小，卡片底色和外框之間的空白則會拉長
-        for sx, sw, dx, dw in _axis_pieces(w, self.xband, r.x(), r.width()):
-            for sy, sh, dy, dh in _axis_pieces(h, self.yband, r.y(), r.height()):
+        if self._bands is None:
+            self._bands = stretch_bands(pm)
+        xband, yband = self._bands
+        for sx, sw, dx, dw in _axis_pieces(w, xband, r.x(), r.width()):
+            for sy, sh, dy, dh in _axis_pieces(h, yband, r.y(), r.height()):
                 if sw > 0 and sh > 0 and dw > 0 and dh > 0:
                     painter.drawPixmap(
                         QRectF(dx, dy, dw, dh),
@@ -639,11 +758,10 @@ class _Sprite:
 
 
 class _TransitionLayer(QWidget):
-    """蓋滿整個視窗的不透明圖層：每一拍整張重畫（先畫「沒有那些面板」的視窗背景，再依序畫各個圖）。
+    """固定在視窗上的不透明圖層。只蓋住移動的範圍，每一拍先清掉舊位置再畫新位置。
 
-    為什麼不讓真正的面板去動：移動、縮放的子元件，或半透明的圖層，在真實螢幕上都實測留下過
-    逐漸變淡的殘影（舊的位置沒被清掉）。這張圖層是不透明的、自己從不移動，每一拍從頭畫滿整個視窗，
-    不可能留下殘影。動畫期間真正的面板是透明的、動畫結束才還原。"""
+    不動的面板仍可即時重畫，尤其是工具列上顯示工作區的滑動選取底。
+    不改真正面板的透明度或繪圖效果，中斷時收掉圖層就能看到最新畫面。"""
 
     def __init__(self, window: QWidget, background: QPixmap) -> None:
         super().__init__(window)
@@ -653,22 +771,36 @@ class _TransitionLayer(QWidget):
         self.setGeometry(window.rect())
         self.background = background
         self.sprites: list[_Sprite] = []
-        self.on_finished: Callable[[], None] | None = None
+        self.tab_frames: dict[_Sprite, tuple[_Sprite, int]] = {}
         self._elapsed = 0.0
-        self._ticker = Ticker(self, self._tick)
+        # 高更新率螢幕補上中間幀。大面積的軟體合成最多約 120 Hz，留時間處理輸入。
+        screen = window.screen()
+        hz = screen.refreshRate() if screen is not None else 0
+        interval = max(8, round(1000 / hz)) if hz > 60 else TICK_MS
+        self._ticker = Ticker(self, self._tick, interval_ms=interval)
 
     def play(self) -> None:
+        self.parentWidget().installEventFilter(self)
         self.show()
         self.raise_()
         self._ticker.start()
-        QTimer.singleShot(SAFETY_MS, self.finish)
+        QTimer.singleShot(SAFETY_MS, self, self.finish)
+
+    def eventFilter(self, obj, event) -> bool:
+        # 轉場中的截圖已不符合新尺寸；直接顯示重新排好的真實面板，不拉伸舊圖。
+        kind = event.type()
+        if kind in (QEvent.Type.Hide, QEvent.Type.DevicePixelRatioChange) or (
+            kind == QEvent.Type.Resize and event.size() != self.size()
+        ):
+            self.finish()
+        return False
 
     def finish(self) -> None:
         """結束動畫（正常走完，或安全計時到了）：還原真正的面板、收掉圖層。"""
         self._ticker.stop()
-        done, self.on_finished = self.on_finished, None
-        if done is not None:
-            done()
+        window = self.parentWidget()
+        if window is not None:
+            window.removeEventFilter(self)
         self.hide()
         self.deleteLater()
 
@@ -679,31 +811,59 @@ class _TransitionLayer(QWidget):
             event.rect()
         )  # 只重畫有變動的那一塊（背景和圖都只畫這一塊），不然每一拍整個視窗都重畫
         painter.setClipRegion(event.region())
-        dpr = self.background.devicePixelRatio()
-        source = QRect(
-            round(area.x() * dpr),
-            round(area.y() * dpr),
-            round(area.width() * dpr),
-            round(area.height() * dpr),
-        )
-        painter.drawPixmap(area, self.background, source)
+        # 讓裁切區決定要重畫的範圍，不把取整後的實體像素重新縮放到邏輯矩形。
+        # 否則在 175% 等非整數比例下，連沒移動的分頁文字都會隨髒區大小變糊。
+        painter.drawPixmap(QPoint(), self.background)
         for kind in ("old", "new"):  # 舊的在下、新的在上
             for sprite in self.sprites:
                 if sprite.kind == kind and sprite.opacity > 0.003 and sprite.rect.intersects(area):
                     painter.save()
-                    sprite.paint(painter)
+                    if sprite in self.tab_frames:
+                        self._paint_content(painter, sprite)
+                    else:
+                        sprite.paint(painter)
                     painter.restore()
+
+    def _paint_content(self, painter: QPainter, sprite: _Sprite) -> None:
+        """內容可先淡入，分頁只能有一份：外框仍在移動時跟著外框，到位後直接換成新列。"""
+        frame, height = self.tab_frames[sprite]
+        rect = sprite.rect
+        if frame.rect == rect:
+            painter.save()
+            painter.setClipRect(
+                QRect(rect.x(), rect.y(), rect.width(), height), Qt.ClipOperation.IntersectClip
+            )
+            # 新列的字旁邊是透明的，先還原底色，才能真的取代舊標題。
+            painter.drawPixmap(QPoint(), self.background)
+            painter.drawPixmap(rect.topLeft(), sprite.pixmap)
+            painter.restore()
+        body = rect.intersected(frame.rect).adjusted(0, height, 0, 0)
+        if not body.isEmpty():
+            painter.setClipRect(body, Qt.ClipOperation.IntersectClip)
+            sprite.paint(painter)
 
     def _tick(self, dt: float) -> bool:
         self._elapsed += dt
-        before = [sprite.rect for sprite in self.sprites]
-        done = [sprite.step(dt, self._elapsed) for sprite in self.sprites]
+        done = True
         dirty = QRegion()
-        for old_rect, sprite in zip(before, self.sprites, strict=True):
-            dirty += QRegion(old_rect.adjusted(-2, -2, 2, 2))
-            dirty += QRegion(sprite.rect.adjusted(-2, -2, 2, 2))
-        self.update(dirty)
-        if all(done):
+        for sprite in self.sprites:
+            old_rect, old_opacity = sprite.rect, sprite.opacity
+            body = sprite._springs.get("body")
+            fading = (
+                body is not None and not body.settled and self._elapsed > sprite._delays["body"]
+            )
+            done = sprite.step(dt, self._elapsed) and done
+            old_opacity = old_opacity if old_opacity > 0.003 else 0.0
+            opacity = sprite.opacity if sprite.opacity > 0.003 else 0.0
+            if not fading and old_opacity == opacity and (not opacity or sprite.rect == old_rect):
+                continue  # 等待輪到自己（或已經停止）的面板不必一再重畫
+            if old_opacity:
+                dirty += QRegion(old_rect.adjusted(-2, -2, 2, 2))
+            if opacity:
+                dirty += QRegion(sprite.rect.adjusted(-2, -2, 2, 2))
+        if not dirty.isEmpty():
+            self.update(dirty)
+        if done:
             self.finish()
             return False
         return True
@@ -726,12 +886,19 @@ def _panel_areas(window: QWidget, docks) -> dict[str, QWidget]:
     return out
 
 
-def _tab_heights(window: QWidget, docks) -> dict[str, int]:
-    """每個面板區域最上面的分頁列高度（區域比裡面的面板高出來的部分）。"""
-    out: dict[str, int] = {}
+def _card_geometry(window: QWidget, docks) -> dict[str, tuple[int, QRect | None]]:
+    """Capture the old tab height and the canvas viewport in area coordinates."""
+    out = {}
     for panel_id, area in _panel_areas(window, docks).items():
         with contextlib.suppress(RuntimeError):
-            out[panel_id] = max(0, min(80, area.height() - docks[panel_id].height()))
+            dock = docks[panel_id]
+            surface = None
+            if panel_id == "circuit.canvas":
+                view = dock.findChild(QGraphicsView, "CircuitView")
+                if view is not None:
+                    viewport = view.viewport()
+                    surface = QRect(viewport.mapTo(area, QPoint()), viewport.size())
+            out[panel_id] = (max(0, min(80, area.height() - dock.height())), surface)
     return out
 
 
@@ -748,7 +915,7 @@ def _clear_ghosts(window: QWidget) -> None:
     for kind in (_Ghost, _TransitionLayer):
         for stale in window.findChildren(kind, options=Qt.FindChildOption.FindDirectChildrenOnly):
             if isinstance(stale, _TransitionLayer):
-                stale.finish()  # 還原被藏起來的面板
+                stale.finish()
             else:
                 stale.hide()
                 stale.setParent(None)
@@ -795,8 +962,44 @@ def _rise_from(edge: str) -> tuple[float, float]:
     }[edge]
 
 
+def _live_toolbar(old, new) -> QRect | None:
+    """跨視窗大小還原時，分隔器取整可能只差一格高度；工具列本身沒有移動。"""
+    before, after = old.get("app.toolbar"), new.get("app.toolbar")
+    if (
+        before is not None
+        and after is not None
+        and before.topLeft() == after.topLeft()
+        and before.width() == after.width()
+        and abs(before.height() - after.height()) <= 1
+    ):
+        return after
+    return None
+
+
+def _keep_toolbar_live(overlay: QWidget, old, new) -> None:
+    """頂部功能區的位置沒變時，讓真正的模式鈕繼續滑動，不把按下那一幀定格到過場結束。"""
+    toolbar = _live_toolbar(old, new)
+    if toolbar is not None:
+        overlay.setMask(QRegion(overlay.rect()) - QRegion(toolbar))
+
+
+def _workspace_content(ctx: AppContext, docks, visible) -> tuple:
+    """只看目前可見的內建面板，不為了動畫再呼叫外掛或抓整張新圖。"""
+    states = {}
+    for pid in visible:
+        if pid not in ALL_PANELS:
+            continue
+        with contextlib.suppress(RuntimeError):  # QtAds 正在重建
+            save = getattr(docks[pid].widget(), "save_state", None)
+            if callable(save):
+                states[pid] = save()
+    return getattr(ctx.services.get("theme"), "tokens", {}), states
+
+
 @contextmanager
-def workspace_transition(window: QWidget | None, ctx: AppContext, docks) -> Iterator[None]:
+def workspace_transition(
+    window: QWidget | None, ctx: AppContext, docks, *, saved: bool = False
+) -> Iterator[None]:
     """包住「切換工作區」：每個面板各自過場，不是整個視窗一起淡。
 
     - 消失的面板：朝它貼著的那一邊滑出去，同時淡出；
@@ -807,38 +1010,79 @@ def workspace_transition(window: QWidget | None, ctx: AppContext, docks) -> Iter
     所以版面重排的那一瞬間不會閃出新樣子。減少動態＝只淡入淡出，沒有位移與縮放；關＝直接換。"""
     prof = profile(ctx)
     key = id(window)
-    if window is None or prof is None or key in _CROSSFADING or not window.isVisible():
+    if window is None or key in _CROSSFADING or not window.isVisible():
         yield
         return
+    if prof is None:
+        if _workspace_active(window):
+            _clear_ghosts(window)
+        yield
+        return
+    # 連按時先拍下螢幕上的中間幀。若先撤掉舊動畫，就會突然跳到上一個目標版面。
+    interrupted = _workspace_active(window)
+    full = grab_window(window, ctx) if interrupted else None
     _clear_ghosts(window)
-    full = grab_window(window, ctx)
+    if full is None:
+        full = grab_window(window, ctx)
     old = _panel_rects(window, docks)
-    old_tabs = _tab_heights(window, docks)
+    old_cards = _card_geometry(window, docks) if prof.full and not interrupted else {}
+    content = _workspace_content(ctx, docks, old) if saved and not interrupted else None
+    tokens = getattr(ctx.services.get("theme"), "tokens", {})
+    radius = float(tokens.get("radius.lg", 0))
+    canvas_color = QColor(tokens.get("color.card", tokens.get("color.bg", "#000000")))
     _CROSSFADING.add(key)
     try:
         yield
     finally:
         _CROSSFADING.discard(key)
-    if full.isNull() or not window.isVisible():
+    if (
+        full.isNull()
+        or not window.isVisible()
+        or full.deviceIndependentSize().toSize() != window.size()
+        or full.devicePixelRatio() != window.devicePixelRatioF()
+    ):
         return
-    cover = _Ghost(window, full, window.rect())
+    cover = _WorkspaceCover(window, full, window.rect())
+    cover.interrupted = interrupted
+    cover.previous_content = content
+    cover.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+    _keep_toolbar_live(cover, old, _panel_rects(window, docks))
     cover.show()
     cover.raise_()
     # 等一下再開始：讓 Qt 排好版面、讓資料夾外框（FolderOutline）重新量好分頁位置，再拍新畫面
     QTimer.singleShot(
-        SETTLE_MS, lambda: _run_panels(window, ctx, docks, full, old, old_tabs, cover)
+        SETTLE_MS,
+        cover,
+        lambda: _run_panels(window, ctx, docks, full, old, old_cards, cover, radius, canvas_color),
     )
 
 
-def blank_card(pixmap: QPixmap, tab_height: int) -> QPixmap:
+def blank_card(
+    pixmap: QPixmap,
+    tab_height: int,
+    *,
+    radius: float = 0.0,
+    canvas: QRect | None = None,
+    canvas_color: QColor | None = None,
+) -> QPixmap:
     """把面板區域圖裡「卡片的內容」擦掉，只留分頁列和外框。
 
     變形的面板，外框先移動到位、內容等外框到了才從後面慢慢出來，所以移動期間的舊圖不能帶著內容。
     卡片底色取「靠近邊框內側那一圈」出現最多次的顏色（不是單一個點：單點碰到按鈕就會取到強調色）。"""
     import numpy as np
-    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtGui import QImage
 
     out = QPixmap(pixmap)
+    if canvas is not None and canvas_color is not None and not canvas.isEmpty():
+        # Use the actual canvas surface. A generic box extends into its
+        # margins and paints over the antialiased viewport corners.
+        dpr = pixmap.devicePixelRatio()
+        inset = 1.0 / dpr
+        interior = QRectF(canvas).adjusted(inset, inset, -inset, -inset)
+        _paint_card_interior(
+            out, interior, inset_radius(radius, CANVAS_CORNER_GAP + inset), canvas_color
+        )
+        return out
     dpr = pixmap.devicePixelRatio()
     w, h = round(pixmap.width() / dpr), round(pixmap.height() / dpr)
     top = tab_height + CARD_INSET
@@ -859,21 +1103,36 @@ def blank_card(pixmap: QPixmap, tab_height: int) -> QPixmap:
     )
     if samples.size == 0:
         return out
-    colors, counts = np.unique(samples.reshape(-1, 4), axis=0, return_counts=True)
-    b, g, r, _a = colors[int(counts.argmax())]  # Format_RGB32 在小端序是 B, G, R, A
-    painter = QPainter(out)
-    painter.fillRect(
-        QRect(CARD_INSET, top, w - 2 * CARD_INSET, h - top - CARD_INSET),
+    # 把 BGRA 當作單一數字排序，保留原本的同票色彩順序，但不用逐列比對四個欄位。
+    colors, counts = np.unique(samples.view(">u4").ravel(), return_counts=True)
+    bgra = int(colors[int(counts.argmax())])
+    b, g, r = bgra >> 24, (bgra >> 16) & 255, (bgra >> 8) & 255
+    _paint_card_interior(
+        out,
+        QRectF(CARD_INSET, top, w - 2 * CARD_INSET, h - top - CARD_INSET),
+        inset_radius(radius, CARD_INSET - DOCK_STROKE_INSET),
         QColor(int(r), int(g), int(b)),
     )
-    painter.end()
     return out
+
+
+def _paint_card_interior(pixmap: QPixmap, rect: QRectF, radius: float, color: QColor) -> None:
+    if rect.isEmpty():
+        return
+    painter = QPainter(pixmap)
+    if radius > 0:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        radius = min(radius, rect.width() / 2, rect.height() / 2)
+        painter.drawRoundedRect(rect, radius, radius)
+    else:
+        painter.fillRect(rect, color)
+    painter.end()
 
 
 def base_color(window: QWidget, ctx: AppContext | None):
     """視窗的底色：設計權杖 color.bg（QPalette 的 Window 在這個程式裡是黑的，不能用）。"""
-    from PySide6.QtGui import QColor
-
     theme = ctx.services.get("theme") if ctx is not None else None
     tokens = getattr(theme, "tokens", None)
     if tokens:
@@ -882,11 +1141,7 @@ def base_color(window: QWidget, ctx: AppContext | None):
 
 
 def grab_window(window: QWidget, ctx: AppContext | None = None) -> QPixmap:
-    """拍下整個視窗，沒有任何元件畫到的地方是視窗的底色（不是黑的）。
-
-    過場的背景是「把變動的面板藏起來之後的視窗」。新出現的面板原本的位置，藏起來之後底下沒有任何東西
-    畫過（舊的面板才剛離開）；QWidget.grab() 對不透明的視窗不會先填底色，那些洞就是黑色，
-    疊在過場圖層（不透明）上變成黑色方塊（實測：分析 → 電路時，閘清單與閘屬性的位置先黑一塊）。"""
+    """先填入主題底色再拍下整個視窗，避免不透明元件沒畫到的地方變成黑色方塊。"""
     dpr = window.devicePixelRatioF()
     pixmap = QPixmap(round(window.width() * dpr), round(window.height() * dpr))
     pixmap.setDevicePixelRatio(dpr)
@@ -938,14 +1193,23 @@ def _run_panels(
     docks,
     full: QPixmap,
     old,
-    old_tabs,
+    old_cards,
     cover,
+    radius: float,
+    canvas_color: QColor,
     last: dict[str, QRect] | None = None,
     attempt: int = 0,
 ) -> None:
-    hidden: list[Motion] = []
+    pending = False
+    layer = None
     try:
         if cover.parent() is None:  # 這段等待期間又切換了一次：舊的蓋板已經被收掉
+            return
+        if (
+            not window.isVisible()
+            or full.deviceIndependentSize().toSize() != window.size()
+            or full.devicePixelRatio() != window.devicePixelRatioF()
+        ):
             return
         prof = profile(ctx)
         areas = _panel_areas(window, docks)
@@ -955,49 +1219,100 @@ def _run_panels(
             # 和圖不一樣而「跳一下」。連續兩次量到一樣，才開始拍新畫面
             QTimer.singleShot(
                 SETTLE_POLL_MS,
+                cover,
                 lambda: _run_panels(
-                    window, ctx, docks, full, old, old_tabs, cover, new, attempt + 1
+                    window,
+                    ctx,
+                    docks,
+                    full,
+                    old,
+                    old_cards,
+                    cover,
+                    radius,
+                    canvas_color,
+                    new,
+                    attempt + 1,
                 ),
             )
+            pending = True
             return
         bounds = window.rect()
-        changed = {pid for pid, rect in new.items() if old.get(pid) != rect}
-        if prof is None or not window.isVisible() or not (changed or set(old) - set(new)):
-            cover.hide()
-            cover.setParent(None)
-            cover.deleteLater()
+        if prof is None:
             return
-        # 1) 新內容：趁面板還看得見，先拍下它最後的樣子
-        new_crops = {pid: grab_clear(areas[pid]) for pid in changed}
-        # 2) 把變動的面板藏起來（透明），再拍「沒有這些面板的視窗」當背景
+        # 三段若各用一次完整響應時間，內容要等一秒才開始淡入。
+        prof = replace(prof, response=prof.response / WORKSPACE_PHASES)
+        # 和等待排版時的遮罩採同一個判斷，不能因一格底邊差異把整條功能區淡出再淡入。
+        toolbar = _live_toolbar(old, new)
+        if toolbar is not None and toolbar != old["app.toolbar"]:
+            old = {**old, "app.toolbar": toolbar}
+        if isinstance(cover, _WorkspaceCover) and (
+            cover.interrupted
+            or (
+                old == new
+                and cover.previous_content is not None
+                and cover.previous_content != _workspace_content(ctx, docks, new)
+            )
+        ):
+            # 中斷時不能按舊目標的座標裁切；位置相同但面板內容或主題改變時也只需交叉淡入。
+            # 真正相同的畫面不再拍照、不播放。
+            cover.hide()
+            incoming = _Sprite(grab_window(window, ctx), bounds, "new")
+            incoming.start_morph_in(replace(prof, full=False), bounds, bounds)
+            layer = _TransitionLayer(window, full)
+            _keep_toolbar_live(layer, old, new)
+            layer.sprites.append(incoming)
+            layer.play()
+            return
+        changed = {pid for pid, rect in new.items() if old.get(pid) != rect}
+        # 移動範圍內原本就要塗成主題底色。把固定面板挖空，便不必先把整個視窗
+        # 重畫一遍再塗掉，也不用在每個真實面板上安裝透明效果。
+        region = QRegion()
+        for pid, rect in old.items():
+            if new.get(pid) != rect:
+                region |= rect
         for pid in changed:
-            motion = Motion.of(areas[pid], prof)
-            motion.jump(opacity=0.0)
-            motion.hold()
-            hidden.append(motion)
-        cover.hide()  # 蓋板不能拍進背景裡
-        background = grab_window(window, ctx)
-        # 變動的面板（新的位置、舊的位置）底下，真實視窗裡是別的元件的底（黑的）：平常被面板蓋住看不到，
-        # 藏起來之後就露出來，疊在不透明的過場圖層上變成黑色方塊。先把這些地方塗成視窗底色，
-        # 面板的圖再畫上去（沒變動的面板不在裡面，它們還在背景裡）
-        moved = [rect for pid, rect in new.items() if pid in changed]
-        moved += [rect for pid, rect in old.items() if new.get(pid) != rect]
-        fill_regions(background, moved, base_color(window, ctx))
+            region |= new[pid]
+        region = QRegion(region.boundingRect().intersected(bounds))
+        for pid, rect in new.items():
+            if pid not in changed:
+                region -= rect
+        if region.isEmpty():
+            return
+        dpr = window.devicePixelRatioF()
+        background = QPixmap(window.size() * dpr)
+        background.setDevicePixelRatio(dpr)
+        background.fill(base_color(window, ctx))
         layer = _TransitionLayer(window, background)
+        layer.setMask(region)
+        # 尺寸已穩定。取下舊畫面，讓圖表在下面這次同步取圖時才畫最終大小。
+        # 同一輪事件內會把過場圖層蓋回去，螢幕不會先顯示新版面。
+        cover.hide()
+        new_crops = {pid: grab_clear(areas[pid]) for pid in changed}
         vacating = any(pid not in new for pid in old)  # 這次切換有面板消失：先讓位，再填空間
+        frames: dict[str, tuple[_Sprite, int]] = {}
         for pid, rect in old.items():
             target = new.get(pid)
             if target is not None and target == rect:
-                continue  # 沒變的面板不動（它在背景裡）
-            crop = _crop(full, rect)
+                continue  # 沒變的面板由原本的元件直接顯示
+            original = crop = _crop(full, rect)
+            tab_height, canvas = old_cards.get(pid, (0, None))
             if target is not None and prof.full:
-                crop = blank_card(crop, old_tabs.get(pid, 0))  # 外框先動，內容不跟著動
+                crop = blank_card(
+                    crop, tab_height, radius=radius, canvas=canvas, canvas_color=canvas_color
+                )
             sprite = _Sprite(crop, rect, "old")
             if target is None:
                 edge = attached_edge(rect, bounds)
                 sprite.start(prof, rect, exit_to=_exit_rect(rect, bounds, edge))
             else:
                 sprite.start(prof, target, vacating=vacating)
+                if prof.full:
+                    body = canvas or QRect(QPoint(), rect.size()).adjusted(
+                        CARD_INSET, tab_height + CARD_INSET, -CARD_INSET, -CARD_INSET
+                    )
+                    sprite.fade_body(original, body)
+                if prof.full and tab_height:
+                    frames[pid] = sprite, tab_height
             layer.sprites.append(sprite)
         for pid in changed:
             rect, was = new[pid], old.get(pid)
@@ -1008,28 +1323,26 @@ def _run_panels(
                 sprite.start_appear(prof, rect, dx, dy)
             else:
                 sprite.start_morph_in(prof, was, rect, vacating=vacating)
+                if pid in frames:
+                    frame, old_height = frames[pid]
+                    new_height = areas[pid].height() - docks[pid].height()
+                    # 連同分頁底下的外框線一起換，不能讓它在移動時淡掉。
+                    height = min(rect.height(), max(old_height, new_height) + CARD_INSET)
+                    layer.tab_frames[sprite] = (frame, height)
             layer.sprites.append(sprite)
 
-        covered = list(hidden)  # 還原用自己的清單（下面的 hidden 會清空，交給圖層負責）
-
-        def restore() -> None:
-            for motion in covered:
-                with contextlib.suppress(RuntimeError):
-                    motion.jump(opacity=1.0)
-                    motion.finish()
-
-        layer.on_finished = restore
         layer.play()
-        cover.setParent(None)  # 圖層已經蓋上去了：收掉整個視窗的舊畫面
-        cover.deleteLater()
-        hidden = []  # 還原交給圖層
     except RuntimeError:
-        pass  # 視窗在等待期間被關掉了
-    finally:
-        for motion in hidden:  # 中途出錯：不能讓面板一直是透明的
+        # 視窗關閉或 QtAds 正好重建了面板，別留下沒機會開始播放的圖層。
+        if layer is not None:
             with contextlib.suppress(RuntimeError):
-                motion.jump(opacity=1.0)
-                motion.finish()
+                layer.finish()
+    finally:
+        if not pending:
+            with contextlib.suppress(RuntimeError):
+                cover.hide()
+                cover.setParent(None)
+                cover.deleteLater()
 
 
 # ── 各種「切換」的接法 ───────────────────────────────────────────────────────

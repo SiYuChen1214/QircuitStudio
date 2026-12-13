@@ -29,7 +29,13 @@ from PySide6.QtWidgets import (
 
 from qcs.app.context import AppContext
 from qcs.app.settings import write_json
-from qcs.app.workspaces import ALL_PANELS, BUILTINS, DEFAULT_WORKSPACE, UserWorkspace
+from qcs.app.workspaces import (
+    ALL_PANELS,
+    BUILTINS,
+    DEFAULT_WORKSPACE,
+    BuiltinWorkspace,
+    UserWorkspace,
+)
 from qcs.core.events import Signal
 from qcs.core.messages import lmsg
 from qcs.gui.docking.host import DockingHost
@@ -76,7 +82,9 @@ class WorkspaceManager:
     # ── 切換 ───────────────────────────────────────────
     def switch(self, entry_id: str) -> bool:
         # 保留工作區的逐面板過場；面板狀態沒有變時由 DockingHost 略過重繪。
-        with workspace_transition(self.window, self.ctx, self.docking.docks):
+        with workspace_transition(
+            self.window, self.ctx, self.docking.docks, saved=entry_id.startswith("user.")
+        ):
             return self._switch(entry_id)
 
     # ── 內建工作區的記憶 ─────────────────────────────────
@@ -120,7 +128,8 @@ class WorkspaceManager:
             name = current.objectName() if current is not None else ""
         except (RuntimeError, AttributeError):
             return None
-        return name if name.startswith("results.") else None
+        # 「模型」也在結果區，但面板識別碼屬於 physics；不擴及其他 physics 面板。
+        return name if name.startswith("results.") or name == "physics.model" else None
 
     def _remember_current(self, leaving_for: str) -> None:
         """離開目前的內建工作區之前，記下使用者調過的樣子（也寫進檔案，下次開程式還在）。"""
@@ -183,10 +192,14 @@ class WorkspaceManager:
             isinstance(fractions, list)
             and columns is not None
             and len(fractions) == len(columns.sizes())
+            and all(type(f) in (int, float) and 0 <= f <= 1 for f in fractions)
+            and any(fractions)
         ):
-            total = columns.width() if columns.width() > 300 else self.window.width()
+            # 和 _snapshot 一樣只算面板本身。把分隔把手算進去，Qt 每次會從
+            # 中央欄扣掉多出來的寬度，來回切幾次就會愈來愈窄。
+            total = sum(columns.sizes()) or self.window.width()
             with contextlib.suppress(TypeError, ValueError, RuntimeError):
-                columns.setSizes([max(1, int(total * float(f))) for f in fractions])
+                columns.setSizes([max(1, round(total * f)) for f in fractions])
         tab = entry.get("results_tab")
         if isinstance(tab, str) and docking.is_panel_open(tab):
             docking.docks[tab].raise_()
@@ -202,36 +215,40 @@ class WorkspaceManager:
 
     def _switch(self, entry_id: str) -> bool:
         self._remember_current(entry_id)
-        builtin = next((b for b in BUILTINS if b.id == entry_id), None)
-        if builtin is not None:
-            # 面板的開關與設定覆寫（例如報告模式換紙本主題，要把整個介面重新套用樣式）合在一起，
-            # 中間不重畫：做完才一次畫出新的樣子，不會先看到半成品、再閃一下
-            was_enabled = self.window.updatesEnabled()
-            self.window.setUpdatesEnabled(False)
-            try:
-                self.docking.apply_panels(self._panels_for(builtin))
-                recalled = self._recall(entry_id)
-                if recalled is not None:
-                    self._apply_remembered(recalled)
-                elif builtin.canvas_ratio is not None:
-                    self.docking.set_canvas_ratio(builtin.canvas_ratio, auto=True)
-                self._apply_overrides(builtin.overrides)
-            finally:
-                self.window.setUpdatesEnabled(was_enabled)
-            self.current = entry_id
-            self.changed.emit()
-            return True
-        workspace = self._user(entry_id)
+        workspace = next((b for b in BUILTINS if b.id == entry_id), None) or self._user(entry_id)
         if workspace is None:
             self.ctx.report_error("workspace.switch", ValueError(lmsg("gui.workspaces.01")))
             return False
-        if not self.docking.restore_state(workspace.layout):
-            self.docking.reset_layout()
+        # 自訂版面也可能換主題。面板、比例與設定一起套用，不顯示中間狀態。
+        was_enabled = self.window.updatesEnabled()
+        self.window.setUpdatesEnabled(False)
+        restored = True
+        try:
+            if isinstance(workspace, BuiltinWorkspace):
+                recalled = self._recall(entry_id)
+                tab = recalled.get("results_tab") if recalled else None
+                self.docking.apply_panels(
+                    self._panels_for(workspace), results_tab=tab if isinstance(tab, str) else None
+                )
+                if recalled is not None:
+                    self._apply_remembered(recalled)
+                elif workspace.canvas_ratio is not None:
+                    self.docking.set_canvas_ratio(workspace.canvas_ratio, auto=True)
+            else:
+                # 保留目前主視窗尺寸，以免過場快照失效。
+                restored = self.docking.restore_state(
+                    workspace.layout, restore_window_geometry=False
+                )
+                if not restored:
+                    self.docking.reset_layout()
+            self._apply_overrides(workspace.overrides)
+        finally:
+            self.window.setUpdatesEnabled(was_enabled)
+        if not restored:
             self.ctx.report_error(
                 "workspace.switch",
                 ValueError(lmsg("gui.workspaces.02")),
             )
-        self._apply_overrides(workspace.overrides)
         self.current = entry_id
         self.changed.emit()
         return True
@@ -291,19 +308,39 @@ class WorkspaceManager:
         原本的值只記在記憶體裡；不還原的話，下次啟動就會停在被覆寫的值。
         """
         settings = self.ctx.settings
-        for key, original in self._backup.items():
-            if settings.get(key) == self._applied.get(key):
-                settings.set(key, original)
+        changed = {key for key, value in self._applied.items() if settings.get(key) != value}
+        # 主題和跟隨系統是一次選擇；只要改過其中一項，就不能還原另一半。
+        theme_keys = {"appearance.theme", "appearance.follow_system"}
+        if changed & theme_keys:
+            changed.update(theme_keys)
+        # 閘色等欄位的預設是「未指定」，不是可直接寫入的色碼；用 reset 還原。
+        restore = {k: v for k, v in self._backup.items() if k not in changed}
+        resets = self._applied.keys() - self._backup.keys() - changed
+        settings.set_many(restore, resets)
         self._backup, self._applied = {}, {}
 
     def _apply_overrides(self, overrides: dict[str, Any]) -> None:
         """先把上一個工作區的覆寫還原，再套用新的。"""
         settings = self.ctx.settings
         self.release_overrides()
-        for key, value in overrides.items():
-            self._backup[key] = settings.get(key)
-            self._applied[key] = value
-            settings.set(key, value)
+        if "appearance.theme" in overrides or "appearance.follow_system" in overrides:
+            # 舊工作區的明確主題優先於跟隨系統，但離開工作區後必須連同模式一起還原。
+            overrides = {
+                "appearance.theme": settings.get("appearance.theme"),
+                "appearance.follow_system": False,
+                **overrides,
+            }
+        if not overrides:
+            return
+        # 原本不存在的值離開時應刪除，不能把預設值當成手動設定寫回。局部欄位不在匯出清單中。
+        saved = settings.export_values()
+        backup = {
+            key: settings.get(key)
+            for key in overrides
+            if key in saved or getattr(settings.specs.get(key), "local", False)
+        }
+        settings.set_many(overrides)
+        self._backup, self._applied = backup, dict(overrides)
 
     # ── 儲存、刪除、改名 ────────────────────────────────
     def save_current(self, name: str, overrides: dict[str, Any] | None = None) -> None:

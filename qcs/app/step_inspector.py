@@ -142,6 +142,7 @@ class StepInspector:
         self._pair: PairView | None = None  # 同一個（時間軸, 步驟, 模式）只組一次
         self._pair_key: tuple | None = None
         self._following = False
+        self._document_revision = -1
         ctx.document.changed.connect(self._on_document_changed)
         ctx.selection.changed.connect(self._on_selection_changed)
         self._on_document_changed(ctx.document.revision)
@@ -184,7 +185,11 @@ class StepInspector:
         """游標可以走到的最後一步（被條件擋住時，只到最後一個有狀態的步驟）。"""
         return self.timeline.last_step if self.timeline is not None else self.num_steps
 
-    def _on_document_changed(self, _revision: int) -> None:
+    def _on_document_changed(self, revision: int) -> None:
+        if revision == self._document_revision:
+            self._notify()  # 設定或存檔標記變更，不重設時間軸的狀態。
+            return
+        self._document_revision = revision
         model = self.ctx.document.model
         n = self.num_steps
         self.step = min(self.step, n)
@@ -288,10 +293,14 @@ class StepInspector:
     def pin_base(self, step: int | None = None) -> None:
         """把目前這一步（或指定的步）設成基準，並切到固定基準模式：之後移動游標都和它比。"""
         step = self.step if step is None else step
-        self.base_step = max(0, min(int(step), self.last_step))
+        step = max(0, min(int(step), self.last_step, self.num_steps))
+        if self.base_pinned and self.base_step == step:
+            self.set_mode(MODE_PINNED)
+            return
+        self.base_step = step
         self.base_pinned = True
         self.mode = MODE_PINNED
-        self._notify()
+        self.ctx.document.touch_extras()
 
     @property
     def pinned_effective_kind(self) -> str:
@@ -305,11 +314,12 @@ class StepInspector:
         """固定基準要比理想態還是雜訊態。順便切到固定基準模式：選了才看得到差別。"""
         if kind not in PINNED_KINDS:
             return
-        if kind == self.pinned_kind and self.mode == MODE_PINNED:
+        if kind == self.pinned_kind:
+            self.set_mode(MODE_PINNED)
             return
         self.pinned_kind = kind
         self.mode = MODE_PINNED
-        self._notify()
+        self.ctx.document.touch_extras()
 
     # ── 最佳化提示（階段 5f 第 3 批）──────────────────
     def hints(self) -> list[optimize.Hint]:
@@ -521,8 +531,12 @@ class StepInspector:
         chosen = tuple(sorted(int(q) for q in qubits))
         if not valid_partition(chosen, self.ctx.document.model.num_qubits):
             return False
-        if chosen != self.partition:
-            self._partition = chosen
+        previous = self.partition
+        if chosen == self._partition or (self._partition is None and chosen == previous):
+            return True
+        self._partition = chosen
+        self.ctx.document.touch_extras()
+        if chosen != previous:
             self.curve_changed.emit()
         return True
 

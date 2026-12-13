@@ -7,7 +7,7 @@ import os
 import time
 from typing import Any
 
-from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QCloseEvent, QDesktopServices, QGuiApplication, QScreen
 from PySide6.QtWidgets import (
     QFrame,
@@ -67,6 +67,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(*MIN_WINDOW_SIZE)
         self.resize(1360, 820)
         self._error_boxes: list[QMessageBox] = []
+        self._closing_jobs: list[QThread] | None = None
         self._results_seen = False
         self._palette: CommandPalette | None = None
         self.runner = JobRunner(ctx)
@@ -86,7 +87,7 @@ class MainWindow(QMainWindow):
         # 功能區展開／收合：停靠區的高度要跟著變（視窗還沒顯示時由預設比例處理）
         self.toolbar.outline_changed.connect(self.docking.refresh_toolbar_outline)
         self.toolbar.height_changed.connect(
-            lambda: self.isVisible() and QTimer.singleShot(0, self.docking.fit_toolbar_height)
+            lambda: self.isVisible() and QTimer.singleShot(0, self, self.docking.fit_toolbar_height)
         )
         self._size_defaults_on_show = True  # 預設版面的欄寬要等視窗真的顯示、有實際大小才能算
         if restore_layout:
@@ -207,12 +208,11 @@ class MainWindow(QMainWindow):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._place_title_bar()
-        QTimer.singleShot(
-            0, self._place_title_bar
-        )  # 顯示時分頁列還沒排好版面，排好之後再對一次中線
+        # 顯示後排好分頁再對齊中線。指定視窗為計時器的接收者，若已銷毀就略過排版。
+        QTimer.singleShot(0, self, self._place_title_bar)
         if self._size_defaults_on_show:
             self._size_defaults_on_show = False
-            QTimer.singleShot(0, self.docking.apply_default_sizes)
+            QTimer.singleShot(0, self, self.docking.apply_default_sizes)
 
     restart_requested = False
 
@@ -222,11 +222,37 @@ class MainWindow(QMainWindow):
         self.restart_requested = True
         self.close()
 
+    def _resume_close(self) -> None:
+        # 等待期間事件迴圈必須繼續：不能卡住 GUI，也不能強制中斷 Aer／轉譯。
+        if self._closing_jobs is None:
+            return
+        if any(job.isRunning() for job in self._closing_jobs):
+            QTimer.singleShot(50, self, self._resume_close)
+            return
+        self._closing_jobs.clear()
+        self.close()
+
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self._closing_jobs is not None:
+            if self._closing_jobs:
+                event.ignore()  # 已確認關閉，等待工作結束時的重複點擊不再詢問
+            else:
+                self._closing_jobs = None
+                super().closeEvent(event)
+            return
         if not self.files.confirm_discard():  # 有未存檔的變更：問使用者，選「取消」就不關
             self.restart_requested = False
             event.ignore()
             return
+        jobs = []
+        for pid in ("results.info", "results.transpile"):
+            dock = self.docking.docks.get(pid)
+            # 面板工廠失敗時，DockingHost 會改放沒有背景工作的說明頁。
+            prepare = getattr(dock.widget(), "prepare_shutdown", None) if dock else None
+            if callable(prepare):
+                job = prepare()
+                if job is not None:
+                    jobs.append(job)
         self.autosave.finish()  # 存了或選「不儲存」＝正常結束，復原檔不需要了
         inspector_runner = self.ctx.services.get("inspector_runner")
         if inspector_runner is not None:  # 逐步檢視的背景計算：結束前一定要等它停下來
@@ -243,6 +269,13 @@ class MainWindow(QMainWindow):
             self.ctx.keymap.save()
         except OSError:
             log.exception("關閉時存檔失敗")
+        if any(job.isRunning() for job in jobs):
+            event.ignore()
+            self._closing_jobs = jobs
+            self.setEnabled(False)  # 已確認未存檔，等待期間不能再編輯或重複啟動工作
+            self.setCursor(Qt.CursorShape.WaitCursor)
+            QTimer.singleShot(50, self, self._resume_close)
+            return
         super().closeEvent(event)
 
     # ── 狀態列 ─────────────────────────────────────────

@@ -98,7 +98,7 @@ def check_worker_process() -> str:
 def check_resources() -> str:
     """資料檔（語言檔、訊息、主題、樣式範本）有沒有一起打包進來。"""
     from qcs.app.i18n import catalog
-    from qcs.app.style.themes import load_brand_themes
+    from qcs.app.style.themes import BRAND_ORDER, load_brand_themes
     from qcs.core import messages
     from qcs.gui.theme.engine import TEMPLATE_PATH
 
@@ -120,8 +120,9 @@ def check_resources() -> str:
     if text == "core.sim.transpile_view.05":
         raise AssertionError("英文訊息檔讀不到")
     themes = load_brand_themes()
-    if len(themes) < 10:
-        raise AssertionError(f"品牌主題只讀到 {len(themes)} 個")
+    missing = [theme_id for theme_id in BRAND_ORDER if theme_id not in themes]
+    if missing:
+        raise AssertionError(f"缺少內建風格主題：{', '.join(missing)}")
     if not Path(TEMPLATE_PATH).is_file():
         raise AssertionError(f"找不到樣式範本：{TEMPLATE_PATH}")
     from qcs.gui.app_icon import ICON_ICO, ICON_PNG

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QByteArray, QPoint, Qt
+from PySide6.QtCore import QByteArray, QEventLoop, QPoint, Qt, QThread, Signal
 from PySide6.QtGui import QGuiApplication, QScreen
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -30,12 +30,19 @@ from qcs.app.mpl_cache import prepare_matplotlib_cache
 from qcs.app.paths import AppPaths, resolve_paths
 from qcs.app.scale import read_ui_scale
 from qcs.app.secrets import ScrubFilter, scrub
-from qcs.app.style.themes import BUILTIN_THEMES, DEFAULT_THEME, ThemeSpec, read_theme_file
+from qcs.app.style.themes import (
+    BUILTIN_THEMES,
+    DEFAULT_THEME,
+    ThemeSpec,
+    read_theme_file,
+    system_variant,
+)
 from qcs.app.style.tokens import build_tokens
 from qcs.core.messages import lmsg
 from qcs.gui.app_icon import app_icon, set_windows_app_id
 from qcs.gui.single_instance import SingleInstance, bring_to_front
 from qcs.gui.splash import Splash, draw_splash
+from qcs.gui.theme.system import system_mode
 
 log = logging.getLogger("qcs")
 
@@ -92,14 +99,8 @@ def install_excepthook(paths: AppPaths) -> None:
     sys.excepthook = hook
 
 
-# 啟動時要匯入的重量級模組，依序一個一個來：(里程碑, 狀態文字的鍵, 模組)。
-# 拆開匯入是為了讓進度條與狀態文字每一步都是真的；全部放在 `qcs.gui.app` 裡一次匯入的話，
-# 畫面會停在同一個地方好幾秒，看起來像當機
-PRELOAD_STEPS = (
-    ("qiskit", "splash.loading_qiskit", "qiskit"),
-    ("aer", "splash.loading_aer", "qiskit_aer"),
-    ("ui", "splash.loading_ui", "qcs.gui.app"),
-)
+# 介面匯入不能碰模擬套件，才能讓它與背景載入並行。
+PRELOAD_STEPS = (("ui", "splash.loading_ui", "qcs.gui.app"),)
 
 
 @dataclass
@@ -139,6 +140,53 @@ def preload_modules(early: EarlyStart | None) -> None:
             splash.set_stage(stage, catalog.tr(key))
             QApplication.processEvents()
         importlib.import_module(module)
+
+
+class _EngineImports(QThread):
+    """只匯入引擎；不從背景執行緒操作 Qt 視窗。"""
+
+    loading_aer = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.error: BaseException | None = None
+
+    def run(self) -> None:
+        from importlib import import_module
+
+        try:
+            import_module("qiskit")
+            self.loading_aer.emit()
+            import_module("qiskit_aer")
+        except BaseException as exc:
+            self.error = exc
+
+
+def prepare_application(early: EarlyStart) -> None:
+    """模擬套件和不依賴引擎的介面匯入重疊；建立外掛和面板之前引擎必須載好。"""
+    engine = _EngineImports()
+    loop = QEventLoop()
+    engine.finished.connect(loop.quit)
+    splash, catalog = early.splash, early.catalog
+    if splash is not None and catalog is not None:
+
+        def show_aer_stage() -> None:
+            # 介面匯入較慢時，晚收到的訊息不能覆蓋接下來的啟動階段。
+            if engine.isRunning():
+                splash.set_stage("aer", catalog.tr("splash.loading_aer"))
+
+        engine.loading_aer.connect(show_aer_stage, Qt.ConnectionType.QueuedConnection)
+    engine.start()
+    try:
+        preload_modules(None)
+        if engine.isRunning():
+            loop.exec()
+    finally:
+        engine.wait()
+    if engine.error is not None:
+        raise engine.error  # 沿用原本的啟動錯誤處理與訊息。
+    if splash is not None and catalog is not None:
+        splash.set_stage("ui", catalog.tr("splash.loading_ui"))
 
 
 # 日誌裡每個階段的名稱（依發生順序）
@@ -201,7 +249,8 @@ def _screen_from_layout(data: dict[str, Any], screens: list[QScreen]) -> QScreen
     if (
         isinstance(center, list)
         and len(center) == 2
-        and all(isinstance(n, int) and not isinstance(n, bool) for n in center)
+        # QPoint uses signed 32-bit coordinates; ignore corrupted values.
+        and all(type(n) is int and -(2**31) <= n < 2**31 for n in center)
     ):
         point = QPoint(*center)
         for screen in screens:
@@ -241,7 +290,10 @@ def last_window_screen(paths: AppPaths) -> QScreen | None:
 
 def splash_tokens(paths: AppPaths, values: dict[str, Any]) -> dict[str, Any]:
     """啟動畫面用的權杖：只看主題與強調色（畫面只用到底色、文字色與強調色），不需要完整的主題引擎。"""
-    spec = _theme_spec(paths, values.get("appearance.theme"))
+    theme_id = values.get("appearance.theme", values.get("appearance.mode", DEFAULT_THEME))
+    if values.get("appearance.follow_system") is True and isinstance(theme_id, str):
+        theme_id = system_variant(theme_id, system_mode())
+    spec = _theme_spec(paths, theme_id)
     accent = values.get("appearance.accent")
     kwargs: dict[str, Any] = {"contrast": spec.contrast, "surface": spec.surface}
     if isinstance(accent, str) and accent.startswith("#") and len(accent) == 7:

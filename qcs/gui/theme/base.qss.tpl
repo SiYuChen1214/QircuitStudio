@@ -32,9 +32,14 @@ QLabel[qcsRole="heading"] {
     font-weight: 600;
 }
 QLabel[qcsRole="stat-value"] {
-    font-family: "{{font.headline}}", "{{font.display}}", "{{font.cjk.serif}}", "{{font.sans}}";
+    /* 數字要等高等寬（lining + tabular）：襯線字（Georgia 等）的舊式數字高低不齊，所以改用介面無襯線字；
+       QSS 沒有 font-variant-numeric，等寬／等高的 OpenType 特性在程式裡設（widgets/odometer.py） */
+    font-family: "{{font.sans}}", "{{font.cjk}}";
     font-size: {{font.size.2xl}}px;
     font-weight: 600;
+}
+QLabel#NumbersMeta {
+    font-family: "{{font.sans}}", "{{font.cjk}}";  /* shots／seed／耗時：同上，用等高數字的介面字 */
 }
 QFrame[qcsRole="stat-card"] {
     background: {{glass.fill-strong}};
@@ -472,9 +477,12 @@ QLabel#RoundedTipBody {
     font-size: {{font.size.sm}}px;
 }
 
-/* ── 閘清單的方塊：平常是中性的玻璃膠囊，類別只用左邊一條細色條表示；滑過與按下才用類別色填滿 ──
-   平常的 1.5 px 外框與左邊色條在 GateTile.paintEvent 畫（QSS 的邊框只能是整數像素），
-   所以這裡平常的邊框是透明的；滑過、按下、選取、停用的邊框仍由 QSS 決定 */
+/* ── 閘清單的方塊：玻璃膠囊上蓋一層低飽和的類別色（在 GateTile.paintEvent 畫）；無外框，
+   按下才整顆填色，選取中用 2 px 外框，高對比主題的外框也在 paintEvent 畫 ── */
+QLabel#GateGroupHeading {
+    font-size: {{font.size.sm}}px;
+    padding-top: {{space.2.5}}px;
+}
 QToolButton[qcsGate] {
     padding: 0px;
     background: {{glass.fill-strong}};
@@ -483,9 +491,9 @@ QToolButton[qcsGate] {
     font-weight: 600;
     font-size: {{font.size.sm}}px;
 }
+/* 滑過的類別色底在 paintEvent 畫（較濃的 TINT_HOVER），這裡不換底色也不加外框 */
 QToolButton[qcsGate]:hover {
-    background: {{glass.hover}};
-    border: 1px solid {{color.accent}};
+    background: {{glass.fill-strong}};
 }
 /* 準備放置（按下、拖曳中）＝紫色填滿 */
 QToolButton[qcsGate]:pressed {
@@ -503,8 +511,8 @@ QToolButton[qcsGate]:disabled {
     border: 1px dashed {{color.border}};
 }
 
-/* 類別色：滑過與按下時整顆填成該類別色（文字用 gate.*.on，保證對比）；選取中的閘用類別色粗框 */
-QToolButton[qcsGate="pauli"]:hover, QToolButton[qcsGate="pauli"]:pressed {
+/* 類別色：按下時整顆填成該類別色（文字用 gate.*.on，保證對比）；選取中的閘用類別色粗框 */
+QToolButton[qcsGate="pauli"]:pressed {
     background: {{gate.pauli}};
     color: {{gate.pauli.on}};
     border: 1px solid {{gate.pauli}};
@@ -512,7 +520,7 @@ QToolButton[qcsGate="pauli"]:hover, QToolButton[qcsGate="pauli"]:pressed {
 QToolButton[qcsGate="pauli"][qcsPicked="true"] {
     border: 2px solid {{gate.pauli}};
 }
-QToolButton[qcsGate="clifford"]:hover, QToolButton[qcsGate="clifford"]:pressed {
+QToolButton[qcsGate="clifford"]:pressed {
     background: {{gate.clifford}};
     color: {{gate.clifford.on}};
     border: 1px solid {{gate.clifford}};
@@ -520,7 +528,7 @@ QToolButton[qcsGate="clifford"]:hover, QToolButton[qcsGate="clifford"]:pressed {
 QToolButton[qcsGate="clifford"][qcsPicked="true"] {
     border: 2px solid {{gate.clifford}};
 }
-QToolButton[qcsGate="phase"]:hover, QToolButton[qcsGate="phase"]:pressed {
+QToolButton[qcsGate="phase"]:pressed {
     background: {{gate.phase}};
     color: {{gate.phase.on}};
     border: 1px solid {{gate.phase}};
@@ -528,7 +536,7 @@ QToolButton[qcsGate="phase"]:hover, QToolButton[qcsGate="phase"]:pressed {
 QToolButton[qcsGate="phase"][qcsPicked="true"] {
     border: 2px solid {{gate.phase}};
 }
-QToolButton[qcsGate="rotation"]:hover, QToolButton[qcsGate="rotation"]:pressed {
+QToolButton[qcsGate="rotation"]:pressed {
     background: {{gate.rotation}};
     color: {{gate.rotation.on}};
     border: 1px solid {{gate.rotation}};
@@ -536,7 +544,7 @@ QToolButton[qcsGate="rotation"]:hover, QToolButton[qcsGate="rotation"]:pressed {
 QToolButton[qcsGate="rotation"][qcsPicked="true"] {
     border: 2px solid {{gate.rotation}};
 }
-QToolButton[qcsGate="multi"]:hover, QToolButton[qcsGate="multi"]:pressed {
+QToolButton[qcsGate="multi"]:pressed {
     background: {{gate.multi}};
     color: {{gate.multi.on}};
     border: 1px solid {{gate.multi}};
@@ -544,7 +552,7 @@ QToolButton[qcsGate="multi"]:hover, QToolButton[qcsGate="multi"]:pressed {
 QToolButton[qcsGate="multi"][qcsPicked="true"] {
     border: 2px solid {{gate.multi}};
 }
-QToolButton[qcsGate="measure"]:hover, QToolButton[qcsGate="measure"]:pressed {
+QToolButton[qcsGate="measure"]:pressed {
     background: {{gate.measure}};
     color: {{gate.measure.on}};
     border: 1px solid {{gate.measure}};
@@ -552,7 +560,7 @@ QToolButton[qcsGate="measure"]:hover, QToolButton[qcsGate="measure"]:pressed {
 QToolButton[qcsGate="measure"][qcsPicked="true"] {
     border: 2px solid {{gate.measure}};
 }
-QToolButton[qcsGate="custom"]:hover, QToolButton[qcsGate="custom"]:pressed {
+QToolButton[qcsGate="custom"]:pressed {
     background: {{gate.custom}};
     color: {{gate.custom.on}};
     border: 1px solid {{gate.custom}};
@@ -564,6 +572,53 @@ QToolButton[qcsGate]:disabled {
     background: transparent;
     color: {{color.text-disabled}};
     border: 1px dashed {{color.border}};
+}
+
+/* 外觀設定：固定底列以細線和可捲動內容分開；焦點不改變按鈕尺寸。 */
+QDialog#AppearanceDialog QLabel {
+    font-family: "{{font.sans}}", "{{font.cjk}}", "{{font.ui}}";
+}
+QToolButton#AppearanceThemeMenu {
+    font-size: {{font.size.xl}}px;
+    border: 1px solid {{color.border}};
+    background: {{color.card}};
+    border-radius: {{radius.md}}px;
+}
+QToolButton#AppearanceThemeMenu::menu-indicator {
+    image: none;
+    width: 0;
+}
+QToolButton#AppearanceThemeMenu:hover, QToolButton#AppearanceThemeMenu:focus {
+    border-color: {{color.focus-ring}};
+}
+QFrame#AppearanceDivider {
+    border: none;
+    background: {{color.border}};
+}
+QPushButton#AppearanceConfirm {
+    border: 1px solid transparent;
+}
+QPushButton#AppearanceConfirm:focus {
+    border-color: {{color.on-accent}};
+}
+QPushButton#AppearanceResetAll:focus {
+    border-color: {{color.focus-ring}};
+}
+
+/* 還原預設是次要操作，保留鍵盤焦點框。 */
+QPushButton#SettingReset {
+    background: transparent;
+    color: {{color.text-muted}};
+    border: 1px solid transparent;
+}
+QPushButton#SettingReset:hover {
+    background: {{glass.hover}};
+}
+QPushButton#SettingReset:focus {
+    border-color: {{color.focus-ring}};
+}
+QPushButton#SettingReset:disabled {
+    color: {{color.text-disabled}};
 }
 
 /* ── 分段按鈕（iOS 的分段控制：測量基底 Z / X、計數 / 機率）── */
@@ -675,6 +730,37 @@ QComboBox QAbstractItemView {
     padding: {{space.1}}px;
     selection-background-color: {{color.accent}};
     selection-color: {{color.on-accent}};
+}
+/* 非編輯式下拉清單：用清單而非蓋住輸入框的選單，保留原生導覽。 */
+QComboBox[qcsRoundedChoice="true"] {
+    combobox-popup: 0;
+}
+QComboBox[qcsRoundedChoice="true"] QAbstractItemView {
+    border-radius: {{radius.lg}}px;
+    padding: {{space.1.5}}px;
+    outline: none;
+}
+QComboBox[qcsRoundedChoice="true"] QAbstractItemView::item {
+    min-height: {{control.height.sm}}px;
+    border: 1px solid transparent;
+    border-radius: {{radius.sm}}px;
+    margin: 1px;
+    padding: {{space.1.5}}px {{space.3}}px;
+}
+QComboBox[qcsRoundedChoice="true"] QAbstractItemView::item:selected {
+    background: {{color.accent-container}};
+    color: {{color.on-accent-container}};
+    border-color: {{color.accent-text}};
+}
+QComboBox[qcsRoundedChoice="true"] QAbstractItemView::item:hover:!selected {
+    background: {{glass.hover}};
+}
+QComboBox[qcsRoundedChoice="true"] QScrollBar:vertical {
+    width: {{scrollbar.width}}px;
+    margin: {{space.1}}px 2px;
+}
+QComboBox[qcsRoundedChoice="true"] QScrollBar::handle:vertical {
+    background: {{color.text-muted}};
 }
 QCheckBox {
     spacing: {{space.2}}px;
@@ -1056,8 +1142,7 @@ ads--CTitleBarButton {
     padding: 0;
     border: none;
 }
-/* 唯一例外：分頁多到擠出視窗時，出現「分頁清單」按鈕（旗標 DockAreaDynamicTabsMenuButtonVisibility
-   讓它只在分頁溢出時才顯示），使用者才知道後面還有分頁（比較、掃描…） */
+/* 「開啟已關閉面板」選單由 TabOverflowWatcher 控制：結果區常駐，其他區域分頁溢出時顯示。 */
 ads--CTitleBarButton#tabsMenuButton {
     min-width: {{control.height.md}}px;
     max-width: {{control.height.md}}px;
@@ -1312,20 +1397,20 @@ QLabel[qcsRole="notice-icon"][qcsTone="neutral"] {
     background: transparent url("{{icon.notice-neutral}}") no-repeat center;
 }
 
-/* 圖例開關：勾選時的顏色＝圖表系列色（理想＝主色、含雜訊＝橘色），打勾圖示另外在程式裡畫 */
+/* 圖例開關與資料系列使用相同的顏色，和強調色、閘色分開。 */
 QCheckBox[qcsSeries="ideal"]::indicator:checked {
-    background: {{color.accent}};
-    border-color: {{color.accent}};
-    image: url("{{icon.check}}");
+    background: {{chart.ideal}};
+    border-color: {{chart.ideal}};
+    image: url("{{icon.check-ideal}}");
 }
 QCheckBox[qcsSeries="noisy"]::indicator:checked {
-    background: {{gate.multi}};
-    border-color: {{gate.multi}};
+    background: {{chart.noisy}};
+    border-color: {{chart.noisy}};
     image: url("{{icon.check-noisy}}");
 }
 QCheckBox[qcsSeries="mitigated"]::indicator:checked {
-    background: {{gate.phase}};
-    border-color: {{gate.phase}};
+    background: {{chart.mitigated}};
+    border-color: {{chart.mitigated}};
     image: url("{{icon.check-mitigated}}");
 }
 

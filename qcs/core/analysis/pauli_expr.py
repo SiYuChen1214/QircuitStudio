@@ -278,6 +278,73 @@ class PauliExpectation:
         return math.sqrt(max(self.variance, 0.0))
 
 
+def _centered_matrix(words: list[tuple[str, float]]):
+    from qiskit.quantum_info import SparsePauliOp
+
+    def native(terms):
+        return SparsePauliOp.from_list(terms).to_matrix(sparse=True, force_serial=True)
+
+    if len(words) < 3:
+        return native(words)
+
+    # Equal X/Y masks map each column to the same row. Different masks
+    # cannot collide, so only recompute groups with risky sums.
+    groups: dict[int, list[tuple[str, float]]] = {}
+    for label, coeff in words:
+        if coeff:
+            flip = int("".join("1" if p in "XY" else "0" for p in label), 2)
+            groups.setdefault(flip, []).append((label, coeff))
+
+    regular = []
+    risky = {}
+    for flip, terms in groups.items():
+        if len(terms) < 3:
+            regular.extend(terms)
+            continue
+        real, imag = [], []
+        for label, coeff in terms:
+            z = int("".join("1" if p in "ZY" else "0" for p in label), 2)
+            y = label.count("Y") % 4
+            (imag if y & 1 else real).append((z, -coeff if y >= 2 else coeff))
+        # A single binary addition is already correctly rounded. Three terms
+        # can lose a small residual even with similar coefficient magnitudes.
+        if len(real) >= 3 or len(imag) >= 3:
+            risky[flip] = (real, imag)
+        else:
+            regular.extend(terms)
+    if not risky:
+        return native(words)
+
+    import numpy as np
+    from scipy.sparse import csc_matrix
+
+    # P|j> = i**#Y * (-1)**popcount(j & z) |j xor flip>.
+    def component(axis, j):
+        return math.fsum(-c if (j & z).bit_count() & 1 else c for z, c in axis)
+
+    size = 1 << len(words[0][0])
+    width = len(risky)
+    columns = np.arange(size)
+    rows = columns[:, None] ^ np.array(list(risky))
+    data = np.empty((size, width), dtype=complex)
+    for k, (real, imag) in enumerate(risky.values()):
+        # Unused bits never change a group's phase.
+        used = 0
+        for mask, _ in real + imag:
+            used |= mask
+        if (1 << used.bit_count()) * 4 <= size:
+            keys, inverse = np.unique(columns & used, return_inverse=True)
+            values = [complex(component(real, j), component(imag, j)) for j in keys.tolist()]
+            data[:, k] = np.asarray(values)[inverse]
+        else:
+            for j in range(size):
+                data[j, k] = complex(component(real, j), component(imag, j))
+    ptr = np.arange(size + 1) * width
+    stable = csc_matrix((data.ravel(), rows.ravel(), ptr), shape=(size, size)).tocsr()
+    stable.eliminate_zeros()
+    return native(regular) + stable if regular else stable
+
+
 def pauli_expectation(state, text: str, num_qubits: int) -> PauliExpectation:
     """算式在這個態（Statevector／DensityMatrix／numpy 陣列）上的期望值。"""
     import numpy as np
@@ -297,12 +364,30 @@ def pauli_expectation(state, text: str, num_qubits: int) -> PauliExpectation:
         value = math.fsum(c * mean for c, _, mean in parts)
         variance = 0.0
         if active:
-            mean = math.fsum(c * v for c, label, v in parts if label != identity)
-            centered = SparsePauliOp.from_list([*active, (identity, -mean)])
+            # A Pauli that acts as a scalar on the state's support contributes no
+            # variance. Remove it before building the matrix so a large scalar
+            # contribution cannot round away small fluctuations. The expectation
+            # is only a prefilter; exact action, not a tolerance, decides removal.
+            scalar_labels = set()
+            for c, label, mean in parts:
+                if not c or label == identity or abs(mean) < 1 - 1e-12:
+                    continue
+                pauli = SparsePauliOp(label).to_matrix(sparse=True, force_serial=True)
+                sign = 1 if mean > 0 else -1
+                image = pauli @ state.data
+                if sign == -1:
+                    image *= -1
+                if np.array_equal(image, state.data):
+                    scalar_labels.add(label)
+                del image, pauli
+            active = [(label, c) for label, c in active if label not in scalar_labels]
+        if active:
+            active_labels = {label for label, _ in active}
+            mean = math.fsum(c * v for c, label, v in parts if label in active_labels)
             with np.errstate(over="raise", invalid="raise"):
                 # 先作用在態上，再取內積。先展開平方會在大項抵銷前丟失小項。
                 # A = O − ⟨O⟩I，純態用 ‖Aψ‖²，混合態用 Tr(A·Aρ)。
-                matrix = centered.to_matrix(sparse=True, force_serial=True)
+                matrix = _centered_matrix([*active, (identity, -mean)])
                 residual = matrix @ state.data
                 if isinstance(state, Statevector):
                     variance = float(np.vdot(residual, residual).real)

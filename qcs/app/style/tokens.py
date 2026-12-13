@@ -362,6 +362,16 @@ def _gate_set(base: OKLCH, text_min: float, on: str | None = None) -> dict[str, 
     return out
 
 
+def _accent_background(accent: str, *, light: bool, high: bool) -> str:
+    lightness, chroma, hue = hex_to_oklch(accent)
+    if high:
+        return ensure_contrast(
+            (lightness, chroma, hue), ["#ffffff" if light else "#000000"], HIGH_TEXT_MIN
+        )
+    lo, hi = (0.40, 0.72) if light else (0.50, 0.80)
+    return oklch_to_hex((min(max(lightness, lo), hi), chroma, hue))
+
+
 def build_tokens(
     mode: Mode = "light",
     accent: str = "#0066cc",
@@ -472,15 +482,8 @@ def build_tokens(
         t["glass.edge"] = "rgba(0, 0, 0, 35%)"
 
     # ── 強調色 ────────────────────────────────────────
-    if high:
-        # 填色與其上的文字（純白或純黑）要有 7:1，所以把使用者選的色壓暗（淺）或提亮（深）
-        on_accent = "#ffffff" if light else "#000000"
-        accent_fill = ensure_contrast((accent_l, accent_c, hue), [on_accent], text_min)
-    else:
-        # 使用者選的色要保留，但明度夾在合理範圍，才不會整片太淺或太暗
-        lo, hi = (0.40, 0.72) if light else (0.50, 0.80)
-        accent_fill = oklch_to_hex((min(max(accent_l, lo), hi), accent_c, hue))
-        on_accent = readable_on(accent_fill)
+    accent_fill = _accent_background(accent, light=light, high=high)
+    on_accent = ("#ffffff" if light else "#000000") if high else readable_on(accent_fill)
     t["color.accent"] = accent_fill
     t["color.on-accent"] = on_accent
     t["color.accent-text"] = ensure_contrast((accent_l, accent_c, hue), backgrounds, text_min)
@@ -517,6 +520,12 @@ def build_tokens(
         t[f"gate.{name}.lo"] = parts[".lo"]
         t[f"gate.{name}.on"] = parts["on"]
 
+    # 資料色保留各主題的初始配色；使用者改強調色或閘色，圖例和歷次結果仍然能對上。
+    t["chart.ideal"] = _accent_background("#0066cc", light=light, high=high)
+    for slot, gate in (("noisy", "multi"), ("mitigated", "phase"), ("reference", "rotation")):
+        base_color = (0.68 if light else 0.76, 0.13, GATE_HUES[gate])
+        t[f"chart.{slot}"] = _gate_set(base_color, text_min, on="#000000" if high else None)[""]
+
     # ── 字型 ──────────────────────────────────────────
     t["font.ui"] = font_ui
     t["font.mono"] = font_mono
@@ -540,8 +549,14 @@ def build_tokens(
         ""  # 下拉選單的小箭頭圖檔路徑；由視窗層（gui/theme/engine.py）畫好後填入
     )
     t["icon.chevron-down-disabled"] = ""  # 停用時的小箭頭（停用文字色）；同樣由視窗層填入
-    # 勾選框裡的勾（一般、結果比較的「有雜訊」「緩解後」兩組、停用）；同樣由視窗層畫好後填入
-    for key in ("icon.check", "icon.check-noisy", "icon.check-mitigated", "icon.check-disabled"):
+    # 圖例與一般勾選框不能共用同一個圖案：強調色與資料色可能明暗相反。
+    for key in (
+        "icon.check",
+        "icon.check-ideal",
+        "icon.check-noisy",
+        "icon.check-mitigated",
+        "icon.check-disabled",
+    ):
         t[key] = ""
     # 輸入框右邊的鎖頭（唯讀）、驚嘆號（不合法；數字框滑過或有焦點時另一張，畫在小膠囊左邊），
     # 數字框小膠囊裡的上下箭頭；同樣由視窗層畫好後填入
@@ -569,7 +584,7 @@ def build_tokens(
     # 「膠囊」：Qt 的 QSS 不會把過大的圓角夾到高度一半（會直接變方形），所以不能用 999。
     # 控制項用 min-height 固定在 28 px 以上，圓角取 14～20 就是完整的半圓端。
     # 分頁只有約 24 px 高；Qt 的圓角超過高度一半會退回方角，所以分頁圓角最多 10
-    t["radius.tab"] = min(radius, 10)
+    t["radius.tab"] = round(radius * 0.625)  # 預設 16 → 10；手動調大仍對頁籤有效
     t["radius.pill"] = min(max(round(radius * 0.9), 0), 20) if radius > 0 else 0
 
     # ── 間距（4 px 格線 × 密度）─────────────────────
@@ -581,11 +596,20 @@ def build_tokens(
     t["density"] = density
 
     # ── 動態 ──────────────────────────────────────────
+    t["slider.thumb"] = ("#104aaa" if high else "#397dea") if light else "#64a5ff"
+    t["slider.thumb-glow"] = "#2e79ee" if light else "#428cf5"
     t["motion"] = motion
     t["motion.fast"], t["motion.normal"] = MOTION_MS.get(motion, MOTION_MS["on"])
 
     if overrides:
         t.update(overrides)
+    # 由最終填色選黑或白，避免使用者改資料色、圓鈕色後，看不到勾或逐步檢視的基準圈。
+    for key in ("chart.ideal", "chart.noisy", "chart.mitigated", "slider.thumb"):
+        if f"{key}.on" not in t:
+            try:
+                t[f"{key}.on"] = readable_on(str(t[key]))
+            except ValueError:  # 片段提供命名色或非十六進位值時，不要讓整個主題套用失敗
+                t[f"{key}.on"] = t["color.text"]
     # 按下的底色依「最後的」權杖推出來：主題與使用者片段可能改了 glass.hover 或強調色，
     # 推出來的才會跟著變。主題或片段自己指定了就用它的
     if "glass.pressed" not in t:

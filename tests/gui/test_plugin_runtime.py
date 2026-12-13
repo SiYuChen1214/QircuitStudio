@@ -124,8 +124,59 @@ def test_a_show_panel_command_is_created_for_the_plugin_panel_and_removed_with_i
     assert SHOW not in gui.window.actions.actions  # 選單與快捷鍵的動作也跟著移除
 
 
+def test_a_plugin_loaded_before_the_window_can_be_reopened_and_reloaded(
+    themed, paths, qtbot
+) -> None:
+    """啟動時外掛先於主視窗載入，此時還沒有人接收 panels.changed。"""
+    from qcs.gui.main_window import MainWindow
+    from qcs.gui.widgets.ribbon import RibbonButton
+
+    ctx, _theme = themed
+    ctx.settings.set("appearance.motion", "off")
+    shutil.copytree(ROOT / "plugins" / "examples", paths.builtin_plugins_dir / "examples")
+    host = ctx.plugins
+    host.discover()
+    builtins = {cmd.id: cmd for cmd in ctx.commands if cmd.id.startswith("view.show_panel.")}
+    try:
+        assert host.enable(PLUGIN).status == "enabled"
+        window = MainWindow(ctx, restore_layout=False)
+        qtbot.addWidget(window)
+        window.show()
+        settle()
+        for cycle in range(2):
+            if cycle:
+                assert host.enable(PLUGIN).status == "enabled"
+                settle()
+            assert PANEL in window.docking.docks
+            command = ctx.commands.get(SHOW)
+            assert command is not None and command.owner == PLUGIN
+            actions = window.actions.actions
+            for tab in ("view", "analysis"):
+                page = window.toolbar.ribbon._page_widgets[tab]
+                menu = next(
+                    b.menu()
+                    for b in page.findChildren(RibbonButton)
+                    if b.menu() and actions["view.show_panel.physics.model"] in b.menu().actions()
+                )
+                assert menu.actions().count(actions[SHOW]) == 1
+            window.docking.hide_panel(PANEL)
+            assert not window.docking.is_panel_open(PANEL)
+            actions[SHOW].trigger()
+            assert window.docking.is_panel_open(PANEL)
+            host.disable(PLUGIN)
+            settle()
+            assert PANEL not in window.docking.docks
+            assert SHOW not in ctx.commands and SHOW not in window.actions.actions
+            assert all(ctx.commands.get(key) is cmd for key, cmd in builtins.items())
+    finally:
+        if host.plugins[PLUGIN].status == "enabled":
+            host.disable(PLUGIN)
+
+
 def test_the_plugin_gate_can_be_placed_drawn_and_described(plug) -> None:
     gui, host = plug
+    # This steady-state fixture does not start the desktop engine loader.
+    gui.window._on_qiskit_ready("test", "test")
     ctx = gui.ctx
     host.enable(PLUGIN)
     palette = gui.window.docking.docks["gates.palette"].widget()

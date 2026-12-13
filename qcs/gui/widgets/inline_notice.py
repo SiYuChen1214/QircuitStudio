@@ -12,7 +12,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from qcs.app.style.tokens import NOTICE_TONES
@@ -45,13 +46,14 @@ class InlineNotice(QFrame):
         self.icon.setObjectName(f"{object_name}Icon")
         self.icon.setProperty("qcsRole", "notice-icon")
         layout.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignTop)
-        column = QVBoxLayout()
+        self._column = column = QVBoxLayout()
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
         self.title_label = self._text_label(f"{object_name}Title", "notice-title")
         self.text_label = self._text_label(f"{object_name}Text", "notice-text")
         column.addWidget(self.title_label)
         column.addWidget(self.text_label)
+        column.addStretch()  # 多餘空間留在說明下方，避免拉高標籤，讓文字離開圖示
         layout.addLayout(column, 1)
         self._tone = ""
         self.set_tone(tone)
@@ -110,6 +112,20 @@ class InlineNotice(QFrame):
         margins = self.icon.contentsMargins()  # 樣式表的 margin-right（圖示和文字的間距）
         size = self.icon.minimumWidth() - margins.left() - margins.right()
         self.icon.setFixedHeight(max(line, size))
+        # 圖示比字型高時，讓第一行文字也往下移半個差距。
+        self._column.setContentsMargins(0, max(0, (size - line) // 2), 0, 0)
+
+    def minimumSizeHint(self) -> QSize:
+        # QLabel 的最小高度只算一行。依實際欄寬保留換行空間，否則窄欄或放大字級會裁掉文字。
+        hint = super().minimumSizeHint()
+        height = self.heightForWidth(max(self.width(), hint.width()))
+        hint.setHeight(max(hint.height(), height))
+        return hint
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if event.oldSize().width() != event.size().width():
+            self.updateGeometry()  # 欄位變寬後也要能縮回去
 
     def event(self, event: QEvent) -> bool:
         if event.type() in (QEvent.Type.StyleChange, QEvent.Type.FontChange, QEvent.Type.Polish):

@@ -3,10 +3,10 @@
 import pytest
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QDrag, QDropEvent, QMouseEvent
-from PySide6.QtWidgets import QInputDialog
+from PySide6.QtWidgets import QGraphicsSimpleTextItem, QInputDialog
 
 from qcs.app.edits import AddOperation
-from qcs.gui.canvas.scene import COL_W, column_x, wire_y
+from qcs.gui.canvas.scene import column_x, wire_y
 
 pytestmark = pytest.mark.gui
 
@@ -51,12 +51,25 @@ def test_filter_survives_custom_gate_undo(gui, monkeypatch):
     assert [t.spec.id for t in pal.tiles if t.isVisibleTo(pal)] == ["custom:bellpair"]
 
 
+def test_empty_canvas_only_labels_qubits(gui):
+    model = gui.ctx.document.model
+    assert not model.operations
+    view = gui.ctx.services["canvas_view"]
+    for lang in ("zh_TW", "en"):
+        gui.ctx.catalog.load(lang)
+        view.rebuild()
+        labels = [
+            item.text() for item in view.scene_.items() if isinstance(item, QGraphicsSimpleTextItem)
+        ]
+        assert sorted(labels) == sorted(model.qubit_label(q) for q in range(model.num_qubits))
+
+
 def test_zoom_refits_wires_without_a_resize(gui):
     view = gui.ctx.services["canvas_view"]
     view.set_zoom(0.4)
     width = view.viewport().width() / view.zoom
     assert view.scene_.sceneRect().width() >= width
-    assert view.scene_._wires[0].line().x2() >= width - COL_W / 2
+    assert view.scene_._wires[0].line().x2() * view.zoom < view.viewport().width()
 
 
 def dispatch_drag(widget, start, end):

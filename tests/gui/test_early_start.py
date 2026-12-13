@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -309,3 +310,104 @@ def test_preload_updates_the_splash_one_real_step_at_a_time(qapp, isolated, monk
     assert [m for _p, m in seen] == [step[1] for step in early.PRELOAD_STEPS]
     assert [p for p, _m in seen] == sorted(p for p, _m in seen)
     splash.deleteLater()
+
+
+def test_frontend_and_noise_metadata_load_without_qiskit() -> None:
+    """在獨立行程封鎖模擬套件，避免介面或雜訊參數表偷偷同步匯入。"""
+    code = """
+import sys
+from importlib.abc import MetaPathFinder
+
+class BlockEngines(MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split('.')[0] in {'qiskit', 'qiskit_aer', 'qiskit_ibm_runtime'}:
+            raise AssertionError(f'eager import of {fullname}')
+
+sys.meta_path.insert(0, BlockEngines())
+from qcs.gui.early import preload_modules
+preload_modules(None)
+from qcs.core.noise.channels import NOISE_CHANNELS, channel_params
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from PySide6.QtWidgets import QApplication
+from qcs.app.paths import resolve_paths
+from qcs.gui.app import build_context
+from qcs.gui.main_window import MainWindow
+from qcs.gui.theme.engine import ThemeEngine
+
+app = QApplication([])
+app.setStyle('Fusion')
+with TemporaryDirectory() as directory:
+    paths = resolve_paths(Path(directory))
+    ctx, _host = build_context(paths, gui=True)
+    theme = ThemeEngine(app, ctx)
+    theme.apply()
+    win = MainWindow(ctx, restore_layout=False)
+    panel = win.docking.docks['code.view'].widget()
+    assert panel.qiskit_edit.toPlainText() == ctx.tr('code.loading')
+    assert 'QuantumCircuit(' in panel.qiskit_circuit_edit.toPlainText()
+    panel.tabs.setCurrentWidget(panel.qiskit_edit)
+    assert not panel.copy_button.isEnabled()
+    panel.tabs.setCurrentWidget(panel.qiskit_circuit_edit)
+    assert panel.copy_button.isEnabled()
+    win.close()
+    theme.shutdown()
+assert {spec.id for spec in NOISE_CHANNELS} >= {
+    'depolarizing', 'amplitude_damping', 'phase_damping', 'thermal_relaxation',
+    'bit_flip', 'phase_flip', 'pauli', 'readout',
+}
+assert channel_params(NOISE_CHANNELS.get('amplitude_damping'), {}) == {'gamma': 0.0}
+"""
+    proc = subprocess.run(
+        [sys.executable, "-B", "-c", code],
+        cwd=ROOT,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_waiting_for_engine_keeps_qt_events_running(qapp, monkeypatch) -> None:
+    import importlib
+    from threading import Event, get_ident
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QTimer
+
+    from qcs.gui.early import prepare_application
+
+    main_thread = get_ident()
+    ui_responded = Event()
+    real_import = importlib.import_module
+
+    def delayed_import(name):
+        if name == "qiskit":
+            assert get_ident() != main_thread
+            assert ui_responded.wait(5.0), "Qt events stopped while the engine loaded"
+            return None
+        if name == "qiskit_aer":
+            raise ModuleNotFoundError("simulated missing Aer")
+        return real_import(name)
+
+    monkeypatch.setattr(importlib, "import_module", delayed_import)
+    QTimer.singleShot(0, ui_responded.set)
+    with pytest.raises(ModuleNotFoundError, match="simulated missing Aer"):
+        prepare_application(SimpleNamespace(splash=None, catalog=None))
+    assert ui_responded.is_set()
+
+
+def test_complete_qiskit_script_appears_only_when_engine_ready(gui) -> None:
+    ctx = gui.ctx
+    panel = gui.window.docking.docks["code.view"].widget()
+    panel.tabs.setCurrentWidget(panel.qiskit_edit)
+    assert panel.qiskit_edit.toPlainText() == ctx.tr("code.loading")
+    assert not panel.copy_button.isEnabled()
+    ctx.qiskit_ready = True
+    ctx.qiskit_ready_changed.emit()
+    assert "from qiskit_aer" in panel.qiskit_edit.toPlainText()
+    assert panel.copy_button.isEnabled()

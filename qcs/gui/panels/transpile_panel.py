@@ -123,6 +123,7 @@ class TranspilePanel(QWidget):
             _CONNECTED = True
         tr = ctx.tr
         self._result: TranspileResult | None = None
+        self._closing = False
         self._job: TranspileJob | None = None
         self._backend: TranspileSetup | None = None  # 從假後端帶入的裝置（基底閘與連線）
         self._row = 2  # 目前顯示哪一列（0 = 原電路，1～4 = 等級 0～3）
@@ -392,8 +393,18 @@ class TranspilePanel(QWidget):
     def _sync_buttons(self) -> None:
         self.export_button.setEnabled(self._result is not None)
 
+    def prepare_shutdown(self) -> TranspileJob | None:
+        """取消重算及工作本身，不在介面執行緒等轉譯。"""
+        self._closing = True
+        self._rerun = False
+        self._timer.stop()
+        if self.running:
+            self._job.cancel()
+            return self._job
+        return None
+
     def _schedule(self) -> None:
-        if self._filling:
+        if self._closing or self._filling:
             return
         if self.isVisible():
             self._timer.start()
@@ -402,7 +413,7 @@ class TranspilePanel(QWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        if self._dirty or self._result is None:
+        if not self._closing and (self._dirty or self._result is None):
             self._dirty = False
             # 剛被切出來（常常是切換工作區）先別算：轉譯會佔住 Python 的 GIL，
             # 馬上算介面就卡。等一下再開始，切換先順順地完成
@@ -417,6 +428,8 @@ class TranspilePanel(QWidget):
 
     def run(self) -> bool:
         """轉譯（按鈕、命令與自動更新共用）。算的時候又要算，就等這次結束再來一次。"""
+        if self._closing:
+            return False
         self._timer.stop()
         if self.running:
             self._rerun = True
@@ -443,7 +456,7 @@ class TranspilePanel(QWidget):
         return True
 
     def _on_done(self, result: TranspileResult) -> None:
-        if not isValid(self):  # 背景工作跑完時，面板（視窗）可能已經被銷毀了
+        if not isValid(self) or self._closing:  # 背景工作跑完時，面板（視窗）可能已經被銷毀了
             return
         if result.revision != self.ctx.document.revision:
             self._rerun = True  # 算的時候電路改了：丟掉，結束後重算（鐵則 7）
@@ -458,7 +471,7 @@ class TranspilePanel(QWidget):
         self._sync_buttons()
 
     def _on_failed(self, exc: Exception) -> None:
-        if not isValid(self):
+        if not isValid(self) or self._closing:
             return
         # 設定的問題（裝置放不下、不認得的閘…）寫在面板上，不跳錯誤視窗
         if isinstance(exc, TranspileViewError):
@@ -471,7 +484,7 @@ class TranspilePanel(QWidget):
 
     def _on_finished(self, job: TranspileJob) -> None:
         _JOBS.discard(job)
-        if not isValid(self):  # 面板已經銷毀：它的計時器也沒了，不能再碰
+        if not isValid(self) or self._closing:  # 面板已經銷毀：它的計時器也沒了，不能再碰
             return
         if self._rerun:
             self._rerun = False

@@ -170,7 +170,7 @@ def test_code_expand_also_widens_its_column(gui, qtbot) -> None:
 
 
 def test_tabs_menu_button_is_not_collapsed_by_the_stylesheet(gui, qtbot) -> None:
-    """「分頁清單」按鈕不被樣式表壓成 0 寬；是否顯示由 QtAds 依分頁有沒有溢出決定（離屏環境量不到溢出）。"""
+    """結果區的常駐選單不能被標題列的通用樣式壓成 0 寬。"""
     import PySide6QtAds as QtAds
 
     gui.window.resize(1360, 820)

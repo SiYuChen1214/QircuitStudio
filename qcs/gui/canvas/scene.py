@@ -97,7 +97,7 @@ class CircuitScene(QGraphicsScene):
         self._tokens: Mapping[str, Any] | None = None
         self._selected: set[int] = set()
         self._step_marker: QGraphicsLineItem | None = None
-        self._step_extras: list[QGraphicsItem] = []  # 逐步播放時亮起的量子線
+        self._step_extras: list[QGraphicsLineItem] = []  # 逐步播放時亮起的量子線
         self._hover: int | None = None
         self._hover_items: list[QGraphicsItem] = []
 
@@ -108,7 +108,6 @@ class CircuitScene(QGraphicsScene):
         tokens: Mapping[str, Any],
         selected: set[int],
         *,
-        hint_text: str = "",
         label_prefix: str = "q",
     ) -> None:
         apply_density(str(tokens.get("density", "standard")))
@@ -153,12 +152,6 @@ class CircuitScene(QGraphicsScene):
             label.setPos(10, wire_y(q) - label.boundingRect().height() / 2)
             self.addItem(label)
 
-        if not model.operations and hint_text:
-            hint = QGraphicsSimpleTextItem(hint_text)
-            hint.setBrush(QBrush(QColor(tokens["color.text-muted"])))
-            hint.setPos(LEFT + COL_W, wire_y(0) - ROW_H / 2 - 22)
-            self.addItem(hint)
-
         for op, col in zip(model.operations, columns, strict=True):
             items = self._draw_operation(op, col, tokens, op.id in selected)
             for item in items:
@@ -168,18 +161,29 @@ class CircuitScene(QGraphicsScene):
             self._ops[op.id] = (op, col)
 
     def fit_width(self, view_width: float) -> None:
-        """畫布比電路寬時，量子線一路延伸到畫布右邊（畫布變寬，線就跟著變長，不會停在原地）。
-
-        只動線的右端點與場景寬度，不重畫整個場景；匯出圖不呼叫它，所以匯出的長度不變。"""
+        """Keep the logical scroll range at least as wide as the viewport."""
         if not self._wires:
             return
-        right = max(self._base_wire_right, view_width - COL_W / 2)
-        for q, line in enumerate(self._wires):
-            if not shiboken6.isValid(line):  # 已經隨重畫被刪掉了
-                continue
-            line.setLine(LEFT - 8, wire_y(q), right, wire_y(q))
         rect = self.sceneRect()
-        self.setSceneRect(QRectF(0, 0, max(self._base_width, view_width), rect.height()))
+        width = max(self._base_width, view_width)
+        if rect.width() != width:
+            self.setSceneRect(QRectF(0, 0, width, rect.height()))
+
+    def set_visible_wire_end(self, right: float) -> None:
+        """Adjust just the live wire strokes, never the gates or scroll range."""
+        right = max(LEFT - 8, right)
+        for line in self._wires:
+            if not shiboken6.isValid(line):
+                continue
+            pen = line.pen()
+            if pen.capStyle() != Qt.PenCapStyle.FlatCap:
+                pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+                line.setPen(pen)
+            segment = line.line()
+            if segment.x2() != right:
+                segment.setP2(QPointF(right, segment.y2()))
+                line.setLine(segment)
+        self._fit_step_glow()
 
     # ── 逐步檢視的游標標線 ──────────────────────────────
     def show_step_marker(
@@ -236,6 +240,36 @@ class CircuitScene(QGraphicsScene):
             lit = self.addLine(LEFT, y, marker_x, y, wire_pen)
             lit.setZValue(0.9)
             self._step_extras.append(lit)
+        self._fit_step_glow()
+
+    def _fit_step_glow(self) -> None:
+        """亮線也要留出右側空隙；捲回來時，以真正的游標位置恢復長度和圓頭。"""
+        marker = self._step_marker
+        if not self._step_extras or marker is None or not self._wires:
+            return
+        if not shiboken6.isValid(marker) or not shiboken6.isValid(self._wires[0]):
+            return
+        right = self._wires[0].line().x2()
+        marker_x = marker.line().x1()
+        end = max(LEFT, min(marker_x, right))
+        for glow in self._step_extras:
+            if not shiboken6.isValid(glow):
+                continue
+            glow.setVisible(right > LEFT)
+            segment = glow.line()
+            if segment.x2() != end:
+                segment.setP2(QPointF(end, segment.y2()))
+                glow.setLine(segment)
+            pen = glow.pen()
+            # 圓頭會超出端點半個線寬，靠近邊緣時也要切齊。
+            cap = (
+                Qt.PenCapStyle.RoundCap
+                if marker_x + pen.widthF() / 2 <= right
+                else Qt.PenCapStyle.FlatCap
+            )
+            if pen.capStyle() != cap:
+                pen.setCapStyle(cap)
+                glow.setPen(pen)
 
     # ── 只改選取：不重建整個場景 ─────────────────────────
     def set_selection(self, selected: set[int]) -> None:

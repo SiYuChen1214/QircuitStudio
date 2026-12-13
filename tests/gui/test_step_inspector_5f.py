@@ -144,14 +144,18 @@ def test_step_track_is_wide_enough_to_read_as_a_slider(gui, qtbot) -> None:
     assert panel.slider.width() == before
 
 
-def test_base_ring_switches_to_accent_when_the_thumb_covers_it(gui, qtbot) -> None:
+def test_base_ring_stays_legible_when_the_thumb_covers_it(gui, qtbot) -> None:
+    from qcs.app.style.contrast import contrast_ratio
+
     bell(gui)
     panel = panel_of(gui)
     wait_ready(panel, qtbot)
     track = panel.slider
-    gui.ctx.run_command("inspect.pin_base")  # 基準＝游標＝第 0 步：圈在白色圓鈕上
+    gui.ctx.run_command("inspect.pin_base")  # 基準＝游標＝第 0 步：圈在藍色圓鈕上
     track._head.jump(float(track.value()))
-    assert track.base() == 0 and track.base_ring_color_key() == "color.accent"
+    assert track.base() == 0 and track.base_ring_color_key() == "slider.thumb.on"
+    tokens = gui.theme.tokens
+    assert contrast_ratio(tokens[track.base_ring_color_key()], tokens["slider.thumb"]) >= 4.5
     gui.ctx.run_command("inspect.step_end")
     track._head.jump(float(track.value()))  # 不等彈簧動畫
     assert track.base_ring_color_key() == "color.text"

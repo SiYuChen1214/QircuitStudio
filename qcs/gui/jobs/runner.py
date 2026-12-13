@@ -180,6 +180,8 @@ class JobRunner(QObject):
         job.start()
 
     def _on_state_done(self, revision: int, vector: Any) -> None:
+        if self._closed:
+            return
         self.ctx.results.accept_statevector(revision, vector, self.ctx.document.revision)
 
     def _on_state_finished(self) -> None:
@@ -246,11 +248,11 @@ class JobRunner(QObject):
         if use_process and self.worker is None:
             self.worker = WorkerProcess()
         job = SimJob(request, self.worker if use_process else None)
-        job.progressed.connect(ctx.results.set_progress)
+        job.progressed.connect(self._on_progress)
         job.succeeded.connect(self._on_success)
         job.failed.connect(self._on_failure)
         job.was_cancelled.connect(self._on_cancelled)
-        job.finished.connect(lambda: ctx.results.set_running(False) if self.job is job else None)
+        job.finished.connect(lambda: self._on_finished(job))
         self.job = job
         ctx.results.set_message(None)
         ctx.results.set_running(True)
@@ -261,7 +263,17 @@ class JobRunner(QObject):
         if self.job is not None and self.job.isRunning():
             self.job.cancel()
 
+    def _on_progress(self, fraction: float, stage: str) -> None:
+        if not self._closed:
+            self.ctx.results.set_progress(fraction, stage)
+
+    def _on_finished(self, job: SimJob) -> None:
+        if not self._closed and self.job is job:
+            self.ctx.results.set_running(False)
+
     def _on_success(self, result: Any) -> None:
+        if self._closed:
+            return
         result.config_hash = getattr(self, "_job_hash", "")
         if self.ctx.results.accept_result(result, self.ctx.document.revision):
             self._last_run = getattr(self, "_pending_run", None)
@@ -318,12 +330,16 @@ class JobRunner(QObject):
         )
 
     def _on_mitigation_done(self, job: MitigationJob, outcome: Any) -> None:
+        if self._closed:
+            return
         if self._mitigation_still_valid(job):
             self.ctx.results.set_mitigation(outcome)
         else:
             self.ctx.results.set_mitigation(None)
 
     def _on_mitigation_failed(self, job: MitigationJob, exc: Exception) -> None:
+        if self._closed:
+            return
         if not self._mitigation_still_valid(job):
             self.ctx.results.set_mitigation(None)
             return
@@ -334,10 +350,14 @@ class JobRunner(QObject):
             self.ctx.results.set_mitigation(None, ("other", f"{type(exc).__name__}: {exc}"))
 
     def _on_failure(self, exc: Exception) -> None:
+        if self._closed:
+            return
         self.ctx.results.set_running(False)
         self.ctx.report_error("sim.run", exc)
 
     def _on_cancelled(self) -> None:
+        if self._closed:
+            return
         self.ctx.results.set_running(False)
         self.ctx.results.set_message("status.run_cancelled")
 
@@ -353,8 +373,14 @@ class JobRunner(QObject):
 
     # ── 結束 ───────────────────────────────────────────
     def shutdown(self) -> None:
+        # wait() 只等執行緒結束，已排進 GUI 事件佇列的訊號仍會送達。關窗時先結束
+        # 進度顯示；之後的回呼不能再通知已銷毀的面板，也不要彈出錯誤視窗。
         self._closed = True
         self._timer.stop()
+        if self.ctx.results.running:
+            self.ctx.results.set_running(False)
+        if self.ctx.results.mitigation_running:
+            self.ctx.results.set_mitigation(None)
         if self.job is not None and self.job.isRunning():
             self.job.cancel()
             self.job.wait(10000)

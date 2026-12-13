@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -54,9 +54,9 @@ class ExperimentCard(QWidget):
         scroll.setObjectName("ExperimentScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(card)
         self.fade = ScrollFade(scroll, ctx)
+        self._right_fade = ScrollFade(scroll, ctx, edge="right")
         scroll.viewport().setAutoFillBackground(False)
         card.setAutoFillBackground(False)
         outer.addWidget(scroll)
@@ -136,7 +136,8 @@ class ExperimentCard(QWidget):
         self.noise_hint.setObjectName("NoiseHint")
         self.noise_hint.setWordWrap(True)
         self.noise_hint.setProperty("qcsRole", "muted")
-        form.addRow("", self.noise_hint)
+        # 摺疊或展開進度時，表單會把多行說明壓回預設高度；獨立一列依實際可用寬度換行。
+        card.body.addWidget(self.noise_hint)
         # 用假後端時改顯示行內提示（和「雜訊」面板同一個元件）：p₁、p₂、e 不作用要一眼看得出來
         self.noise_notice = InlineNotice("info", object_name="NoiseHintNotice")
         form.addRow(self.noise_notice)  # 橫跨兩欄：放在欄位那一欄太窄，英文標題會折成兩行
@@ -145,15 +146,44 @@ class ExperimentCard(QWidget):
         self.progress.setRange(0, 1000)
         self.progress.setTextVisible(False)
         self.stage = QLabel("")
+        self.stage.setWordWrap(True)
         self.stage.setProperty("qcsRole", "muted")
         card.body.addWidget(self.progress)
         card.body.addWidget(self.stage)
         card.body.addStretch(1)
 
+        self._viewport = scroll.viewport()
+        self._viewport.installEventFilter(self)
+        card.installEventFilter(self)  # 字級改變、顯示或收合進階選項時也要重新量
         s.changed.connect(lambda _k: self.sync_from_settings())
         ctx.results.run_state_changed.connect(self.sync_run_state)
         self.sync_from_settings()
         self.sync_run_state()
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+            self._fit_form()
+        return super().eventFilter(obj, event)
+
+    def _fit_form(self) -> None:
+        # 左右兩欄共用同一條分界線。WrapLongRows 只估單列，在臨界寬度仍會
+        # 把短標籤右邊的數值框擠到小於最小寬度；空間不足時整張表改上下排。
+        form = self._form
+        label = field = 0
+        for index in range(form.count()):
+            _, role = form.getItemPosition(index)
+            item = form.itemAt(index)
+            if role == QFormLayout.ItemRole.LabelRole:
+                label = max(label, item.minimumSize().width())
+            elif role == QFormLayout.ItemRole.FieldRole:
+                field = max(field, item.minimumSize().width())
+        policy = (
+            QFormLayout.RowWrapPolicy.WrapAllRows
+            if self._viewport.width() < label + form.horizontalSpacing() + field
+            else QFormLayout.RowWrapPolicy.DontWrapRows
+        )
+        if form.rowWrapPolicy() != policy:
+            form.setRowWrapPolicy(policy)
 
     def _backend_chosen(self, _index: int) -> None:
         backend_id = self.backend.currentData()
@@ -213,7 +243,7 @@ class ExperimentCard(QWidget):
                 self.ctx.tr("experiment.noise.hint.backend"),
             )
         noise_on = bool(s.get("sim.noise_enabled"))
-        self._form.setRowVisible(self.noise_hint, noise_on and not backend)
+        self.noise_hint.setVisible(noise_on and not backend)
         self._form.setRowVisible(self.noise_notice, noise_on and bool(backend))
         arrow = "▾" if self.advanced.isChecked() else "▸"
         self.advanced.setText(f"{arrow} {self.ctx.tr('experiment.advanced')}")
@@ -227,6 +257,7 @@ class ExperimentCard(QWidget):
 
     def sync_run_state(self) -> None:
         r = self.ctx.results
+        self.progress.setVisible(r.running)
         self.progress.setValue(int(r.progress * 1000) if r.running else 0)
         if r.running:
             self.stage.setText(
@@ -236,3 +267,4 @@ class ExperimentCard(QWidget):
             self.stage.setText(self.ctx.tr(r.message_key))
         else:
             self.stage.setText("")
+        self.stage.setVisible(bool(self.stage.text()))

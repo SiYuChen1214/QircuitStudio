@@ -108,9 +108,15 @@ class InspectorRunner(QObject):
         self._timer.setSingleShot(True)
         self._timer.setInterval(DEBOUNCE_MS)
         self._timer.timeout.connect(self._start)
-        ctx.document.changed.connect(lambda _r: self.schedule())
+        self._document_revision = ctx.document.revision
+        ctx.document.changed.connect(self._on_document_changed)
         self.inspector.timeline_changed.connect(self._cancel_curve)
         ctx.settings.changed.connect(self._on_setting)
+
+    def _on_document_changed(self, revision: int) -> None:
+        if revision != self._document_revision:
+            self._document_revision = revision
+            self.schedule()
 
     def _noise(self):
         return experiment_from_settings(self.ctx.settings).noise

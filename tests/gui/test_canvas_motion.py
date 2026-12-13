@@ -129,24 +129,85 @@ def test_the_palette_click_path_hands_its_button_to_the_canvas(gui, qtbot) -> No
     qtbot.waitUntil(lambda: not view.animator.anims and view.animator.flight is None, timeout=5000)
 
 
-def test_wires_extend_with_the_canvas_instead_of_stopping_short(gui) -> None:
-    """畫布變寬，量子線就跟著一路延伸到右邊；匯出圖（獨立的場景）長度不變。"""
-    from qcs.gui.canvas.scene import COL_W, CircuitScene
+def test_wire_end_keeps_a_fixed_gap_on_resize_zoom_and_scroll(gui) -> None:
+    from PySide6.QtCore import QPointF, Qt
+
+    from qcs.gui.canvas.view import WIRE_RIGHT_INSET
 
     view = gui.ctx.services["canvas_view"]
-    narrow = view.scene_._base_wire_right
-    view.resize(narrow + 600, view.height())
+    original_width = view.width()
+    for size, zoom in ((900, 0.4), (800, 1), (300, 2.4), (200, 3)):
+        view.resize(size, view.height())
+        view.set_zoom(zoom)
+        QApplication.processEvents()
+        bar = view.horizontalScrollBar()
+        for scroll in (bar.minimum(), bar.maximum() // 2, bar.maximum()):
+            bar.setValue(scroll)
+            QApplication.processEvents()
+            ends = {
+                view.viewportTransform().map(QPointF(wire.line().x2(), 0)).x()
+                for wire in view.scene_._wires
+            }
+            inset = view.width() - view.viewport().geometry().x() - WIRE_RIGHT_INSET
+            left = view.viewportTransform().map(view.scene_._wires[0].line().p1()).x()
+            # An extremely narrow viewport can end before the wire starts.
+            right = max(inset, left)
+            assert all(w.pen().capStyle() == Qt.PenCapStyle.FlatCap for w in view.scene_._wires)
+            assert len(ends) == 1
+            assert abs(ends.pop() - right) < 1e-6
+    assert view.horizontalScrollBar().maximum() > 0
+    view.resize(original_width, view.height())
+
+
+def test_step_glow_keeps_the_wire_gutter_and_recovers_its_real_marker(ctx, qtbot) -> None:
+    from PySide6.QtCore import Qt
+
+    from qcs.gui.canvas.view import WIRE_RIGHT_INSET, CircuitView
+
+    ctx.settings.set("appearance.motion", "off")
+    for _ in range(5):
+        ctx.document.execute(AddOperation("h", (0,)))
+    view = CircuitView(ctx)
+    qtbot.addWidget(view)
+    view.resize(320, 250)
+    view.show()
     QApplication.processEvents()
-    want = view.viewport().width() / view.zoom - COL_W / 2
-    rights = {line.line().x2() for line in view.scene_._wires}
-    assert rights == {want} and want > narrow  # 每一條線都延伸到畫布右邊
-    # 縮回去時，不會比電路本身需要的更短
-    view.resize(200, view.height())
-    QApplication.processEvents()
-    assert {line.line().x2() for line in view.scene_._wires} == {narrow}
-    # 匯出用的場景沒有被影響
-    export_scene = CircuitScene()
-    assert export_scene._wires == []
+    bar = view.horizontalScrollBar()
+    bar.setValue(0)
+    view.set_step_marker(4)
+    scene = view.scene_
+    marker_x = scene._step_marker.line().x1()
+
+    def check(clipped: bool) -> None:
+        assert scene._step_marker.line().x1() == marker_x
+        cap = Qt.PenCapStyle.FlatCap if clipped else Qt.PenCapStyle.RoundCap
+        for wire, glow in zip(scene._wires, scene._step_extras, strict=True):
+            assert glow.isVisible()
+            assert glow.line().x2() == min(marker_x, wire.line().x2())
+            assert glow.pen().capStyle() == cap
+
+    check(True)
+    bar.setValue(bar.maximum() // 2)
+    check(False)
+    bar.setValue(0)
+    check(True)
+    # 端點雖在留白外面，圓頭仍會多畫半個線寬。
+    view.resize(int(marker_x) + WIRE_RIGHT_INSET + 1, 250)
+    check(True)
+    view.resize(540, 250)
+    check(False)
+    view.set_zoom(2)
+    bar.setValue(0)
+    check(True)
+    view.resize(150, 250)
+    bar.setValue(0)
+    assert all(not glow.isVisible() for glow in scene._step_extras)
+    view.set_zoom(1)
+    view.resize(540, 250)
+    bar.setValue(0)
+    check(False)
+    view.set_step_marker(None)
+    assert not scene._step_extras
 
 
 def test_stretching_wires_survives_a_scene_that_was_just_cleared(gui) -> None:
@@ -156,7 +217,7 @@ def test_stretching_wires_survives_a_scene_that_was_just_cleared(gui) -> None:
     assert stale
     view.scene_.clear()  # 線被刪掉了，但清單還拿著（舊的實作會在這裡之後當機）
     view.scene_._wires = stale
-    view.scene_.fit_width(3000)  # 不能丟 RuntimeError
+    view._fit_wires()  # 不能丟 RuntimeError
     view.rebuild()
     view.resize(view.width() + 50, view.height())
     QApplication.processEvents()

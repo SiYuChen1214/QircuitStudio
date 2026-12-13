@@ -302,6 +302,44 @@ def test_export_import_and_delete(gui, tmp_path) -> None:
     assert panel.profiles.findText("share") < 0
 
 
+def test_import_confirms_exact_name_only_and_cancel_keeps_the_current_noise(
+    gui, tmp_path, monkeypatch
+) -> None:
+    from qcs.core.model.experiment import NoiseProfile
+
+    panel = panel_of(gui)
+    ctx = gui.ctx
+    store = ctx.noise_profiles
+    store.save(NoiseProfile(p1=0.02), "AB")
+    store.save(NoiseProfile(p1=0.15), "A:B")
+    ctx.settings.set("sim.p1", 0.08)
+    source = tmp_path / "incoming.json"
+    store.export_file(NoiseProfile(p1=0.27, name=" A:B "), source)
+    questions = []
+    answer = noise_panel.QMessageBox.StandardButton.No
+
+    def ask(_parent, _title, message, *_args, **_kwargs):
+        questions.append(message)
+        return answer
+
+    monkeypatch.setattr(noise_panel.QMessageBox, "question", ask)
+    assert noise_panel.import_profile_file(ctx, gui.window, source) is None
+    assert ctx.settings.get("sim.p1") == 0.08
+    assert store.get("AB").p1 == 0.02 and store.get("A:B").p1 == 0.15
+    answer = noise_panel.QMessageBox.StandardButton.Yes
+    assert noise_panel.import_profile_file(ctx, gui.window, source).name == "A:B"
+    assert ctx.settings.get("sim.p1") == 0.27
+    assert len(questions) == 2 and all("A:B" in text for text in questions)
+    panel.profiles.setCurrentIndex(panel.profiles.findText("A:B"))
+    panel.delete_profile_button.click()
+    assert store.get("A:B") is None and store.get("AB").p1 == 0.02
+    assert noise_panel.import_profile_file(ctx, gui.window, source).name == "A:B"
+    assert len(questions) == 2 and store.get("AB").p1 == 0.02
+    answer = noise_panel.QMessageBox.StandardButton.No
+    assert noise_panel.save_profile(ctx, gui.window, " AB ") is None
+    assert len(questions) == 3 and store.get("AB").p1 == 0.02
+
+
 def test_a_broken_noise_file_is_reported_not_crashed(gui, tmp_path, monkeypatch) -> None:
     shown = []
     monkeypatch.setattr(

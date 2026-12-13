@@ -345,7 +345,25 @@ def test_copy_feedback_survives_the_button_being_destroyed(gui, qtbot) -> None:
     qtbot.wait(80)  # 計時到了不會出錯
 
 
-def test_the_code_panel_and_numbers_panel_copy_buttons_give_feedback(gui) -> None:
+def test_the_code_panel_and_numbers_panel_copy_buttons_give_feedback(gui, monkeypatch) -> None:
+    from PySide6.QtGui import QClipboard
+
+    from tests.gui.test_results_round10 import give_result, numbers_panel
+
+    # 測試不要覆蓋桌面的剪貼簿；同時比對實際送出的文字，避免只有「已複製」提示。
+    copied = []
+    monkeypatch.setattr(QClipboard, "setText", lambda _clipboard, text: copied.append(text))
+    # 測試視窗不會啟動桌面版的引擎載入器，先讓程式碼面板進到可複製狀態。
+    gui.window._on_qiskit_ready("test", "test")
     code = gui.window.docking.docks["code.view"].widget()
-    code.copy_current()
+    code.copy_button.click()
     assert "已複製" in code.copy_button.text()
+    assert copied == [code.current_text()] and copied[0]
+
+    result = give_result(gui, config_hash=gui.ctx.current_config_hash())
+    button = numbers_panel(gui).findChild(QPushButton, "NumbersCopy")
+    assert button.isVisible() and button.isEnabled()
+    button.click()
+    assert "已複製" in button.text()
+    assert len(copied) == 2 and f"shots\t{result.shots}\t" in copied[1]
+    assert f"F\t{result.fidelity:.6f}\t" in copied[1]

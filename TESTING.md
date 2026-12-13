@@ -41,6 +41,13 @@ markers = [
 | 只跑介面測試 | `pytest -m gui`（`conftest.py` 會自動設定 `QT_QPA_PLATFORM=offscreen`，不會跳出視窗） |
 | 只跑上次失敗的 | `pytest --lf` |
 
+### Windows 離屏測試的字型
+
+在 PowerShell 跑介面或整套測試前，先設 `$env:QT_QPA_FONTDIR = 'C:/Windows/Fonts'`。
+Qt 的 offscreen 外掛透過 FreeType 載入字型。長時間測試累積許多字型後，可能用完 Windows C 執行階段預設的 512 條檔案串流；此時後備字型載入失敗，pytest-qt 會保留每一筆警告。「逐步檢視」反覆量表格欄寬時，這些記錄也會計入記憶體成長。
+
+`tests/gui/conftest.py` 僅在 Windows 的 offscreen 測試行程內把串流容量調至至少 2048。這不改系統設定、正式程式或 Windows 原生畫面測試，也不關閉警告擷取。記憶體測試仍逐項檢查 8 MiB、1,500 個物件、圖表座標軸和時間軸快取上限。
+
 ---
 
 ## 2. 比對的方法與容許誤差

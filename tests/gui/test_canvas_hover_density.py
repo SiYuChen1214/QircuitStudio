@@ -136,7 +136,7 @@ def _palette_tile(gui, gate_id):
     return next(t for t in pal.tiles if t.spec.id == gate_id)
 
 
-def test_palette_tile_shows_its_category_as_a_left_bar_not_a_fill(gui) -> None:
+def test_palette_tile_shows_its_category_as_a_faint_tint_without_bar_or_border(gui) -> None:
     from PySide6.QtGui import QColor
 
     from qcs.gui.panels import gate_palette
@@ -144,24 +144,26 @@ def test_palette_tile_shows_its_category_as_a_left_bar_not_a_fill(gui) -> None:
     tile = _palette_tile(gui, "h")
     tile.resize(60, 40)
     tokens = tile._tokens()
+    category = QColor(tokens[f"gate.{tile.spec.category}"])
     image = tile.grab().toImage()
-    bar_x = gate_palette.BAR_LEFT + gate_palette.BAR_WIDTH // 2
-    bar = image.pixelColor(int(bar_x * image.devicePixelRatio()), image.height() // 2)
-    assert bar.rgb() == QColor(tokens[f"gate.{tile.spec.category}"]).rgb()
-    # 平常不填類別色：方塊中間（文字以外）不是類別色
+    ratio = image.devicePixelRatio()
+    # 沒有左邊色條：原本色條的位置不是純類別色
+    bar_x = 7
+    bar = image.pixelColor(int(bar_x * ratio), image.height() // 2)
+    assert bar.rgb() != category.rgb()
+    # 底色是低飽和的類別色：偏向類別色，但離純類別色很遠
     middle = image.pixelColor(image.width() // 2, 4)
-    assert middle.rgb() != QColor(tokens[f"gate.{tile.spec.category}"]).rgb()
+    assert middle.rgb() != category.rgb()
+    assert gate_palette.TINT_IDLE < gate_palette.TINT_HOVER <= 0.25
 
 
-def test_palette_tile_idle_border_is_thinner_than_the_picked_border(gui) -> None:
-    from qcs.gui.panels import gate_palette
-
-    assert gate_palette.TILE_BORDER == 1.5
+def test_palette_tile_has_no_idle_border_but_picked_keeps_a_2px_border(gui) -> None:
     from PySide6.QtWidgets import QApplication
 
     css = QApplication.instance().styleSheet()
-    # 平常的邊框改在 paintEvent 畫，QSS 平常的邊框是透明的；選取中仍是 2 px 類別色
+    # 平常沒有外框（高對比主題例外，由 paintEvent 畫）；選取中仍是 2 px 類別色
     assert 'QToolButton[qcsGate="pauli"][qcsPicked="true"] {\n    border: 2px solid' in css
+    assert "QToolButton[qcsGate]:hover {\n    background: " in css
 
 
 def test_used_dot_switches_to_the_on_color_when_the_tile_is_filled(gui, monkeypatch) -> None:

@@ -10,6 +10,7 @@ from pathlib import Path
 from qcs.app.context import AppContext
 from qcs.app.edits import ReplaceCircuit
 from qcs.app.experiment import apply_experiment, experiment_from_settings
+from qcs.app.physics_model import model_of
 from qcs.app.step_inspector import inspector_of
 from qcs.core.inspector.checks import InspectorData
 from qcs.core.io.project import EXTENSION, Project, load_project, save_project
@@ -28,7 +29,12 @@ def app_version() -> str:
 
 def current_project(ctx: AppContext) -> Project:
     model = CircuitModel.from_snapshot(ctx.document.model.snapshot())
-    return Project(model, experiment_from_settings(ctx.settings), inspector_of(ctx).export_data())
+    return Project(
+        model,
+        experiment_from_settings(ctx.settings),
+        inspector_of(ctx).export_data(),
+        model_of(ctx).spec,
+    )
 
 
 def ensure_extension(path: Path) -> Path:
@@ -50,6 +56,7 @@ def open_project_from(ctx: AppContext, path: Path) -> None:
     apply_experiment(ctx.settings, project.experiment)
     ctx.document.load(project.model.snapshot())
     inspector_of(ctx).load_data(project.inspector)  # 要在電路載入之後（基準要從電路找步驟）
+    model_of(ctx).load(project.hamiltonian)
     ctx.selection.clear()
     ctx.project_path = path
     ctx.recent_files.add(str(path))
@@ -58,6 +65,7 @@ def open_project_from(ctx: AppContext, path: Path) -> None:
 def new_project(ctx: AppContext) -> None:
     ctx.document.load(CircuitModel(num_qubits=2).snapshot())
     inspector_of(ctx).load_data(InspectorData())
+    model_of(ctx).load(None)
     ctx.selection.clear()
     ctx.project_path = None
 

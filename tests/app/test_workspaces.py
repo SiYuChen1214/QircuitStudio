@@ -87,6 +87,80 @@ def test_changed_signal_fires() -> None:
         assert len(events) >= 3
 
 
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("AB", "A:B"), ("A/B", "A?B"), ("檔" * 60 + "甲", "檔" * 60 + "乙"), ("User", "user")],
+)
+def test_rename_reusing_the_same_file_keeps_the_complete_workspace(tmp_path, first, second):
+    store = WorkspaceStore(tmp_path)
+    layout = {"dock_state": "original", "panel_states": {"view": {"basis": "X"}}}
+    overrides = {"appearance.theme": "studio-dark"}
+    store.save(first, layout, overrides)
+    observed = []
+    store.changed.connect(lambda: observed.append([w.name for w in store.list_user()[0]]))
+    store.rename(first, second)
+    assert len(list(tmp_path.glob("*.json"))) == 1
+    assert store.get(first) is None
+    renamed = store.get(second)
+    assert renamed is not None and renamed.id == f"user.{second}"
+    assert (renamed.layout, renamed.overrides) == (layout, overrides)
+    assert observed == [[second]]
+    store.save(second, {"replaced": True})
+    assert store.get(second).layout == {"replaced": True}
+    store.delete(first)
+    assert store.get(second) is not None
+    store.delete(second)
+    assert not store.list_user()[0]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("AB", "A:B"), ("檔" * 60 + "甲", "檔" * 60 + "乙"), ("User", "user")],
+)
+def test_unconfirmed_alias_cannot_overwrite_or_delete_another_workspace(tmp_path, first, second):
+    store = WorkspaceStore(tmp_path)
+    occupied = store.save(first, {"dock_state": "keep"})
+    source = store.save("original", {"dock_state": "source"})
+    before = occupied.read_bytes(), source.read_bytes()
+    if (tmp_path / f"{slugify(second)}.json").exists():
+        with pytest.raises(ValueError):
+            store.save(second, {"dock_state": "unexpected"})
+        with pytest.raises(ValueError):
+            store.rename("original", second)
+    else:
+        # 在區分大小寫的檔案系統，兩個實際檔名不同，不應多擋。
+        store.save(second, {"separate": True})
+    store.delete(second)
+    assert (occupied.read_bytes(), source.read_bytes()) == before
+
+
+@pytest.mark.parametrize("text", ["{", '{"format_version":99,"name":"AB","layout":{}}'])
+def test_unreadable_existing_workspace_cannot_be_silently_replaced(tmp_path, text):
+    store = WorkspaceStore(tmp_path)
+    occupied = tmp_path / "AB.json"
+    occupied.write_text(text, encoding="utf-8")
+    original = store.save("original", {"value": 42})
+    with pytest.raises(ValueError):
+        store.save("AB", {})
+    with pytest.raises(ValueError):
+        store.rename("original", "A:B")
+    assert occupied.read_text(encoding="utf-8") == text
+    assert original.is_file()
+
+
+def test_rename_uses_the_file_that_held_the_original_record(tmp_path):
+    store = WorkspaceStore(tmp_path)
+    moved = tmp_path / "elsewhere.json"
+    store.save("A:B", {"id": 1}).rename(moved)
+    other = store.save("AB", {"id": 2})
+    before = other.read_bytes()
+    store.rename("A:B", "new")
+    assert not moved.exists()
+    assert store.get("new").layout == {"id": 1}
+    assert other.read_bytes() == before
+    assert store.get("AB").layout == {"id": 2}
+
+
 # ── Keymap 的新功能 ───────────────────────────────────
 def keymap_with(*specs: tuple[str, tuple[str, ...]]) -> Keymap:
     commands = CommandRegistry()

@@ -11,7 +11,6 @@ from PySide6.QtGui import (
     QAction,
     QBrush,
     QColor,
-    QCursor,
     QDrag,
     QHelpEvent,
     QPainter,
@@ -37,11 +36,14 @@ from qcs.core.model.layout import insertion_index
 from qcs.gui.canvas.animation import CanvasAnimator
 from qcs.gui.canvas.scene import OP_ID, CircuitScene, column_at, column_x, qubit_at, wire_y
 from qcs.gui.canvas.snap_glide import SnapGlide
+from qcs.gui.corners import CANVAS_CORNER_GAP, inset_radius
 from qcs.gui.widgets.anim import SpringValue, animation_allowed
-from qcs.gui.widgets.radial_menu import RadialMenu
 
 MIME_GATE = "application/x-qcs-gate"  # 從閘清單拖來：內容是閘的代號
 MIME_MOVE = "application/x-qcs-op"  # 在畫布上移動：內容是閘的 id
+
+
+WIRE_RIGHT_INSET = 16  # Logical px from the canvas frame, independent of circuit zoom.
 
 
 def default_qubits(
@@ -106,7 +108,6 @@ class CircuitView(QGraphicsView):
         self._drop_valid: bool | None = None
         self._warning_fade = SpringValue(ctx, 1.0, response=0.20, parent=self)
         self._warning_fade.changed.connect(self._update_drop_warning)
-        self._radial: RadialMenu | None = None
         self._built_revision: int | None = None  # 場景是照哪一版電路畫的
         ctx.document.changed.connect(lambda _rev: self.rebuild())
         ctx.selection.changed.connect(self._on_selection_changed)
@@ -116,18 +117,30 @@ class CircuitView(QGraphicsView):
         self.rebuild()
 
     def _fit_wires(self) -> None:
-        """量子線一路延伸到畫布右邊（畫布寬度已經扣掉縮放）。"""
         self.scene_.fit_width(self.viewport().width() / self._zoom)
+        self._fit_wire_end()
+
+    def _fit_wire_end(self) -> None:
+        # Measure from the view edge, so the scrollbar does not add its width to the gap.
+        viewport = self.viewport().geometry()
+        x = min(viewport.width() - 1, self.width() - WIRE_RIGHT_INSET - viewport.x())
+        to_scene, _ok = self.viewportTransform().inverted()
+        self.scene_.set_visible_wire_end(to_scene.map(QPointF(x, 0)).x())
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._fit_wires()
 
+    def scrollContentsBy(self, dx: int, dy: int) -> None:
+        super().scrollContentsBy(dx, dy)
+        if dx and hasattr(self, "scene_"):
+            self._fit_wire_end()
+
     def drawBackground(self, painter: QPainter, rect) -> None:
         """畫布底色用圓角矩形畫。QSS 的 border-radius 管不到 QGraphicsView 的視埠（viewport），
         只好自己畫；圓角大小讀 radius.lg 權杖，和旁邊的卡片一致。"""
         tokens = self.tokens
-        radius = float(tokens["radius.lg"])
+        radius = inset_radius(float(tokens["radius.lg"]), CANVAS_CORNER_GAP)
         painter.save()
         painter.resetTransform()  # 視埠座標：圓角要貼著視窗的四個角，不能跟著縮放、捲動
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -175,7 +188,6 @@ class CircuitView(QGraphicsView):
             self.ctx.document.model,
             self.tokens,
             self.ctx.selection.ids,
-            hint_text=self.ctx.tr("canvas.hint"),
         )
         self._fit_wires()
         self._built_revision = self.ctx.document.revision
@@ -257,12 +269,6 @@ class CircuitView(QGraphicsView):
 
     # ── 選取與拖曳既有的閘 ─────────────────────────────
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.MiddleButton:
-            pos = event.position().toPoint()
-            if self.op_at(pos) is None:  # 空白處：扇形選單（加上去的選法，不取代右鍵選單）
-                self.open_radial_menu(pos)
-                event.accept()
-                return
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position().toPoint()
             self._press_pos = pos
@@ -277,9 +283,14 @@ class CircuitView(QGraphicsView):
                 self.ctx.selection.set(set(self._band_base))
             else:
                 ids = set(self.ctx.selection.ids)
-                if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                modifiers = event.modifiers()
+                if modifiers & (
+                    Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier
+                ):
                     ids ^= {self._press_op}
-                elif self._press_op not in ids:
+                    if modifiers & Qt.KeyboardModifier.ShiftModifier:
+                        self._press_pos = None  # 加選手勢不會因為滑鼠微移而拖動閘
+                else:
                     ids = {self._press_op}
                 self.ctx.selection.set(ids)
         super().mousePressEvent(event)
@@ -461,39 +472,6 @@ class CircuitView(QGraphicsView):
         self.ctx.document.execute(
             MoveOperation(op_id, qubits, insertion_index(rest, column, qubits), column=column)
         )
-
-    # ── 扇形選單：在某一格放常用的閘 ─────────────────────
-    RADIAL_GATES = ("h", "x", "y", "z", "s", "t", "cx", "rz")
-
-    def radial_items(self) -> list[tuple[str, str]]:
-        model = self.ctx.document.model
-        items = []
-        for gate in self.RADIAL_GATES:
-            spec = model.spec(gate)
-            if spec is not None:
-                items.append((gate, spec.tile_label or spec.label))
-        return items
-
-    def open_radial_menu(self, view_pos: QPoint | None = None) -> RadialMenu | None:
-        """view_pos（畫布座標）那一格開扇形選單；沒給就用滑鼠目前的位置（在畫布外就用畫布中央）。
-        選一個閘就放在那一格（和從閘清單拖過來一樣：放不下會說明原因）。"""
-        if view_pos is None:
-            local = self.viewport().mapFromGlobal(QCursor.pos())
-            view_pos = (
-                local if self.viewport().rect().contains(local) else self.viewport().rect().center()
-            )
-        column, qubit = self.drop_target(view_pos)
-        menu = RadialMenu(self.radial_items(), self.ctx, self)
-        menu.chosen.connect(lambda gate, c=column, q=qubit: self._radial_chosen(gate, c, q))
-        self._radial = menu
-        menu.popup_at(self.viewport().mapToGlobal(view_pos))
-        return menu
-
-    def _radial_chosen(self, gate: str, column: int, qubit: int) -> None:
-        try:
-            self.drop_gate(gate, column, qubit)
-        except ValueError as exc:
-            self.ctx.report_error("canvas.radial", exc)
 
     # ── 右鍵選單：由命令產生 ───────────────────────────
     def contextMenuEvent(self, event) -> None:

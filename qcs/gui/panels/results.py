@@ -50,7 +50,7 @@ from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.copy_feedback import flash_copied
 from qcs.gui.widgets.mpl_view import FigureView
-from qcs.gui.widgets.odometer import OdometerLabel
+from qcs.gui.widgets.odometer import OdometerLabel, apply_figure_features
 from qcs.gui.widgets.phase_wheel import PhaseWheel
 from qcs.gui.widgets.result_status import (
     ResultStatusBar,
@@ -1016,6 +1016,7 @@ class NumbersPanel(_ResultPanel):
         footer = QHBoxLayout()
         self.meta = QLabel("")
         self.meta.setObjectName("NumbersMeta")
+        apply_figure_features(self.meta)
         self.meta.setProperty("qcsRole", "muted")
         copy = QPushButton(ctx.tr("numbers.copy"))
         copy.setObjectName("NumbersCopy")

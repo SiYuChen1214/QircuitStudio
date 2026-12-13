@@ -164,14 +164,76 @@ def test_builtin_workspace_memory_is_flushed_after_switch(gui) -> None:
     assert not workspaces._pending_memory
 
 
-def test_a_user_workspace_makes_the_next_builtin_switch_use_the_full_path(gui) -> None:
+def test_restored_builtin_layout_uses_fast_path_on_first_switch(gui, monkeypatch) -> None:
+    import base64
+    import json
+    from xml.etree import ElementTree
+
+    from PySide6.QtCore import qCompress, qUncompress
+
     docking = gui.window.docking
-    gui.ctx.run_command("view.workspace.edit")
+    assert gui.window.workspaces.switch("builtin.analysis")
+    docking.set_canvas_ratio(0.55)
+    last = gui.ctx.paths.workspaces_dir / "last.json"
+    saved = docking.save_state()
+    xml = ElementTree.fromstring(bytes(qUncompress(base64.b64decode(saved["dock_state"]))))
+    for area in xml.iter("Area"):
+        tabs = area.findall("Widget")
+        step = next((tab for tab in tabs if tab.get("Name") == "results.steps"), None)
+        if step is not None:
+            area.remove(step)
+            area.insert(0, step)
+            break
+    else:
+        pytest.fail("The test requires the results tabs in the saved layout")
+    saved["dock_state"] = base64.b64encode(bytes(qCompress(ElementTree.tostring(xml)))).decode()
+    last.write_text(json.dumps(saved), encoding="utf-8")
+    assert docking.restore_from_file(last)
     assert docking._pristine
-    docking.restore_state(docking.save_state()) if hasattr(docking, "save_state") else None
-    docking._pristine = False
-    gui.ctx.run_command("view.workspace.analysis")
-    assert docking._pristine  # 走完整流程後又乾淨了
+    area = docking.docks["results.steps"].dockAreaWidget()
+    assert area.dockWidgets()[0].objectName() == "results.steps"
+
+    def unexpected_reset(**_kw):
+        pytest.fail("Canonical saved layout must not rebuild on the first switch")
+
+    monkeypatch.setattr(docking, "reset_layout", unexpected_reset)
+    assert gui.window.workspaces.switch("builtin.code")
+    assert set(docking.open_panel_ids()) == {"app.toolbar", "circuit.canvas", "code.view"}
+    assert gui.window.workspaces.switch("builtin.analysis")
+    assert (
+        docking.docks["results.steps"].dockAreaWidget().dockWidgets()[0].objectName()
+        == "results.steps"
+    )
+
+
+def test_a_user_workspace_makes_the_next_builtin_switch_use_the_full_path(gui, monkeypatch) -> None:
+    from PySide6.QtCore import Qt
+
+    docking = gui.window.docking
+    assert gui.window.workspaces.switch("builtin.edit")
+    root = docking.manager.rootSplitter()
+    original_orientation = root.orientation()
+    other = (
+        Qt.Orientation.Horizontal
+        if original_orientation == Qt.Orientation.Vertical
+        else Qt.Orientation.Vertical
+    )
+    root.setOrientation(other)
+    assert docking.restore_state(docking.save_state())
+    assert not docking._pristine
+
+    reset = docking.reset_layout
+    calls = []
+
+    def tracked_reset(**kwargs):
+        calls.append(kwargs)
+        return reset(**kwargs)
+
+    monkeypatch.setattr(docking, "reset_layout", tracked_reset)
+    assert gui.window.workspaces.switch("builtin.analysis")
+    assert calls == [{"reopen": False}]
+    assert docking._pristine
+    assert docking.manager.rootSplitter().orientation() == original_orientation
 
 
 # ── 第三輪外部檢查：分析區高度、外掛面板、分頁列淡出 ──────────────

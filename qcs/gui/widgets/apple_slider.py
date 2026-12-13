@@ -1,4 +1,4 @@
-"""蘋果形式的滑桿：細的軌道、白色的膠囊形大圓鈕（有柔和的陰影）、按下去圓鈕立刻放大。
+"""蘋果形式的滑桿：細的軌道、藍色的膠囊形大圓鈕（有柔和的陰影）、按下去圓鈕立刻放大。
 
 程式裡所有「可以拉動的條」（刻度滑桿、逐步檢視的步驟條、外觀設定的圓角滑桿、色相軌道的圓點）
 共用這一套畫法，看起來、按起來都一致。依 apple-design 的原則：
@@ -9,7 +9,7 @@
 - 彈簧：放大／縮小用臨界阻尼的彈簧，可以隨時被打斷；動態設定不是「開」時直接到位
   （按下去仍然有放大的樣子，只是沒有過渡）。
 
-圓鈕是固定的白色（蘋果規格），不隨主題變；軌道與填滿的顏色讀設計權杖。
+圓鈕藍色與光暈用獨立權杖；停用時及色相軌道的圓鈕保留中性的白色。
 """
 
 from __future__ import annotations
@@ -40,8 +40,9 @@ def paint_thumb(
     *,
     fill: QColor | None = None,
     angle: float = 0.0,
+    blue: bool = False,
 ) -> None:
-    """蘋果的膠囊圓鈕：白色膠囊，邊緣一圈極細的線，底下兩層柔和的陰影。
+    """膠囊圓鈕：邊緣一圈極細的線，底下兩層柔和的陰影。
     fill＝中間要填的顏色（色相軌道用）；angle＝膠囊的長軸轉幾度（色相軌道讓它順著環的切線）。"""
     half_w, half_h = THUMB_W / 2 * scale, THUMB_R * scale
     p.save()
@@ -56,10 +57,18 @@ def paint_thumb(
         p.setBrush(QColor(0, 0, 0, alpha))
         box = capsule(grow, dy)
         p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+    if blue:
+        for extra, alpha in ((3.0, 35), (1.7, 80)):
+            halo = QColor(tokens["slider.thumb-glow"])
+            halo.setAlpha(alpha)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(halo)
+            box = capsule(extra)
+            p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
     rim = QColor(tokens["color.border-strong"])
     rim.setAlpha(140)
     p.setPen(QPen(rim, 0.6))
-    p.setBrush(QColor(THUMB_COLOR))
+    p.setBrush(QColor(tokens["slider.thumb"] if blue else THUMB_COLOR))
     box = capsule(0.0)
     p.drawRoundedRect(box, half_h, half_h)
     if fill is not None:
@@ -79,7 +88,7 @@ class AppleSlider(QSlider):
         self.setProperty("qcsRole", "apple-slider")
         self._ctx = ctx
         self._pressed = False
-        self._press = SpringValue(ctx, 0.0, response=0.14, parent=self)
+        self._press = SpringValue(ctx, 0.0, response=0.12, parent=self)
         self._kick = SpringValue(ctx, 0.0, response=0.22, parent=self)
         self._press.changed.connect(lambda _v: self.update())
         self._kick.changed.connect(lambda _v: self.update())
@@ -184,10 +193,9 @@ class AppleSlider(QSlider):
             QRectF(left - 2, cy - TRACK_H / 2, max(0.0, head - left + 2), TRACK_H), 2, 2
         )
         # 圓鈕
-        paint_thumb(p, QPointF(head, cy), self.thumb_scale(), t)
+        paint_thumb(p, QPointF(head, cy), self.thumb_scale(), t, blue=self.isEnabled())
         if self.hasFocus() and not self._pressed:
-            ring = QColor(t["color.accent"])
-            ring.setAlpha(150)
+            ring = QColor(t["color.focus-ring"])
             p.setPen(QPen(ring, 2.0))
             p.setBrush(Qt.BrushStyle.NoBrush)
             ring_box = QRectF(

@@ -24,6 +24,6 @@ def load_user_data(ctx: AppContext) -> list[str]:
     ctx.keymap.load()
     ctx.recent_commands.load()
     ctx.recent_files.load()
-    ctx.settings.changed.connect(lambda _key: ctx.settings.save())
+    ctx.settings.save_requested.connect(lambda: ctx.settings.save())
     warnings += refresh_user_templates(ctx.paths.templates_dir)
     return warnings

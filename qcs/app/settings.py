@@ -10,7 +10,7 @@ import logging
 import math
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -105,7 +105,9 @@ class Settings:
         self.specs: Registry[SettingSpec] = specs if specs is not None else Registry("kind.setting")
         self._values: dict[str, Any] = {}
         self._unknown: dict[str, Any] = {}
-        self.changed = Signal()  # emit(key)
+        self.changed = Signal()  # emit(key)：需要單一鍵的介面與工作行程
+        self.committed = Signal()  # emit(keys)：套用整批設定一次
+        self.save_requested = Signal()  # emit()：自動儲存未直接寫入磁碟的變更
 
     # ── 讀寫值 ─────────────────────────────────────────
     def get(self, key: str) -> Any:
@@ -121,17 +123,54 @@ class Settings:
         if not validate_value(spec, value):
             raise ValueError(lmsg("app.settings.02", key=key, value=value))
 
-    def set(self, key: str, value: Any) -> None:
-        self.validate(key, value)
-        if self.get(key) == value:
+    def _notify(self, keys: tuple[str, ...], *, request_save: bool = True) -> None:
+        if not keys:
             return
-        self._values[key] = value
-        self.changed.emit(key)
+        # 先讓磁碟與樣式同步，其他訂閱者讀到的都是完成整批變更的結果。
+        if request_save:
+            self.save_requested.emit()
+        self.committed.emit(keys)
+        for key in keys:
+            self.changed.emit(key)
+
+    def set(self, key: str, value: Any) -> None:
+        self.set_many({key: value})
 
     def reset(self, key: str) -> None:
         if key in self._values:
-            del self._values[key]
-            self.changed.emit(key)
+            self.set_many({}, (key,))
+
+    def set_many(
+        self, values: Mapping[str, Any], resets: Iterable[str] = (), *, persist: bool = False
+    ) -> tuple[str, ...]:
+        """整批驗證後才改值；同一個鍵同時有設定與還原時，以設定值優先。
+
+        確認對話框指定 persist 時，先確定寫入成功再通知任何訂閱者；失敗時還原記憶體。
+        """
+        reset_keys = sorted(set(resets) - values.keys())
+        for key in reset_keys:
+            self.get(key)  # 先驗證所有鍵，失敗不留下部分變更
+        for key, value in values.items():
+            self.validate(key, value)
+        original = self._values.copy() if persist else None
+        changed = []
+        for key in reset_keys:
+            if key in self._values:
+                del self._values[key]
+                changed.append(key)
+        for key, value in values.items():
+            if self.get(key) != value:
+                self._values[key] = value
+                changed.append(key)
+        keys = tuple(changed)
+        if keys and original is not None:
+            try:
+                self.save()
+            except BaseException:
+                self._values = original
+                raise
+        self._notify(keys, request_save=not persist)
+        return keys
 
     # ── 檔案 ───────────────────────────────────────────
     def load(self) -> list[str]:
@@ -179,9 +218,8 @@ class Settings:
                 msg = lmsg("app.settings.05", key=key, value=value)
                 log.warning(msg)
                 warnings.append(msg)
-        for key in set(old) | set(self._values):
-            if old.get(key) != self._values.get(key):
-                self.changed.emit(key)
+        keys = sorted(set(old) | set(self._values))
+        self._notify(tuple(key for key in keys if old.get(key) != self._values.get(key)))
         return warnings
 
     def export_values(self) -> dict[str, Any]:
@@ -204,13 +242,15 @@ class Settings:
 
     def adopt_unknown(self) -> None:
         """外掛載入後才註冊的設定項：把先前保留的值撿回來。"""
+        changed = []
         for key in list(self._unknown):
             spec = self.specs.get(key)
             if spec is not None:
                 value = self._unknown.pop(key)
                 if validate_value(spec, value):
                     self._values[key] = value
-                    self.changed.emit(key)
+                    changed.append(key)
+        self._notify(tuple(changed))
 
 
 def write_text(path: Path, text: str) -> None:

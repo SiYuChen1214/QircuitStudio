@@ -10,8 +10,8 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from mpl_toolkits.mplot3d import proj3d
 from mpl_toolkits.mplot3d.axes3d import _Quaternion
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QGuiApplication, QResizeEvent
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
 from qcs.core.viz import (
@@ -22,6 +22,7 @@ from qcs.core.viz import (
     set_bloch_zoom,
 )
 from qcs.gui.metrics import space
+from qcs.gui.motion import _transition_active, workspace_layout_pending
 
 MIN_DEG_PER_PX, MAX_DEG_PER_PX = 0.15, 1.5  # 球很小或很大時，每像素轉的角度不要太極端
 
@@ -76,6 +77,54 @@ def sphere_on_screen(ax) -> tuple[tuple[float, float], float]:
     )
 
 
+class _PanelCanvas(FigureCanvasQTAgg):
+    """版面切換時只畫最後一次尺寸。收起來的圖表等真的需要畫面才更新。"""
+
+    _deferred = False
+    _resize_from: QSize | None = None
+
+    def resizeEvent(self, event) -> None:
+        # 要切回同一個工作區時，QtAds 會先套預設大小，再套使用者的欄寬。
+        # Matplotlib 收到任何一次 resize 都會把整張圖標成過期。已有畫面時，
+        # 先保留原本的繪圖緩衝，等到真正要顯示才通知它最後的尺寸。
+        if self._resize_from is not None or (
+            hasattr(self, "renderer") and _transition_active(self.window())
+        ):
+            if self._resize_from is None:
+                # 隱藏分頁重新出現時 oldSize 可能是無效尺寸，以圖表的實際大小為準。
+                w, h = self.figure.bbox.size / self.device_pixel_ratio
+                self._resize_from = QSize(round(w), round(h))
+            self.update()
+            return
+        super().resizeEvent(event)
+
+    def draw_idle(self) -> None:
+        # QtAds 重排時會連續改尺寸，甚至在面板隱藏前先改一次。此時排入
+        # Matplotlib 的零延遲計時器，會在過場中途把看不到的圖也畫完。
+        self._deferred = not self.isVisible() or _transition_active(self.window())
+        if self._deferred:
+            self.update()
+        else:
+            super().draw_idle()
+
+    def paintEvent(self, event) -> None:
+        # Qt 仍可能把中間尺寸的繪圖事件送到蓋板下。等取最後的快照再畫，
+        # 省下捲軸出現或消失前那一次完整的 Matplotlib 繪製。
+        if (self._deferred or self._resize_from is not None) and workspace_layout_pending(
+            self.window()
+        ):
+            return
+        if self._resize_from is not None:
+            old, self._resize_from = self._resize_from, None
+            if old != self.size() or self.figure.stale:
+                super().resizeEvent(QResizeEvent(self.size(), old))
+        if self._deferred:
+            self._deferred = False
+            # QTAgg 在繪製前會處理待畫的要求，過場取快照時也會經過這裡。
+            super().draw_idle()
+        super().paintEvent(event)
+
+
 class FigureView(QWidget):
     def __init__(self) -> None:
         super().__init__()
@@ -105,7 +154,7 @@ class FigureView(QWidget):
         fig.patch.set_alpha(0)
         for ax in fig.axes:
             ax.patch.set_alpha(0)
-        self.canvas = FigureCanvasQTAgg(fig)
+        self.canvas = _PanelCanvas(fig)
         self.canvas.setStyleSheet("background: transparent;")
         # 畫布依可用空間縮放，不用圖本身的尺寸撐開面板；否則面板比視窗高，
         # 下半部（橫軸）要往下捲才看得到（而且捲軸已隱藏）

@@ -42,6 +42,8 @@ ALL_PANELS = (
     "results.scan",
     "results.transpile",
     "noise.editor",
+    "physics.model",
+    "results.vqe",
 )
 
 
@@ -140,14 +142,14 @@ class WorkspaceStore:
     def _path(self, name: str) -> Path:
         return self.folder / f"{slugify(name)}.json"
 
-    def list_user(self) -> tuple[list[UserWorkspace], list[str]]:
-        """讀全部使用者工作區；壞掉的檔案略過並回傳警告。依名稱排序。"""
-        found: list[UserWorkspace] = []
+    def _records(self) -> tuple[list[tuple[Path, UserWorkspace]], list[str]]:
+        """保留實際來源檔；顯示名稱去特殊字元、截短後不一定對應唯一檔名。"""
+        found: list[tuple[Path, UserWorkspace]] = []
         warnings: list[str] = []
         if not self.folder.is_dir():
             return found, warnings
         for path in sorted(self.folder.glob("*.json")):
-            if path.name == LAST_FILE:
+            if path.name.casefold() == LAST_FILE:
                 continue
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
@@ -157,14 +159,35 @@ class WorkspaceStore:
                 if not isinstance(layout, dict):
                     raise ValueError(lmsg("app.workspaces.03"))
                 overrides = data.get("overrides", {})
-                found.append(UserWorkspace(str(data["name"]), layout, dict(overrides)))
+                found.append((path, UserWorkspace(str(data["name"]), layout, dict(overrides))))
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 warnings.append(lmsg("app.noise_profiles.04", name=path.name, exc=exc))
-        found.sort(key=lambda w: w.name.lower())
+        found.sort(key=lambda item: item[1].name.lower())
         return found, warnings
 
+    def list_user(self) -> tuple[list[UserWorkspace], list[str]]:
+        """讀全部使用者工作區；壞掉的檔案略過並回傳警告。依名稱排序。"""
+        records, warnings = self._records()
+        return [workspace for _, workspace in records], warnings
+
+    def _record(self, name: str) -> tuple[Path, UserWorkspace] | None:
+        return next((item for item in self._records()[0] if item[1].name == name), None)
+
     def get(self, name: str) -> UserWorkspace | None:
-        return next((w for w in self.list_user()[0] if w.name == name), None)
+        record = self._record(name)
+        return record[1] if record else None
+
+    @staticmethod
+    def _write(path: Path, workspace: UserWorkspace) -> None:
+        write_json(
+            path,
+            {
+                "format_version": FORMAT_VERSION,
+                "name": workspace.name,
+                "layout": workspace.layout,
+                "overrides": workspace.overrides,
+            },
+        )
 
     def save(
         self, name: str, layout: dict[str, Any], overrides: dict[str, Any] | None = None
@@ -173,31 +196,39 @@ class WorkspaceStore:
         if name in self.reserved():
             raise ValueError(lmsg("app.workspaces.04", name=name))
         path = self._path(name)
-        write_json(
-            path,
-            {
-                "format_version": FORMAT_VERSION,
-                "name": name,
-                "layout": layout,
-                "overrides": overrides or {},
-            },
-        )
+        record = self._record(name)
+        if record is not None:
+            path = record[0]  # 只覆寫使用者依完整名稱選定的那一份
+        elif path.exists() or path.is_symlink():
+            # 不同名稱撞到同一個檔案，或該檔案無法讀取；都不能當成全新工作區。
+            raise ValueError(lmsg("app.workspaces.06", new=path.stem))
+        self._write(path, UserWorkspace(name, layout, overrides or {}))
         self.changed.emit()
         return path
 
     def delete(self, name: str) -> None:
-        self._path(name).unlink(missing_ok=True)
-        self.changed.emit()
+        record = self._record(name)
+        if record is not None:
+            record[0].unlink(missing_ok=True)
+            self.changed.emit()
 
     def rename(self, old: str, new: str) -> None:
         new = new.strip()
-        workspace = self.get(old)
-        if workspace is None:
+        record = self._record(old)
+        if record is None:
             raise ValueError(lmsg("app.workspaces.05", old=old))
         if new == old:
             return
         if self.get(new) is not None or new in self.reserved():
             raise ValueError(lmsg("app.workspaces.06", new=new))
-        self.save(new, workspace.layout, workspace.overrides)
-        self._path(old).unlink(missing_ok=True)
+        source, workspace = record
+        target = self._path(new)
+        # Windows 只改大小寫、或兩名稱清理後相同，必須直接更新內容，不能再刪原檔。
+        same_file = target.exists() and target.samefile(source)
+        if not same_file and (target.exists() or target.is_symlink()):
+            raise ValueError(lmsg("app.workspaces.06", new=target.stem))
+        renamed = UserWorkspace(new, workspace.layout, workspace.overrides)
+        self._write(source if same_file else target, renamed)
+        if not same_file:
+            source.unlink(missing_ok=True)
         self.changed.emit()

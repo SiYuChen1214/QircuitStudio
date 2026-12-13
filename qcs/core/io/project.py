@@ -22,6 +22,7 @@ from qcs.core.messages import lmsg
 from qcs.core.model.circuit import MAX_QUBITS, CircuitModel
 from qcs.core.model.experiment import Experiment
 from qcs.core.noise.profile_io import profile_from_dict, profile_to_dict
+from qcs.core.physics.hamiltonian import HamiltonianSpec, spec_from_dict, spec_to_dict
 
 EXTENSION = ".qcs"
 APP_NAME = "Qircuit Studio"
@@ -34,6 +35,7 @@ class Project:
     experiment: Experiment
     # 逐步檢視的斷點、斷言等（第 6 版）；舊檔案沒有，就是空的預設
     inspector: checks.InspectorData = field(default_factory=checks.InspectorData)
+    hamiltonian: HamiltonianSpec | None = None
 
 
 def experiment_to_dict(exp: Experiment) -> dict[str, Any]:
@@ -88,6 +90,7 @@ def to_dict(project: Project, app_version: str = "") -> dict[str, Any]:
         "app_version": app_version,
         "circuit": project.model.snapshot(),
         "experiment": experiment_to_dict(project.experiment),
+        **({"hamiltonian": spec_to_dict(project.hamiltonian)} if project.hamiltonian else {}),
         # 沒有任何內容就不寫這個欄位：只用到基本功能的專案檔和第 5 版長得一樣
         **(
             {"inspector": checks.to_dict(project.inspector)}
@@ -125,9 +128,10 @@ def from_dict(data: dict[str, Any]) -> Project:
         checked.next_id = max(model.next_id, 1 + max((op.id for op in model.operations), default=0))
         experiment = experiment_from_dict(data.get("experiment", {}))
         inspector = checks.from_dict(data.get("inspector"))
+        hamiltonian = spec_from_dict(data["hamiltonian"]) if "hamiltonian" in data else None
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
         raise FormatError(lmsg("core.io.project.01", exc=exc)) from exc
-    return Project(checked, experiment, inspector)
+    return Project(checked, experiment, inspector, hamiltonian)
 
 
 def save_project(path: Path, project: Project, app_version: str = "") -> None:

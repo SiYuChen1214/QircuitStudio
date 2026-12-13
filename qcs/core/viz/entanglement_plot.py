@@ -25,7 +25,7 @@ MARKERS_UP_TO = 80  # 步驟比這多就不畫點（點會擠成一條粗線）
 
 def _palette(tokens: Mapping[str, Any]) -> tuple[str, str]:
     """理想、雜訊的顏色：和直方圖同兩格。"""
-    return tokens["color.accent"], tokens["gate.multi"]
+    return tokens["chart.ideal"], tokens["chart.noisy"]
 
 
 def _draw(ax, curve: EntanglementCurve, measure: str, color: str, style: str, label: str) -> None:

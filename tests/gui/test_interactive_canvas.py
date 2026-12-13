@@ -1,15 +1,14 @@
-"""互動元件（第三批）：步驟條、放置提示的磁吸滑動、扇形選單。"""
+"""互動元件（第三批）：步驟條、放置提示的磁吸滑動與畫布操作。"""
 
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QApplication, QGraphicsRectItem, QSlider
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QContextMenuEvent
+from PySide6.QtWidgets import QApplication, QGraphicsRectItem, QMenu, QSlider
 
 from qcs.app.edits import AddOperation
 from qcs.gui.canvas.snap_glide import SnapGlide
-from qcs.gui.widgets.radial_menu import RadialMenu
 from qcs.gui.widgets.step_track import StepTrack
 
 pytestmark = pytest.mark.gui
@@ -133,73 +132,6 @@ def test_hiding_the_hint_resets_the_glide(gui) -> None:
     assert view.snap_glide.offset() == QPointF(0, 0)
 
 
-# ── 扇形選單 ───────────────────────────────────────────
-ITEMS = [(g, g.upper()) for g in ("h", "x", "y", "z", "s", "t", "cx", "rz")]
-
-
-def make_radial(gui, qtbot) -> RadialMenu:
-    menu = RadialMenu(ITEMS, gui.ctx)
-    qtbot.addWidget(menu)
-    menu.popup_at(QPoint(400, 300))
-    return menu
-
-
-def test_each_sector_is_found_at_its_center_and_the_center_cancels(gui, qtbot) -> None:
-    menu = make_radial(gui, qtbot)
-    for i in range(len(ITEMS)):
-        assert menu._sector_at(menu.sector_center(i)) == i
-    center = QPointF(menu.width() / 2, menu.height() / 2)
-    assert menu._sector_at(center) is None  # 圓心：取消區
-    assert menu._sector_at(QPointF(2, 2)) is None  # 圓外（方框的角落）
-
-
-def test_the_first_sector_is_at_the_top_and_they_go_clockwise(gui, qtbot) -> None:
-    menu = make_radial(gui, qtbot)
-    top = menu.sector_center(0)
-    assert top.y() < menu.height() / 2 and abs(top.x() - menu.width() / 2) < 1.0
-    second = menu.sector_center(1)
-    assert second.x() > menu.width() / 2  # 順時針：第二個在右邊
-
-
-def test_clicking_a_sector_chooses_it(gui, qtbot) -> None:
-    menu = make_radial(gui, qtbot)
-    got: list[str] = []
-    menu.chosen.connect(got.append)
-    pos = menu.sector_center(3).toPoint()
-    qtbot.mouseMove(menu, pos)
-    assert menu.hovered() == 3
-    qtbot.mouseClick(menu, Qt.MouseButton.LeftButton, pos=pos)
-    assert got == ["z"] and not menu.isVisible()
-
-
-def test_clicking_the_center_or_pressing_escape_cancels(gui, qtbot) -> None:
-    menu = make_radial(gui, qtbot)
-    cancelled: list[int] = []
-    chosen: list[str] = []
-    menu.cancelled.connect(lambda: cancelled.append(1))
-    menu.chosen.connect(chosen.append)
-    qtbot.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.rect().center())
-    assert cancelled == [1] and chosen == []
-    menu2 = make_radial(gui, qtbot)
-    menu2.cancelled.connect(lambda: cancelled.append(2))
-    qtbot.keyClick(menu2, Qt.Key.Key_Escape)
-    assert cancelled == [1, 2]
-
-
-def test_number_keys_and_arrows_work_from_the_keyboard(gui, qtbot) -> None:
-    menu = make_radial(gui, qtbot)
-    got: list[str] = []
-    menu.chosen.connect(got.append)
-    qtbot.keyClick(menu, Qt.Key.Key_5)
-    assert got == ["s"]
-    menu2 = make_radial(gui, qtbot)
-    menu2.chosen.connect(got.append)
-    qtbot.keyClick(menu2, Qt.Key.Key_Right)
-    qtbot.keyClick(menu2, Qt.Key.Key_Right)
-    qtbot.keyClick(menu2, Qt.Key.Key_Return)
-    assert got == ["s", "x"]
-
-
 # ── 接到畫布 ───────────────────────────────────────────
 def canvas(gui):
     from qcs.gui.canvas.view import CircuitView
@@ -207,71 +139,70 @@ def canvas(gui):
     return gui.window.docking.docks["circuit.canvas"].widget().findChild(CircuitView)
 
 
-def test_choosing_a_gate_places_it_on_the_cell_where_the_menu_was_opened(gui, qtbot) -> None:
+def test_stale_radial_bindings_do_not_restore_the_command_or_hide_neighbors(gui) -> None:
+    from qcs.gui.widgets.ribbon import RibbonButton
+
+    retired = "circuit.radial_menu"
+    ctx = gui.ctx
+    ctx.settings.set("ribbon.custom", ["file.save", retired, "edit.undo"])
+    ctx.keymap.replace(
+        {"file.save": ["Ctrl+Alt+F7"], retired: ["Ctrl+Alt+F7"], "edit.undo": ["Ctrl+Alt+F8"]}
+    )
+    assert ctx.commands.get(retired) is None
+    actions = gui.window.actions.actions
+    assert retired not in actions
+    assert "Ctrl+Alt+F7" not in ctx.keymap.conflicts()
+    assert actions["file.save"].shortcut().toString() == "Ctrl+Alt+F7"
+    assert actions["edit.undo"].shortcut().toString() == "Ctrl+Alt+F8"
+    for mode in ("full", "compact"):
+        ctx.settings.set("ribbon.mode", mode)
+        ribbon = gui.window.toolbar.ribbon
+        assert retired not in ribbon._command_ids()
+        page = ribbon._page_widgets["home"]
+        ids = [b.property("commandId") for b in page.findChildren(RibbonButton)]
+        start = ids.index("file.save")
+        assert ids[start : start + 2] == ["file.save", "edit.undo"]
+
+
+def test_middle_click_is_inert_and_right_click_still_edits_gates(gui, qtbot, monkeypatch) -> None:
     view = canvas(gui)
-    view.resize(600, 300)
-    pos = view.mapFromScene(QPointF(150, 70))  # 場景裡第 1 條線附近
-    _column, qubit = view.drop_target(pos)
-    menu = view.open_radial_menu(pos)
-    assert menu is not None and menu.isVisible()
-    menu.chosen.emit("h")
-    ops = gui.ctx.document.model.operations
-    assert [o.gate for o in ops] == ["h"] and ops[0].qubits == (qubit,)
-    menu.close()
-
-
-def test_a_gate_that_does_not_fit_is_explained_not_a_crash(gui, qtbot, monkeypatch) -> None:
-    view = canvas(gui)
-    errors: list[str] = []
-    monkeypatch.setattr(gui.ctx, "report_error", lambda where, exc: errors.append(where))
-    while gui.ctx.document.model.num_qubits > 1:
-        gui.ctx.run_command("circuit.remove_qubit")
-    view._radial_chosen("cx", 0, 0)  # 一個位元放不下 CNOT
-    assert errors == ["canvas.radial"] and gui.ctx.document.model.operations == []
-
-
-def test_middle_click_on_empty_space_opens_it_but_not_on_a_gate(gui, qtbot) -> None:
-    view = canvas(gui)
-    view.resize(600, 300)
-    view.show()
+    view.drop_gate("h", column=0, qubit=0)
     QApplication.processEvents()
-    empty = QPoint(300, 100)
-
-    def middle(pos):
-        event = QMouseEvent(
-            QEvent.Type.MouseButtonPress, QPointF(pos), view.viewport().mapToGlobal(QPointF(pos)),
-            Qt.MouseButton.MiddleButton, Qt.MouseButton.MiddleButton, Qt.KeyboardModifier.NoModifier,
-        )  # fmt: skip
-        QApplication.sendEvent(view.viewport(), event)
-
-    gui.ctx.document.execute(AddOperation("h", (0,)))
-    op_id = gui.ctx.document.model.operations[0].id
+    doc = gui.ctx.document
+    revision = doc.revision
+    op_id = doc.model.operations[0].id
     on_gate = view.mapFromScene(view.scene_.op_items[op_id][0].sceneBoundingRect().center())
-    view._radial = None
-    middle(on_gate)
-    assert view._radial is None  # 點在閘上：不開
-    middle(empty)
-    assert view._radial is not None and view._radial.isVisible()
-    view._radial.close()
+    empty = view.mapFromScene(QPointF(150, 25))
+    assert view.op_at(on_gate) == op_id and view.op_at(empty) is None
+    for point in (on_gate, empty):
+        qtbot.mousePress(view.viewport(), Qt.MouseButton.MiddleButton, pos=point)
+        assert QApplication.activePopupWidget() is None
+        qtbot.mouseRelease(view.viewport(), Qt.MouseButton.MiddleButton, pos=point)
+        assert QApplication.activePopupWidget() is None
+        assert doc.revision == revision and gui.ctx.selection.ids == {op_id}
 
+    # 送出真正的右鍵選單事件，只攔截阻塞式的選單等待，不替換選單的內容或動作。
+    gui.ctx.selection.clear()
+    shown = []
 
-def test_the_radial_menu_is_also_a_command_and_the_context_menu_is_unchanged(gui) -> None:
-    view = canvas(gui)
-    assert gui.ctx.commands.get("circuit.radial_menu") is not None
-    view._radial = None
-    assert gui.ctx.run_command("circuit.radial_menu")
-    assert view._radial is not None
-    view._radial.close()
-    menu = view.build_context_menu(None)  # 右鍵選單照舊
-    assert any(a.text() for a in menu.actions())
+    class ContextMenu(QMenu):
+        def exec(self, _pos):
+            shown.append(self)
 
-
-def test_the_radial_gates_all_exist_in_the_gate_registry(gui) -> None:
-    from qcs.gui.canvas.view import CircuitView
-
-    view = canvas(gui)
-    gates = [g for g, _label in view.radial_items()]
-    assert gates == list(CircuitView.RADIAL_GATES)
+    monkeypatch.setattr("qcs.gui.canvas.view.QMenu", ContextMenu)
+    event = QContextMenuEvent(
+        QContextMenuEvent.Reason.Mouse, on_gate, view.viewport().mapToGlobal(on_gate)
+    )
+    view.contextMenuEvent(event)
+    (menu,) = shown
+    assert gui.ctx.selection.ids == {op_id}
+    title = gui.ctx.command_title(gui.ctx.commands.get("circuit.duplicate"))
+    duplicate = next(action for action in menu.actions() if action.text() == title)
+    assert duplicate.isEnabled()
+    duplicate.trigger()
+    assert [op.gate for op in doc.model.operations] == ["h", "h"]
+    assert gui.ctx.run_command("edit.undo")
+    assert [op.id for op in doc.model.operations] == [op_id]
 
 
 # ── 閘清單「最近使用」固定高度 ─────────────────────────────

@@ -142,3 +142,82 @@ def test_spinbox_text_keeps_its_distance_from_the_frame_and_follows_density(gui)
 def test_table_corner_button_and_scroll_corner_are_transparent(gui) -> None:
     css = gui.theme.stylesheet
     assert "QTableCornerButton::section" in css and "QAbstractScrollArea::corner" in css
+
+
+def test_installed_ui_choice_beats_brand_but_not_explicit_roles_or_user_themes(themed, monkeypatch):
+    from qcs.app.style.themes import ThemeSpec
+
+    installed = ["Inter", "Noto Sans TC", "Georgia", "Segoe UI", "Microsoft JhengHei"]
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_: installed))
+    ctx, theme = themed
+    ctx.settings.set("appearance.motion", "off")
+    ctx.settings.set("appearance.theme", "clay-dark")
+    key = "appearance.font_ui"
+    assert theme.tokens["font.sans"] == QApplication.font().families()[0] == "Inter"
+    for family in ("Segoe UI", "Microsoft JhengHei"):
+        ctx.settings.set(key, family)
+        assert theme.tokens["font.sans"] == QApplication.font().families()[0] == family
+        assert theme.tokens["font.cjk"] == theme.tokens["font.cjk.serif"] == "Noto Sans TC"
+        assert theme.tokens["font.display"] == theme.tokens["font.headline"] == "Georgia"
+
+    custom = ThemeSpec("personal", "dark", builtin=False, overrides={"font.ui.prefer": "Inter"})
+    assert engine.tokens_from_settings(ctx, custom)["font.ui.prefer"] == "Inter"
+    override = engine.tokens_from_settings(ctx, snippet_tokens={"font.ui.prefer": "Segoe UI"})
+    assert override["font.ui.prefer"] == "Segoe UI"
+
+    ctx.settings.set(key, "Font from another PC")
+    assert ctx.settings.get(key) == "Font from another PC"
+    assert theme.tokens["font.sans"] == QApplication.font().families()[0] == "Inter"
+    ctx.settings.set(key, "Segoe UI")
+    ctx.settings.reset(key)
+    assert theme.tokens["font.sans"] == QApplication.font().families()[0] == "Inter"
+
+
+def test_cjk_matches_clay_without_overriding_manual_or_explicit_theme_fonts(themed, monkeypatch):
+    from qcs.app.style.themes import ThemeSpec
+
+    installed = [
+        "Arial",
+        "Inter",
+        "Noto Sans TC",
+        "IBM Plex Sans TC",
+        "Microsoft JhengHei",
+        "PMingLiU",
+    ]
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_: installed))
+    traditional = QFontDatabase.WritingSystem.TraditionalChinese
+    monkeypatch.setattr(
+        QFontDatabase,
+        "writingSystems",
+        staticmethod(lambda family: [traditional] if family == "Microsoft JhengHei" else []),
+    )
+    ctx, theme = themed
+    ctx.settings.set("appearance.motion", "off")
+    ctx.settings.set("appearance.font_ui", "Arial")
+    blank = ThemeSpec("plain", "dark", builtin=False)
+    for expected in ("Noto Sans TC", "IBM Plex Sans TC"):
+        for spec in (
+            engine.BUILTIN_THEMES["clay-dark"],
+            engine.BUILTIN_THEMES["studio-light"],
+            blank,
+        ):
+            tokens = theme.preview_tokens(spec)
+            assert tokens["font.ui"] == "Arial"
+            assert tokens["font.cjk"] == tokens["font.cjk.serif"] == expected
+        installed.remove(expected)
+    explicit = ThemeSpec(
+        "custom",
+        "dark",
+        builtin=False,
+        overrides={
+            "font.cjk.prefer": "Missing, Microsoft JhengHei",
+            "font.cjk.serif.prefer": "PMingLiU",
+        },
+    )
+    tokens = theme.preview_tokens(explicit)
+    assert tokens["font.cjk"] == "Microsoft JhengHei"
+    assert tokens["font.cjk.serif"] == "PMingLiU"
+    installed.append("Noto Sans TC")
+    ctx.settings.set("appearance.font_ui", "Microsoft JhengHei")
+    assert theme.preview_tokens(blank)["font.cjk"] == "Microsoft JhengHei"
+    assert theme.preview_tokens(engine.BUILTIN_THEMES["clay-dark"])["font.cjk"] == "Noto Sans TC"

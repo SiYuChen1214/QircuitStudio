@@ -88,7 +88,11 @@ def test_dialog_has_the_phase_colors_row_and_reset_restores_the_default(gui, qtb
     dialog = AppearanceDialog(gui.ctx, gui.window)
     qtbot.addWidget(dialog)
     dialog.phase_colors._buttons["fixed"].click()
+    assert gui.ctx.settings.get("appearance.phase_colors") == "theme"
+    dialog.confirm_button.click()
     assert gui.ctx.settings.get("appearance.phase_colors") == "fixed"
     dialog.reset_all(confirm=False)
+    assert gui.ctx.settings.get("appearance.phase_colors") == "fixed"
+    dialog.confirm_button.click()
     assert gui.ctx.settings.get("appearance.phase_colors") == "theme"
     assert dialog.phase_colors.value == "theme"

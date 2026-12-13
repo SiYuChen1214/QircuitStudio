@@ -1,0 +1,534 @@
+"""哈密頓量、能階掃描與時間演化；數值工作交由背景行程。"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from qcs.app.edits import ReplaceCircuit
+from qcs.app.paths import free_path
+from qcs.app.physics_model import model_of
+from qcs.core.analysis.pauli_expr import MAX_TERMS, MAX_TEXT
+from qcs.core.io.exports import write_csv
+from qcs.core.physics.hamiltonian import MAX_QUBITS, MODELS, HamiltonianSpec, preview_terms
+from qcs.core.physics.service import ModelRequest, calculate
+from qcs.core.sim.service import SimCancelled
+from qcs.core.sim.worker import WorkerError, WorkerProcess
+from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, space
+from qcs.gui.widgets.flow_layout import FlowLayout
+
+if TYPE_CHECKING:
+    from qcs.app.context import AppContext
+
+_JOBS: set[PhysicsJob] = set()
+_MAX_SUBSYSTEM_TEXT = 64
+
+
+def wait_for_model_jobs() -> None:
+    for job in tuple(_JOBS):
+        job.requestInterruption()
+    for job in tuple(_JOBS):
+        job.wait(7000)
+
+
+class PhysicsJob(QThread):
+    result = Signal(str, int, object)
+    failed = Signal(int, object)
+    cancelled = Signal(int)
+    USE_PROCESS = True
+
+    def __init__(self, request: ModelRequest, version: int) -> None:
+        super().__init__()
+        self.request, self.version = request, version
+
+    def run(self) -> None:
+        worker = None
+        try:
+            if self.USE_PROCESS:
+                worker = WorkerProcess(warm=False)
+                value = worker.run_blocking(
+                    "qcs.core.physics.service:calculate",
+                    (self.request,),
+                    cancelled=self.isInterruptionRequested,
+                )
+            else:
+                value = calculate(self.request, cancelled=self.isInterruptionRequested)
+            if self.isInterruptionRequested():
+                self.cancelled.emit(self.version)
+            else:
+                self.result.emit(self.request.kind, self.version, value)
+        except SimCancelled:
+            self.cancelled.emit(self.version)
+        except Exception as exc:
+            self.failed.emit(self.version, exc)
+        finally:
+            if worker is not None:
+                worker.stop()
+
+
+class ModelPanel(QWidget):
+    def __init__(self, ctx: AppContext) -> None:
+        super().__init__()
+        self.setObjectName("ModelPanel")
+        self.ctx = ctx
+        self.store = model_of(ctx)
+        self._job: PhysicsJob | None = None
+        self._version = 0
+        self._figure = None
+        self._curve = None
+        self._rows: list[list[str]] = []
+        self._loading = False
+        self._committing = False
+        tr = ctx.tr
+        ctx.services["phase8_model_panel"] = self
+        app = QApplication.instance()
+        if app is not None and not app.property("qcsModelCleanupBound"):
+            app.aboutToQuit.connect(wait_for_model_jobs)
+            app.setProperty("qcsModelCleanupBound", True)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setObjectName("ModelScroll")
+        self.status = QLabel(tr("physics.idle"))
+        self.status.setObjectName("ModelStatus")
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.status)
+        layout.addWidget(scroll)
+        self._scroll = scroll
+        body = QWidget()
+        scroll.setWidget(body)
+        outer = QVBoxLayout(body)
+        outer.setSpacing(space(ctx, 2))
+        self.buttons: dict[str, QPushButton] = {}
+        buttons = FlowLayout(spacing=space(ctx, 1))
+        outer.addLayout(buttons)
+        for action in ("ground", "scan", "entropy", "circuit", "export", "cancel"):
+            button = QPushButton(tr(f"physics.action.{action}"))
+            button.setObjectName(f"ModelAction{action.title()}")
+            button.setToolTip(tr(f"physics.action.{action}.tip"))
+            button.clicked.connect(lambda _checked=False, a=action: ctx.run_command(f"physics.{a}"))
+            self.buttons[action] = button
+            buttons.addWidget(button)
+        self.chart = QVBoxLayout()
+        outer.addLayout(self.chart)
+        form = self._form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        outer.addLayout(form)
+        self.kind = QComboBox()
+        for key in MODELS:
+            self.kind.addItem(tr(f"physics.kind.{key}"), key)
+        self.qubits = self._integer(1, MAX_QUBITS, 4)
+        self.j = self._number(1)
+        self.h = self._number(1)
+        self.g = self._number(1)
+        self.periodic = QCheckBox(tr("physics.periodic"))
+        self._precision_errors: dict[QDoubleSpinBox, str] = {}
+        self.expr = QLineEdit()
+        # 多留一字才分得出超長貼上和剛好達到上限，避免把截斷的前綴當成有效輸入。
+        self.expr.setMaxLength(MAX_TEXT + 1)
+        self.expr.setPlaceholderText(r"-Z_0 Z_1 - 0.5\,X_0")
+        self.preview = QPlainTextEdit()
+        self.preview.setReadOnly(True)
+        self.preview.setMaximumBlockCount(MAX_TERMS)
+        self.preview.setMaximumHeight(self.fontMetrics().lineSpacing() * 5)
+        for key, widget in (
+            ("kind", self.kind),
+            ("qubits", self.qubits),
+            ("j", self.j),
+            ("h", self.h),
+            ("g", self.g),
+            ("boundary", self.periodic),
+            ("expression", self.expr),
+            ("terms", self.preview),
+        ):
+            widget.setObjectName(f"Model{key.title()}")
+            form.addRow(tr(f"physics.field.{key}"), widget)
+
+        self.parameter = QComboBox()
+        self.parameter.addItems(["h", "J", "g"])
+        self.start_at = self._number(0)
+        self.stop = self._number(2)
+        self.samples = self._integer(2, 101, 21)
+        self.levels = self._integer(1, 24, 3)
+        self.method = QComboBox()
+        for key in ("exact", "lie", "suzuki"):
+            self.method.addItem(tr(f"physics.method.{key}"), key)
+        self.steps = self._integer(1, 128, 8)
+        self.initial = QLineEdit()
+        self.initial.setMaxLength(MAX_QUBITS + 1)
+        self.initial.setPlaceholderText(tr("physics.initial_hint"))
+        self.subsystem = QLineEdit("0")
+        self.subsystem.setMaxLength(_MAX_SUBSYSTEM_TEXT + 1)
+        for key, widget in (
+            ("parameter", self.parameter),
+            ("start", self.start_at),
+            ("stop", self.stop),
+            ("samples", self.samples),
+            ("levels", self.levels),
+            ("method", self.method),
+            ("steps", self.steps),
+            ("initial", self.initial),
+            ("subsystem", self.subsystem),
+        ):
+            widget.setObjectName(f"Model{key.title()}")
+            form.addRow(tr(f"physics.field.{key}"), widget)
+
+        for widget in (self.kind, self.qubits, self.j, self.h, self.g, self.periodic, self.expr):
+            if isinstance(widget, QComboBox):
+                signal = widget.currentIndexChanged
+            elif isinstance(widget, QCheckBox):
+                signal = widget.toggled
+            elif isinstance(widget, QLineEdit):
+                signal = widget.textChanged
+            else:
+                signal = widget.valueChanged
+            signal.connect(self._on_model_edited)
+        for widget in (
+            self.parameter,
+            self.start_at,
+            self.stop,
+            self.samples,
+            self.levels,
+            self.method,
+            self.steps,
+            self.initial,
+            self.subsystem,
+        ):
+            if isinstance(widget, QComboBox):
+                signal = widget.currentIndexChanged
+            elif isinstance(widget, QLineEdit):
+                signal = widget.textChanged
+            else:
+                signal = widget.valueChanged
+            signal.connect(self._invalidate)
+        self.kind.currentIndexChanged.connect(self._preset_defaults)
+        self.destroyed.connect(self.store.changed.connect(self._load))
+        self.destroyed.connect(ctx.document.changed.connect(self._document_changed))
+        theme = ctx.services.get("theme")
+        if theme is not None:
+            theme.changed.connect(self._redraw)
+        self._document_version = ctx.document.revision
+        self._load()
+
+    @staticmethod
+    def _number(value: float) -> QDoubleSpinBox:
+        control = QDoubleSpinBox()
+        control.setRange(-10000, 10000)
+        control.setDecimals(6)
+        control.setValue(value)
+        return control
+
+    @staticmethod
+    def _integer(lo: int, hi: int, value: int) -> QSpinBox:
+        control = QSpinBox()
+        control.setRange(lo, hi)
+        control.setValue(value)
+        return control
+
+    def _spec(self) -> HamiltonianSpec:
+        kind = str(self.kind.currentData())
+        expression = self.expr.text()
+        if kind != "custom" and len(expression) > MAX_TEXT:
+            # 切回內建模型時，不讓隱藏的無效草稿覆寫先前的自訂式子。
+            expression = (self.store.spec or HamiltonianSpec()).expression
+        return HamiltonianSpec(
+            kind,
+            self.qubits.value(),
+            self.j.value(),
+            self.h.value(),
+            self.g.value(),
+            self.periodic.isChecked(),
+            expression,
+        )
+
+    def _load(self) -> None:
+        if self._committing:
+            return
+        spec = self.store.spec or HamiltonianSpec()
+        self._loading = True
+        self.kind.setCurrentIndex(self.kind.findData(spec.kind))
+        self.qubits.setValue(spec.qubits)
+        self._precision_errors.clear()
+        for name, field, value in (
+            ("j", self.j, spec.J),
+            ("h", self.h, spec.h),
+            ("g", self.g, spec.g),
+        ):
+            # 不讓原本的六位小數與 ±10000 上限改寫從專案讀進來的係數。
+            decimals = -Decimal(str(value)).as_tuple().exponent
+            field.setDecimals(max(6, min(323, decimals)))
+            field.setRange(min(-10000, value), max(10000, value))
+            field.setValue(value)
+            if field.value() != value:
+                self._precision_errors[field] = self.ctx.tr(
+                    "physics.precision_error",
+                    field=self.ctx.tr(f"physics.field.{name}"),
+                    value=str(value),
+                )
+        self.periodic.setChecked(spec.periodic)
+        self.expr.setText(spec.expression)
+        self._loading = False
+        self._invalidate()
+        self._save_preview(commit=False)
+
+    def _document_changed(self, revision: int) -> None:
+        if revision != self._document_version:
+            self._document_version = revision
+            self._invalidate()
+
+    def _preset_defaults(self) -> None:
+        if not self._loading and self.kind.currentData() == "longitudinal" and self.h.value() == 1:
+            # 與論文中使用的橫場幅度一致；使用者已手改時不覆寫。
+            self.h.setValue(0.7)
+
+    def _on_model_edited(self) -> None:
+        if not self._loading:
+            self._precision_errors.pop(self.sender(), None)
+            self._invalidate()
+            self._save_preview()
+
+    def _invalidate(self) -> None:
+        if self._loading:
+            return
+        self._version += 1
+        if self._job is not None:
+            self._job.requestInterruption()
+        self._rows = []
+        self._curve = None
+        if self._figure is not None:
+            self.chart.removeWidget(self._figure)
+            self._figure.deleteLater()
+            self._figure = None
+        self.status.setText(self.ctx.tr("physics.idle"))
+        self._sync()
+
+    def _save_preview(self, *, commit: bool = True) -> bool:
+        if self._precision_errors:
+            self.preview.clear()
+            self.status.setText(next(iter(self._precision_errors.values())))
+            return False
+        spec = self._spec()
+        try:
+            terms = preview_terms(spec)
+        except ValueError as exc:
+            self.preview.clear()
+            self.status.setText(self.ctx.tr("physics.invalid_preview", reason=str(exc)))
+            return False
+        self.preview.setPlainText("\n".join(f"{coeff:+.8g}  {word}" for word, coeff in terms))
+        if commit:
+            self._committing = True
+            try:
+                self.store.set(spec)
+            finally:
+                self._committing = False
+        return True
+
+    def _sync(self) -> None:
+        running = self._job is not None
+        for action in ("ground", "scan", "entropy", "circuit"):
+            self.buttons[action].setEnabled(not running)
+        self.buttons["entropy"].setEnabled(not running and self.qubits.value() > 1)
+        self.buttons["scan"].setEnabled(not running and self.kind.currentData() != "custom")
+        self.buttons["circuit"].setEnabled(not running and self.method.currentData() != "exact")
+        self.buttons["export"].setEnabled(bool(self._rows))
+        self.buttons["cancel"].setEnabled(running and self._job.version == self._version)
+        custom = self.kind.currentData() == "custom"
+        self._form.setRowVisible(self.expr, custom)
+        for widget in (self.j, self.h, self.periodic, self.start_at, self.parameter, self.levels):
+            self._form.setRowVisible(widget, not custom or widget in self._precision_errors)
+        self._form.setRowVisible(self.steps, self.method.currentData() != "exact")
+        self._form.setRowVisible(
+            self.g,
+            self.kind.currentData() in ("cluster", "longitudinal")
+            or self.g in self._precision_errors,
+        )
+
+    def start(self, action: str) -> None:
+        if action == "cancel":
+            if self._job is not None and self._job.version == self._version:
+                # 即使結果訊號已在 GUI 佇列內，取消之後也不能取代目前的電路。
+                self._version += 1
+                self._job.requestInterruption()
+                self.status.setText(self.ctx.tr("physics.cancelled"))
+                self._sync()
+            return
+        if action == "export":
+            self.export()
+            return
+        if (
+            self._job is not None
+            or not self.buttons[action].isEnabled()
+            or not self._save_preview()
+        ):
+            return
+        tr = self.ctx.tr
+        spec = self._spec()
+        subsystem = (0,)
+        initial = self.initial.text().strip()
+        if action == "entropy":
+            try:
+                subsystem = tuple(int(part.strip()) for part in self.subsystem.text().split(","))
+                if not (
+                    len(self.subsystem.text()) <= _MAX_SUBSYSTEM_TEXT
+                    and 0 < len(subsystem) < spec.qubits
+                    and len(set(subsystem)) == len(subsystem)
+                    and all(0 <= i < spec.qubits for i in subsystem)
+                ):
+                    raise ValueError
+            except ValueError:
+                self.status.setText(tr("physics.subsystem_error"))
+                return
+            if len(self.initial.text()) > MAX_QUBITS or (
+                initial and (len(initial) != spec.qubits or set(initial) - {"0", "1"})
+            ):
+                self.status.setText(tr("physics.initial_error"))
+                return
+        if action == "scan" and self.start_value == self.stop.value():
+            self.status.setText(tr("physics.range_error"))
+            return
+        if action == "scan" and self.parameter.currentText() == "g" and spec.kind == "transverse":
+            self.status.setText(tr("physics.parameter_error"))
+            return
+        self._invalidate()
+        job = PhysicsJob(
+            ModelRequest(
+                spec,
+                action,
+                self.parameter.currentText(),
+                self.start_value,
+                self.stop.value(),
+                self.samples.value(),
+                min(self.levels.value(), 1 << spec.qubits),
+                str(self.method.currentData()),
+                self.steps.value(),
+                subsystem,
+                initial,
+            ),
+            self._version,
+        )
+        self._job = job
+        _JOBS.add(job)
+        job.finished.connect(self._finished)
+        job.finished.connect(lambda: _JOBS.discard(job))
+        job.finished.connect(job.deleteLater)
+        self.destroyed.connect(job.requestInterruption)
+        job.result.connect(self._on_result)
+        job.failed.connect(self._on_error)
+        job.cancelled.connect(self._on_cancelled)
+        self.status.setText(tr("physics.running"))
+        self._scroll.verticalScrollBar().setValue(0)
+        self._sync()
+        job.start()
+
+    @property
+    def start_value(self) -> float:
+        return self.start_at.value()
+
+    def _finished(self) -> None:
+        self._job = None
+        self._sync()
+
+    def _on_error(self, version: int, exc: Exception) -> None:
+        if version == self._version:
+            # 工作行程已把已知的錯誤翻譯；不把 traceback 或例外類別顯示在面板上。
+            message = str(exc)
+            if isinstance(exc, WorkerError) and message.startswith(
+                ("ValueError: ", "PauliExprError: ")
+            ):
+                message = message.split(": ", 1)[1]
+            elif not isinstance(exc, ValueError):
+                message = self.ctx.tr("physics.failed")
+            self.status.setText(message)
+
+    def _on_cancelled(self, version: int) -> None:
+        if version == self._version:
+            self.status.setText(self.ctx.tr("physics.cancelled"))
+
+    def _on_result(self, kind: str, version: int, result) -> None:
+        if version != self._version:
+            return
+        if kind == "ground":
+            energy, gap = result
+            self.status.setText(
+                self.ctx.tr("physics.ground_result", energy=f"{energy:.10g}", gap=f"{gap:.10g}")
+            )
+        elif kind == "circuit":
+            self.ctx.document.execute(ReplaceCircuit(result))
+            self.status.setText(self.ctx.tr("physics.circuit_result"))
+        else:
+            self._plot(kind, *result)
+            self.status.setText(self.ctx.tr("physics.done"))
+
+    def _redraw(self) -> None:
+        if self._curve is not None:
+            self._plot(*self._curve)
+
+    def _plot(self, kind, x, y) -> None:
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+
+        from qcs.core.viz.scan_plot import line_figure
+        from qcs.gui.panels.results import current_tokens
+
+        self._curve = (kind, x, y)
+        tr = self.ctx.tr
+        xlabel = self.parameter.currentText() if kind == "scan" else tr("physics.time")
+        ylabel = tr("physics.energy" if kind == "scan" else "physics.entropy")
+        names = (
+            [tr("physics.level", n=i) for i in range(y.shape[1])] if kind == "scan" else [ylabel]
+        )
+        if self._figure is not None:
+            self.chart.removeWidget(self._figure)
+            self._figure.deleteLater()
+        display_x = xlabel.replace("ℏ", r"$\hbar$")
+        figure = line_figure(x, y.T, current_tokens(self.ctx), display_x, ylabel, names)
+        self._figure = FigureCanvasQTAgg(figure)
+        self._figure.setObjectName("ModelChart")
+        self._figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT)
+        self.chart.addWidget(self._figure)
+        self._figure.draw_idle()
+        self._rows = [
+            [xlabel, *names],
+            *[[f"{a:.15g}", *(f"{b:.15g}" for b in row)] for a, row in zip(x, y, strict=True)],
+        ]
+
+    def export(self, path: Path | None = None) -> None:
+        if not self._rows:
+            return
+        if path is None:
+            tr = self.ctx.tr
+            selected, _filter = QFileDialog.getSaveFileName(
+                self,
+                tr("physics.action.export"),
+                str(free_path(self.ctx.export_start_dir() / "model.csv")),
+                tr("scan.csv_filter"),
+            )
+            if not selected:
+                return
+            path = Path(selected)
+        try:
+            write_csv(path, self._rows)
+        except OSError as exc:
+            self.ctx.report_error("physics.action.export", exc)
+        else:
+            self.ctx.remember_export_folder(path.parent)

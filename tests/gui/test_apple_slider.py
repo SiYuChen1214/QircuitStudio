@@ -120,7 +120,11 @@ def test_the_appearance_radius_slider_is_an_apple_slider(gui, qtbot) -> None:
     dialog = AppearanceDialog(gui.ctx, gui.window)
     qtbot.addWidget(dialog)
     assert isinstance(dialog.radius, AppleSlider)
+    assert not dialog.radius.isEnabled()
+    dialog.radius_follow_theme.setChecked(False)
     dialog.radius.setValue(6)
+    assert gui.ctx.settings.get("appearance.radius") != 6
+    dialog.confirm_button.click()
     assert gui.ctx.settings.get("appearance.radius") == 6
 
 

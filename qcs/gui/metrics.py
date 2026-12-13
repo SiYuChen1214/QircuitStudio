@@ -42,7 +42,9 @@ def control_height(source: Any, size: str) -> int:
 
 # ── 內容尺寸（像素）──────────────────────────────────────────────
 # 外觀設定視窗
-THEME_CARD_SIZE = (172, 112)  # 主題卡片（內含一張縮圖）
+APPEARANCE_DIALOG_SIZE = (930, 744)  # 寬螢幕並排三組系列，小螢幕依工作區縮小
+THEME_CARD_SIZE = (248, 74)  # 各組共用一種卡片尺寸，長標籤與大字級可放大
+THEME_PREVIEW_WIDTH = 80  # 縮圖並排顯示實際標題字型與圖表三色
 APPEARANCE_LABEL_MIN_WIDTH = 96  # 一般列的標籤欄，讓控制項對齊
 APPEARANCE_GATE_LABEL_MIN_WIDTH = 160  # 閘顏色那幾列的標籤欄（名稱比較長）
 APPEARANCE_HEX_WIDTH = 110  # 強調色的 #RRGGBB 輸入框
@@ -52,6 +54,9 @@ PLUGINS_LIST_MAX_WIDTH = 300
 RIBBON_CUSTOM_BUTTON_MIN_WIDTH = 72
 SETTINGS_SWATCH_SIZE = 22  # 顏色設定旁邊的色塊
 SETTINGS_COLOR_FIELD_MAX_WIDTH = 160
+SETTINGS_WIDE_ROW = 560
+SETTINGS_EDITOR_MAX = 280
+SETTINGS_CHOICE_MAX = 340  # 大字級時也要容得下英文選項和下拉箭頭
 SNIPPETS_DETAIL_MIN_HEIGHT = 48
 TEMPLATE_LIST_MIN_WIDTH = 220
 HOLD_CONFIRM_MIN_HEIGHT = 40  # 長按確認按鈕

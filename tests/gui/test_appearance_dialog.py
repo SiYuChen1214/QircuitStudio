@@ -1,4 +1,4 @@
-"""外觀設定視窗與主題引擎：每個控制項都改得動設定、整個介面即時跟著變、使用者主題可以匯入。"""
+"""外觀設定視窗與主題引擎：按下「確認」才一併套用、儲存各項設定及匯入主題。"""
 
 from __future__ import annotations
 
@@ -88,17 +88,22 @@ def test_dialog_lists_all_builtin_themes_and_marks_the_current_one(dialog, gui) 
     assert [tid for tid, card in dialog.theme_cards.items() if card.isChecked()] == [current]
 
 
-def test_clicking_a_theme_card_changes_the_whole_ui(dialog, gui, qapp) -> None:
+def test_confirming_a_theme_card_changes_the_whole_ui(dialog, gui, qapp) -> None:
+    gui.ctx.settings.set("appearance.motion", "off")
     seen = {qapp.styleSheet()}
     for theme_id in BUILTIN_THEMES:
+        dialog.show()
+        previous = gui.ctx.settings.get("appearance.theme")
         dialog.theme_cards[theme_id].click()
+        assert gui.ctx.settings.get("appearance.theme") == previous
+        dialog.confirm_button.click()
         assert gui.ctx.settings.get("appearance.theme") == theme_id
         sheet = qapp.styleSheet()
         assert sheet and not re.search(r"\{\{|\}\}", sheet)
         assert gui.theme.tokens["color.bg"] in sheet or gui.theme.tokens["color.bg-top"] in sheet
         assert [t for t, c in dialog.theme_cards.items() if c.isChecked()] == [theme_id]
         seen.add(sheet)
-    assert len(seen) == len(BUILTIN_THEMES)  # 五個主題，五種不同的樣式表
+    assert len(seen) == len(BUILTIN_THEMES)  # 各個主題均有不同的樣式表
 
 
 def test_switching_themes_does_not_leave_qtads_default_style_behind(gui) -> None:
@@ -123,7 +128,10 @@ def test_switching_themes_does_not_leave_qtads_default_style_behind(gui) -> None
 def test_theme_cards_paint_without_errors(dialog) -> None:
     for card in dialog.theme_cards.values():
         pixmap = card.grab()
-        assert not pixmap.isNull() and pixmap.width() == card.width()
+        assert not pixmap.isNull()
+        assert pixmap.deviceIndependentSize().width() == pytest.approx(card.width(), abs=1)
+    for tile in dialog.gallery.tiles:
+        assert not tile.grab().isNull()
 
 
 def test_report_mode_theme_is_paper_flat_white(gui) -> None:
@@ -154,6 +162,8 @@ def test_clicking_the_selected_card_or_swatch_keeps_it_selected(dialog, gui) -> 
     swatch = dialog.accent_swatches["#5b8def"]
     swatch.click()
     swatch.click()
+    assert swatch.isChecked() and gui.ctx.settings.get("appearance.accent") != "#5b8def"
+    dialog.confirm_button.click()
     assert swatch.isChecked() and gui.ctx.settings.get("appearance.accent") == "#5b8def"
 
 
@@ -162,6 +172,8 @@ def test_accent_swatches_recolor_the_ui(dialog, gui, qapp) -> None:
     before = gui.theme.tokens["color.accent"]
     swatch = dialog.accent_swatches["#5b8def"]
     swatch.click()
+    assert gui.theme.tokens["color.accent"] == before
+    dialog.confirm_button.click()
     assert gui.ctx.settings.get("appearance.accent") == "#5b8def"
     assert gui.theme.tokens["color.accent"] != before
     assert gui.theme.tokens["color.accent"] in qapp.styleSheet()
@@ -172,13 +184,20 @@ def test_accent_swatches_recolor_the_ui(dialog, gui, qapp) -> None:
 def test_accent_hex_field_accepts_valid_and_rejects_invalid(dialog, gui) -> None:
     dialog.accent_hex.setText("e05a47")  # 沒打 # 也可以
     dialog.accent_hex.editingFinished.emit()
-    assert gui.ctx.settings.get("appearance.accent") == "#e05a47"
+    assert dialog.draft.get("appearance.accent") == "#e05a47"
+    assert gui.ctx.settings.get("appearance.accent") != "#e05a47"
     assert dialog.accent_note.text() == ""
 
     dialog.accent_hex.setText("e05a")
     dialog.accent_hex.editingFinished.emit()
-    assert gui.ctx.settings.get("appearance.accent") == "#e05a47"  # 沒變
+    assert dialog.draft.get("appearance.accent") == "#e05a47"  # 沒變
     assert "#rrggbb" in dialog.accent_note.text()
+    dialog.confirm_button.click()
+    assert dialog.isVisible() and gui.ctx.settings.get("appearance.accent") != "#e05a47"
+    dialog.accent_hex.setText("e05a47")
+    dialog.accent_hex.editingFinished.emit()
+    dialog.confirm_button.click()
+    assert gui.ctx.settings.get("appearance.accent") == "#e05a47"
 
 
 # ── 字型與大小 ───────────────────────────────────────────
@@ -204,9 +223,11 @@ def test_choosing_fonts_and_going_back_to_auto(font_dialog, gui) -> None:
     d = font_dialog
     assert d.font_ui.itemData(0) == "" and d.font_ui.count() == 1 + len(FAKE_FAMILIES)
     d.font_ui.setCurrentIndex(d.font_ui.findData("Beta Sans"))
+    d.confirm_button.click()
     assert gui.ctx.settings.get("appearance.font_ui") == "Beta Sans"
     assert gui.theme.tokens["font.ui"] == "Beta Sans"
     d.font_ui.setCurrentIndex(0)  # 自動
+    d.confirm_button.click()
     assert gui.ctx.settings.get("appearance.font_ui") == ""
     assert gui.theme.tokens["font.ui"] == "IBM Plex Sans TC"  # 自動＝依候選清單找第一個有的
 
@@ -215,6 +236,7 @@ def test_mono_font_list_only_has_fixed_pitch_families(font_dialog, gui) -> None:
     d = font_dialog
     assert [d.font_mono.itemData(i) for i in range(d.font_mono.count())] == ["", *FAKE_FIXED]
     d.font_mono.setCurrentIndex(d.font_mono.findData("Mono Two"))
+    d.confirm_button.click()
     assert gui.theme.tokens["font.mono"] == "Mono Two"
 
 
@@ -226,6 +248,7 @@ def test_font_list_is_filled_on_a_real_font_database() -> None:
 
 def test_font_size_spinbox(dialog, gui) -> None:
     dialog.font_size.setValue(17)
+    dialog.confirm_button.click()
     assert gui.ctx.settings.get("appearance.font_size") == 17
     assert gui.theme.tokens["font.size.base"] == 17
 
@@ -241,29 +264,83 @@ def test_font_missing_on_this_machine_shows_as_auto_without_losing_the_setting(
 
 # ── 形狀、密度、動態、縮放 ───────────────────────────────
 def test_radius_slider(dialog, gui) -> None:
+    dialog.radius_follow_theme.setChecked(False)
     dialog.radius.setValue(6)
+    assert gui.ctx.settings.get("appearance.radius") != 6
+    dialog.confirm_button.click()
     assert gui.ctx.settings.get("appearance.radius") == 6
     assert gui.theme.tokens["radius.lg"] == 6
     assert dialog.radius_label.text() == "6 px"
 
 
+def test_follow_theme_locks_radius_and_restores_the_manual_value(dialog, gui, qtbot) -> None:
+    from PySide6.QtCore import Qt
+
+    qtbot.mouseClick(dialog.pages._buttons["type"], Qt.MouseButton.LeftButton)
+    assert dialog.radius_follow_theme.isVisible()
+    settings = gui.ctx.settings
+    settings.set("appearance.motion", "off")
+    settings.set("appearance.radius", 13)  # 舊版已有自訂值，不會被新選項蓋掉
+    assert dialog.radius.isEnabled() and not dialog.radius_follow_theme.isChecked()
+    assert dialog.radius.value() == 13 and gui.theme.tokens["radius.tab"] == 8
+    qtbot.mouseClick(dialog.radius_follow_theme, Qt.MouseButton.LeftButton)
+    assert not dialog.radius.isEnabled()
+    assert gui.theme.tokens["radius.tab"] == 8
+    dialog.confirm_button.click()
+    dialog.show()
+    for theme, corner, tab in (("emerald-dark", 2, 2), ("studio-light", 18, 10)):
+        settings.set("appearance.theme", theme)
+        assert dialog.radius.value() == corner
+        assert dialog.radius_label.text() == f"{corner} px"
+        assert gui.theme.tokens["radius.tab"] == tab
+        assert not dialog.radius.isEnabled()
+    qtbot.mouseClick(dialog.radius, Qt.MouseButton.LeftButton)
+    assert settings.get("appearance.radius") == 13
+    assert dialog.radius_label.text() == "18 px"
+    saved = json.loads(gui.ctx.paths.settings_file.read_text(encoding="utf-8"))["values"]
+    assert saved["appearance.radius_mode"] == "theme" and saved["appearance.radius"] == 13
+    qtbot.mouseClick(dialog.radius_follow_theme, Qt.MouseButton.LeftButton)
+    assert dialog.radius.isEnabled() and dialog.radius.value() == 13
+    assert gui.theme.tokens["radius.lg"] == 18
+    dialog.confirm_button.click()
+    dialog.show()
+    assert gui.theme.tokens["radius.lg"] == 13
+    # 16 也可以手動選，不能像舊版一樣偷偷改成跟隨。
+    dialog.radius.setValue(16)
+    dialog.confirm_button.click()
+    settings.set("appearance.theme", "emerald-dark")
+    assert gui.theme.tokens["radius.lg"] == 16 and gui.theme.tokens["radius.tab"] == 10
+    assert not dialog.radius_follow_theme.isChecked()
+
+
 def test_density_and_motion_controls(dialog, gui) -> None:
     dialog.density._buttons["compact"].click()
-    assert gui.theme.tokens["density"] == "compact"
     dialog.motion._buttons["off"].click()
+    assert gui.theme.tokens["density"] != "compact"
+    dialog.confirm_button.click()
+    dialog.show()
+    assert gui.theme.tokens["density"] == "compact"
     assert gui.ctx.settings.get("appearance.motion") == "off"
     assert gui.theme.tokens["motion.fast"] == gui.theme.tokens["motion.normal"] == 0
     dialog.motion._buttons["reduced"].click()
+    assert gui.ctx.settings.get("appearance.motion") == "off"
+    dialog.confirm_button.click()
     assert 0 < gui.theme.tokens["motion.fast"] < 120
 
 
 def test_scale_needs_restart_and_says_so(dialog, gui) -> None:
+    gui.ctx.settings.set("appearance.motion", "off")
     assert "重新啟動" in dialog.scale_note.text()
     dialog.scale.setCurrentIndex(dialog.scale.findData(150))
-    assert gui.ctx.settings.get("appearance.scale") == 150
+    assert gui.ctx.settings.get("appearance.scale") != 150
     assert "150%" in dialog.scale_note.text() and "重新啟動" in dialog.scale_note.text()
+    dialog.confirm_button.click()
+    dialog.show()
+    assert gui.ctx.settings.get("appearance.scale") == 150
     dialog.scale.setCurrentIndex(dialog.scale.findData(100))  # 改回目前實際的縮放
     assert "150%" not in dialog.scale_note.text()
+    dialog.confirm_button.click()
+    assert gui.ctx.settings.get("appearance.scale") == 100
 
 
 def test_hand_edited_scale_value_is_kept_in_the_list(dialog, gui) -> None:
@@ -273,20 +350,27 @@ def test_hand_edited_scale_value_is_kept_in_the_list(dialog, gui) -> None:
 
 # ── 閘的顏色 ─────────────────────────────────────────────
 def test_gate_color_override_and_reset(dialog, gui) -> None:
+    gui.ctx.settings.set("appearance.motion", "off")
     default = gui.theme.tokens["gate.pauli"]
     assert not dialog.gate_resets["pauli"].isEnabled()  # 還沒指定，沒有東西可以恢復
     dialog.set_gate_color("pauli", "#e05a47")
+    assert gui.theme.tokens["gate.pauli"] == default
+    dialog.confirm_button.click()
+    dialog.show()
     assert gui.ctx.settings.get("appearance.gate.pauli") == "#e05a47"
     assert gui.theme.tokens["gate.pauli"] != default
     assert dialog.gate_swatches["pauli"].color == gui.theme.tokens["gate.pauli"]
     assert dialog.gate_resets["pauli"].isEnabled()
     dialog.gate_resets["pauli"].click()
+    dialog.confirm_button.click()
     assert gui.ctx.settings.get("appearance.gate.pauli") == ""
     assert gui.theme.tokens["gate.pauli"] == default
 
 
 def test_gate_colors_reach_the_circuit_canvas_tokens(dialog, gui) -> None:
     dialog.set_gate_color("clifford", "#22aa66")
+    dialog.confirm_button.click()
+    assert gui.ctx.settings.get("appearance.gate.clifford") == "#22aa66"
     view_tokens = gui.window.findChildren(CircuitView)[0].tokens
     assert view_tokens["gate.clifford"] == gui.theme.tokens["gate.clifford"]
 
@@ -302,6 +386,8 @@ def test_dialog_follows_changes_made_elsewhere(dialog, gui) -> None:
 def test_every_change_is_saved_to_the_settings_file(dialog, gui) -> None:
     dialog.theme_cards["high-contrast-dark"].click()
     dialog.motion._buttons["reduced"].click()
+    assert gui.ctx.settings.get("appearance.theme") != "high-contrast-dark"
+    dialog.confirm_button.click()
     saved = json.loads(gui.ctx.paths.settings_file.read_text(encoding="utf-8"))["values"]
     assert saved["appearance.theme"] == "high-contrast-dark"
     assert saved["appearance.motion"] == "reduced"
@@ -309,11 +395,13 @@ def test_every_change_is_saved_to_the_settings_file(dialog, gui) -> None:
 
 def test_reset_all_restores_every_appearance_default(dialog, gui) -> None:
     s = gui.ctx.settings
-    dialog.theme_cards["paper"].click()
+    s.set("appearance.theme", "paper")
     dialog.radius.setValue(3)
     dialog.set_gate_color("phase", "#112233")
     dialog.scale.setCurrentIndex(dialog.scale.findData(175))
     dialog.reset_all(confirm=False)
+    assert s.get("appearance.theme") == "paper"
+    dialog.confirm_button.click()
     for spec in s.specs:
         if spec.id.startswith("appearance."):
             assert s.get(spec.id) == spec.default, spec.id
@@ -333,6 +421,8 @@ def test_user_theme_appears_selectable_and_applies_its_token_overrides(gui, qtbo
     qtbot.addWidget(d)
     assert list(d.theme_cards)[-1] == "ocean" and d.theme_cards["ocean"].title == "海洋"
     d.theme_cards["ocean"].click()
+    assert gui.ctx.settings.get("appearance.theme") != "ocean"
+    d.confirm_button.click()
     assert gui.theme.tokens["gate.pauli"] == "#0099ff" and gui.theme.tokens["radius.gate"] == 11
     assert gui.theme.tokens["mode"] == "dark"  # 繼承 base 的明暗
     gui.ctx.run_command("view.toggle_theme")  # 深色的使用者主題 → 切回淺色
@@ -344,10 +434,13 @@ def test_importing_a_theme_file_adds_selects_and_copies_it(dialog, gui, tmp_path
     src.write_text(json.dumps({"title": "日落", "base": "paper"}), encoding="utf-8")
     dialog.import_theme(str(src))
     assert "sunset-glow" in dialog.theme_cards
-    assert gui.ctx.settings.get("appearance.theme") == "sunset-glow"
+    assert gui.ctx.settings.get("appearance.theme") != "sunset-glow"
     assert dialog.theme_cards["sunset-glow"].isChecked()
-    assert (gui.ctx.paths.themes_dir / "sunset-glow.json").is_file()
+    assert not (gui.ctx.paths.themes_dir / "sunset-glow.json").exists()
     assert "日落" in dialog.message.text()
+    dialog.confirm_button.click()
+    assert (gui.ctx.paths.themes_dir / "sunset-glow.json").is_file()
+    assert gui.ctx.settings.get("appearance.theme") == "sunset-glow"
     assert gui.theme.tokens["theme.surface"] == "flat"  # base 是紙本
 
 

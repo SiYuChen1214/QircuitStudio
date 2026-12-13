@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qcs.app.builtin import DEFAULT_ACCENT
+from qcs.app.builtin import DEFAULT_ACCENT, DEFAULT_RADIUS
 from qcs.app.context import AppContext
 from qcs.app.style.contrast import NON_TEXT_MIN, ensure_contrast
 from qcs.app.style.oklch import hex_to_oklch
@@ -54,7 +54,14 @@ from qcs.gui.theme.fonts import (
 )
 from qcs.gui.theme.qss_check import check_qss
 from qcs.gui.theme.snippet_watcher import SnippetWatcher
+from qcs.gui.theme.system import effective_theme_id, system_mode
+from qcs.gui.widgets.combo_popup import position_choice, prepare_choice
 from qcs.gui.widgets.field_state import STATE_PROPERTY, field_state, set_spin_hover
+from qcs.gui.widgets.interaction import (
+    INTERACTION_EVENTS,
+    interaction_event,
+    reset_interaction,
+)
 from qcs.gui.widgets.rounded_rows import RowStyle
 from qcs.gui.widgets.rounded_rows import install as install_rounded_rows
 from qcs.gui.widgets.rounded_tip import hide_tip, show_tip, tip_visible
@@ -64,18 +71,22 @@ log = logging.getLogger(__name__)
 TEMPLATE_PATH = Path(__file__).parent / "base.qss.tpl"
 
 
-def pick_font(preferred: str, automatic: list[str]) -> str:
-    """使用者指定的字型（沒裝就當沒指定），否則依候選清單找第一個系統有的。"""
+def _installed_choice(preferred: str) -> str | None:
+    """只認實際安裝的單一字型；換電腦後保留設定，但顯示效果應和自動一樣。"""
     from PySide6.QtGui import QFontDatabase
 
     if preferred and preferred.casefold() in {f.casefold() for f in QFontDatabase.families()}:
         return preferred
-    return resolve_family(automatic)
+    return None
+
+
+def pick_font(preferred: str, automatic: list[str]) -> str:
+    return _installed_choice(preferred) or resolve_family(automatic)
 
 
 def current_theme(ctx: AppContext) -> tuple[ThemeSpec, str | None]:
     """目前設定的主題。找不到就退回預設主題，並附一則白話警告。"""
-    return resolve_theme(ctx.settings.get("appearance.theme"), ctx.services.get("user_themes", {}))
+    return resolve_theme(effective_theme_id(ctx), ctx.services.get("user_themes", {}))
 
 
 def _stroke_icon_path(name: str, color: str, size: int, width: float, points) -> str:
@@ -264,16 +275,22 @@ ACCENT_TOKENS = (
     "color.focus-ring",
     "color.accent-pressed",
 )
-DEFAULT_RADIUS = 16  # 和 builtin.py 的 appearance.radius 預設一樣
+
+
+def follows_theme_radius(ctx: AppContext, spec: ThemeSpec | None = None) -> bool:
+    """舊設定保持原本優先順序；勾選框明確指定後不再用數字猜測。"""
+    settings = ctx.settings
+    mode = settings.get("appearance.radius_mode")
+    if mode != "legacy":
+        return mode == "theme"
+    if settings.get("appearance.radius") == DEFAULT_RADIUS:
+        return True
+    spec = spec if spec is not None else current_theme(ctx)[0]
+    return not spec.builtin and any(k.startswith("radius.") for k in spec.overrides)
 
 
 def _brand_overrides_without_customized(spec: ThemeSpec, s) -> tuple[dict[str, Any], bool]:
-    """內建品牌主題的覆寫，扣掉「使用者在外觀設定裡自己改過」的那幾類（使用者的選擇優先）。
-
-    沒改過（還是預設值）就用主題自己的強調色、圓角與閘顏色；改過了，那一類就照使用者的。
-    否則預設主題（Studio）會讓外觀設定的強調色、圓角滑桿、閘顏色全部失效。
-    使用者自己匯入的主題維持原本的規則：主題的值最優先。
-    回傳（覆寫, 強調色是不是使用者改的）。"""
+    """內建品牌的強調色、閘顏色在使用者自訂後不再覆寫。圓角另由模式決定。"""
     overrides = dict(spec.overrides)
     if not spec.builtin:
         return overrides, False
@@ -281,14 +298,20 @@ def _brand_overrides_without_customized(spec: ThemeSpec, s) -> tuple[dict[str, A
     if accent_custom:
         for key in ACCENT_TOKENS:
             overrides.pop(key, None)
-    if s.get("appearance.radius") != DEFAULT_RADIUS:
-        for key in [k for k in overrides if k.startswith("radius.")]:
-            del overrides[key]
     for name in GATE_HUES:
         if s.get(f"appearance.gate.{name}"):
             for end in ("", ".hi", ".lo", ".on"):
                 overrides.pop(f"gate.{name}{end}", None)
     return overrides, accent_custom
+
+
+def _cjk_fallback(ui: str | None) -> str:
+    """手選字型若能顯示繁中就照用，否則沿用 Clay 的中文後備順序。"""
+    from PySide6.QtGui import QFontDatabase
+
+    if ui and QFontDatabase.WritingSystem.TraditionalChinese in QFontDatabase.writingSystems(ui):
+        return ui
+    return resolve_family(UI_FONTS)
 
 
 def tokens_from_settings(
@@ -305,20 +328,47 @@ def tokens_from_settings(
     spec = theme if theme is not None else current_theme(ctx)[0]
     gate_colors = {name: color for name in GATE_HUES if (color := s.get(f"appearance.gate.{name}"))}
     theme_overrides, accent_custom = _brand_overrides_without_customized(spec, s)
+    ui = _installed_choice(s.get("appearance.font_ui"))
+    if ui and spec.builtin and not {"font.ui", "font.sans"} & (snippet_tokens or {}).keys():
+        # 手選字型必須排在品牌字型之前。保留中文後備、標題與襯線字的獨立偏好，
+        # 自訂主題與片段仍可明確指定自己的字型。
+        theme_overrides["font.ui.prefer"] = ui
+    # 只用主題原本的品牌色當資料色預設值，不讓設定或樣式片段的介面色蓋過圖表。
+    for slot, legacy in (
+        ("ideal", "color.accent"),
+        ("noisy", "gate.multi"),
+        ("mitigated", "gate.phase"),
+        ("reference", "gate.rotation"),
+    ):
+        key = f"chart.{slot}"
+        if key not in theme_overrides and legacy in spec.overrides:
+            theme_overrides[key] = spec.overrides[legacy]
+    if not follows_theme_radius(ctx, spec):
+        theme_overrides = {k: v for k, v in theme_overrides.items() if not k.startswith("radius.")}
+    radius = (
+        DEFAULT_RADIUS if s.get("appearance.radius_mode") == "theme" else s.get("appearance.radius")
+    )
+    overrides = {**theme_overrides, **(snippet_tokens or {})}
+    cjk = _cjk_fallback(ui)
     tokens = build_tokens(
         mode=spec.mode,
         accent=s.get("appearance.accent"),
         font_size=s.get("appearance.font_size"),
-        radius=s.get("appearance.radius"),
+        radius=radius,
         density=s.get("appearance.density"),
-        font_ui=pick_font(s.get("appearance.font_ui"), UI_FONTS),
+        font_ui=ui or cjk,
         font_mono=pick_font(s.get("appearance.font_mono"), MONO_FONTS),
         contrast=spec.contrast,
         surface=spec.surface,
         motion=s.get("appearance.motion"),
         gate_colors=gate_colors,
-        overrides={**theme_overrides, **(snippet_tokens or {})} or None,
+        overrides=overrides or None,
     )
+    # 內文／標題有獨立的中文襯線偏好，沒有指定或找不到才跟著中文介面。
+    for key in ("font.cjk", "font.cjk.serif"):
+        if preferred := overrides.get(key) or overrides.get(f"{key}.prefer"):
+            cjk = first_installed(preferred) or cjk
+        tokens[key] = cjk
     # 相位配色：固定色環＝所有主題的相位 0 都是同一個顏色（預設跟著主題的強調色）。樣式片段自己指定了就用它的
     if s.get("appearance.phase_colors") == "fixed" and "color.phase0" not in (snippet_tokens or {}):
         tokens["color.phase0"] = FIXED_PHASE0
@@ -343,8 +393,9 @@ def tokens_from_settings(
     # 停用時填色是 color.text-disabled，勾用卡片色：兩者至少 3:1（停用字的規則）
     checks = {
         "icon.check": "color.on-accent",
-        "icon.check-noisy": "gate.multi.on",
-        "icon.check-mitigated": "gate.phase.on",
+        "icon.check-ideal": "chart.ideal.on",
+        "icon.check-noisy": "chart.noisy.on",
+        "icon.check-mitigated": "chart.mitigated.on",
         "icon.check-disabled": "color.card",
     }
     for key, color in checks.items():
@@ -437,6 +488,7 @@ class RoundedPopupFilter(QObject):
     row_style = RowStyle()
     # 提示框的設計權杖（換主題時由 apply() 更新）
     tip_tokens: dict | None = None
+    interaction_ctx: AppContext | None = None
     # 滑鼠一操作就收起提示框
     _TIP_DISMISS = (
         QEvent.Type.Leave,
@@ -463,6 +515,8 @@ class RoundedPopupFilter(QObject):
         if not QThread.isMainThread():
             return False
         kind = event.type()
+        if kind in INTERACTION_EVENTS:
+            interaction_event(obj, event, self.interaction_ctx)
         if kind == QEvent.Type.ToolTip and isinstance(obj, QWidget):
             # Qt 內建的提示框只有一行：很長的說明會橫跨整個螢幕。純文字的提示一律改用
             # 圓角、自動換行的 RoundedTip（寬度有上限，也不依賴視窗有沒有焦點）
@@ -488,6 +542,14 @@ class RoundedPopupFilter(QObject):
             self.apply_spin_margin(obj)  # 變成錯誤（或改好了）：右邊的文字邊距跟著換
         if kind == QEvent.Type.Polish and isinstance(obj, QTableView):
             install_rounded_rows(obj, self.row_style)
+        if kind == QEvent.Type.Polish and isinstance(obj, QComboBox):
+            prepare_choice(obj)
+        elif (
+            kind == QEvent.Type.Show
+            and isinstance(obj, QWidget)
+            and obj.inherits("QComboBoxPrivateContainer")
+        ):
+            position_choice(obj, self.interaction_ctx)
         if kind == QEvent.Type.Polish and isinstance(obj, QMenu):
             obj.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
             obj.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint, True)
@@ -519,6 +581,7 @@ class ThemeEngine(QObject):
     """
 
     changed = Signal(dict)
+    system_scheme_changed = Signal()  # 固定主題時，外觀視窗也能更新「跟隨系統」的暫選預覽。
     snippets_changed = Signal()  # 片段清單或狀態更新了（管理頁據此重畫）
     snippet_problem = Signal(str, str)  # (檔名, 白話原因)：某個已開啟的片段新出現了問題
 
@@ -542,6 +605,10 @@ class ThemeEngine(QObject):
         self._applied: tuple[str, Tokens] | None = None  # 上一次真的套用到介面的（樣式表, 權杖）
         ctx.services["theme"] = self
         ctx.services["safe_mode"] = safe_mode
+        ctx.services["system_theme_mode"] = system_mode()
+        self._scheme_connection = app.styleHints().colorSchemeChanged.connect(
+            self._on_system_scheme_changed
+        )
         self.reload_themes()
         self.snippets_dir.mkdir(parents=True, exist_ok=True)
         self._rescan_snippets()
@@ -556,7 +623,8 @@ class ThemeEngine(QObject):
         if popup_filter is None:
             popup_filter = RoundedPopupFilter(app)
             app.installEventFilter(popup_filter)
-        ctx.settings.changed.connect(self._on_setting_changed)
+        popup_filter.interaction_ctx = ctx
+        ctx.settings.committed.connect(self._on_setting_changed)
 
     def _update_spin_margins(self, margin: int, alert_margin: int) -> None:
         """已經建好的數字框也要更新（密度改變時 space.3 會變）。"""
@@ -574,22 +642,45 @@ class ThemeEngine(QObject):
         popup_filter.row_style.text = t["color.on-accent"]
         popup_filter.row_style.line = t["color.border"]
         for widget in self._app.allWidgets():
+            if t["motion"] != "on" and (
+                hasattr(widget, "_qcs_feedback") or hasattr(widget, "_qcs_cue")
+            ):
+                reset_interaction(widget)
             if isinstance(widget, QAbstractSpinBox):
                 popup_filter.apply_spin_margin(widget)
             elif isinstance(widget, QTableView):
                 install_rounded_rows(widget, popup_filter.row_style)  # 已經建好的表格也套用
                 widget.viewport().update()
 
-    def _on_setting_changed(self, key: str) -> None:
-        if key.startswith("appearance.") or key == SETTING_ENABLED:
+    def _on_setting_changed(self, keys: tuple[str, ...]) -> None:
+        if any(key.startswith("appearance.") or key == SETTING_ENABLED for key in keys):
             self.apply()
 
     def shutdown(self) -> None:
         """停止監看資料夾，之後不再套用任何東西。主視窗銷毀時呼叫，免得計時器在介面都沒了之後才觸發。"""
+        if self._closed:
+            return
         self._closed = True
+        QObject.disconnect(self._scheme_connection)
+        popup_filter = self._app.findChild(
+            RoundedPopupFilter, options=Qt.FindChildOption.FindDirectChildrenOnly
+        )
+        if popup_filter is not None and popup_filter.interaction_ctx is self._ctx:
+            popup_filter.interaction_ctx = None
         if self._watcher is not None:
             self._watcher.stop()
             self._watcher = None
+
+    def _on_system_scheme_changed(self, scheme: Qt.ColorScheme) -> None:
+        mode = system_mode(scheme)
+        ctx = self._ctx
+        if self._closed or mode is None or mode == ctx.services["system_theme_mode"]:
+            return
+        previous = effective_theme_id(ctx)
+        ctx.services["system_theme_mode"] = mode
+        if effective_theme_id(ctx) != previous:
+            self.apply()
+        self.system_scheme_changed.emit()
 
     # ── 樣式片段 ───────────────────────────────────────
     @property
@@ -726,14 +817,6 @@ class ThemeEngine(QObject):
             tokens["font.display"] = (
                 first_installed(tokens["font.display.prefer"]) or tokens["font.ui"]
             )
-        tokens["font.cjk"] = tokens["font.cjk.serif"] = tokens["font.ui"]
-        if tokens.get("font.cjk.prefer"):
-            tokens["font.cjk"] = first_installed(tokens["font.cjk.prefer"]) or tokens["font.ui"]
-            tokens["font.cjk.serif"] = tokens["font.cjk"]
-        if tokens.get("font.cjk.serif.prefer"):
-            tokens["font.cjk.serif"] = (
-                first_installed(tokens["font.cjk.serif.prefer"]) or tokens["font.cjk"]
-            )
         tokens["font.headline"] = tokens["font.display"]
         if tokens.get("font.headline.prefer"):  # 大標題用 Display 版（字形為大字級調整過）
             tokens["font.headline"] = (
@@ -760,7 +843,7 @@ class ThemeEngine(QObject):
         windows = [w for w in self._app.topLevelWidgets() if isinstance(w, QMainWindow)]
         with contextlib.ExitStack() as fade:
             for window in windows:
-                fade.enter_context(crossfade(window, self._ctx))
+                fade.enter_context(crossfade(window, self._ctx, response=0.20))
             font = QFont()
             families = [tokens["font.cjk"], tokens["font.ui"], *UI_FONTS, *SYMBOL_FONTS]
             prefer = (
@@ -768,6 +851,9 @@ class ThemeEngine(QObject):
             )
             if prefer:  # 主題想用的品牌字型（有裝才用）排在最前面；中文字會落到後面的字型
                 families.insert(0, prefer)
+            elif not tokens.get("font.cjk.prefer"):
+                # 沒有品牌偏好的自訂主題：中文只當後備，不能蓋掉手選的拉丁字型。
+                families[0], families[1] = families[1], families[0]
             font.setFamilies(families)
             # 字距（像素）：Studio 的內文字距是收緊的。0 也要明確設定：QApplication.setFont 只覆蓋「有設定」
             # 的屬性，沒設的會留著上一個主題的值（Studio 換成 Emerald 後字距還是收緊的）
@@ -782,8 +868,24 @@ class ThemeEngine(QObject):
             )
             self._app.setFont(font)
             self._app.setPalette(build_palette(tokens))
+            # 報告工作區切換時已暫停視窗更新。此時先卸下舊樣式再一次套上，
+            # 避免 Qt 在原樣式上反覆重算整棵子元件樹。一般主題預覽維持原流程。
+            replacing = bool(self._app.styleSheet()) and any(
+                w.isVisible() and not w.updatesEnabled() for w in windows
+            )
+            if replacing:
+                self._app.setStyleSheet("")
             self._app.setStyleSheet(self.stylesheet)
+            if replacing:
+                # 重建 Qt 樣式後，這些類別會改用系統字型，讓狀態列和表頭跳高。
+                for name in ("QStatusBar", "QTableView", "QHeaderView"):
+                    self._app.setFont(font, name)
             self._update_spin_margins(int(tokens["space.3"]), int(tokens["stepper.alert-pad"]))
+            # 片段熱更新也會改變列高；選單開著時不會再收到 Show。
+            for popup in self._app.topLevelWidgets():
+                if popup.isVisible() and popup.inherits("QComboBoxPrivateContainer"):
+                    position_choice(popup, self._ctx)
+                    break
         self.changed.emit(dict[str, Any](tokens))
         self._report_snippet_problems()
         self.snippets_changed.emit()

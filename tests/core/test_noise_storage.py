@@ -79,7 +79,7 @@ def test_project_file_keeps_the_rules(tmp_path) -> None:
     exp = Experiment(bases=("Z",), shots=100, seed=3, noise=RICH)
     save_project(path, Project(CircuitModel(num_qubits=2), exp))
     assert load_project(path).experiment == exp
-    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == CURRENT_VERSION == 6
+    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == CURRENT_VERSION
 
 
 def test_historical_v4_project_opens_with_only_quick_settings() -> None:
@@ -138,6 +138,64 @@ def test_store_saves_lists_overwrites_and_deletes(tmp_path) -> None:
     assert [p.name for p in store.list_profiles()[0]] == ["我的雜訊"]
     assert len(changes) == 4
     store.delete("never-existed")  # 不存在也不出錯
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("AB", "A:B"),
+        ("User", "user"),
+        ("量" * 60 + "甲", "量" * 60 + "乙"),
+        ("雜訊🧪", "雜:訊🧪"),
+    ],
+)
+def test_profile_name_collisions_survive_reload_update_and_delete(tmp_path, first, second) -> None:
+    store = NoiseProfileStore(tmp_path)
+    original = store.save(NoiseProfile(p1=0.02), first)
+    assert store.get(second) is None
+    store.delete(second)
+    assert store.get(first).p1 == 0.02
+    other = store.save(NoiseProfile(p1=0.27), second)
+    assert original.name.casefold() != other.name.casefold()
+    assert len(other.stem) <= 60
+    store = NoiseProfileStore(tmp_path)
+    assert store.get(first).p1 == 0.02 and store.get(second).p1 == 0.27
+    assert store.save(NoiseProfile(p1=0.31), second) == other
+    assert store.get(first).p1 == 0.02 and store.get(second).p1 == 0.31
+    store.delete(first)
+    store.delete(first)  # 原名空出來也不能改查別的檔案
+    assert store.get(first) is None and store.get(second).p1 == 0.31
+    assert store.save(NoiseProfile(p1=0.38), second) == other
+    store.delete(second)
+    assert store.list_profiles() == ([], [])
+
+
+def test_profile_delete_never_guesses_a_path_or_replaces_an_unreadable_file(tmp_path) -> None:
+    store = NoiseProfileStore(tmp_path)
+    broken = tmp_path / "AB.json"
+    broken.write_text("{", encoding="utf-8")
+    store.delete("A:B")
+    saved = store.save(RICH, "AB")
+    assert broken.read_text(encoding="utf-8") == "{"
+    moved = saved.rename(tmp_path / "moved.json")
+    assert store.save(NoiseProfile(p1=0.21), "AB") == moved
+    assert store.get("AB").p1 == 0.21
+    store.delete("AB")
+    assert not moved.exists() and broken.exists()
+
+
+def test_import_keeps_colliding_profiles_and_the_original_source(tmp_path) -> None:
+    store = NoiseProfileStore(tmp_path / "np")
+    store.save(NoiseProfile(p1=0.02), "AB")
+    source = tmp_path / "shared.json"
+    store.export_file(NoiseProfile(p1=0.27, name=" A:B "), source)
+    data = source.read_bytes()
+    assert store.import_file(source).name == "A:B"
+    assert store.get("AB").p1 == 0.02 and store.get("A:B").p1 == 0.27
+    assert source.read_bytes() == data
+    store.save(NoiseProfile(p1=0.12), "A:B")
+    assert store.import_file(source) is None  # 沒有確認就不能覆蓋
+    assert store.get("A:B").p1 == 0.12
 
 
 def test_store_skips_broken_files_and_reports_them(tmp_path) -> None:

@@ -95,3 +95,36 @@ def test_export_latex_writes_a_tex_file(gui, tmp_path) -> None:
     gui.window.files.pick_save_path = lambda *a, **k: target
     assert gui.ctx.run_command("file.export_latex")
     assert r"\Qcircuit" in Path(target).read_text(encoding="utf-8")
+
+
+def test_save_template_confirms_only_exact_name_and_preserves_other_files(
+    gui, monkeypatch, tmp_path
+):
+    from PySide6.QtWidgets import QMessageBox
+
+    from qcs.app.edits import AddOperation
+    from qcs.gui.widgets import hold_confirm
+
+    monkeypatch.setattr(type(gui.ctx.paths), "templates_dir", property(lambda self: tmp_path))
+    names = iter(("AB", "A:B", "AB", "AB"))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *args, **kw: (next(names), True))
+    warnings = []
+    decisions = iter((False, True))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[-1]))
+    monkeypatch.setattr(hold_confirm, "_run_dialog", lambda dlg: next(decisions))
+    try:
+        gui.ctx.run_command("template.load.bell.phi_plus")
+        assert gui.ctx.run_command("template.save_current")
+        path = tmp_path / "AB.qcs.json"
+        before = path.read_bytes()
+        gui.ctx.document.execute(AddOperation("x", (0,)))
+        assert gui.ctx.run_command("template.save_current")
+        assert len(warnings) == 1 and path.read_bytes() == before
+        assert gui.ctx.run_command("template.save_current")
+        assert path.read_bytes() == before
+        assert gui.ctx.run_command("template.save_current")
+        assert path.read_bytes() != before and [
+            op.gate for op in TEMPLATES.get("user.AB").build().operations
+        ] == ["h", "cx", "x"]
+    finally:
+        TEMPLATES.unregister_owner("user")

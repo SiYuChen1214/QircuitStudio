@@ -746,7 +746,7 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 
 | 項目 | 範圍 | 生效方式 |
 | --- | --- | --- |
-| 主題 | 內建：淺色、深色、高對比淺色、高對比深色、紙本（報告用）；也可以匯入第三方主題 | 即時 |
+| 主題 | 五個基本款與二十個風格款；也可以匯入第三方主題 | 即時 |
 | 強調色 | 任意顏色（色輪＋十六進位色碼），內建 8 個建議色 | 即時 |
 | 字型、字級 | 介面字型、等寬字型、基準字級 11～20 px | 即時 |
 | 介面縮放 | 75%～200% | **需要重新啟動**（Qt 的限制，見第 13 節） |
@@ -765,10 +765,10 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 | `contrast` | `standard`／`high` | 文字對比 4.5／7，邊界 3／4.5；高對比的裝飾線也拉到邊框等級 |
 | `surface` | `glass`／`flat` | 半透明玻璃＋漸層背景，或不透明、無漸層（紙本與高對比） |
 
-內建五個：`light`、`dark`、`high-contrast-light`、`high-contrast-dark`、`paper`（見 `app/style/themes.py`）。`build_tokens()` 依這三個欄位產生權杖；QSS 樣板只讀權杖，所以新主題不需要改樣板。
+基本款共五個：`light`、`dark`、`high-contrast-light`、`high-contrast-dark`、`paper`（見 `app/style/themes.py`）。風格款由 `BRAND_ORDER` 定義順序，`brand_themes/*.json` 儲存權杖覆寫；預設為 `studio-light`。`build_tokens()` 依這三個欄位產生權杖；QSS 樣板只讀權杖，所以新主題不需要改樣板。
 
-- **設定**：`appearance.theme` 是主題 id 字串（不是固定選項，使用者匯入的主題也能選）。找不到主題（例如檔案被刪）退回 `light` 並警告。舊的 `appearance.mode` 載入時由 `Settings.LEGACY_KEYS` 自動搬成 `appearance.theme`。
-- **使用者主題**：`themes\*.json`，格式 `{ "format_version": 1, "id": "…", "title": "…", "base": "<內建主題 id>", "tokens": { … } }`。明暗、對比、質感繼承 `base`；`tokens` 最後才覆蓋（優先於強調色、閘顏色等所有設定）。壞檔略過並警告，不影響其他主題。
+- **設定**：`appearance.theme` 是主題 id 字串（不是固定選項，使用者匯入的主題也能選）。找不到主題（例如檔案被刪）退回 `studio-light` 並警告。舊的 `appearance.mode` 載入時由 `Settings.LEGACY_KEYS` 自動搬成 `appearance.theme`。
+- **使用者主題**：`themes\*.json`，格式 `{ "format_version": 1, "id": "…", "title": "…", "base": "<基本款主題 id>", "tokens": { … } }`。明暗、對比、質感繼承 `base`；`tokens` 最後才覆蓋（優先於強調色、閘顏色等所有設定）。壞檔略過並警告，不影響其他主題。
 - **閘類別色**：`appearance.gate.<類別>`（空字串＝自動）。為了閘上的字清楚，程式會微調明度，所以指定的顏色不一定逐位元相同。
 - **介面縮放**：`appearance.scale`（75～200，%）。Qt 只能在建立 `QApplication` 前決定，所以啟動時由 `startup.read_ui_scale()` 直接讀設定檔、設定 `QT_SCALE_FACTOR`，改了要重新啟動。
 - **已知陷阱**：換主題時 QtAds 會把自己的預設樣式表裝回 `CDockManager`，蓋過我們的樣式（面板底殘留舊主題的灰）。`DockingHost` 在管理員上裝了事件篩選器，樣式表一變非空就清掉（有回歸測試）。
@@ -909,7 +909,7 @@ QCircuitStudio/
 │  │  ├─ document.py、edits.py、commands.py、settings.py、workspaces.py
 │  │  ├─ plugins.py、paths.py、errors.py、recovery.py、spring.py（Spring1D 彈簧）
 │  │  ├─ style/                  #   oklch.py、palette.py、tokens.py、contrast.py、themes.py、snippets.py、render.py
-│  │  │                          #   brand_themes/：studio-light/dark、clay-light/dark、emerald-light/dark、mono-dark、orbit-light/dark、arcade-light/dark
+│  │  │                          #   brand_themes/：內建風格主題，由 tools/make_themes.py 產生，順序見 BRAND_ORDER
 │  │  ├─ i18n/                   #   catalog.py、zh_TW.json、en.json
 │  │  └─ （其餘：angles、builtin、context、experiment、keymap、profile、project、results、selection、startup、step_inspector 等）
 │  └─ gui/                       # PySide6 + QtAds
@@ -927,7 +927,7 @@ QCircuitStudio/
 │     │                          #   template、matrix_gate、assign_qubits、ribbon_custom
 │     ├─ widgets/                #   ribbon、apple_slider、switch、hold_confirm、progress_ring、copy_feedback、
 │     └─ assets/                 #   qircuit.ico、qircuit.png（應用程式圖示；已進 git）
-│                                #   notch_slider、odometer、hue_orbit、step_track、radial_menu、scroll_fade、
+│                                #   notch_slider、odometer、hue_orbit、step_track、scroll_fade、
 │                                #   view_glide、mpl_view、cards、controls 等
 ├─ plugins/                      # examples/（hello、gate_and_panel、quirk_export、basic_sampler）與 ibm_quantum/
 ├─ tests/                        # core、app、reference（和 Qiskit 原生比對）、acceptance（作業驗收）、gui（pytest-qt，offscreen），以及根目錄的架構／環境／打包測試

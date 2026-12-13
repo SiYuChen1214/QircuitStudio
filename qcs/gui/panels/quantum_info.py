@@ -68,6 +68,7 @@ _JOBS: set[QThread] = set()
 def wait_for_jobs() -> None:
     """程式結束前等背景的通道計算做完（QThread 還在跑就被銷毀會讓程式當掉）。"""
     for job in list(_JOBS):
+        job.requestInterruption()
         job.wait(10000)
 
 
@@ -86,9 +87,15 @@ class _ChannelJob(QThread):
 
     def run(self) -> None:
         try:
+            if self.isInterruptionRequested():
+                return
             model = CircuitModel.from_snapshot(self.snapshot)
             target = circuit_operator(model)
+            if self.isInterruptionRequested():
+                return
             channel = noisy_channel(model, self.noise)
+            if self.isInterruptionRequested():
+                return
             self.done.emit(
                 self.revision,
                 info.process_fidelity(channel, target),
@@ -111,6 +118,7 @@ class QuantumInfoPanel(_ResultPanel):
         ctx.results.sample_result_changed.connect(lambda *_a: self.request_refresh())
         tr = ctx.tr
         self.values: dict[str, QLabel] = {}
+        self._closing = False
         self._job: _ChannelJob | None = None
         self._channel_revision = -1  # 已經算過（或正在算）哪個 revision 的通道
         self._channel_text = ""  # 過程保真度的顯示（算完才有，對應 _channel_revision 那一版電路）
@@ -435,7 +443,18 @@ class QuantumInfoPanel(_ResultPanel):
         self.notes.setText("\n".join(dict.fromkeys(notes)))
 
     # ── 過程保真度 ─────────────────────────────────────
+    def prepare_shutdown(self) -> _ChannelJob | None:
+        """不再排新工作；Aer 呼叫中不能強制中止，讓它在下一個計算邊界離開。"""
+        self._closing = True
+        self._debounce.stop()
+        if self._job is not None and self._job.isRunning():
+            self._job.requestInterruption()
+            return self._job
+        return None
+
     def _show_process(self, n: int) -> None:
+        if self._closing:
+            return
         ctx, tr = self.ctx, self.ctx.tr
         model = ctx.document.model
         # 目前電路 vs 參考電路（兩個么正矩陣，不經過 Aer，很快）
@@ -469,6 +488,8 @@ class QuantumInfoPanel(_ResultPanel):
                 self._debounce.start()
 
     def _start_channel_job(self) -> None:
+        if self._closing:
+            return
         ctx = self.ctx
         if self._job is not None and self._job.isRunning():
             self._debounce.start()  # 上一個還在算：等它算完再看要不要重算
@@ -487,6 +508,8 @@ class QuantumInfoPanel(_ResultPanel):
         job.start()
 
     def _channel_done(self, revision: int, f_pro, f_avg, error: str) -> None:
+        if self._closing:
+            return
         ctx = self.ctx
         if revision != ctx.document.revision:  # 算的時候電路又改了：丟掉（鐵則 7），重算現在的
             self._channel_revision = -1

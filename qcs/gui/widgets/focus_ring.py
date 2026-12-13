@@ -16,6 +16,8 @@ from PySide6.QtCore import Property, QRectF, Qt
 from PySide6.QtGui import QColor, QKeyEvent, QPainter, QPen
 from PySide6.QtWidgets import QToolButton, QWidget
 
+from qcs.gui.corners import inset_radius
+
 KEYBOARD_REASONS = (
     Qt.FocusReason.TabFocusReason,
     Qt.FocusReason.BacktabFocusReason,
@@ -86,7 +88,8 @@ class FocusRingToolButton(QToolButton):
         painter.drawRoundedRect(outer, self._radius, self._radius)
         inner = outer.adjusted(2, 2, -2, -2)
         painter.setPen(QPen(self._inner, 1))
-        painter.drawRoundedRect(inner, max(self._radius - 2, 0), max(self._radius - 2, 0))
+        inner_radius = inset_radius(self._radius, 2)
+        painter.drawRoundedRect(inner, inner_radius, inner_radius)
         painter.end()
 
     # ── 鍵盤 ───────────────────────────────────────────

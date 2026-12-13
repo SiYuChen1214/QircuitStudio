@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 
 # 必須在建立 QApplication 之前設定
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -19,6 +20,26 @@ from qcs.app.paths import AppPaths
 pytestmark = pytest.mark.gui
 
 
+@pytest.fixture(scope="session", autouse=True)
+def reserve_offscreen_font_streams() -> None:
+    _reserve_offscreen_font_streams(sys.platform, os.environ.get("QT_QPA_PLATFORM", ""))
+
+
+def _reserve_offscreen_font_streams(system: str, qpa: str) -> None:
+    """Windows 的離屏 FreeType 會替快取中的各字型保留 C 檔案串流。"""
+    if system != "win32" or qpa.partition(":")[0] != "offscreen":
+        return
+
+    import ctypes
+
+    # 預設 512 條用完時，載入後備字型會反覆失敗，pytest-qt 逐筆保留警告。
+    # 只調高這個測試行程的容量，不關警告、不改記憶體斷言，也不降低原本較高的上限。
+    crt = ctypes.CDLL("ucrtbase.dll")
+    capacity = 2048
+    if crt._getmaxstdio() < capacity and crt._setmaxstdio(capacity) != capacity:
+        pytest.fail("無法增加 Windows 離屏測試的 C 檔案串流上限")
+
+
 @pytest.fixture(autouse=True)
 def flush_widget_deletions() -> Iterator[None]:
     yield
@@ -26,6 +47,14 @@ def flush_widget_deletions() -> Iterator[None]:
     # 須送出延遲刪除事件，下一個測試套用樣式時才不會連舊視窗一起重畫。
     if QCoreApplication.instance() is not None:
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        # pytest-qt 會直接 deleteLater，既不等延後關窗，也不送 QApplication.aboutToQuit。
+        # 與正式退出相同地收尾，防止只跑一個測試時在印完 passed 後銷毀執行中的 QThread。
+        from qcs.gui.panels import quantum_info, transpile_panel
+
+        for panel in (transpile_panel, quantum_info):
+            if panel._JOBS:
+                panel.wait_for_jobs()
+                assert not any(job.isRunning() for job in list(panel._JOBS)), panel.__name__
 
 
 @pytest.fixture(autouse=True)

@@ -36,6 +36,8 @@ PANEL_IDS = {
     "results.steps",
     "results.scan",
     "results.transpile",
+    "physics.model",
+    "results.vqe",
 }
 RESULT_PANELS = (
     "results.histogram",
@@ -74,12 +76,13 @@ def test_every_result_panel_has_an_empty_state_with_text(gui) -> None:
         assert empty.body_label.text().strip()
 
 
-def test_panels_can_be_hidden_and_shown_via_commands(gui) -> None:
+@pytest.mark.parametrize("panel_id", ["code.view", "physics.model", "results.vqe"])
+def test_panels_can_be_hidden_and_shown_via_commands(gui, panel_id) -> None:
     host = gui.window.docking
-    host.hide_panel("code.view")
-    assert not host.is_panel_open("code.view")
-    assert gui.ctx.run_command("view.show_panel.code.view")
-    assert host.is_panel_open("code.view")
+    host.hide_panel(panel_id)
+    assert not host.is_panel_open(panel_id)
+    assert gui.ctx.run_command(f"view.show_panel.{panel_id}")
+    assert host.is_panel_open(panel_id)
 
 
 # ── 選單／命令 ───────────────────────────────────────

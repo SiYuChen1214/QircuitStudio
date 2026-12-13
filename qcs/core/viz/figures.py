@@ -176,10 +176,10 @@ def histogram_figure(
     ylabel_prob = ylabel_prob or lmsg("core.viz.figures.05")
     xlabel = xlabel or lmsg("core.viz.figures.06")
     palette = [
-        tokens["color.accent"],
-        tokens["gate.multi"],
-        tokens["gate.phase"],
-        tokens["gate.rotation"],
+        tokens["chart.ideal"],
+        tokens["chart.noisy"],
+        tokens["chart.mitigated"],
+        tokens["chart.reference"],
     ]
     if num_qubits <= MAX_ALL_STATES_QUBITS:
         states = _all_states(num_qubits)
@@ -317,10 +317,10 @@ def histogram_dots_figure(
         lmsg("core.viz.figures.05") if mode == "prob" else lmsg("core.viz.figures.04")
     )
     palette = [
-        tokens["color.accent"],
-        tokens["gate.multi"],
-        tokens["gate.phase"],
-        tokens["gate.rotation"],
+        tokens["chart.ideal"],
+        tokens["chart.noisy"],
+        tokens["chart.mitigated"],
+        tokens["chart.reference"],
     ]
     states = (
         _all_states(num_qubits)

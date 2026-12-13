@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from shiboken6 import isValid
 
 from qcs.gui.metrics import space
+from qcs.gui.widgets.interaction import fade_popup, reset_interaction
 
 TIP_GAP = 18  # 離滑鼠的距離（像素）
 MAX_WIDTH = 380  # 說明很長時換行的寬度
@@ -113,12 +114,14 @@ def show_tip(text: str, cursor: QPoint, tokens: dict | None, title: str | None =
     tip.move(tip.place(cursor))
     if not tip.isVisible():
         tip.show()
+        fade_popup(tip, str((tokens or {}).get("motion", "off")), response=0.12)
     tip.raise_()
 
 
 def hide_tip() -> None:
     if _tip is not None and isValid(_tip) and _tip.isVisible():
         _tip.hide()
+        reset_interaction(_tip)
 
 
 def tip_visible() -> bool:
