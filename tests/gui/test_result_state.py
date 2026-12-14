@@ -133,16 +133,22 @@ def test_status_bar_has_three_groups_and_elides_long_text_with_tooltip(ran) -> N
     from qcs.gui.main_window import MIN_WINDOW_SIZE
 
     window = ran.window
-    # 視窗最窄只能到 MIN_WINDOW_SIZE（以前這裡縮到 500 寬）：那個寬度下一般的摘要放得下，
-    # 所以換一段很長的摘要，確認放不下時會縮略、完整內容留在提示
-    window.resize(*MIN_WINDOW_SIZE)
+    label = window.run_label
+    window.resize(1360, 820)
     window.show()
     QApplication.processEvents()
-    window.run_label.setText(window.run_label.full_text() + " · " + "很長的摘要" * 30)
+    summary = label.full_text()
+    assert summary and label.width() >= label.fontMetrics().horizontalAdvance(summary)
+
+    # 完成通知或狀態向量可能稍後才到，會重新產生摘要。只替這個測試視窗加長
+    # 摘要格式，不直接改標籤，讓每次更新都能保留預期的長文字。
+    suffix = " · " + "很長的摘要" * 30
+    key = "status.run_summary"
+    ran.ctx.catalog.add({key: ran.ctx.tr(key) + suffix})
+    window.resize(*MIN_WINDOW_SIZE)
+    ran.ctx.results.run_state_changed.emit()
     QApplication.processEvents()
-    assert window.run_label.toolTip() == window.run_label.full_text() != ""
-    assert window.run_label.width() < window.run_label.fontMetrics().horizontalAdvance(
-        window.run_label.full_text()
-    )
+    assert label.toolTip() == label.full_text() == summary + suffix
+    assert 0 < label.width() < label.fontMetrics().horizontalAdvance(summary + suffix)
     for label in (window.qubits_label, window.depth_label, window.qiskit_label, window.ready_label):
         assert label.isVisibleTo(window)  # 重要的狀態不會被擠掉
