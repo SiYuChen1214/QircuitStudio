@@ -937,6 +937,25 @@ class TabScrollSnap(QObject):
             self._stop()
         self._set_scroll(bar, round(value))
 
+    @staticmethod
+    def _measure_tabs(strip, container):
+        viewport = strip.viewport().width()
+        spans: list[tuple[int, int]] = []
+        current_span = None
+        for tab in container.findChildren(ads.CDockWidgetTab):
+            if not tab.isVisibleTo(container):
+                continue
+            span = (tab.x(), tab.x() + tab.width())
+            spans.append(span)
+            if tab.isActiveTab():
+                current_span = span
+        need = tab_strip_min_width(spans, viewport)
+        # 剛重開時分頁可能被擠窄。先容納它們的最小寬度，避免取整誤差
+        # 使容器在相差一像素的兩個寬度之間不停重排。
+        if need:
+            need = max(need, container.minimumSizeHint().width())
+        return viewport, spans, current_span, need
+
     def _apply(self, *, direction: int, reveal_current: bool, keep_selected: bool = False) -> None:
         if not _alive(self) or not self._ready:
             return
@@ -949,29 +968,21 @@ class TabScrollSnap(QObject):
             container = strip.findChild(QWidget, "tabsContainerWidget")
             if container is None:
                 return
-            viewport = strip.viewport().width()
-            spans: list[tuple[int, int]] = []
-            current_span = None
-            for tab in container.findChildren(ads.CDockWidgetTab):
-                if not tab.isVisibleTo(container):
-                    continue
-                span = (tab.x(), tab.x() + tab.width())
-                spans.append(span)
-                if tab.isActiveTab():  # 目前的分頁（不經過區域物件，原因同上）
-                    current_span = span
-            need = tab_strip_min_width(spans, viewport)
-            # 重開一整排分頁時，Qt 會先把新分頁擠進上次的寬度。若照這批暫時的寬度
-            # 回寫，取整誤差會使容器在相差一像素的兩個寬度間不停重排、重畫。
-            # 先容納分頁本來的最小寬度，再由下一輪按實際的左緣補足右側空白。
-            if need:
-                need = max(need, container.minimumSizeHint().width())
-            if container.minimumWidth() != need:
-                container.setMinimumWidth(need)  # 捲動範圍會跟著變，rangeChanged 會再排一次
-                if reveal_current:
-                    # 重開已關閉面板時撐寬容器可能使原本擠窄的頁籤回復自然寬度。
-                    # 下一輪重新量位置，不要把舊的左緣當成動畫終點。
+            for attempt in range(2):
+                viewport, spans, current_span, need = self._measure_tabs(strip, container)
+                if container.minimumWidth() == need:
+                    break
+                container.setMinimumWidth(need)
+                if not reveal_current:
+                    break
+                # 加寬後先在同一輪確認分頁的最終位置，避免先畫一次、下一輪
+                # 才整排跳到選取的分頁。只有還沒排好才延後，不能在這裡忙等。
+                if attempt or container.width() < need:
                     self._queue_reveal()
                     return
+                layout = container.layout()
+                if layout is not None:
+                    layout.activate()
             previous_lefts = next_rights = ()
             if reveal_current and current_span is not None:
                 spans.sort()

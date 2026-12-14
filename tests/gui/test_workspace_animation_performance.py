@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 from matplotlib.figure import Figure
-from PySide6.QtCore import QEvent, QObject, QRect, Qt
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QLabel, QTableWidget, QWidget
 
 from qcs.gui import motion
@@ -50,6 +50,44 @@ def test_only_the_remembered_result_is_shown_when_reopening_a_stack(gui, qtbot) 
     assert steps.isClosed() and steps.objectName() not in window.docking.save_state()["open_panels"]
     steps.toggleViewAction().trigger()
     assert steps.isVisible() and not steps.isClosed()
+
+
+def test_statevector_arrival_during_switch_does_not_recheck_the_sample_result(gui, monkeypatch):
+    from tests.gui.test_results_round10 import give_result
+
+    ctx, window = gui.ctx, gui.window
+    give_result(gui, config_hash=ctx.current_config_hash())
+    summary = window.run_label.full_text()
+    assert summary and ctx.result_state() == "valid"
+    assert window.workspaces.switch("builtin.analysis")
+    assert window.docking.show_panel("results.statevector")
+    vector_panel = window.docking.docks["results.statevector"].widget()
+    assert window.workspaces.switch("builtin.edit")
+    assert not vector_panel.isVisible() and not vector_panel._stale
+    checks = []
+    config_hash = ctx.current_config_hash
+
+    def counted_hash():
+        checks.append(True)
+        return config_hash()
+
+    monkeypatch.setattr(ctx, "current_config_hash", counted_hash)
+    revision = ctx.document.revision
+    assert ctx.results.accept_statevector(revision, ctx.results.result.statevector, revision)
+    assert vector_panel._stale  # 隱藏的圖表仍會在下次顯示時更新
+    assert not checks
+    assert window.run_label.full_text() == summary
+
+    # 真正會影響結果的變更仍然同步更新所有狀態，即使分頁尚未重新打開。
+    shots = ctx.settings.get("sim.shots")
+    ctx.settings.set("sim.shots", shots * 2)
+    assert checks and vector_panel.status_bar.state == "stale"
+    assert window.run_label.full_text() != summary
+    ctx.settings.set("sim.shots", shots)
+    assert vector_panel.status_bar.state == "valid"
+    assert window.run_label.full_text() == summary
+    assert window.workspaces.switch("builtin.analysis")
+    assert vector_panel.isVisible() and not vector_panel._stale
 
 
 def test_report_switch_keeps_status_bar_and_table_fonts_in_sync(gui, qapp) -> None:
@@ -97,6 +135,28 @@ def test_repeated_switches_keep_the_exact_widths_and_canvas_height(gui) -> None:
     for _ in range(3):
         for name, saved in expected.items():
             assert sizes(switch(name)) == saved, name
+
+
+def test_ready_tab_strip_reveals_the_selection_before_the_next_paint(gui) -> None:
+    window = gui.window
+    window.resize(1360, 820)
+    dock = window.docking.docks["results.bloch"]
+    area = dock.dockAreaWidget()
+    strip = area.titleBar().tabBar()
+    container = strip.findChild(QWidget, "tabsContainerWidget")
+    snap = area.findChild(TabScrollSnap)
+    for _ in range(5):
+        QApplication.processEvents()
+    area.setCurrentDockWidget(dock)
+    # 模擬換頁時容器只差一小段右側補白。分頁位置已能同步確定。
+    container.setMinimumWidth(container.minimumWidth() + 8)
+    snap._queue_reveal()
+    snap._reveal()
+    assert not snap._reveal_pending
+    left = dock.tabWidget().mapTo(area, QPoint()).x()
+    for _ in range(4):
+        QApplication.processEvents()
+    assert dock.tabWidget().mapTo(area, QPoint()).x() == left
 
 
 def test_reopening_squeezed_result_tabs_stops_relaying_out(gui, monkeypatch) -> None:
@@ -341,6 +401,85 @@ def test_covered_plot_draws_once_at_final_size_with_latest_data(themed, qtbot, m
     assert draws == [canvas.size()]
     image = next(s.pixmap for s in layer.sprites if s.kind == "new").toImage()
     assert image.pixelColor(image.rect().center()) == QColor("red")
+    layer.finish()
+
+
+@pytest.mark.parametrize("dpr", [1.0, 1.25, 1.5, 1.75, 2.0])
+def test_snapshot_pixels_do_not_shift_at_half_pixel_boundaries(qapp, dpr):
+    source = QPixmap(320, 200)
+    source.fill(Qt.GlobalColor.white)
+    with QPainter(source) as painter:
+        for x in range(1, 320, 3):
+            painter.fillRect(x, 0, 1, 200, Qt.GlobalColor.blue)
+        for y in range(1, 200, 4):
+            painter.fillRect(0, y, 320, 1, Qt.GlobalColor.black)
+    source.setDevicePixelRatio(dpr)
+    # 左上角落在半像素，或右下邊界取整後和「原點加上取整的寬高」差一個像素。
+    for rect in (QRect(6, 10, 67, 31), QRect(21, 13, 65, 33), QRect(3, 7, 47, 27)):
+        crop = motion._crop(source, rect)
+        sprite = motion._Sprite(crop, rect, source_size=rect.size())
+        reference, frame = QPixmap(source.size()), QPixmap(source.size())
+        for target in (reference, frame):
+            target.setDevicePixelRatio(dpr)
+            target.fill(Qt.GlobalColor.red)
+        with QPainter(reference) as painter:
+            painter.setClipRect(rect)
+            painter.drawPixmap(QPoint(), source)
+        with QPainter(frame) as painter:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            sprite.paint(painter)
+        assert frame.toImage() == reference.toImage(), rect
+
+
+def test_incoming_panel_pixels_match_the_real_window(themed, qtbot):
+    class Grid(QWidget):
+        def dockAreaWidget(self):
+            return self
+
+        def paintEvent(self, _event):
+            with QPainter(self) as painter:
+                painter.fillRect(self.rect(), Qt.GlobalColor.white)
+                for x in range(1, self.width(), 3):
+                    painter.fillRect(x, 0, 1, self.height(), Qt.GlobalColor.blue)
+
+    ctx, _ = themed
+    ctx.settings.set("appearance.motion", "on")
+    window = QWidget()
+    window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    qtbot.addWidget(window)
+    window.resize(330, 140)
+    panel, right, fixed = Grid(window), Grid(window), Grid(window)
+    panel.setGeometry(21, 13, 165, 97)
+    right.setGeometry(195, 13, 69, 97)
+    fixed.setGeometry(274, 13, 50, 97)
+    window.show()
+    QApplication.processEvents()
+    target = window.grab()
+    reference = motion._crop(target, panel.geometry())
+    # QWidget.grab() 可回傳 RGB32，透明快照則是 ARGB32。比較實際顏色與透明度。
+    incoming = motion.grab_clear(panel)
+    fmt = QImage.Format.Format_RGBA8888
+    assert incoming.devicePixelRatio() == reference.devicePixelRatio()
+    assert incoming.toImage().convertToFormat(fmt) == reference.toImage().convertToFormat(fmt)
+
+    # 多個區域同時變動時共用一次局部繪製。每張圖仍要和最後的畫面一樣，
+    # 沒動的區域不參與，而且拿來暫存的背景也不能留下舊圖。
+    panel.resize(109, 97)
+    right.setGeometry(139, 13, 125, 97)
+    with motion.workspace_transition(window, ctx, {"left": panel, "right": right, "fixed": fixed}):
+        panel.resize(165, 97)
+        right.setGeometry(195, 13, 69, 97)
+    qtbot.waitUntil(lambda: window.findChild(motion._TransitionLayer) is not None)
+    layer = window.findChild(motion._TransitionLayer)
+    sprites = [s for s in layer.sprites if s.kind == "new"]
+    assert len(sprites) == 2
+    for widget in (panel, right):
+        rect = widget.geometry()
+        shot = next(s.pixmap for s in sprites if s.rect == rect)
+        expected = motion._crop(target, rect).toImage().convertToFormat(fmt)
+        assert shot.toImage().convertToFormat(fmt) == expected
+        center = rect.center() * layer.background.devicePixelRatio()
+        assert layer.background.toImage().pixelColor(center) == motion.base_color(window, ctx)
     layer.finish()
 
 

@@ -131,8 +131,7 @@ class ResultStatusBar(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(100)
         self._timer.timeout.connect(self._spin)
-        # 這些東西一變，狀態就可能變
-        ctx.results.changed.connect(self.update_state)
+        # 取樣完成也會通知 run_state_changed。只切換顯示的量子態不會改變取樣狀態。
         ctx.results.run_state_changed.connect(self.update_state)
         ctx.document.changed.connect(lambda _r: self.update_state())
         ctx.settings.changed.connect(

@@ -186,7 +186,9 @@ class _ResultPanel(QWidget):
         )
         self._stale = False  # 看不到的時候來了新資料：等切換出來再重畫
         data_changed.connect(lambda *_a: self.request_refresh())
-        for signal in (ctx.results.run_state_changed, ctx.document.changed, ctx.results.changed):
+        # 工作區切回逐步檢視時也會發出 results.changed。上面已通知需要新量子態
+        # 的圖表，這裡只在取樣狀態或輸入改變時檢查，不讓每個分頁重算電路雜湊。
+        for signal in (ctx.results.run_state_changed, ctx.document.changed):
             signal.connect(lambda *_a: self._apply_state())
         ctx.settings.changed.connect(
             lambda k: self._apply_state() if k.startswith("sim.") else None

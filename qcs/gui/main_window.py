@@ -114,8 +114,9 @@ class MainWindow(QMainWindow):
                 )
             )
         ctx.document.changed.connect(lambda _rev: self._update_status())
+        # 收到取樣結果時也會發出 run_state_changed。一般的 changed 還包含
+        # 逐步檢視的切換，這時摘要沒變，重設文字只會讓狀態列重新排版。
         ctx.results.run_state_changed.connect(self._update_run_state)
-        ctx.results.changed.connect(self._update_run_summary)
         ctx.document.changed.connect(self._update_run_summary)
         ctx.settings.changed.connect(
             lambda k: self._update_run_summary() if k.startswith("sim.") else None

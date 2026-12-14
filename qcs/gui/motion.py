@@ -31,6 +31,7 @@ from PySide6.QtCore import (
     QPointF,
     QRect,
     QRectF,
+    QSize,
     Qt,
     QTimer,
 )
@@ -597,8 +598,15 @@ class _Sprite:
 
     FADE_FACTOR = 0.6  # 消失的面板淡出比移動快：舊內容不要拖在新內容上面
 
-    def __init__(self, pixmap: QPixmap, rect: QRect, kind: str = "old") -> None:
+    def __init__(
+        self, pixmap: QPixmap, rect: QRect, kind: str = "old", *, source_size: QSize | None = None
+    ) -> None:
         self.pixmap = pixmap
+        # 125% 下，兩端各自取整後的像素數除回倍率，可能誤差一格。
+        # 保留面板原本的邏輯大小，避免只在最後一幀突然拉伸圖像。
+        self._source_size = (
+            source_size if source_size is not None else pixmap.deviceIndependentSize().toSize()
+        )
         self.kind = kind
         self.rect = QRect(rect)
         self.opacity = 1.0 if kind == "old" else 0.0
@@ -722,7 +730,7 @@ class _Sprite:
         if self._body is not None and self._springs["body"].value > 0.003:
             original, body = self._body
             # 舊內容貼著外框左上角，隨縮小的方向裁掉；避免把舊的右邊線或底線帶進來。
-            size = original.deviceIndependentSize().toSize()
+            size = self._source_size
             w = min(self.rect.width(), size.width())
             h = min(self.rect.height(), size.height())
             clip = body.adjusted(0, 0, w - size.width(), h - size.height())
@@ -736,7 +744,7 @@ class _Sprite:
     def _paint_frame(self, painter: QPainter) -> None:
         pm = self.pixmap
         dpr = pm.devicePixelRatio()
-        size = pm.deviceIndependentSize().toSize()
+        size = self._source_size
         r = self.rect
         if r.size() == size:
             painter.drawPixmap(r.topLeft(), pm)
@@ -1143,7 +1151,7 @@ def base_color(window: QWidget, ctx: AppContext | None):
 def grab_window(window: QWidget, ctx: AppContext | None = None) -> QPixmap:
     """先填入主題底色再拍下整個視窗，避免不透明元件沒畫到的地方變成黑色方塊。"""
     dpr = window.devicePixelRatioF()
-    pixmap = QPixmap(round(window.width() * dpr), round(window.height() * dpr))
+    pixmap = QPixmap(window.size() * dpr)
     pixmap.setDevicePixelRatio(dpr)
     pixmap.fill(base_color(window, ctx))
     window.render(pixmap)
@@ -1158,31 +1166,40 @@ def fill_regions(pixmap: QPixmap, rects, color) -> None:
     painter.end()
 
 
+def _pixel_rect(rect: QRect, dpr: float) -> QRect:
+    """依 Qt 的規則分別換算左右、上下邊界。半個像素時 Python round 會捨到偶數。"""
+    one = QPoint(1, 1)
+    return QRect(rect.topLeft() * dpr, (rect.bottomRight() + one) * dpr - one)
+
+
 def grab_clear(widget: QWidget) -> QPixmap:
-    """拍下元件的畫面，沒畫到的地方是透明的（不是黑的）。
+    """拍下元件的範圍，沒畫到的地方是透明的（不是黑的）。
 
     QWidget.grab() 只有在元件「不是不透明」的時候才會先把圖填成透明；面板區域（QtAds 的 DockArea）
     設了不透明繪製，沒有先填，圓角外面與半透明玻璃底下沒畫到的像素就是黑的。切換工作區時，
     剛打開的面板（還沒畫過）拍出來整塊黑，就在轉場的畫面上露出黑色方塊（實測：分析 → 電路）。
     自己先建一張透明的圖再 render 進去，不管元件怎麼設都一樣。"""
     dpr = widget.devicePixelRatioF()
-    pixmap = QPixmap(round(widget.width() * dpr), round(widget.height() * dpr))
+    # 非整數縮放時，單獨從 (0, 0) 畫面板會改變每個子元件落在實體像素上的位置。
+    # 只畫該面板的範圍，但保留它在整個視窗中的座標，讓文字在過場結束時不跳動。
+    source = widget.window() if widget.isVisible() and not dpr.is_integer() else widget
+    rect = QRect(widget.mapTo(source, QPoint()), widget.size())
+    # 例如 125% 每四個邏輯像素會回到整數邊界。保留這段餘數，直接用整數
+    # 座標繪製，避免反算浮點位移後，半像素因精度誤差落在錯的那一側。
+    period = dpr.as_integer_ratio()[1]
+    offset = QPoint(max(0, rect.x()) % period, max(0, rect.y()) % period)
+    pad = offset * dpr
+    size = _pixel_rect(rect, dpr).size()
+    pixmap = QPixmap(size.width() + pad.x(), size.height() + pad.y())
     pixmap.setDevicePixelRatio(dpr)
     pixmap.fill(Qt.GlobalColor.transparent)
-    widget.render(pixmap)
-    return pixmap
+    source.render(pixmap, offset, QRegion(rect))
+    return pixmap if pad.isNull() else pixmap.copy(QRect(pad, size))
 
 
 def _crop(pixmap: QPixmap, rect: QRect) -> QPixmap:
     dpr = pixmap.devicePixelRatio()
-    out = pixmap.copy(
-        QRect(
-            round(rect.x() * dpr),
-            round(rect.y() * dpr),
-            round(rect.width() * dpr),
-            round(rect.height() * dpr),
-        )
-    )
+    out = pixmap.copy(_pixel_rect(rect, dpr))
     out.setDevicePixelRatio(dpr)
     return out
 
@@ -1266,12 +1283,13 @@ def _run_panels(
         changed = {pid for pid, rect in new.items() if old.get(pid) != rect}
         # 移動範圍內原本就要塗成主題底色。把固定面板挖空，便不必先把整個視窗
         # 重畫一遍再塗掉，也不用在每個真實面板上安裝透明效果。
-        region = QRegion()
+        incoming_region = QRegion()
+        for pid in changed:
+            incoming_region |= new[pid]
+        region = QRegion(incoming_region)
         for pid, rect in old.items():
             if new.get(pid) != rect:
                 region |= rect
-        for pid in changed:
-            region |= new[pid]
         region = QRegion(region.boundingRect().intersected(bounds))
         for pid, rect in new.items():
             if pid not in changed:
@@ -1281,13 +1299,21 @@ def _run_panels(
         dpr = window.devicePixelRatioF()
         background = QPixmap(window.size() * dpr)
         background.setDevicePixelRatio(dpr)
-        background.fill(base_color(window, ctx))
-        layer = _TransitionLayer(window, background)
-        layer.setMask(region)
+        color = base_color(window, ctx)
+        background.fill(color)
         # 尺寸已穩定。取下舊畫面，讓圖表在下面這次同步取圖時才畫最終大小。
         # 同一輪事件內會把過場圖層蓋回去，螢幕不會先顯示新版面。
         cover.hide()
-        new_crops = {pid: grab_clear(areas[pid]) for pid in changed}
+        if not dpr.is_integer() and len(changed) > 1 and not incoming_region.isEmpty():
+            # 共用過場的底圖當暫存，只畫新位置一次。每個面板都沿用視窗的像素
+            # 座標，且不必為每張快照重走一次視窗的繪製流程。
+            window.render(background, incoming_region.boundingRect().topLeft(), incoming_region)
+            new_crops = {pid: _crop(background, new[pid]) for pid in changed}
+            background.fill(color)
+        else:
+            new_crops = {pid: grab_clear(areas[pid]) for pid in changed}
+        layer = _TransitionLayer(window, background)
+        layer.setMask(region)
         vacating = any(pid not in new for pid in old)  # 這次切換有面板消失：先讓位，再填空間
         frames: dict[str, tuple[_Sprite, int]] = {}
         for pid, rect in old.items():
@@ -1300,7 +1326,7 @@ def _run_panels(
                 crop = blank_card(
                     crop, tab_height, radius=radius, canvas=canvas, canvas_color=canvas_color
                 )
-            sprite = _Sprite(crop, rect, "old")
+            sprite = _Sprite(crop, rect, "old", source_size=rect.size())
             if target is None:
                 edge = attached_edge(rect, bounds)
                 sprite.start(prof, rect, exit_to=_exit_rect(rect, bounds, edge))
@@ -1316,7 +1342,7 @@ def _run_panels(
             layer.sprites.append(sprite)
         for pid in changed:
             rect, was = new[pid], old.get(pid)
-            sprite = _Sprite(new_crops[pid], was if was is not None else rect, "new")
+            sprite = _Sprite(new_crops[pid], rect, "new", source_size=rect.size())
             if was is None:
                 dx, dy = _rise_from(attached_edge(rect, bounds))
                 sprite.rect = QRect(rect)
