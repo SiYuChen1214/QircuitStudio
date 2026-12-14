@@ -1,6 +1,12 @@
 # Qircuit Studio
 
+[![CI](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml) ![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
+
 Windows 桌面的量子電路編輯與模擬程式，類似 IBM Quantum Composer，但功能更完整，而且高度可自訂：可停靠的工作區、主題與樣式片段、外掛。模擬一律用 Qiskit 與 Aer，本專案只寫轉換、分析的包裝和介面。
+
+![主視窗（淺色）](docs/screenshots/phase1-light.png)
+![主視窗（深色）](docs/screenshots/phase1-dark.png)
+![逐步檢視](docs/screenshots/step-inspector.png)
 
 [English](#english)
 
@@ -18,7 +24,23 @@ Windows 桌面的量子電路編輯與模擬程式，類似 IBM Quantum Composer
 
 ## 快速開始
 
-### 使用打包版（不需要安裝 Python）
+### 從原始碼執行
+
+桌面版正式支援 Windows 10/11。核心與大多數測試可在 Linux/macOS 上執行，這兩個平台尚未正式測試或支援。GUI 的字型相關測試需安裝 DM Sans 等字型，keyring 功能需使用系統的憑證管理服務。
+
+需要 Python 3.12。在專案資料夾執行以下指令。
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe main.py
+```
+
+套件版本都鎖定在 `requirements.txt`（執行用）與 `requirements-dev.txt`（開發用）。日常啟動可以用 `tools\建立捷徑.bat` 在桌面建立捷徑。
+
+### 使用打包版（目前未提供下載）
+
+GitHub 上的 v1.0.0 只有原始碼，未附打包檔。自行打包時，先在 `.venv` 安裝 `requirements-dev.txt` 的套件，再執行 `.venv\Scripts\python.exe tools\build_exe.py`。
 
 1. 取得整個 `QircuitStudio` 資料夾（不要只複製 exe），放在任何位置。
 2. 雙擊 `QircuitStudio.exe`。想要桌面捷徑，雙擊資料夾裡的 `建立桌面捷徑.bat`。
@@ -26,24 +48,15 @@ Windows 桌面的量子電路編輯與模擬程式，類似 IBM Quantum Composer
 
 沒有簽章，Windows 第一次可能提示「未知的發行者」，選「其他資訊 → 仍要執行」。
 
-### 從原始碼執行
-
-需要 Python 3.12。在專案資料夾：
-
-```powershell
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
-.venv\Scripts\python.exe main.py
-```
-
-套件版本都鎖定在 `requirements.txt`（執行用）與 `requirements-dev.txt`（開發用）。日常啟動可以用 `tools\建立捷徑.bat` 在桌面建立捷徑。
-
 ## 開發
+
+測試前請啟用 `.venv`，並執行 `python -m pip install -r requirements-dev.txt` 安裝開發用套件。
 
 | 用途 | 指令 |
 | --- | --- |
-| 全部測試 | `.venv\Scripts\python.exe -m pytest` |
-| 日常開發（跳過最慢的 10 個測試） | `.venv\Scripts\python.exe -m pytest -m "not slow"` |
+| 快速測試（約 2900 項、約 2 分鐘，不含 GUI） | `python -m pytest -m "not slow and not gui" -q` |
+| GUI 測試（約 1705 項，需 Qt，以 PowerShell 離屏執行） | `$env:QT_QPA_PLATFORM="offscreen"; python -m pytest -m gui -q` |
+| 全部測試（4642 項） | `python -m pytest` |
 | Bell 態參考驗收測試（永遠不能壞） | `.venv\Scripts\python.exe -m pytest -m acceptance -v` |
 | 格式化與檢查 | `.venv\Scripts\python.exe -m ruff format .`、`.venv\Scripts\python.exe -m ruff check .` |
 | 打包成 exe（先關閉程式） | `.venv\Scripts\python.exe tools\build_exe.py` |
@@ -52,6 +65,12 @@ python -m venv .venv
 專案慣例、架構鐵則與工作流程在 [開發與測試指南](docs/CONVENTIONS.md)；架構與資料格式見 [ARCHITECTURE.md](docs/ARCHITECTURE.md)；各階段的內容與驗收標準見 [ROADMAP.md](docs/ROADMAP.md)；怎麼測、容許誤差見 [測試策略](docs/CONVENTIONS.md#測試策略)；每次修改見 [CHANGELOG.md](CHANGELOG.md)。
 
 想寫外掛或調整外觀：[外掛開發指南](docs/外掛開發指南.md)、[樣式片段指南](docs/樣式片段指南.md)。
+
+English: [Contributing](CONTRIBUTING.en.md) · [Security](SECURITY.en.md)
+
+## AI 輔助開發
+
+本專案使用 Claude Code 與 Codex 輔助開發。作者審查程式碼變更，並以 4642 項自動化測試及 ruff 檢查驗證程式碼。
 
 ## 授權
 

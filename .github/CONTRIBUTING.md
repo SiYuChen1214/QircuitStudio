@@ -1,5 +1,7 @@
 # 參與開發
 
+[English version](CONTRIBUTING.en.md)
+
 歡迎 Issue 與 Pull Request。動手前請先讀：
 
 1. [ARCHITECTURE.md](../docs/ARCHITECTURE.md)：架構、資料模型、架構鐵則
@@ -8,11 +10,22 @@
 
 ## 開發環境（Windows）
 
+使用 Python 3.12。
+
 ```powershell
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
-.venv\Scripts\python.exe -m pytest -m "not slow"
 ```
+
+啟用 `.venv` 後，可用以下指令執行測試。
+
+| 用途 | 指令 |
+| --- | --- |
+| 快速測試（約 2900 項、約 2 分鐘，不含 GUI） | `python -m pytest -m "not slow and not gui" -q` |
+| GUI 測試（約 1705 項，需 Qt，以 PowerShell 離屏執行） | `$env:QT_QPA_PLATFORM="offscreen"; python -m pytest -m gui -q` |
+| 全部測試（4642 項） | `python -m pytest` |
+
+在 Linux/macOS 上，離屏 GUI 指令為 `QT_QPA_PLATFORM=offscreen python -m pytest -m gui -q`。`-m "not slow"` 仍包含所有 GUI 測試，在 CI 上約需 73 分鐘。
 
 ## 送出前
 

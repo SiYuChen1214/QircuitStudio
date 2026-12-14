@@ -15,6 +15,26 @@
 - 減少切換版面時重複排版與圖表重繪，改善自訂工作區和高 DPI 下的切換流暢度。
 - 修正快速連續切換時的動畫跳動與畫面位移。
 
+## 2026-12-14（v1.0.0 首次公開發佈）
+
+### 新增
+
+- 在 GitHub 公開發佈 v1.0.0（MIT 授權、原始碼版），此次發佈未附打包檔。
+- README 加入截圖與徽章。
+- 新增 `CODE_OF_CONDUCT.md`、`CITATION.cff` 及英文版 `CONTRIBUTING.en.md`、`SECURITY.en.md`。
+
+### 修改
+
+- 文件中的測試總數更新為 4642 項，並說明正式支援 Windows 10/11、使用 Python 3.12。
+
+> **v1.0.0 (2026-12-14)**
+>
+> First public release on GitHub (source release, MIT).\
+> Windows 10/11 supported, Python 3.12.\
+> 4642 automated tests.\
+> Packaged binaries are not attached yet.\
+> Documentation now includes screenshots, badges, a code of conduct, `CITATION.cff`, and English contributing and security guides.
+
 ## 2026-12-14（版本號 0.1.0 → 1.0.0）
 
 ### 修改
@@ -2225,4 +2245,4 @@ P1 由使用者決定：維持資料夾頁籤式的外框，版面比例不調�
 ### 新增（階段 P）
 
 - 架構規劃文件：`ARCHITECTURE.md`、`ROADMAP.md`、`TESTING.md`、專案慣例文件。
-- 專案資料夾 `D:\Quantum Computation\QCircuitStudio` 與空的虛擬環境 `.venv`（Python 3.12.10，尚未安裝套件）。
+- 專案資料夾 `<專案資料夾>\` 與空的虛擬環境 `.venv`（Python 3.12.10，尚未安裝套件）。

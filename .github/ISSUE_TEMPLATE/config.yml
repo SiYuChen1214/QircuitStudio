@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 使用說明 / Documentation
+    url: https://github.com/SiYuChen1214/QircuitStudio/blob/main/docs/%E4%BD%BF%E7%94%A8%E8%AA%AA%E6%98%8E.md
+    about: 先看使用說明 / Read the user guide first

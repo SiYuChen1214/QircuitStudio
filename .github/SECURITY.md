@@ -1,5 +1,14 @@
 # 安全性政策
 
+[English version](SECURITY.en.md)
+
+## 支援版本
+
+| Version | Supported |
+| --- | --- |
+| 1.0.x | ✅ |
+| < 1.0 | ❌ |
+
 ## 回報問題
 
 請**不要**把安全問題公開寫在 Issue。請到本倉庫的 **Security → Report a vulnerability**（GitHub 私下回報）。

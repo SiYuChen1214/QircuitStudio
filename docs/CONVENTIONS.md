@@ -96,13 +96,14 @@ markers = [
 
 #### 常用指令
 
+請先啟用 Python 3.12 的虛擬環境。
+
 | 用途 | 指令 |
 | --- | --- |
-| 全部測試 | `pytest` |
-| 只跑快速測試（開發時常用） | `pytest -m "not slow and not gui"` |
-| 跳過最慢的 10 個，其他都跑 | `pytest -m "not slow"` |
+| 快速測試（約 2900 項、約 2 分鐘，不含 GUI） | `python -m pytest -m "not slow and not gui" -q` |
+| GUI 測試（約 1705 項，需 Qt，以 PowerShell 離屏執行） | `$env:QT_QPA_PLATFORM="offscreen"; python -m pytest -m gui -q` |
+| 全部測試（4642 項） | `python -m pytest` |
 | 只跑作業驗收 | `pytest -m acceptance -v` |
-| 只跑介面測試 | `pytest -m gui`（`conftest.py` 會自動設定 `QT_QPA_PLATFORM=offscreen`，不會跳出視窗） |
 | 只跑上次失敗的 | `pytest --lf` |
 
 #### Windows 離屏測試的字型
@@ -286,16 +287,16 @@ def test_model_qiskit_roundtrip(model):
 
 | 時機 | 跑什麼 |
 | --- | --- |
-| 開發中，每次改完一小段 | `pytest -m "not slow and not gui"` |
-| 每次 commit 前 | `pytest`（全部） |
-| 每個階段完成時 | `pytest` 全部通過＋手動驗收清單（ROADMAP）＋截圖 |
-| 升級 Qiskit、Aer、PySide6、QtAds 之後 | `pytest` 全部，特別看 `reference` 與 `gui` 有沒有失敗 |
+| 開發中，每次改完一小段 | `python -m pytest -m "not slow and not gui" -q` |
+| 每次 commit 前 | `python -m pytest`（全部） |
+| 每個階段完成時 | `python -m pytest` 全部通過＋手動驗收清單（ROADMAP）＋截圖 |
+| 升級 Qiskit、Aer、PySide6、QtAds 之後 | `python -m pytest` 全部，特別看 `reference` 與 `gui` 有沒有失敗 |
 
 **驗收測試從第 1 階段開始，之後每個階段都必須一直維持通過。**
 
 #### 全套測試要跑多久
 
-全套約 3000 個測試，**幾乎都是「建一個主視窗再操作」的介面測試**，平均每個不到 1 秒；最慢的 10 個合計只佔 18%（名單在 `tests/conftest.py` 的 `SLOW_TESTS`），所以只跳過它們省不了多少，`-m "not slow"` 是一個折衷，不是大幅加速。
+全套有 4642 項測試。快速測試約需 2 分鐘，適合日常開發。`-m "not slow"` 仍包含所有 GUI 測試，在 CI 上約需 73 分鐘。
 
 實測全套耗時：17 分鐘（2026-11-25）、30 分鐘（同一天稍晚）、45 分鐘（2026-11-26，機器上同時有 8 個 pytest 行程）。同時在跑的測試組數越多，耗時越長。所以：
 

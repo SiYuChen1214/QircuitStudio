@@ -10,4 +10,9 @@ labels: bug
 
 **預期的結果**
 
-**環境**：Windows 版本、Qircuit Studio 版本
+**環境**
+
+- 作業系統
+- Python 版本
+- 執行方式（原始碼或打包版）
+- Qircuit Studio 版本

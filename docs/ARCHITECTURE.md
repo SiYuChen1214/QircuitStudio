@@ -945,7 +945,7 @@ QCircuitStudio/
 
 所有個人設定都放在**程式資料夾旁邊的 `data\`**。整個 `QCircuitStudio` 資料夾複製到別台電腦，設定也會跟著走。
 
-- 開發時：`D:\Quantum Computation\QCircuitStudio\data\`
+- 開發時：`<專案資料夾>\data\`
 - 打包成 .exe 之後：`<.exe 所在資料夾>\data\`
 - 位置由 `app.paths.data_dir()` 統一決定，其他程式一律不寫死路徑。
 - **只允許開一個**（`gui/single_instance.py`）：同一個 `data\` 同時只能有一個執行個體，否則設定、版面、最近檔案會互相覆蓋。互斥用 `QLockFile`（`data\qcs.lock`；當掉留下的鎖依行程編號判斷失效）；第二次啟動時透過 `QLocalServer`（名稱由 `data\` 的路徑決定）通知第一個把視窗叫到最前面，然後自己結束。要在讀寫任何設定之前決定。
