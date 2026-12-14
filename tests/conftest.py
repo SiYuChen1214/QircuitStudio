@@ -58,7 +58,7 @@ SLOW_TESTS = frozenset(
         "test_switching_workspaces_after_a_restored_layout_does_not_crash",  # 46 s
         "test_fez_bell_matches_aer_directly_with_a_cz_native_backend",  # 41 s
         "test_animation_objects_do_not_pile_up",  # 37 s
-        "test_clicking_a_theme_card_changes_the_whole_ui",  # 35 s
+        "test_confirming_a_theme_card_changes_the_whole_ui",  # 35 s
         "test_switching_workspaces_repeatedly_with_the_inspector_open",  # 30 s
         "test_a_good_stylesheet_has_no_error_for_every_builtin_theme",  # 25 s：每個內建主題都套一次
         "test_switching_with_the_event_loop_running_does_not_use_deleted_areas",  # 23 s
