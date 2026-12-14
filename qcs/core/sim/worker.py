@@ -45,7 +45,9 @@ def _loop(requests: Any, results: Any, warm: bool) -> None:  # 在子行程執�
         job_id, func_path, args = msg
         try:
             func = _resolve(func_path)
-            if func_path.endswith((":run_simulation", ":run_comparison", ":run_scan", ":run_vqe_input")):
+            if func_path.endswith(
+                (":run_simulation", ":run_comparison", ":run_scan", ":run_vqe_input")
+            ):
                 value = func(
                     *args, progress=lambda f, m, j=job_id: results.put(("progress", j, f, m))
                 )
