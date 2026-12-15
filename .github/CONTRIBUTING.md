@@ -24,4 +24,4 @@ python -m venv .venv
 
 ## 授權
 
-送出貢獻即表示你同意以 [MIT 授權](../LICENSE) 釋出。
+本專案目前僅供內部開發，授權條款見 [LICENSE](../LICENSE)。
