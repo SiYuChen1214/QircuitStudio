@@ -48,7 +48,7 @@ python -m venv .venv
 
 日常啟動可以用 `tools\建立捷徑.bat` 在桌面建立捷徑。
 
-## 想參與開發或寫外掛
+## 開發與外掛
 
 - 測試、格式檢查、打包指令與送出前的檢查清單：[參與開發](.github/CONTRIBUTING.md)
 - 專案慣例與架構：[開發與測試指南](docs/CONVENTIONS.md)、[ARCHITECTURE.md](docs/ARCHITECTURE.md)、[ROADMAP.md](docs/ROADMAP.md)
