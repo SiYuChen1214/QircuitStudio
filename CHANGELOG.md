@@ -6,6 +6,7 @@
 
 ### 修改
 
+- `ROADMAP.md` 整理：移除對話式的「你」，版本說明改成「最新打包版 v1.0.1，原始碼版本號 1.0.2」，階段 5f 移到階段 5 與 6 之間（總覽表同步）。
 - `ARCHITECTURE.md` 與現況對齊：狀態說明、模組表與資料夾結構補上 `physics`、`vqe`、`inspector`、`mitigation`、`viz` 與其餘 app 模組，移除已刪除的 `audits/`，更正打包體積與「選用」的 qiskit-ibm-runtime。
 - README 改版：最前面放下載連結與版本徽章；截圖並排；開發指令搬到貢獻指南並移除寫死的測試數量；英文區補上下載連結。
 - `requirements-dev.txt` 併入 `requirements.txt`（下半部是開發與測試用），安裝只需一個檔案。
