@@ -55,7 +55,7 @@ python -m venv .venv
 
 ## 授權
 
-本專案以 [MIT 授權](LICENSE) 發佈。
+本版本採用[專有授權](LICENSE)，允許下載、安裝和執行官方打包版。先前以 MIT 授權發布的副本仍適用原條款。
 
 專案使用的第三方套件各有自己的授權（清單見 [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)），例如 Qiskit 與 Qiskit Aer 是 Apache-2.0，PySide6（Qt for Python）是 LGPL 等。打包版是資料夾形式（`_internal\` 裡的函式庫都是獨立的檔案）。完整的套件清單與版本見 `requirements.txt`。
 
@@ -88,4 +88,4 @@ Run the tests with `.venv\Scripts\python.exe -m pytest -m "not slow"`.
 
 ### License
 
-[MIT](LICENSE). Third-party packages keep their own licenses: see [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md).
+This version is [proprietary](LICENSE). Earlier MIT-licensed copies retain their original terms. Third-party packages keep their own licenses: see [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md).
