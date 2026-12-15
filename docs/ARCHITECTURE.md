@@ -884,7 +884,7 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 ## 10. 資料夾結構
 
 ```
-QCircuitStudio/
+QircuitStudio/
 ├─ qcs/                          # 主套件（用 qcs 當前綴，避免和其他套件的 core、gui 撞名）
 │  ├─ smoke.py                   # 打包版冒煙測試（main.py --smoke）
 │  ├─ core/                      # 純 Python、量子相關，禁止 import Qt
@@ -943,7 +943,7 @@ QCircuitStudio/
 
 ## 11. 使用者資料存放位置（可攜模式，D6 = B）
 
-所有個人設定都放在**程式資料夾旁邊的 `data\`**。整個 `QCircuitStudio` 資料夾複製到別台電腦，設定也會跟著走。
+所有個人設定都放在**程式資料夾旁邊的 `data\`**。整個 `QircuitStudio` 資料夾複製到別台電腦，設定也會跟著走。
 
 - 開發時：`<專案資料夾>\data\`
 - 打包成 .exe 之後：`<.exe 所在資料夾>\data\`
@@ -960,7 +960,7 @@ QCircuitStudio/
 - 「匯出／匯入設定檔」（`.qcsprofile`）照樣提供，方便只搬部分設定，或分享主題和快捷鍵。
 
 ```
-QCircuitStudio\data\
+QircuitStudio\data\
 ├─ settings.json                 # 所有設定（依 schema）
 ├─ keymap.json                   # 快捷鍵覆寫
 ├─ workspaces\*.json             # 工作區配置
