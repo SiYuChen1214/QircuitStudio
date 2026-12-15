@@ -1,6 +1,6 @@
 # 第三方軟體聲明（Third-party notices）
 
-Qircuit Studio 本身採用[專有授權](../LICENSE)。它執行時使用下列第三方套件，各自有自己的授權。
+Qircuit Studio 本身以 [MIT 授權](../LICENSE)發佈。它執行時使用下列第三方套件，各自有自己的授權。
 版本鎖定在 `requirements.txt`。**以各套件自己附的授權文字為準**；這份清單只是方便查閱。
 
 | 套件 | 授權 | 用途 |
