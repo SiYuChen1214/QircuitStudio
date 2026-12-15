@@ -2,9 +2,9 @@
 
 歡迎 Issue 與 Pull Request。動手前請先讀：
 
-1. [ARCHITECTURE.md](docs/ARCHITECTURE.md)：架構、資料模型、架構鐵則。專案慣例見 [CONVENTIONS.md](docs/CONVENTIONS.md)。
-2. [TESTING.md](TESTING.md)：怎麼測、容許誤差
-3. [CLAUDE.md](CLAUDE.md)：專案慣例（命名、i18n、commit 訊息格式）
+1. [ARCHITECTURE.md](../docs/ARCHITECTURE.md)：架構、資料模型、架構鐵則
+2. [TESTING.md](../docs/TESTING.md)：怎麼測、容許誤差
+3. [CONVENTIONS.md](../docs/CONVENTIONS.md)：專案慣例（命名、i18n、commit 訊息格式）
 
 ## 開發環境（Windows）
 
@@ -24,4 +24,4 @@ python -m venv .venv
 
 ## 授權
 
-送出貢獻即表示你同意以 [MIT 授權](LICENSE) 釋出。
+送出貢獻即表示你同意以 [MIT 授權](../LICENSE) 釋出。

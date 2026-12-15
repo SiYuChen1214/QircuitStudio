@@ -2,7 +2,7 @@
 
 > 狀態：**規劃稿 v0.2**（2026-11-19），尚未寫程式。
 > 標記「⚖」的地方是取捨，D1～D7 已全部決定，結果整理在 [第 12 節](#12--取捨與決定)。
-> 開發階段與驗收標準見 [ROADMAP.md](../ROADMAP.md)，測試方法見 [TESTING.md](../TESTING.md)。
+> 開發階段與驗收標準見 [ROADMAP.md](ROADMAP.md)，測試方法見 [TESTING.md](TESTING.md)。
 
 ---
 
@@ -931,10 +931,10 @@ QCircuitStudio/
 │                                #   view_glide、mpl_view、cards、controls 等
 ├─ plugins/                      # examples/（hello、gate_and_panel、quirk_export、basic_sampler）與 ibm_quantum/
 ├─ tests/                        # core、app、reference（和 Qiskit 原生比對）、acceptance（作業驗收）、gui（pytest-qt，offscreen），以及根目錄的架構／環境／打包測試
-├─ docs/                         # 使用說明.md、外掛開發指南.md、樣式片段指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、README.en.md、audits/
+├─ docs/                         # 使用說明.md、外掛開發指南.md、樣式片段指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、README.en.md、ROADMAP.md、TESTING.md、THIRD_PARTY_NOTICES.md、audits/
 ├─ tools/                        # build_exe.py、qircuit.spec、make_themes.py、make_icon.py、screenshot.py、screenshot_docs.py、建立捷徑.bat、建立捷徑_打包版.bat
 ├─ main.py、啟動.bat、pyproject.toml、requirements.txt、requirements-dev.txt
-└─ ROADMAP.md、TESTING.md、CHANGELOG.md、README.md
+└─ CHANGELOG.md、README.md
 ```
 
 另有兩個不進 git 的資料夾：`output/`（匯出的備用位置，預設是桌面）與 `data/`（可攜模式的個人設定，見第 11 節）。

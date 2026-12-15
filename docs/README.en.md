@@ -25,4 +25,4 @@ Run the tests with `.venv\Scripts\python.exe -m pytest -m "not slow"`.
 
 ## License
 
-[MIT](../LICENSE). Third-party packages keep their own licenses: see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+[MIT](../LICENSE). Third-party packages keep their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

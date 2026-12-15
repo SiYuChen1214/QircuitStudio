@@ -32,7 +32,7 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 
 ## 測試
 
-- 詳見 [TESTING.md](../TESTING.md)。新功能一律附測試。和計算有關的功能，必須有「本程式 vs Qiskit 原生」的參考比對。
+- 詳見 [TESTING.md](TESTING.md)。新功能一律附測試。和計算有關的功能，必須有「本程式 vs Qiskit 原生」的參考比對。
 - 計數比對：同電路、同 seed、同轉譯設定時，要求**完全相等**。
 - 介面測試用 pytest-qt，在無視窗模式（offscreen）執行；只測行為，不做像素比對。
 
@@ -54,7 +54,7 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 
 | 檔案 | 什麼時候更新 |
 | --- | --- |
-| `ROADMAP.md` | 每完成一個項目就打勾；階段狀態改變時更新 |
+| `docs/ROADMAP.md` | 每完成一個項目就打勾；階段狀態改變時更新 |
 | `CHANGELOG.md` | 每次 commit 都加一筆（依日期，分「新增」「修改」「修正」） |
 | `docs/使用說明.md` | 每個面向使用者的功能：怎麼用＋截圖位置 |
 | `docs/ARCHITECTURE.md` | 架構或資料格式有變動時 |
