@@ -1,14 +1,16 @@
 # Qircuit Studio
 
-[![CI](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml) ![License: MIT](https://img.shields.io/badge/license-MIT-blue) ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
+[![CI](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/SiYuChen1214/QircuitStudio)](https://github.com/SiYuChen1214/QircuitStudio/releases/latest) ![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
-Windows 桌面的量子電路編輯與模擬程式，類似 IBM Quantum Composer，但功能更完整，而且高度可自訂：可停靠的工作區、主題與樣式片段、外掛。模擬一律用 Qiskit 與 Aer，本專案只寫轉換、分析的包裝和介面。
+在 Windows 上拖放量子閘來畫電路，馬上模擬，用直方圖、布洛赫球和 Q-sphere 看量子態，也能加入雜訊、逐步檢視每一個閘的效果。類似 IBM Quantum Composer，但功能更完整，介面和外觀可以自己調整。
 
-![主視窗（淺色）](docs/screenshots/phase1-light.png)
-![主視窗（深色）](docs/screenshots/phase1-dark.png)
+**[⬇ 下載 Windows 版](https://github.com/SiYuChen1214/QircuitStudio/releases/latest)**　解壓縮後雙擊 `QircuitStudio.exe`，不需要安裝 Python。　[English](#english)
+
+| 淺色 | 深色 |
+| --- | --- |
+| ![主視窗（淺色）](docs/screenshots/phase1-light.png) | ![主視窗（深色）](docs/screenshots/phase1-dark.png) |
+
 ![逐步檢視](docs/screenshots/step-inspector.png)
-
-[English](#english)
 
 ## 主要功能
 
@@ -24,11 +26,19 @@ Windows 桌面的量子電路編輯與模擬程式，類似 IBM Quantum Composer
 
 ## 快速開始
 
+### 使用打包版（Windows x64）
+
+1. 到 [Releases](https://github.com/SiYuChen1214/QircuitStudio/releases/latest) 下載 `QircuitStudio-…-Windows-x64.zip`（旁邊的 `SHA256SUMS.txt` 可用來核對檔案）。
+2. 解壓縮，取得整個 `QircuitStudio` 資料夾（不要只複製 exe），放在任何位置。
+3. 雙擊 `QircuitStudio.exe`。想要桌面捷徑，雙擊資料夾裡的 `建立桌面捷徑.bat`。
+
+你的設定、工作區、主題都放在資料夾旁的 `data\`（可攜模式），整個資料夾複製到別台電腦，設定也會跟著走。
+
+程式沒有簽章，Windows 第一次可能提示「未知的發行者」，選「其他資訊 → 仍要執行」。
+
 ### 從原始碼執行
 
-桌面版正式支援 Windows 10/11。核心與大多數測試可在 Linux/macOS 上執行，這兩個平台尚未正式測試或支援。GUI 的字型相關測試需安裝 DM Sans 等字型，keyring 功能需使用系統的憑證管理服務。
-
-需要 Python 3.12。在專案資料夾執行以下指令。
+需要 Python 3.12。桌面版正式支援 Windows 10/11；核心與大多數測試可在 Linux/macOS 上執行，但這兩個平台尚未正式測試或支援。
 
 ```powershell
 python -m venv .venv
@@ -36,53 +46,28 @@ python -m venv .venv
 .venv\Scripts\python.exe main.py
 ```
 
-套件版本都鎖定在 `requirements.txt`（上半是執行用，下半是開發與測試用）。日常啟動可以用 `tools\建立捷徑.bat` 在桌面建立捷徑。
+日常啟動可以用 `tools\建立捷徑.bat` 在桌面建立捷徑。
 
-### 使用打包版（Windows x64）
+## 想參與開發或寫外掛
 
-到 [Releases](https://github.com/SiYuChen1214/QircuitStudio/releases/latest) 下載 `QircuitStudio-…-Windows-x64.zip`（旁邊的 `SHA256SUMS.txt` 可用來核對檔案）。想自行打包時，先在 `.venv` 安裝 `requirements.txt` 的全部套件，再執行 `.venv\Scripts\python.exe tools\build_exe.py`。
+- 測試、格式檢查、打包指令與送出前的檢查清單：[參與開發](.github/CONTRIBUTING.md)
+- 專案慣例與架構：[開發與測試指南](docs/CONVENTIONS.md)、[ARCHITECTURE.md](docs/ARCHITECTURE.md)、[ROADMAP.md](docs/ROADMAP.md)
+- 外掛與外觀：[外掛開發指南](docs/外掛開發指南.md)、[樣式片段指南](docs/樣式片段指南.md)
+- 其他：[CHANGELOG.md](CHANGELOG.md) · [安全性](.github/SECURITY.md) · [行為準則](.github/CODE_OF_CONDUCT.md)
 
-1. 解壓縮，取得整個 `QircuitStudio` 資料夾（不要只複製 exe），放在任何位置。
-2. 雙擊 `QircuitStudio.exe`。想要桌面捷徑，雙擊資料夾裡的 `建立桌面捷徑.bat`。
-3. 你的設定、工作區、主題都放在資料夾旁的 `data\`（可攜模式）；整個資料夾複製到別台電腦，設定也會跟著走。
-
-沒有簽章，Windows 第一次可能提示「未知的發行者」，選「其他資訊 → 仍要執行」。
-
-## 開發
-
-測試前請啟用 `.venv`，並用 `python -m pip install -r requirements.txt` 安裝全部套件（含測試工具）。
-
-| 用途 | 指令 |
-| --- | --- |
-| 快速測試（約 2900 項、約 2 分鐘，不含 GUI） | `python -m pytest -m "not slow and not gui" -q` |
-| GUI 測試（約 1705 項，需 Qt，以 PowerShell 離屏執行） | `$env:QT_QPA_PLATFORM="offscreen"; python -m pytest -m gui -q` |
-| 全部測試（4642 項） | `python -m pytest` |
-| Bell 態參考驗收測試（永遠不能壞） | `.venv\Scripts\python.exe -m pytest -m acceptance -v` |
-| 格式化與檢查 | `.venv\Scripts\python.exe -m ruff format .`、`.venv\Scripts\python.exe -m ruff check .` |
-| 打包成 exe（先關閉程式） | `.venv\Scripts\python.exe tools\build_exe.py` |
-| 檢查打包版是否完整 | `dist\QircuitStudio\QircuitStudio.exe --smoke --smoke-out 結果.json` |
-
-專案慣例、架構鐵則與工作流程在 [開發與測試指南](docs/CONVENTIONS.md)；架構與資料格式見 [ARCHITECTURE.md](docs/ARCHITECTURE.md)；各階段的內容與驗收標準見 [ROADMAP.md](docs/ROADMAP.md)；怎麼測、容許誤差見 [測試策略](docs/CONVENTIONS.md#測試策略)；每次修改見 [CHANGELOG.md](CHANGELOG.md)。
-
-想寫外掛或調整外觀：[外掛開發指南](docs/外掛開發指南.md)、[樣式片段指南](docs/樣式片段指南.md)。
-
-[參與開發 Contributing](.github/CONTRIBUTING.md) · [安全性 Security](.github/SECURITY.md) · [行為準則](.github/CODE_OF_CONDUCT.md)
-
-## AI 輔助開發
-
-本專案使用 Claude Code 與 Codex 輔助開發。作者審查程式碼變更，並以 4642 項自動化測試及 ruff 檢查驗證程式碼。
+本專案使用 Claude Code 與 Codex 輔助開發，作者審查程式碼變更，並以自動化測試與 ruff 檢查驗證。
 
 ## 授權
 
-本專案以 [MIT 授權](LICENSE)釋出，可自由使用、修改與散布，須保留版權與授權聲明。
-
-專案使用的第三方套件各有自己的授權（清單見 [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)），例如 Qiskit 與 Qiskit Aer 是 Apache-2.0，PySide6（Qt for Python）是 LGPL 等。打包版是資料夾形式（`_internal\` 裡的函式庫都是獨立的檔案）。完整的套件清單與版本見 `requirements.txt`。
+以 [MIT 授權](LICENSE)釋出，可自由使用、修改與散布，須保留版權與授權聲明。使用的第三方套件各有自己的授權，清單見 [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
 
 ---
 
 ## English
 
-A Windows desktop quantum-circuit editor and simulator, similar to IBM Quantum Composer but more complete and highly customizable (dockable workspaces, themes, style snippets, plugins). All simulation is done by Qiskit and Aer; this project only adds conversion, analysis wrappers and the UI.
+A Windows desktop editor and simulator for quantum circuits. Build circuits with drag-and-drop gates, simulate them instantly, and explore results with histograms, Bloch spheres, and Q-spheres. Add noise models, step through a circuit gate by gate, and customize the workspace, themes, and plugins. All simulation is done by Qiskit and Aer.
+
+**[⬇ Download for Windows](https://github.com/SiYuChen1214/QircuitStudio/releases/latest)** — extract the ZIP and run `QircuitStudio.exe`. No Python installation needed. Windows may warn about an unknown publisher because the app is unsigned: choose **More info → Run anyway**.
 
 The UI is available in Traditional Chinese and English (switch in Settings). Long-form documentation is currently in Traditional Chinese: see [docs/使用說明.md](docs/使用說明.md).
 
@@ -103,7 +88,7 @@ python -m venv .venv
 .venv\Scripts\python.exe main.py
 ```
 
-Run the tests with `.venv\Scripts\python.exe -m pytest -m "not slow"`.
+See [Contributing](.github/CONTRIBUTING.md#english) for tests and development.
 
 ### License
 

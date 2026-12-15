@@ -6,6 +6,7 @@
 
 ### 修改
 
+- README 改版：最前面放下載連結與版本徽章；截圖並排；開發指令搬到貢獻指南並移除寫死的測試數量；英文區補上下載連結。
 - `requirements-dev.txt` 併入 `requirements.txt`（下半部是開發與測試用），安裝只需一個檔案。
 - 根目錄檔案從 14 個減到 11 個：英文版 `CONTRIBUTING`、`SECURITY` 併入各自的中文檔（同一份、下半部是 English）；`CODE_OF_CONDUCT.md` 移到 `.github\`；`啟動.bat` 移到 `tools\`。
 

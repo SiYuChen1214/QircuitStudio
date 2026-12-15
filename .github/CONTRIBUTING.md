@@ -21,9 +21,13 @@ python -m venv .venv
 
 | 用途 | 指令 |
 | --- | --- |
-| 快速測試（約 2900 項、約 2 分鐘，不含 GUI） | `python -m pytest -m "not slow and not gui" -q` |
-| GUI 測試（約 1705 項，需 Qt，以 PowerShell 離屏執行） | `$env:QT_QPA_PLATFORM="offscreen"; python -m pytest -m gui -q` |
-| 全部測試（4642 項） | `python -m pytest` |
+| 快速測試（約 2 分鐘，不含 GUI） | `python -m pytest -m "not slow and not gui" -q` |
+| GUI 測試（需 Qt，以 PowerShell 離屏執行） | `$env:QT_QPA_PLATFORM="offscreen"; python -m pytest -m gui -q` |
+| 全部測試 | `python -m pytest` |
+| Bell 態參考驗收測試（永遠不能壞） | `python -m pytest -m acceptance -v` |
+| 格式化與檢查 | `python -m ruff format .`、`python -m ruff check .` |
+| 打包成 exe（先關閉程式） | `python tools\build_exe.py` |
+| 檢查打包版是否完整 | `dist\QircuitStudio\QircuitStudio.exe --smoke --smoke-out 結果.json` |
 
 在 Linux/macOS 上，離屏 GUI 指令為 `QT_QPA_PLATFORM=offscreen python -m pytest -m gui -q`。`-m "not slow"` 仍包含所有 GUI 測試，在 CI 上約需 73 分鐘。
 
@@ -62,9 +66,13 @@ Activate `.venv` before running these test commands.
 
 | Purpose | Command |
 | --- | --- |
-| Quick tests (about 2900 tests, about 2 minutes, no GUI) | `python -m pytest -m "not slow and not gui" -q` |
-| GUI tests (about 1705 tests, requires Qt, offscreen in PowerShell) | `$env:QT_QPA_PLATFORM="offscreen"; python -m pytest -m gui -q` |
-| All tests (4642 tests) | `python -m pytest` |
+| Quick tests (about 2 minutes, no GUI) | `python -m pytest -m "not slow and not gui" -q` |
+| GUI tests (requires Qt, offscreen in PowerShell) | `$env:QT_QPA_PLATFORM="offscreen"; python -m pytest -m gui -q` |
+| All tests | `python -m pytest` |
+| Bell-state acceptance tests (must never break) | `python -m pytest -m acceptance -v` |
+| Format and lint | `python -m ruff format .`, `python -m ruff check .` |
+| Build the exe (close the app first) | `python tools\build_exe.py` |
+| Check the packaged build | `dist\QircuitStudio\QircuitStudio.exe --smoke --smoke-out result.json` |
 
 On Linux and macOS, run offscreen GUI tests with `QT_QPA_PLATFORM=offscreen python -m pytest -m gui -q`. The `-m "not slow"` selection still includes all GUI tests and takes about 73 minutes on CI.
 
