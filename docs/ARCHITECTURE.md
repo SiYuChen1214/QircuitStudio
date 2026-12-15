@@ -1,6 +1,6 @@
 # Qircuit Studio 架構設計
 
-> 狀態：**規劃稿 v0.2**（2026-11-19），尚未寫程式。
+> 狀態：隨程式維護的架構文件。階段 P～7 已完成，現行版本以 `pyproject.toml` 為準。本檔原為 2026-11-19 的規劃稿；第 12 節保留當時的取捨紀錄。
 > 標記「⚖」的地方是取捨，D1～D7 已全部決定，結果整理在 [第 12 節](#12--取捨與決定)。
 > 開發階段與驗收標準見 [ROADMAP.md](ROADMAP.md)，測試方法見 [測試策略](CONVENTIONS.md#測試策略)。
 
@@ -80,10 +80,10 @@
               │
 ┌─────────────┴──────────── qcs.core（純 Python：量子相關）───────────────────────┐
 │ model · gates · expr · convert(↔QuantumCircuit) · sim · analysis · noise · io  │
-│ templates · resources(記憶體估算) · events                                     │
+│ templates · inspector · mitigation · viz · physics · vqe · resources · events  │
 └─────────────▲─────────────────────────────────────────────────────────────────┘
               │
-      Qiskit · Qiskit Aer · qiskit.quantum_info ·（選用）qiskit-ibm-runtime
+      Qiskit · Qiskit Aer · qiskit.quantum_info · qiskit-ibm-runtime（假後端；IBM 外掛連真機也用它）
 ```
 
 **相依規則**：只能 `gui → app → core → Qiskit`，絕不反向。外掛可以碰這三層，但必須透過 `PluginAPI`。
@@ -101,6 +101,11 @@
 | `core.noise` | 雜訊設定（NoiseProfile）⇄ Aer `NoiseModel`、假後端、讀取錯誤緩解 | 否 |
 | `core.io` | 專案檔（含版本升級）、QASM 2/3、Qiskit 程式碼產生器、匯出器註冊表（PNG/SVG/PDF/LaTeX/CSV） | 否 |
 | `core.templates` | 範本庫（Bell、GHZ、Grover…），每個範本附原理說明 | 否 |
+| `core.inspector` | 逐步檢視的時間軸、指標、分支、糾纏、條件式斷點與最佳化提示 | 否 |
+| `core.mitigation` | 讀取錯誤緩解（非負最小平方法） | 否 |
+| `core.viz` | 圖表的繪製函式（matplotlib Figure，不依賴 Qt） | 否 |
+| `core.physics` | 量子模型：自旋鏈／Pauli 哈密頓量、精確光譜與時間演化（Trotter 電路） | 否 |
+| `core.vqe` | 變分電路（ansatz）與 VQE 求解 | 否 |
 | `core.resources` | 記憶體需求估算：狀態向量 2ⁿ、密度矩陣 4ⁿ | 否 |
 | `core.events` | 極簡的事件（Signal）類別，讓 core 和 app 能發通知，又不依賴 Qt | 否 |
 | `app.document` | `Document`：持有模型、Undo/Redo 堆疊、存檔狀態、revision | 否 |
@@ -109,6 +114,7 @@
 | `app.workspaces` | 工作區的資料（面板清單、各面板狀態、版面資料） | 否 |
 | `app.plugins` | 外掛探索、驗證、啟用與停用、錯誤隔離 | 否 |
 | `app.style` | 由強調色產生調色盤、權杖計算、對比度檢查（純數學） | 否 |
+| `app.*`（其餘） | `info_report`（量子資訊面板的數字）、`physics_model`、`noise_profiles`、`step_inspector`、`builtin_*`（內建命令與設定）、`search`／`settings_search`、`recent`、`recovery`（當機復原）、`secrets`（祕密值洗除）、`scale`、`qubit_slots` 等 | 否 |
 | `app.i18n` | 介面字串（zh_TW、en）的讀取與查詢 | 否 |
 | `gui.*` | 所有視窗、面板、繪圖、Qt 的執行緒與行程管理 | **是** |
 
@@ -894,12 +900,14 @@ QircuitStudio/
 │  │  ├─ convert/                #   to_qiskit.py、from_qiskit.py
 │  │  ├─ sim/                    #   backends.py、service.py、worker.py、device.py、scan.py、sweep.py、compare.py、channel.py、transpile_view.py
 │  │  ├─ analysis/               #   basic.py、bloch.py、info.py、pauli_expr.py、reference.py
-│  │  ├─ inspector/              #   timeline.py（逐步時間軸）、metrics.py、branching.py、entanglement.py
+│  │  ├─ inspector/              #   timeline.py（逐步時間軸）、metrics.py、branching.py、entanglement.py、checks.py、optimize.py
+│  │  ├─ physics/                #   hamiltonian.py、exact.py、evolution.py（量子模型）
+│  │  ├─ vqe/                    #   ansatz.py、solver.py
 │  │  ├─ noise/                  #   build.py、channels.py、fake.py、plan.py、profile_io.py
 │  │  ├─ mitigation/             #   readout.py、service.py
 │  │  ├─ io/                     #   project.py、migrations.py、qasm.py、codegen.py、exports.py、latex.py
 │  │  ├─ exporters.py            #   匯出格式註冊
-│  │  ├─ templates/              #   bell.py、library.py、registry.py、user.py
+│  │  ├─ templates/              #   bell.py、library.py、registry.py、user.py、variational.py
 │  │  ├─ viz/                    #   figures.py、quantum_plots.py、scan_plot.py、entanglement_plot.py
 │  │  ├─ messages/               #   zh_TW.json、en.json（程式產生的說明文字）
 │  │  ├─ resources.py            #   記憶體估算
@@ -922,7 +930,7 @@ QircuitStudio/
 │     ├─ jobs/                   #   runner.py、inspector_job.py
 │     ├─ panels/                 #   gate_palette、inspector、results、code_panel、experiment_card、
 │     │                          #   advanced_figures、quantum_info、noise_panel、scan_panel、
-│     │                          #   compare_panel、step_inspector、transpile_panel、toolbar_panel
+│     │                          #   compare_panel、step_inspector、transpile_panel、toolbar_panel、vqe、model_panel
 │     ├─ dialogs/                #   settings、appearance、keymap、snippets、plugins、profile、export、
 │     │                          #   template、matrix_gate、assign_qubits、ribbon_custom
 │     ├─ widgets/                #   ribbon、apple_slider、switch、hold_confirm、progress_ring、copy_feedback、
@@ -931,10 +939,11 @@ QircuitStudio/
 │                                #   view_glide、mpl_view、cards、controls 等
 ├─ plugins/                      # examples/（hello、gate_and_panel、quirk_export、basic_sampler）與 ibm_quantum/
 ├─ tests/                        # core、app、reference（和 Qiskit 原生比對）、acceptance（作業驗收）、gui（pytest-qt，offscreen），以及根目錄的架構／環境／打包測試
-├─ docs/                         # 使用說明.md、外掛開發指南.md、樣式片段指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、ROADMAP.md、THIRD_PARTY_NOTICES.md、audits/
-├─ tools/                        # build_exe.py、qircuit.spec、make_themes.py、make_icon.py、screenshot.py、screenshot_docs.py、建立捷徑.bat、建立捷徑_打包版.bat
-├─ main.py、tools\啟動.bat、pyproject.toml、requirements.txt
-└─ CHANGELOG.md、README.md
+├─ docs/                         # 使用說明.md、外掛開發指南.md、樣式片段指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、ROADMAP.md、THIRD_PARTY_NOTICES.md
+├─ tools/                        # build_exe.py、qircuit.spec、make_themes.py、make_icon.py、screenshot.py、screenshot_docs.py、bench_info_report.py、啟動.bat、建立捷徑.bat、建立捷徑_打包版.bat
+├─ .github/                      # CI（workflows/）、Issue 與 PR 樣板、CONTRIBUTING、SECURITY、CODE_OF_CONDUCT
+├─ main.py、pyproject.toml、requirements.txt
+└─ LICENSE、CITATION.cff、CHANGELOG.md、README.md
 ```
 
 另有兩個不進 git 的資料夾：`output/`（匯出的備用位置，預設是桌面）與 `data/`（可攜模式的個人設定，見第 11 節）。
@@ -1075,9 +1084,8 @@ IBM Quantum 的 API token **只存在 Windows 認證管理員**（透過 `keyrin
 | 介面縮放需重新啟動 | Qt 的整體縮放（`QT_SCALE_FACTOR`）只能在程式啟動前設定 | 字級、圓角、間距都可以即時調整；整體縮放改了之後，提示「重新啟動後生效」 |
 | QSS 沒有陰影與轉場 | Qt 樣式表不支援 `box-shadow` 和 `transition` | 層次改用明度差和細邊框；需要陰影的少數元件用 `QGraphicsDropShadowEffect`；介面轉場與互動動畫由 `qcs/gui/motion.py` 與 `qcs/app/spring.py`（`Spring1D` 彈簧）驅動，不靠 QSS；簡單的屬性動畫才用 `QPropertyAnimation` |
 | 啟動速度 | 光是 import qiskit 和 qiskit_aer 就要 1～3 秒 | 先顯示啟動畫面（splash），Qiskit 在背景載入，常駐工作行程也同時預熱 |
-| 打包體積 | PySide6、Qiskit、Aer、SciPy、matplotlib 加起來，.exe 資料夾預估 500 MB～1 GB | 用 PyInstaller 的 onedir 模式，排除用不到的 Qt 模組；只裝 `PySide6-Essentials`，不裝 Addons |
+| 打包體積 | PySide6、Qiskit、Aer、SciPy、matplotlib 加起來，.exe 資料夾解壓後約 360 MB（v1.0.1 的 ZIP 約 145 MB） | 用 PyInstaller 的 onedir 模式，排除用不到的 Qt 模組；只裝 `PySide6-Essentials`，不裝 Addons |
 | QtAds 版本相依 | QtAds 的 Python 綁定要和 PySide6 版本相容 | `requirements.txt` 鎖定兩者版本；升級時先跑 GUI 測試 |
 | QASM 3 匯入 | `qiskit.qasm3.loads` 需要額外的 `qiskit-qasm3-import` 套件，且不支援所有語法 | 匯入失敗時，白話說明是哪一行、哪種語法不支援 |
 | 大量位元 | 密度矩陣在 14 位元時就要 4 GB | 記憶體估算加警告；建議改用 MPS 或 stabilizer |
-| 控制流程 | 目前只規劃支援 `if_test`（沒有 else） | while、for、switch 在匯入時明確拒絕，不會默默出錯 |
-| 下載速度 | 你的網路下載約 110 kB/s，PySide6-Essentials 約 70 MB | 第 0 階段安裝時放在背景，並先說明預估時間 |
+| 控制流程 | 只支援 `if_test`（沒有 else） | while、for、switch 在匯入時明確拒絕，不會默默出錯 |
