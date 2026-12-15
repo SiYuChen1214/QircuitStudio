@@ -2,7 +2,7 @@
 
 Windows 桌面的量子電路編輯與模擬程式，類似 IBM Quantum Composer，但功能更完整，而且高度可自訂：可停靠的工作區、主題與樣式片段、外掛。模擬一律用 Qiskit 與 Aer，本專案只寫轉換、分析的包裝和介面。
 
-[English](docs/README.en.md)
+[English](#english)
 
 ## 主要功能
 
@@ -58,3 +58,34 @@ python -m venv .venv
 本專案以 [MIT 授權](LICENSE) 發佈。
 
 專案使用的第三方套件各有自己的授權（清單見 [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)），例如 Qiskit 與 Qiskit Aer 是 Apache-2.0，PySide6（Qt for Python）是 LGPL 等。打包版是資料夾形式（`_internal\` 裡的函式庫都是獨立的檔案）。完整的套件清單與版本見 `requirements.txt`。
+
+---
+
+## English
+
+A Windows desktop quantum-circuit editor and simulator, similar to IBM Quantum Composer but more complete and highly customizable (dockable workspaces, themes, style snippets, plugins). All simulation is done by Qiskit and Aer; this project only adds conversion, analysis wrappers and the UI.
+
+The UI is available in Traditional Chinese and English (switch in Settings). Long-form documentation is currently in Traditional Chinese: see [docs/使用說明.md](docs/使用說明.md).
+
+### Features
+
+- **Circuit editing**: drag-and-drop gates (single/multi-qubit, parameterized, custom), measure/reset/barrier/`if_test`, registers, undo/redo, project files (`.qcs`).
+- **Import / export**: OpenQASM 2/3, LaTeX, images, CSV; Qiskit code view; template library.
+- **Simulation & visualization**: histograms, statevector, Bloch sphere, Q-sphere, quantum-information metrics, step-by-step inspector, parameter sweeps.
+- **Noise & experiments**: eight noise channels, fake backends, readout-error mitigation, comparison mode, transpile view.
+- **IBM Quantum** (plugin): the API token is stored only in the Windows Credential Manager (keyring); never in files or logs.
+- **Customization**: command palette (`Ctrl+P`), keybindings, workspaces, themes, style snippets, plugins.
+
+### Run from source (Python 3.12)
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
+.venv\Scripts\python.exe main.py
+```
+
+Run the tests with `.venv\Scripts\python.exe -m pytest -m "not slow"`.
+
+### License
+
+[MIT](LICENSE). Third-party packages keep their own licenses: see [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md).

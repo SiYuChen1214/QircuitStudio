@@ -931,7 +931,7 @@ QCircuitStudio/
 │                                #   view_glide、mpl_view、cards、controls 等
 ├─ plugins/                      # examples/（hello、gate_and_panel、quirk_export、basic_sampler）與 ibm_quantum/
 ├─ tests/                        # core、app、reference（和 Qiskit 原生比對）、acceptance（作業驗收）、gui（pytest-qt，offscreen），以及根目錄的架構／環境／打包測試
-├─ docs/                         # 使用說明.md、外掛開發指南.md、樣式片段指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、README.en.md、ROADMAP.md、THIRD_PARTY_NOTICES.md、audits/
+├─ docs/                         # 使用說明.md、外掛開發指南.md、樣式片段指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、ROADMAP.md、THIRD_PARTY_NOTICES.md、audits/
 ├─ tools/                        # build_exe.py、qircuit.spec、make_themes.py、make_icon.py、screenshot.py、screenshot_docs.py、建立捷徑.bat、建立捷徑_打包版.bat
 ├─ main.py、啟動.bat、pyproject.toml、requirements.txt、requirements-dev.txt
 └─ CHANGELOG.md、README.md
