@@ -1,0 +1,15 @@
+Qircuit Studio Software License
+Copyright (c) 2026 SiYu Chen. All rights reserved.
+
+This license applies to Qircuit Studio versions distributed with this notice.
+You may download, install, and run the official binary and make backup copies
+for your own use. Except as permitted by applicable law or separately authorized
+in writing by the copyright holder, you may not modify, redistribute, sublicense,
+or publish the software or distribute derivative works. No permission to copy,
+modify, or distribute the proprietary source code is granted under this license.
+
+Copies previously distributed under the MIT License retain their original terms.
+Third-party components remain subject to their respective licenses. Nothing in
+this license restricts rights granted by those licenses, including replacing
+or modifying LGPL-covered libraries and reverse engineering for debugging
+modifications to those libraries.
