@@ -1,4 +1,5 @@
-# 執行需要的套件（版本鎖定；tests/test_environment.py 會檢查已安裝的版本與這裡一致）
+# 套件清單（版本鎖定；tests/test_environment.py 會檢查已安裝的版本與這裡一致）
+# 上半是執行需要的套件，下半是開發與測試用（pytest、ruff、PyInstaller）。
 qiskit==2.6.2
 qiskit-aer==0.18.4
 PySide6-Essentials==6.12.0
@@ -10,3 +11,11 @@ qiskit_qasm3_import==0.6.0
 qiskit-ibm-runtime==0.52.1  # 假後端（fake_provider）；階段 7 連真實量子電腦也用它
 keyring==25.7.0  # 階段 7：IBM Quantum 的 API token 只存在 Windows 認證管理員
 scipy==1.18.1  # 讀取錯誤緩解的非負最小平方法（Qiskit 本來就依賴它，這裡鎖定版本）
+
+# ---- 開發與測試用 ----
+pytest==9.2.0
+pytest-qt==4.5.0
+hypothesis==6.170.15
+ruff==0.17.5
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10

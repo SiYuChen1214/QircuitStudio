@@ -23,7 +23,7 @@ def _pins(filename: str) -> list[tuple[str, str]]:
     return pins
 
 
-@pytest.mark.parametrize("filename", ["requirements.txt", "requirements-dev.txt"])
+@pytest.mark.parametrize("filename", ["requirements.txt"])
 def test_installed_versions_match_requirements(filename: str) -> None:
     pins = _pins(filename)
     assert pins, f"{filename} 是空的"

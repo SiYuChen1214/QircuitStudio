@@ -6,6 +6,7 @@
 
 ### 修改
 
+- `requirements-dev.txt` 併入 `requirements.txt`（下半部是開發與測試用），安裝只需一個檔案。
 - 根目錄檔案從 14 個減到 11 個：英文版 `CONTRIBUTING`、`SECURITY` 併入各自的中文檔（同一份、下半部是 English）；`CODE_OF_CONDUCT.md` 移到 `.github\`；`啟動.bat` 移到 `tools\`。
 
 ## 2026-12-15（授權改回 MIT，原始碼公開）

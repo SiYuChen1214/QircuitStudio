@@ -14,7 +14,7 @@
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 啟用 `.venv` 後，可用以下指令執行測試。
@@ -55,7 +55,7 @@ Use Python 3.12.
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt -r requirements-dev.txt
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 Activate `.venv` before running these test commands.
