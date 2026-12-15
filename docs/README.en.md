@@ -2,7 +2,7 @@
 
 A Windows desktop quantum-circuit editor and simulator, similar to IBM Quantum Composer but more complete and highly customizable (dockable workspaces, themes, style snippets, plugins). All simulation is done by Qiskit and Aer; this project only adds conversion, analysis wrappers and the UI.
 
-The UI is available in Traditional Chinese and English (switch in Settings). Long-form documentation is currently in Traditional Chinese: see [docs/使用說明.md](docs/使用說明.md).
+The UI is available in Traditional Chinese and English (switch in Settings). Long-form documentation is currently in Traditional Chinese: see [docs/使用說明.md](使用說明.md).
 
 ## Features
 
@@ -25,4 +25,4 @@ Run the tests with `.venv\Scripts\python.exe -m pytest -m "not slow"`.
 
 ## License
 
-[MIT](LICENSE). Third-party packages keep their own licenses: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](../LICENSE). Third-party packages keep their own licenses: see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

@@ -2,7 +2,7 @@
 
 Windows 桌面的量子電路編輯與模擬程式，類似 IBM Quantum Composer，但功能更完整，而且高度可自訂：可停靠的工作區、主題與樣式片段、外掛。模擬一律用 Qiskit 與 Aer，本專案只寫轉換、分析的包裝和介面。
 
-English summary: [README.en.md](README.en.md)
+[English](docs/README.en.md)
 
 ## 主要功能
 
@@ -49,7 +49,7 @@ python -m venv .venv
 | 打包成 exe（先關閉程式） | `.venv\Scripts\python.exe tools\build_exe.py` |
 | 檢查打包版是否完整 | `dist\QircuitStudio\QircuitStudio.exe --smoke --smoke-out 結果.json` |
 
-專案慣例、架構鐵則與工作流程在 [CONVENTIONS.md](CONVENTIONS.md)；架構與資料格式見 [ARCHITECTURE.md](ARCHITECTURE.md)；各階段的內容與驗收標準見 [ROADMAP.md](ROADMAP.md)；怎麼測、容許誤差見 [TESTING.md](TESTING.md)；每次修改見 [CHANGELOG.md](CHANGELOG.md)。
+專案慣例、架構鐵則與工作流程在 [CONVENTIONS.md](docs/CONVENTIONS.md)；架構與資料格式見 [ARCHITECTURE.md](docs/ARCHITECTURE.md)；各階段的內容與驗收標準見 [ROADMAP.md](ROADMAP.md)；怎麼測、容許誤差見 [TESTING.md](TESTING.md)；每次修改見 [CHANGELOG.md](CHANGELOG.md)。
 
 想寫外掛或調整外觀：[外掛開發指南](docs/外掛開發指南.md)、[樣式片段指南](docs/樣式片段指南.md)。
 
