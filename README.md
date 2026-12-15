@@ -38,11 +38,11 @@ python -m venv .venv
 
 套件版本都鎖定在 `requirements.txt`（上半是執行用，下半是開發與測試用）。日常啟動可以用 `tools\建立捷徑.bat` 在桌面建立捷徑。
 
-### 使用打包版（目前未提供下載）
+### 使用打包版（Windows x64）
 
-GitHub 上的 v1.0.0 只有原始碼，未附打包檔。自行打包時，先在 `.venv` 安裝 `requirements.txt` 的全部套件，再執行 `.venv\Scripts\python.exe tools\build_exe.py`。
+到 [Releases](https://github.com/SiYuChen1214/QircuitStudio/releases/latest) 下載 `QircuitStudio-…-Windows-x64.zip`（旁邊的 `SHA256SUMS.txt` 可用來核對檔案）。想自行打包時，先在 `.venv` 安裝 `requirements.txt` 的全部套件，再執行 `.venv\Scripts\python.exe tools\build_exe.py`。
 
-1. 取得整個 `QircuitStudio` 資料夾（不要只複製 exe），放在任何位置。
+1. 解壓縮，取得整個 `QircuitStudio` 資料夾（不要只複製 exe），放在任何位置。
 2. 雙擊 `QircuitStudio.exe`。想要桌面捷徑，雙擊資料夾裡的 `建立桌面捷徑.bat`。
 3. 你的設定、工作區、主題都放在資料夾旁的 `data\`（可攜模式）；整個資料夾複製到別台電腦，設定也會跟著走。
 
