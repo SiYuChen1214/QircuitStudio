@@ -1,4 +1,4 @@
-r"""Qircuit Studio 程式進入點。雙擊 啟動.bat，或執行：.venv\Scripts\python.exe main.py"""
+r"""Qircuit Studio 程式進入點。雙擊 tools\啟動.bat，或執行：.venv\Scripts\python.exe main.py"""
 
 import os
 import sys

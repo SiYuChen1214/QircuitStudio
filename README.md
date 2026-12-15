@@ -66,7 +66,7 @@ GitHub 上的 v1.0.0 只有原始碼，未附打包檔。自行打包時，先�
 
 想寫外掛或調整外觀：[外掛開發指南](docs/外掛開發指南.md)、[樣式片段指南](docs/樣式片段指南.md)。
 
-English: [Contributing](CONTRIBUTING.en.md) · [Security](SECURITY.en.md)
+[參與開發 Contributing](.github/CONTRIBUTING.md) · [安全性 Security](.github/SECURITY.md) · [行為準則](.github/CODE_OF_CONDUCT.md)
 
 ## AI 輔助開發
 

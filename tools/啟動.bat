@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-cd /d "%~dp0"
+cd /d "%~dp0.."
 if not exist ".venv\Scripts\pythonw.exe" (
     echo 找不到虛擬環境 .venv。
     echo 請在這個資料夾執行：python -m venv .venv
