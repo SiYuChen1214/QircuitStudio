@@ -1,4 +1,4 @@
-"""參數化旋轉閘的解析值測試（TESTING.md 第 4.3 節）：用物理公式驗證，不只是和 Qiskit 比。"""
+"""參數化旋轉閘的解析值測試（docs/CONVENTIONS.md 測試策略第 4.3 節）：用物理公式驗證，不只是和 Qiskit 比。"""
 
 from __future__ import annotations
 

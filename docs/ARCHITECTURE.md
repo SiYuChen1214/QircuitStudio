@@ -2,7 +2,7 @@
 
 > 狀態：**規劃稿 v0.2**（2026-11-19），尚未寫程式。
 > 標記「⚖」的地方是取捨，D1～D7 已全部決定，結果整理在 [第 12 節](#12--取捨與決定)。
-> 開發階段與驗收標準見 [ROADMAP.md](ROADMAP.md)，測試方法見 [TESTING.md](TESTING.md)。
+> 開發階段與驗收標準見 [ROADMAP.md](ROADMAP.md)，測試方法見 [測試策略](CONVENTIONS.md#測試策略)。
 
 ---
 
@@ -19,7 +19,7 @@
 
 | # | 原則 | 具體做法 |
 | --- | --- | --- |
-| P1 | **核心與介面完全分離** | `qcs.core` 與 `qcs.app` 不 import 任何 Qt，可以直接在 Jupyter、腳本或測試裡使用。由自動測試強制檢查（見 TESTING.md）。 |
+| P1 | **核心與介面完全分離** | `qcs.core` 與 `qcs.app` 不 import 任何 Qt，可以直接在 Jupyter、腳本或測試裡使用。由自動測試強制檢查（見[測試策略](CONVENTIONS.md#測試策略)）。 |
 | P2 | **單一真實來源**（single source of truth） | 電路只存在 `CircuitModel` 裡。畫布、Qiskit 程式碼、QASM、模擬結果，全都是它的「視圖」或「衍生物」。 |
 | P3 | **一切皆註冊**（registry） | 閘、範本、模擬後端、分析、匯出格式、面板、命令、設定、主題都透過註冊表加入。**內建功能和外掛用的是同一套 API**，外掛能做的事，就等於內建能做的事。 |
 | P4 | **一切皆命令**（command） | 每個使用者操作都是一個有 ID 的命令。命令面板（Ctrl+P）、快捷鍵、選單、工具列、外掛共用同一套命令。 |
@@ -931,7 +931,7 @@ QCircuitStudio/
 │                                #   view_glide、mpl_view、cards、controls 等
 ├─ plugins/                      # examples/（hello、gate_and_panel、quirk_export、basic_sampler）與 ibm_quantum/
 ├─ tests/                        # core、app、reference（和 Qiskit 原生比對）、acceptance（作業驗收）、gui（pytest-qt，offscreen），以及根目錄的架構／環境／打包測試
-├─ docs/                         # 使用說明.md、外掛開發指南.md、樣式片段指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、README.en.md、ROADMAP.md、TESTING.md、THIRD_PARTY_NOTICES.md、audits/
+├─ docs/                         # 使用說明.md、外掛開發指南.md、樣式片段指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、README.en.md、ROADMAP.md、THIRD_PARTY_NOTICES.md、audits/
 ├─ tools/                        # build_exe.py、qircuit.spec、make_themes.py、make_icon.py、screenshot.py、screenshot_docs.py、建立捷徑.bat、建立捷徑_打包版.bat
 ├─ main.py、啟動.bat、pyproject.toml、requirements.txt、requirements-dev.txt
 └─ CHANGELOG.md、README.md

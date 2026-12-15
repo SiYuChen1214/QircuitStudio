@@ -3,7 +3,7 @@
 歡迎 Issue 與 Pull Request。動手前請先讀：
 
 1. [ARCHITECTURE.md](../docs/ARCHITECTURE.md)：架構、資料模型、架構鐵則
-2. [TESTING.md](../docs/TESTING.md)：怎麼測、容許誤差
+2. [測試策略](../docs/CONVENTIONS.md#測試策略)：怎麼測、容許誤差
 3. [CONVENTIONS.md](../docs/CONVENTIONS.md)：專案慣例（命名、i18n、commit 訊息格式）
 
 ## 開發環境（Windows）

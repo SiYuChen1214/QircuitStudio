@@ -49,7 +49,7 @@ python -m venv .venv
 | 打包成 exe（先關閉程式） | `.venv\Scripts\python.exe tools\build_exe.py` |
 | 檢查打包版是否完整 | `dist\QircuitStudio\QircuitStudio.exe --smoke --smoke-out 結果.json` |
 
-專案慣例、架構鐵則與工作流程在 [CONVENTIONS.md](docs/CONVENTIONS.md)；架構與資料格式見 [ARCHITECTURE.md](docs/ARCHITECTURE.md)；各階段的內容與驗收標準見 [ROADMAP.md](docs/ROADMAP.md)；怎麼測、容許誤差見 [TESTING.md](docs/TESTING.md)；每次修改見 [CHANGELOG.md](CHANGELOG.md)。
+專案慣例、架構鐵則與工作流程在 [開發與測試指南](docs/CONVENTIONS.md)；架構與資料格式見 [ARCHITECTURE.md](docs/ARCHITECTURE.md)；各階段的內容與驗收標準見 [ROADMAP.md](docs/ROADMAP.md)；怎麼測、容許誤差見 [測試策略](docs/CONVENTIONS.md#測試策略)；每次修改見 [CHANGELOG.md](CHANGELOG.md)。
 
 想寫外掛或調整外觀：[外掛開發指南](docs/外掛開發指南.md)、[樣式片段指南](docs/樣式片段指南.md)。
 

@@ -42,7 +42,7 @@
 
 - [x] ARCHITECTURE.md：模組劃分、資料模型、資料流、資料夾結構、取捨
 - [x] ROADMAP.md（本檔）
-- [x] TESTING.md：測試策略
+- [x] [測試策略](CONVENTIONS.md#測試策略)：測試策略
 - [x] CONVENTIONS.md：專案慣例
 - [x] **你選定 D1～D7 的取捨** → 已寫進 ARCHITECTURE.md 第 12 節（D6 選了可攜模式，其餘都是推薦選項）
 
@@ -129,7 +129,7 @@
 
 另外還要通過：
 
-- [x] 本程式的計數和「直接用 Qiskit 寫同一個電路、同一個 seed」得到的計數**完全相同**（見 TESTING.md 第 3 節）。
+- [x] 本程式的計數和「直接用 Qiskit 寫同一個電路、同一個 seed」得到的計數**完全相同**（見 [測試策略](CONVENTIONS.md#測試策略) 第 3 節）。
 - [x] 程式碼分頁產生的 Python 程式碼，可以獨立執行，跑出的數字和介面一致。
 - [x] 手動驗收：從開程式到匯出三張報告用的圖（電路圖、Z 基底直方圖、X 基底直方圖），**全程不碰終端機**。 **（自動測試通過；使用者親手驗收通過，2026-11-25）**
 
@@ -166,7 +166,7 @@
 - [x] 每一種閘都通過「本程式 vs Qiskit 原生」的 Operator 比對測試。
 - [x] 隨機產生 200 個電路（hypothesis），模型 → QuantumCircuit → 模型 → QuantumCircuit，前後的 Operator 都相等。
 - [x] QASM 2 和 QASM 3 的往返測試：匯出再匯入後，Operator 相等。
-- [x] 參數化旋轉閘的測試全部通過（TESTING.md 第 4.3 節：Operator、sin²(θ/2)、⟨X⟩ = cos θ、U 閘振幅、算式、具名參數、33 點掃描、不安全算式）。匯出的 QASM 3 保留符號 θ（`input float[64] theta;`，3a 完成）；限制：Qiskit 讀得回來的只有線性算式（如 `2*theta`、`theta/3+pi/4`），`sin(theta)`、`theta**2` 匯出時改成算好的數字；QASM 2 沒有符號，一律是數字
+- [x] 參數化旋轉閘的測試全部通過（[測試策略](CONVENTIONS.md#測試策略) 第 4.3 節：Operator、sin²(θ/2)、⟨X⟩ = cos θ、U 閘振幅、算式、具名參數、33 點掃描、不安全算式）。匯出的 QASM 3 保留符號 θ（`input float[64] theta;`，3a 完成）；限制：Qiskit 讀得回來的只有線性算式（如 `2*theta`、`theta/3+pi/4`），`sin(theta)`、`theta**2` 匯出時改成算好的數字；QASM 2 沒有符號，一律是數字
 - [x] 舊版本的專案檔可以開啟（用測試資料夾裡的歷史版本檔案驗證）。（目前只有第 1 版；升級鏈有獨立測試）
 - [x] 任何編輯都能 Undo/Redo 回到完全相同的模型（狀態比對測試：隨機 40 組、每組 40 個編輯，逐一 Undo／Redo 比對快照；`tests/app/test_undo_redo_state.py`）。
 - [x] 每個範本都通過原理檢查，例如 GHZ 只出現全 0 和全 1；Grover 在最佳迭代次數下，目標機率 > 0.9（`tests/core/test_template_library.py`，54 項）。
@@ -322,7 +322,7 @@
 - [x] 打包腳本保護使用者的設定（重新打包不再清掉 `dist\QircuitStudio\data\`，程式執行中拒絕打包）
 - [x] README、版本號 0.1.0（授權：使用者選擇**不附 LICENSE**，README 寫明保留所有權利；`tests/test_project_meta.py` 檢查版本號只有一個真相、README 連結有效、授權說明與檔案一致）
 - [x] 文件補完：待補截圖補齊 14 張（`tools/screenshot_docs.py`，只截面板本身，不受主視窗版面影響）；修正過時的說明（匯出預設位置是桌面、專案副檔名是 `.qcs`、「檔名樣板」其實沒實作）
-- [x] 測試分層與穩定（全套約 17～45 分鐘，幾乎都是「建主視窗再操作」的介面測試，最慢的 10 個只佔 18%）：實測最慢的 10 個標成 `slow`（`tests/conftest.py` 的 `SLOW_TESTS`）、修掉不穩定的測試、TESTING.md 寫明耗時與「一次只跑一組」。**平行跑（xdist）沒有啟用**：受 Windows 提交記憶體上限限制，等使用者決定
+- [x] 測試分層與穩定（全套約 17～45 分鐘，幾乎都是「建主視窗再操作」的介面測試，最慢的 10 個只佔 18%）：實測最慢的 10 個標成 `slow`（`tests/conftest.py` 的 `SLOW_TESTS`）、修掉不穩定的測試、[測試策略](CONVENTIONS.md#測試策略) 寫明耗時與「一次只跑一組」。**平行跑（xdist）沒有啟用**：受 Windows 提交記憶體上限限制，等使用者決定
 
 ---
 
