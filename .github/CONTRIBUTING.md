@@ -29,7 +29,7 @@ python -m venv .venv
 | 打包成 exe（先關閉程式） | `python tools\build_exe.py` |
 | 檢查打包版是否完整 | `dist\QircuitStudio\QircuitStudio.exe --smoke --smoke-out 結果.json` |
 
-在 Linux/macOS 上，離屏 GUI 指令為 `QT_QPA_PLATFORM=offscreen python -m pytest -m gui -q`。`-m "not slow"` 仍包含所有 GUI 測試，在 CI 上約需 73 分鐘。
+在 Linux/macOS 上，離屏 GUI 指令為 `QT_QPA_PLATFORM=offscreen python -m pytest -m gui -q`。`-m "not slow"` 仍包含所有 GUI 測試，依序跑要 1～2 小時；CI 用 pytest-xdist（`-n auto`）平行跑。
 
 ## 送出前
 
@@ -74,7 +74,7 @@ Activate `.venv` before running these test commands.
 | Build the exe (close the app first) | `python tools\build_exe.py` |
 | Check the packaged build | `dist\QircuitStudio\QircuitStudio.exe --smoke --smoke-out result.json` |
 
-On Linux and macOS, run offscreen GUI tests with `QT_QPA_PLATFORM=offscreen python -m pytest -m gui -q`. The `-m "not slow"` selection still includes all GUI tests and takes about 73 minutes on CI.
+On Linux and macOS, run offscreen GUI tests with `QT_QPA_PLATFORM=offscreen python -m pytest -m gui -q`. The `-m "not slow"` selection still includes all GUI tests and takes 1–2 hours in a single process; CI runs it in parallel with pytest-xdist (`-n auto`).
 
 ### Before submitting
 

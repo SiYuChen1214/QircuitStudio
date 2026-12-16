@@ -5,9 +5,16 @@ on:
     branches: [main]
   pull_request:
 
+# 同一個分支（或同一個 PR）又推了新的 commit，就取消還在跑的舊那次，不要排隊白跑。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: windows-latest
+    # 正常約半小時內跑完；卡住時最多等這麼久，不會白白佔用 6 小時
+    timeout-minutes: 90
     env:
       QT_QPA_PLATFORM: offscreen
       QT_QPA_FONTDIR: C:/Windows/Fonts
@@ -22,4 +29,10 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m ruff format --check .
       - run: python -m ruff check .
-      - run: python -m pytest -m "not slow" -q
+      # 先跑不需要介面的測試（幾分鐘），壞了就早點知道；再跑 GUI 測試（主要的時間都在這裡）。
+      # 兩步合起來正好是 -m "not slow"。-n auto：CI 機器有幾個核心就開幾個行程平行跑
+      # （本機預設仍然不平行，見 docs/CONVENTIONS.md「全套測試要跑多久」）。
+      - name: 快速測試（不含 GUI）
+        run: python -m pytest -m "not slow and not gui" -q -n auto --durations=15
+      - name: GUI 測試
+        run: python -m pytest -m "gui and not slow" -q -n auto --dist worksteal --durations=25
