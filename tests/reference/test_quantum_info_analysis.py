@@ -312,11 +312,11 @@ def test_pauli_expectation_of_bell_states() -> None:
     assert [(c, p) for c, p, _v in result.terms] == [(0.5, "XX"), (1.0, "YY")]
 
 
-def test_pauli_string_order_has_q0_on_the_right() -> None:
-    """|01⟩（q0 = 1、q1 = 0）：IZ 看 q0，所以 ⟨IZ⟩ = −1，⟨ZI⟩ = +1。"""
-    state = Statevector(np.array([0, 1, 0, 0], dtype=complex))  # 索引 1 = q0 為 1
-    assert pauli_expectation(state, "IZ", 2).value == pytest.approx(-1.0, abs=TOL)
-    assert pauli_expectation(state, "ZI", 2).value == pytest.approx(1.0, abs=TOL)
+def test_pauli_string_order_has_q0_on_the_left() -> None:
+    """|10⟩（q0 = 1、q1 = 0）：ZI 看 q0，所以 ⟨ZI⟩ = −1，⟨IZ⟩ = +1。"""
+    state = Statevector(np.array([0, 1, 0, 0], dtype=complex))  # Qiskit 索引 1 = q0 為 1
+    assert pauli_expectation(state, "ZI", 2).value == pytest.approx(-1.0, abs=TOL)
+    assert pauli_expectation(state, "IZ", 2).value == pytest.approx(1.0, abs=TOL)
 
 
 def test_the_variance_of_a_single_pauli_string_is_one_minus_the_square() -> None:

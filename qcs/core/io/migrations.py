@@ -8,12 +8,13 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
 from qcs.core.messages import lmsg
 
-CURRENT_VERSION = 7
+CURRENT_VERSION = 8
 
 Migration = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -65,6 +66,38 @@ def _v6_to_v7(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+# 第 8 版：使用者寫的位元字串與 Pauli 字串改成最左邊是 q0（之前最右邊是 q0）
+_PROB_BITS = re.compile(r"([Pp]\(\s*(?:\\ket\{\s*|\|?\s*))([01]+)")
+_KET_BITS = re.compile(r"(\\ket\{\s*|\|\s*)([01]+)(?=\s*(?:\}|\\rangle|⟩|>))")
+# 沒有下標的 Pauli 字串（例如 ZZI）；X_0 這種寫法跟順序無關，不用動
+_PAULI_WORD = re.compile(r"(?<![A-Za-z_\\])[IXYZ]{2,}(?![A-Za-z_\d{])")
+
+
+def _reverse_group(pattern: re.Pattern[str], text: str) -> str:
+    return pattern.sub(lambda m: m.group(1) + m.group(2)[::-1], text)
+
+
+def _v7_to_v8(data: dict[str, Any]) -> dict[str, Any]:
+    """第 8 版：介面上的位元順序改成最左邊是 q0（qcs.core.bitorder）。
+
+    舊檔案裡使用者自己打的字串是舊順序（最右邊是 q0），這裡把它們倒過來，意思才不會變：
+    條件式斷點的 P(|…⟩)、量子態斷言的 |…⟩、自訂哈密頓量裡沒有下標的 Pauli 字串。
+    電路、自訂閘的矩陣與其他資料本來就是 Qiskit 慣例，不必改。
+    """
+    inspector = data.get("inspector")
+    if isinstance(inspector, dict):
+        for item in inspector.get("breakpoints") or []:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                item["text"] = _reverse_group(_PROB_BITS, item["text"])
+        for item in inspector.get("assertions") or []:
+            if isinstance(item, dict) and isinstance(item.get("expected"), str):
+                item["expected"] = _reverse_group(_KET_BITS, item["expected"])
+    model = data.get("hamiltonian")
+    if isinstance(model, dict) and isinstance(model.get("expression"), str):
+        model["expression"] = _PAULI_WORD.sub(lambda m: m.group(0)[::-1], model["expression"])
+    return data
+
+
 # 鍵是「舊版本」：MIGRATIONS[1] 把 1 版升到 2 版，依此類推。
 MIGRATIONS: dict[int, Migration] = {
     1: _v1_to_v2,
@@ -73,6 +106,7 @@ MIGRATIONS: dict[int, Migration] = {
     4: _v4_to_v5,
     5: _v5_to_v6,
     6: _v6_to_v7,
+    7: _v7_to_v8,
 }
 
 

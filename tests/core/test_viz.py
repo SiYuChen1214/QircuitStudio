@@ -9,6 +9,7 @@ import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 
 from qcs.app.style.tokens import build_tokens
+from qcs.core import bitorder
 from qcs.core.viz import histogram_figure, save_figure, statevector_figure
 
 TOKENS = build_tokens("light")
@@ -117,10 +118,12 @@ def test_dense_histogram_preserves_each_series_and_outcome(mode: str) -> None:
         "noisy": {f"{i:011b}": 4 for i in range(513, 1024)},
     }
     ax = histogram_figure(series, 11, TOKENS, mode=mode).axes[0]
-    states = sorted(set(series["ideal"]) | set(series["noisy"]))
+    # 計數是 Qiskit 慣例；橫軸是介面順序（最左邊是 q0）
+    shown = {name: bitorder.display_counts(c) for name, c in series.items()}
+    states = sorted(set(shown["ideal"]) | set(shown["noisy"]))
     assert len(ax.get_xticks()) == 8
     assert not ax.texts
-    for collection, (label, counts) in zip(ax.collections, series.items(), strict=True):
+    for collection, (label, counts) in zip(ax.collections, shown.items(), strict=True):
         assert collection.get_label() == label
         heights = [p.vertices[:, 1].max() for p in collection.get_paths()]
         total = sum(counts.values()) if mode == "prob" else 1

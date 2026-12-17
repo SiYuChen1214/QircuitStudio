@@ -411,6 +411,7 @@ def test_format_helpers() -> None:
     assert format_angle(np.pi / 2) == "0.5000π"
     assert format_angle(np.pi, "deg") == "180.00°"
     assert basis_label(5, 3) == "|101⟩"
+    assert basis_label(1, 3) == "|100⟩"  # Qiskit 索引 1 是 q0 = 1；介面最左邊是 q0
     assert phase_rows(None, None) == []
 
 

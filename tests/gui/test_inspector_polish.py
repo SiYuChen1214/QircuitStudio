@@ -183,9 +183,10 @@ def test_statevector_bar_and_phase_wheel_use_the_rounded_tip(gui, qtbot) -> None
     qtbot.waitUntil(lambda: gui.ctx.results.statevector is not None, timeout=30000)
     sv.refresh()
     fig = sv.figure.figure
-    sv._on_bar_hover(SimpleNamespace(inaxes=fig.axes[0], xdata=1, ydata=0.3))
+    # q0 做 H 然後 Z：|10⟩（最左邊是 q0）是第 3 根長條
+    sv._on_bar_hover(SimpleNamespace(inaxes=fig.axes[0], xdata=2, ydata=0.3))
     assert rounded_tip.tip_visible()
-    assert "|01⟩" in rounded_tip._tip.title_label.text()
+    assert "|10⟩" in rounded_tip._tip.title_label.text()
     assert "機率" in rounded_tip._tip.body_label.text()
     sv._on_bar_hover(SimpleNamespace(inaxes=fig.axes[0], xdata=9, ydata=0.1))
     assert not rounded_tip.tip_visible()

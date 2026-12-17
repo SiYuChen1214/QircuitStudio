@@ -167,7 +167,7 @@ def test_probability_and_expectation_curves_for_a_parameter(gui, qtbot) -> None:
     gui.ctx.settings.set("sim.noise_enabled", False)
     panel = panel_of(gui)
     pick(panel, "parameter", "theta")
-    panel.pauli.setText("IZ")  # q0 的 Z
+    panel.pauli.setText("ZI")  # q0 的 Z（最左邊是 q0）
     panel.points.setValue(21)
     run_and_wait(panel, qtbot)
     r = panel._result

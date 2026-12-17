@@ -22,6 +22,7 @@ from matplotlib.collections import PolyCollection
 from matplotlib.figure import Figure
 from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 
+from qcs.core import bitorder
 from qcs.core.messages import lmsg
 
 matplotlib.rcParams["axes.unicode_minus"] = False
@@ -171,7 +172,10 @@ def histogram_figure(
     slots: Sequence[int] | None = None,  # 每個系列用調色盤的第幾格（沒給＝依順序）
 ) -> Figure:
     """直方圖。series：{圖例名稱: 計數}，例如 {"理想": …, "雜訊": …}，並排顯示，長條上標數值
-    （繪製時數字擠在一起會自動縮小或不畫；完全不要數值可以用 value_labels=False）。"""
+    （繪製時數字擠在一起會自動縮小或不畫；完全不要數值可以用 value_labels=False）。
+
+    計數的鍵是 Qiskit 慣例（最右邊是 q0）；橫軸依介面順序（最左邊是 q0）標示與排列。"""
+    series = {name: bitorder.display_counts(c) for name, c in series.items()}
     ylabel_counts = ylabel_counts or lmsg("core.viz.figures.04")
     ylabel_prob = ylabel_prob or lmsg("core.viz.figures.05")
     xlabel = xlabel or lmsg("core.viz.figures.06")
@@ -311,7 +315,10 @@ def histogram_dots_figure(
     比雙柱圖更適合回答「雜訊讓哪個結果偏移了多少」：兩組高柱不再像兩堵牆，
     機率很小的結果（01、10）也不會貼在底線上看不見，而且 X 軸從 0 開始，不會誤導。
     預設 legend=False。互動直方圖在系列超過一組時會傳 legend=True，讓圖內仍有圖例
-    （核取方塊繼續負責開關系列；圖表單獨看也看得懂）。"""
+    （核取方塊繼續負責開關系列；圖表單獨看也看得懂）。
+
+    計數的鍵是 Qiskit 慣例（最右邊是 q0）；每一列的標籤依介面順序（最左邊是 q0）。"""
+    series = {name: bitorder.display_counts(c) for name, c in series.items()}
     state_label = state_label or lmsg("core.viz.figures.06")
     value_label = value_label or (
         lmsg("core.viz.figures.05") if mode == "prob" else lmsg("core.viz.figures.04")
@@ -462,7 +469,10 @@ def statevector_figure(
 
     相位色環畫在圖的右上角當圖例（第二個座標軸），匯出成圖片時也跟著帶出去；
     第一個座標軸（axes[0]）永遠是長條圖。
+
+    vector 是 Qiskit 的狀態向量；長條依介面順序（最左邊是 q0）排列，`_qcs_amplitudes` 也是這個順序。
     """
+    vector = bitorder.vector(vector)
     ylabel = ylabel or lmsg("core.viz.figures.07")
     legend_title = legend_title or lmsg("core.viz.quantum_plots.03")
     n = int(round(np.log2(len(vector))))
