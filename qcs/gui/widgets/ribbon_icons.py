@@ -149,6 +149,8 @@ GLYPHS: dict[str, str] = {
     "workspace_code": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 9.5l-2.5 2.5 2.5 2.5M14 9.5l2.5 2.5-2.5 2.5"/>',
     "workspace_list": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 9h8M8 12h8M8 15h8"/>',
     "workspace_edit": '<rect x="3" y="5" width="12" height="14" rx="2"/><path d="M13.5 20l.8-3 6-6 2.2 2.2-6 6z"/>',
+    # 入門工作區：一株剛發芽的幼苗（不和「布洛赫球」面板共用圖示）
+    "workspace_beginner": '<path d="M12 21v-9"/><path d="M12 12C12 8 9 6 5 6c0 4 3 6 7 6z"/><path d="M12 15c0-3 2.5-5 6-5 0 3-2.5 5-6 5z"/>',
     "rule_add": '<path d="M4 6h9M4 12h6M4 18h9"/><path d="M17 11v7M13.5 14.5h7"/>',
     "customize": '<rect x="3" y="5" width="18" height="6" rx="1.5"/><rect x="3" y="13" width="8" height="6" rx="1.5"/><path d="M15 16h5M17.5 13.5v5"/>',
     "density": '<path d="M4 5h16M4 19h16"/><path d="M12 8v3M9.5 9l2.5 2.5L14.5 9M12 16v-3M9.5 15l2.5-2.5 2.5 2.5"/>',
@@ -240,7 +242,7 @@ _BY_COMMAND: dict[str, str] = {
     "physics.ground": "ground_state", "physics.scan": "energy_levels",
     "physics.entropy": "entropy_curve", "physics.circuit": "trotter_circuit",
     "physics.export": "model_csv", "physics.cancel": "model_cancel",
-    "view.workspace.all": "grid", "view.workspace.beginner": "panel_bloch",
+    "view.workspace.all": "grid", "view.workspace.beginner": "workspace_beginner",
     "view.workspace.edit": "workspace_edit", "view.workspace.analysis": "chart_line",
     "view.workspace.code": "workspace_code", "view.workspace.report": "camera",
     "view.layout_circuit": "layout_top", "view.layout_balanced": "layout_mid",
