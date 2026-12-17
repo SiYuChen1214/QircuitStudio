@@ -326,12 +326,13 @@ def test_phase_page_highlights_z_on_plus(gui, qtbot) -> None:
     table = panel.phase_table
     assert table.rowCount() == 4  # 預設 2 個位元：|00⟩ |01⟩ |10⟩ |11⟩
     assert table.item(0, 5).text() == "0.0000π"
-    assert table.item(1, 5).text() == "1.0000π"  # H 之後 Z：|1⟩ 的相位翻 π
-    assert table.item(2, 5).text() == NA  # 振幅 0 的基底態：相位未定義，不是 0
-    assert table.item(1, 5).background().color().alpha() > 0  # 相位差高亮
+    # 最左邊是 q0：第 2 列是 |10⟩（q0 = 1）
+    assert table.item(2, 5).text() == "1.0000π"  # H 之後 Z：q0 = 1 的相位翻 π
+    assert table.item(1, 5).text() == NA  # 振幅 0 的基底態：相位未定義，不是 0
+    assert table.item(2, 5).background().color().alpha() > 0  # 相位差高亮
     gui.ctx.settings.set("edit.angle_unit", "deg")
     panel._render_page("phase")
-    assert table.item(1, 5).text() == "180.00°"
+    assert table.item(2, 5).text() == "180.00°"
 
 
 def test_phase_is_na_for_mixed_and_undefined(gui, qtbot) -> None:
