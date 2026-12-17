@@ -11,7 +11,7 @@
 
 ### 修正
 
-- `test_splitter_glide.py` 在機器忙時（CI 平行跑）偶爾失敗：原本只在 `waitUntil` 每次輪詢時量一次畫布比例，兩次輪詢之間已跑過好幾格動畫，就量不到中間的畫面。改成動畫每畫一格就量一次，檢查的條件不變。
+- `test_splitter_glide.py` 在機器忙時（CI 平行跑）偶爾失敗：原本只在 `waitUntil` 每次輪詢時量一次畫布比例，兩次輪詢之間已跑過好幾格動畫，就量不到中間的畫面。改成動畫每畫一格就量一次，檢查的條件不變。同一檔的 `test_the_first_frames_are_between_start_and_target` 原本固定等 60 ms 看一次，機器忙時一格都還沒畫；同樣改成每格都記下來。
 - CI 加上 `concurrency`：同一個分支或 PR 推了新 commit，就取消還在跑的舊那次；加上 `timeout-minutes: 90`，卡住時不會一直佔用；每步印出最慢的測試（`--durations`）。
 - `requirements.txt` 加上 `pytest-xdist==3.9.0`。平行跑時每個測試行程用自己的暫存資料夾（主題圖示快取不會兩個行程搶寫同一個檔）。
 

@@ -69,11 +69,14 @@ def test_the_first_frames_are_between_start_and_target(gui, qtbot) -> None:
     splitter = make_splitter(qtbot)
     start = splitter.sizes()[0]
     glide = SplitterGlide(gui.ctx, splitter)
+    # 每畫一格就記下大小，而不是固定等 60 ms 再看一次：機器忙的時候（CI 平行跑測試），
+    # 60 ms 內可能一格都還沒畫，量到的還是起點
+    frames: list[int] = []
+    glide._spring.changed.connect(lambda _t: frames.append(splitter.sizes()[0]))
     glide.to([100, 300])
-    qtbot.wait(60)
-    first = splitter.sizes()[0]
-    assert 110 < first < start - 10  # 還在路上（沒有跳到終點，也沒有還在起點）
     qtbot.waitUntil(lambda: not glide.gliding(), timeout=4000)
+    # 有在路上的畫面（不是直接跳到終點，也不是停在起點）
+    assert any(110 < size < start - 10 for size in frames), frames
 
 
 def test_motion_off_or_reduced_sets_the_sizes_at_once(gui, qtbot) -> None:
