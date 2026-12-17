@@ -7,7 +7,8 @@
 
 顏色的意思全程一致：**相位**用 `phase_color`（相位 0＝強調色，沿色相環轉），和狀態向量圖、相位色環相同；
 密度矩陣元素是複數，所以城市圖的實部與虛部用「正（相位 0）」與「負（相位 π）」兩個顏色。
-位元順序：基底態寫成 `|q_{n-1}…q_0⟩`，最右邊是 q0（Qiskit 的 little-endian）。
+位元順序：基底態寫成 `|q_0 q_1…q_{n-1}⟩`，**最左邊是 q0**（介面順序，見 `qcs.core.bitorder`）。
+輸入的狀態向量、密度矩陣、么正矩陣是 Qiskit 慣例；這裡的資料函式與圖一律換成介面順序再排列、標示。
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import numpy as np
 from matplotlib.figure import Figure
 from matplotlib.patches import Rectangle
 
+from qcs.core import bitorder
 from qcs.core.analysis.info import AnalysisError, num_qubits_of
 from qcs.core.messages import lmsg
 from qcs.core.viz.figures import _draw_phase_legend, mpl_rc, phase_base, phase_color
@@ -51,7 +53,7 @@ def require_qubits(n: int, limit: int, what: str) -> None:
 @dataclass(frozen=True)
 class KetTerm:
     index: int  # 基底態的索引
-    ket: str  # 位元字串，最右邊是 q0
+    ket: str  # 位元字串，最左邊是 q0
     amplitude: complex
     sign: int  # +1 或 −1（整個係數的正負號；虛數單位 i 放在 body 裡）
     body: str  # 係數去掉正負號的 LaTeX，例如 \frac{1}{\sqrt{2}}、i\frac{1}{2}；係數是 1 時是空字串
@@ -128,14 +130,18 @@ def amplitude_latex(a: complex) -> tuple[int, str]:
 
 
 def ket_terms(vector: Any, *, tol: float = AMP_TOL) -> list[KetTerm]:
-    """狀態向量裡每一個不為 0 的基底態，依基底態的二進位順序排列。"""
+    """狀態向量裡每一個不為 0 的基底態，依介面上的位元字串（最左邊是 q0）排列。
+
+    KetTerm.index 是 Qiskit 狀態向量的索引；KetTerm.ket 是介面上的字串。"""
     vec = np.asarray(getattr(vector, "data", vector), dtype=complex)
     n = num_qubits_of(vec)
     terms = []
-    for index in np.flatnonzero(np.abs(vec) > tol):
+    for index in bitorder.order(n):
+        if abs(vec[index]) <= tol:
+            continue
         sign, body = amplitude_latex(complex(vec[index]))
         terms.append(
-            KetTerm(int(index), format(int(index), f"0{n}b"), complex(vec[index]), sign, body)
+            KetTerm(int(index), bitorder.label(int(index), n), complex(vec[index]), sign, body)
         )
     return terms
 
@@ -226,14 +232,15 @@ def qsphere_points(vector: Any) -> list[QSpherePoint]:
 
     - **緯度由 Hamming weight（1 的個數）決定**：|0…0⟩ 在北極、|1…1⟩ 在南極，
       weight 為 w 的基底態在極角 θ = π·w/n 的那一圈。
-    - **同一圈裡**依基底態的數值排列，經度平均分開（每一圈錯開半格，才不會所有圈的第一個點連成一條線）。
+    - **同一圈裡**依介面上的位元字串（最左邊是 q0）排列，經度平均分開（每一圈錯開半格，
+      才不會所有圈的第一個點連成一條線）。QSpherePoint.index 是 Qiskit 狀態向量的索引。
     - 點的大小＝機率、顏色＝相位（畫圖時處理）。
     """
     vec = np.asarray(getattr(vector, "data", vector), dtype=complex)
     n = num_qubits_of(vec)
     by_weight: dict[int, list[int]] = {}
-    for index in range(2**n):
-        by_weight.setdefault(bin(index).count("1"), []).append(index)
+    for index in bitorder.order(n):
+        by_weight.setdefault(bin(int(index)).count("1"), []).append(int(index))
     points = []
     for weight, indices in by_weight.items():
         theta = math.pi * weight / n if n else 0.0
@@ -244,7 +251,7 @@ def qsphere_points(vector: Any) -> list[QSpherePoint]:
             points.append(
                 QSpherePoint(
                     index=index,
-                    ket=format(index, f"0{n}b"),
+                    ket=bitorder.label(index, n),
                     x=math.sin(theta) * math.cos(phi),
                     y=math.sin(theta) * math.sin(phi),
                     z=math.cos(theta),
@@ -252,7 +259,7 @@ def qsphere_points(vector: Any) -> list[QSpherePoint]:
                     phase=float(np.angle(amp)) if abs(amp) > AMP_TOL else 0.0,
                 )
             )
-    return sorted(points, key=lambda p: p.index)
+    return sorted(points, key=lambda p: p.ket)
 
 
 def qsphere_figure(
@@ -342,6 +349,7 @@ def qsphere_figure(
 
 # ═══ 3. 密度矩陣：城市圖、Hinton 圖 ═════════════════════════════════
 def _density_array(rho: Any) -> np.ndarray:
+    """Qiskit 慣例的密度矩陣（純態向量會先變成 |ψ⟩⟨ψ|）。"""
     data = np.asarray(getattr(rho, "data", rho), dtype=complex)
     if data.ndim == 1:
         data = np.outer(data, data.conj())
@@ -351,7 +359,13 @@ def _density_array(rho: Any) -> np.ndarray:
     return data
 
 
+def _display_density(rho: Any) -> np.ndarray:
+    """密度矩陣的列與行換成介面順序（第 i 列的基底態是 `_basis_labels(n)[i]`）。"""
+    return bitorder.matrix(_density_array(rho))
+
+
 def _basis_labels(n: int) -> list[str]:
+    """介面順序的基底態標籤（最左邊是 q0）：第 i 個就是 i 的 n 位二進位。"""
     return [format(i, f"0{n}b") for i in range(2**n)]
 
 
@@ -363,8 +377,8 @@ class CityBar:
 
 
 def city_data(rho: Any) -> tuple[list[CityBar], list[CityBar]]:
-    """城市圖的長條：（實部, 虛部）。值為 0 的格子不列出。"""
-    data = _density_array(rho)
+    """城市圖的長條：（實部, 虛部）。值為 0 的格子不列出。row、col 是介面順序的索引。"""
+    data = _display_density(rho)
     real = [
         CityBar(i, j, float(data[i, j].real))
         for i, j in np.ndindex(*data.shape)
@@ -387,7 +401,7 @@ def density_city_figure(
     view: tuple[float, float] = (28.0, -55.0),
 ) -> Figure:
     """密度矩陣的城市圖：左邊實部 Re(ρ)、右邊虛部 Im(ρ)，長條高度＝元素值，正的與負的用不同顏色。"""
-    data = _density_array(rho)
+    data = _display_density(rho)
     n = num_qubits_of(data)
     require_qubits(n, CITY_MAX_QUBITS, lmsg("core.viz.quantum_plots.05"))
     dim = 2**n
@@ -440,8 +454,9 @@ class HintonCell:
 
 
 def hinton_data(rho: Any) -> list[HintonCell]:
-    """Hinton 圖的方塊：面積 ∝ |ρ_ij|（以最大的元素為滿格），顏色＝相位。0 不畫。"""
-    data = _density_array(rho)
+    """Hinton 圖的方塊：面積 ∝ |ρ_ij|（以最大的元素為滿格），顏色＝相位。0 不畫。
+    row、col 是介面順序的索引。"""
+    data = _display_density(rho)
     biggest = float(np.abs(data).max())
     if biggest < AMP_TOL:
         return []
@@ -510,7 +525,7 @@ def hinton_figure(
 
 # ═══ 4. Pauli 向量圖 ═════════════════════════════════════════════
 def pauli_labels(n: int) -> list[str]:
-    """所有 n 個位元的 Pauli 字串（最右邊是 q0），依 I X Y Z 的字典序。"""
+    """所有 n 個位元的 Pauli 字串（最左邊是 q0），依 I X Y Z 的字典序。"""
     return ["".join(p) for p in itertools.product("IXYZ", repeat=n)]
 
 
@@ -529,7 +544,12 @@ def paulivec_data(state: Any) -> tuple[list[str], np.ndarray]:
         p.to_label(): c for p, c in zip(expansion.paulis, expansion.coeffs, strict=True)
     }
     labels = pauli_labels(n)
-    values = np.array([(coefficients.get(label, 0.0) * 2**n).real for label in labels])
+    values = np.array(
+        [
+            (coefficients.get(bitorder.pauli_from_display(label), 0.0) * 2**n).real
+            for label in labels
+        ]
+    )
     return labels, values
 
 
@@ -605,6 +625,7 @@ def unitary_figure(
     if data.ndim != 2 or data.shape[0] != data.shape[1]:
         raise AnalysisError(lmsg("core.viz.quantum_plots.13"))
     n = num_qubits_of(data)
+    data = bitorder.matrix(data)  # 列與行依介面順序（最左邊是 q0）
     require_qubits(n, UNITARY_MAX_QUBITS, lmsg("core.viz.quantum_plots.14"))
     dim = 2**n
     labels = _basis_labels(n)
@@ -647,9 +668,12 @@ def unitary_figure(
 
 
 def matrix_latex(matrix: Any, *, max_qubits: int = UNITARY_TEXT_MAX_QUBITS) -> str:
-    """矩陣的 LaTeX 原始碼（pmatrix）。元素的寫法和狀態向量的算式一樣（常見的分數與根號寫成 \\frac、\\sqrt）。"""
+    """矩陣的 LaTeX 原始碼（pmatrix）。元素的寫法和狀態向量的算式一樣（常見的分數與根號寫成 \\frac、\\sqrt）。
+
+    matrix 是 Qiskit 慣例；寫出來的列與行依介面順序（|00⟩、|01⟩、…，最左邊是 q0），和教科書一致。"""
     data = np.asarray(getattr(matrix, "data", matrix), dtype=complex)
     n = num_qubits_of(data)
+    data = bitorder.matrix(data)
     require_qubits(n, max_qubits, lmsg("core.viz.quantum_plots.17"))
     rows = []
     for row in data:

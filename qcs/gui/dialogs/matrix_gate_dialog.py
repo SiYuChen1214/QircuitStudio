@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from qcs.app.context import AppContext
 from qcs.app.edits import CreateMatrixGate
+from qcs.core import bitorder
 from qcs.core.gates.custom import matrix_to_definition, parse_matrix, validate_name
 from qcs.core.messages import lmsg
 from qcs.gui.motion import MotionDialog
@@ -97,7 +98,10 @@ class MatrixGateDialog(MotionDialog):
         if not self.check():
             return False
         self.ctx.document.execute(
-            CreateMatrixGate(self.name.text(), parse_matrix(self.text.toPlainText()))
+            # 使用者依介面順序（最左邊是 q0）寫矩陣；存起來的是 Qiskit 慣例
+            CreateMatrixGate(
+                self.name.text(), bitorder.matrix(parse_matrix(self.text.toPlainText()))
+            )
         )
         self.accept()
         return True

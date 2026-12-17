@@ -28,6 +28,7 @@ from qcs.app.builtin import BLOCH_TOGGLES
 from qcs.app.context import AppContext
 from qcs.app.step_inspector import displayed_ideal
 from qcs.app.style.tokens import build_tokens
+from qcs.core import bitorder
 from qcs.core.analysis import analytic_parity, bloch_info, bloch_vectors, total_variation_distance
 from qcs.core.messages import lmsg
 from qcs.core.sim import SimResult
@@ -423,13 +424,14 @@ def state_rows(
 
     2ⁿ 筆振幅不可能全部列出來（n = 20 就是一百萬筆），所以只列 limit 筆：
     - only_nonzero：先濾掉振幅是 0 的（疊加態常常只有少數幾項非零）。
-    - by_probability：依機率由大到小；否則依基底態的順序。
+    - by_probability：依機率由大到小；否則依介面上的位元字串（最左邊是 q0）。
     大型向量用 argpartition 只挑出最大的 limit 筆再排序，不用把一百萬筆全部排一遍。
+    回傳的是 Qiskit 狀態向量的索引。
     """
     probs = np.abs(vector) ** 2
-    index = (
-        np.flatnonzero(np.abs(vector) > ZERO_AMPLITUDE) if only_nonzero else np.arange(len(vector))
-    )
+    index = bitorder.order(bitorder.num_qubits_of_length(len(vector)))  # 介面順序
+    if only_nonzero:
+        index = index[np.abs(vector[index]) > ZERO_AMPLITUDE]
     total = len(index)
     if by_probability:
         if total > limit * 4:
@@ -594,7 +596,7 @@ class StatevectorPanel(_ResultPanel):
         for r, i in enumerate(index):
             a = complex(vec[i])
             cells = [
-                format(int(i), f"0{n}b"),
+                bitorder.label(int(i), n),
                 f"{a.real:+.4f}{a.imag:+.4f}i",
                 f"{abs(a) ** 2:.4f}",
                 f"{np.degrees(np.angle(a)):.1f}" if abs(a) > ZERO_AMPLITUDE else "—",
@@ -627,7 +629,7 @@ class StatevectorPanel(_ResultPanel):
 
     def bar_tip(self, event) -> str | None:
         """滑鼠指著的長條的提示：基底態、振幅、機率、相位（沿用角度單位的設定）。
-        零振幅的相位是 N/A；位元順序和圖的橫軸一樣（最右邊是 q0）。"""
+        零振幅的相位是 N/A；位元順序和圖的橫軸一樣（最左邊是 q0；圖裡存的已是介面順序）。"""
         fig = self.figure.figure
         data = getattr(fig, "_qcs_amplitudes", None)
         if data is None or event.inaxes is not fig.axes[0] or event.xdata is None:

@@ -64,10 +64,12 @@ def test_other_panels_follow_the_cursor_and_come_back(gui, qtbot) -> None:
     gui.ctx.run_command("inspect.step_next")  # H 之後
     bloch.refresh()
     assert bloch.vectors[0] == pytest.approx((1, 0, 0), abs=1e-9)
-    # 狀態向量表：第 1 步是 (|00⟩ + |01⟩)/√2，兩列非零
+    # 狀態向量表：第 1 步是 (|00⟩ + |10⟩)/√2（最左邊是 q0），兩列非零
     sv.refresh()
-    probs = [sv.table.item(r, 2).text() for r in range(sv.table.rowCount())]
-    assert probs[:2] == ["0.5000", "0.5000"]
+    probs = {
+        sv.table.item(r, 0).text(): sv.table.item(r, 2).text() for r in range(sv.table.rowCount())
+    }
+    assert probs["00"] == "0.5000" and probs["10"] == "0.5000"
     # 進階圖表與量子資訊都用游標那一步的態（不是最後的 Bell 態）
     adv.refresh()
     info.refresh()

@@ -252,7 +252,8 @@ def test_state_rows_filters_zero_amplitudes() -> None:
     index, total = state_rows(vec, only_nonzero=True, by_probability=False, limit=64)
     assert list(index) == [0, 3] and total == 2
     index, total = state_rows(vec, only_nonzero=False, by_probability=False, limit=64)
-    assert list(index) == [0, 1, 2, 3] and total == 4
+    # 依介面上的字串排列：00、01、10、11 在 Qiskit 向量裡是索引 0、2、1、3
+    assert list(index) == [0, 2, 1, 3] and total == 4
 
 
 def test_state_rows_sorts_by_probability_and_limits() -> None:
@@ -262,7 +263,7 @@ def test_state_rows_sorts_by_probability_and_limits() -> None:
     index, total = state_rows(vec.astype(complex), only_nonzero=False, by_probability=True, limit=3)
     assert list(index) == [1, 3, 0] and total == 4  # 機率相同的維持原本的順序
     index, _ = state_rows(vec.astype(complex), only_nonzero=False, by_probability=False, limit=3)
-    assert list(index) == [0, 1, 2]
+    assert list(index) == [0, 2, 1]  # 介面順序：00、01、10
 
 
 def test_state_rows_picks_the_same_top_rows_for_a_huge_vector() -> None:
@@ -295,7 +296,8 @@ def test_sorting_by_probability_puts_the_big_ones_first(gui) -> None:
     panel = sv_panel(gui)
     panel.sort_control.set_value("prob")
     panel.sort_control.changed.emit("prob")
-    assert table_states(panel) == ["01", "11", "00", "10"]
+    # Qiskit 索引 1（q0 = 1）的機率最大，介面上寫成 10（最左邊是 q0）
+    assert table_states(panel) == ["10", "11", "00", "01"]
     assert float(panel.table.item(0, 2).text()) == pytest.approx(0.6)
 
 

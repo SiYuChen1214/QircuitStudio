@@ -354,7 +354,7 @@
 - [x] 打包腳本保護使用者的設定（重新打包不再清掉 `dist\QircuitStudio\data\`，程式執行中拒絕打包）
 - [x] [README.md](../README.md)、版本號 0.1.0（當時未附授權檔，README 寫明保留所有權利；現行版本為 1.0.2，採 [MIT 授權](../LICENSE)；`tests/test_project_meta.py` 檢查應用程式與套件版本一致、README 連結有效、授權說明與檔案一致）
 - [x] 文件補完：待補截圖補齊 14 張（`tools/screenshot_docs.py`，只截面板本身，不受主視窗版面影響）；修正過時的說明（匯出預設位置是桌面、專案副檔名是 `.qcs`、「檔名樣板」其實沒實作）
-- [x] 測試分層與穩定（2026-11-26 實測全套約 17～45 分鐘，當時最慢的 10 個佔 18%）：最慢的 10 個標成 `slow`（`tests/conftest.py` 的 `SLOW_TESTS`），並修掉不穩定的測試。現有 4649 項（`pytest --collect-only -q`）；依[測試策略](CONVENTIONS.md#測試策略)，快速測試 `pytest -m "not slow and not gui"` 約 2 分鐘，CI 的 `pytest -m "not slow"` 含 GUI、約 73 分鐘。**平行跑（xdist）沒有啟用**：受 Windows 提交記憶體上限限制，等使用者決定
+- [x] 測試分層與穩定（2026-11-26 實測全套約 17～45 分鐘，當時最慢的 10 個佔 18%）：最慢的 10 個標成 `slow`（`tests/conftest.py` 的 `SLOW_TESTS`），並修掉不穩定的測試。現有 4649 項（`pytest --collect-only -q`）；依[測試策略](CONVENTIONS.md#測試策略)，快速測試 `pytest -m "not slow and not gui"` 約 2 分鐘，CI 的 `pytest -m "not slow"` 含 GUI，依序跑要 1～2 小時。**平行跑（xdist）只在 CI 啟用**（2026-12-16）；本機受 Windows 提交記憶體上限限制，預設仍不平行
 
 ---
 
