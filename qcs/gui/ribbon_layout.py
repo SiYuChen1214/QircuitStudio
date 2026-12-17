@@ -227,6 +227,7 @@ RIBBON_TABS: tuple[Tab, ...] = (
                 "mode",
                 _items(
                     "view.workspace.all",
+                    "view.workspace.beginner",
                     "view.workspace.edit",
                     "view.workspace.analysis",
                     "view.workspace.code",

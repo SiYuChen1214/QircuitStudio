@@ -53,6 +53,21 @@ def test_builtin_workspaces_show_the_right_panels(gui) -> None:
     assert "app.toolbar" in open_ids(gui)  # 回到別的工作區，工具列又出現
 
 
+def test_beginner_workspace_command_shows_only_the_basic_panels(gui) -> None:
+    assert gui.ctx.run_command("view.workspace.beginner")
+    assert manager(gui).current == "builtin.beginner"
+    assert open_ids(gui) == {
+        "app.toolbar",
+        "circuit.canvas",
+        "gates.palette",
+        "gate.inspector",
+        "results.histogram",
+        "results.bloch",
+    }
+    assert gui.ctx.run_command("view.workspace.all")  # 研究用的面板還在，切回全面就全部出現
+    assert "noise.editor" in open_ids(gui) and "results.vqe" in open_ids(gui)
+
+
 def test_switching_away_does_not_reveal_result_tabs_about_to_close(gui, qtbot) -> None:
     m, docking = manager(gui), gui.window.docking
     assert m.switch("builtin.analysis")

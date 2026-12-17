@@ -110,6 +110,21 @@ BUILTINS: tuple[BuiltinWorkspace, ...] = (
     ),
     # 放在最後：Ctrl+Alt+1～4 的編號不變，「全面」是 Ctrl+Alt+5。也是第一次啟動、重設版面的預設
     BuiltinWorkspace("builtin.all", "workspace.builtin.all", ALL_PANELS, everything=True),
+    # 入門（Ctrl+Alt+6）：新手只看到畫布、閘清單、閘參數、Bloch 球與機率直方圖。
+    # 閘清單不分級（作者 2026-12-17 決定），所以要留著閘參數面板，旋轉閘才改得了角度。
+    # 其餘面板收起，仍可從命令面板與「檢視」選單的面板清單打開
+    BuiltinWorkspace(
+        "builtin.beginner",
+        "workspace.builtin.beginner",
+        (
+            "app.toolbar",
+            "circuit.canvas",
+            "gates.palette",
+            "gate.inspector",
+            "results.histogram",
+            "results.bloch",
+        ),
+    ),
 )
 
 DEFAULT_WORKSPACE = "builtin.all"
