@@ -15,6 +15,7 @@ scipy==1.18.1  # 讀取錯誤緩解的非負最小平方法（Qiskit 本來就�
 # ---- 開發與測試用 ----
 pytest==9.2.0
 pytest-qt==4.5.0
+pytest-xdist==3.9.0  # CI 用 -n auto 平行跑測試；本機不加 -n 就和以前一樣
 hypothesis==6.170.15
 ruff==0.17.5
 pyinstaller==6.22.3

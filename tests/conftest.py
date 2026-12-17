@@ -6,12 +6,23 @@
 from __future__ import annotations
 
 import os
+import zlib
 from pathlib import Path
 
 import pytest
 
 # 測試行程也一樣：OpenBLAS 的每個執行緒在 Windows 上多提交約 0.17 GB（見 main.py）。要在 numpy 載入之前設定
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+
+# 平行跑（pytest-xdist，CI 用 -n auto）時，每個行程用自己的暫存資料夾：
+# 主題圖示快取在 %TEMP%\qcs-icons（qcs/gui/theme/engine.py），兩個行程同時寫同一張 PNG
+# 可能讀到寫一半的檔案。沒有平行跑時不變。
+if _worker := os.environ.get("PYTEST_XDIST_WORKER"):
+    import tempfile
+
+    _worker_tmp = Path(tempfile.gettempdir()) / f"qcs-pytest-{_worker}"
+    _worker_tmp.mkdir(exist_ok=True)
+    tempfile.tempdir = str(_worker_tmp)
 
 from qcs.app.context import AppContext
 from qcs.app.paths import AppPaths, resolve_paths
@@ -67,12 +78,45 @@ SLOW_TESTS = frozenset(
 )
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--shard",
+        default=None,
+        metavar="K/N",
+        help="把測試分成 N 份，只跑第 K 份（1 起算）。CI 用來把 GUI 測試分給兩台機器同時跑。",
+    )
+
+
+def parse_shard(text: str) -> tuple[int, int]:
+    """「K/N」→ (K, N)，1 <= K <= N。"""
+    try:
+        k, n = (int(part) for part in text.split("/"))
+    except ValueError:
+        raise pytest.UsageError(f"--shard 要寫成 K/N（例如 1/2）：{text!r}") from None
+    if not 1 <= k <= n:
+        raise pytest.UsageError(f"--shard 的 K 要在 1 到 N 之間：{text!r}")
+    return k, n
+
+
+def in_shard(nodeid: str, k: int, n: int) -> bool:
+    """測試屬於哪一份只看它的 nodeid（不看收集順序），所以每台機器、每個 xdist 行程算出來都一樣，
+    N 份合起來正好是全部、彼此不重複。"""
+    return zlib.crc32(nodeid.encode("utf-8")) % n == k - 1
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """tests/gui 底下的測試自動加上 gui 標記（才能用 -m "not gui" 快速跳過）；
-    SLOW_TESTS 裡的加上 slow 標記。"""
+    SLOW_TESTS 裡的加上 slow 標記；有 --shard 時只留下這一份。"""
     for item in items:
         parts = Path(str(item.fspath)).parts
         if "gui" in parts and "tests" in parts:
             item.add_marker(pytest.mark.gui)
         if item.originalname in SLOW_TESTS:
             item.add_marker(pytest.mark.slow)
+    if shard := config.getoption("--shard"):
+        k, n = parse_shard(shard)
+        keep = [item for item in items if in_shard(item.nodeid, k, n)]
+        dropped = [item for item in items if not in_shard(item.nodeid, k, n)]
+        if dropped:
+            config.hook.pytest_deselected(items=dropped)
+        items[:] = keep
