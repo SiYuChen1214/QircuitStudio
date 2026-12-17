@@ -57,6 +57,7 @@ from qcs.app.step_inspector import (
     StepInspector,
     inspector_of,
 )
+from qcs.core import bitorder
 from qcs.core.inspector import IDEAL, NOISY, StateSnapshot
 from qcs.core.inspector.entanglement import ENTROPY, NEGATIVITY, default_partition
 from qcs.core.inspector.metrics import bloch_azimuth, wrap_pi
@@ -121,25 +122,28 @@ def format_vector(vec: tuple[float, float, float] | None, digits: int = 3) -> st
 
 
 def basis_label(index: int, n: int) -> str:
-    """基底態的標籤：位元字串，最左邊是 q[n−1]、最右邊是 q0（Qiskit 慣例）。"""
-    return f"|{index:0{n}b}⟩"
+    """基底態的標籤。index 是 Qiskit 狀態向量的索引；字串依介面順序，最左邊是 q0。"""
+    return f"|{bitorder.label(index, n)}⟩"
 
 
 def phase_rows(
     left: StateSnapshot | None, right: StateSnapshot | None, limit: int = MAX_PHASE_ROWS
 ) -> list[int]:
-    """相位表要列哪些基底態：位元少就全部，否則取機率最大的 limit 個（依索引排序）。"""
+    """相位表要列哪些基底態：位元少就全部，否則取機率最大的 limit 個。
+
+    回傳 Qiskit 狀態向量的索引，依介面上的位元字串（最左邊是 q0）排序。"""
     snap = right if right is not None else left
     if snap is None:
         return []
     size = len(snap.probabilities)
+    n = bitorder.num_qubits_of_length(size)
     if size <= limit:
-        return list(range(size))
+        return [int(i) for i in bitorder.order(n)]
     strength = snap.probabilities.copy()
     if left is not None and right is not None:
         strength = np.maximum(left.probabilities, right.probabilities)
     top = np.argsort(-strength, kind="stable")[:limit]
-    return sorted(int(i) for i in top if strength[i] > 1e-12)
+    return sorted((int(i) for i in top if strength[i] > 1e-12), key=lambda i: bitorder.label(i, n))
 
 
 def _teardown(disconnectors: list, insp: StepInspector) -> None:

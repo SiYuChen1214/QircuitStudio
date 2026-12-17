@@ -130,8 +130,8 @@ def test_a_degree_parameter_is_scanned_in_degrees(gui, qtbot) -> None:
     r = panel._result
     assert r.x[-1] == pytest.approx(360.0) and panel._x_label(r) == "theta (deg)"
     expected = np.sin(np.radians(r.x) / 2) ** 2  # RY(θ°)|0⟩ 的 P(1)
-    assert np.max(np.abs(r.series["p_ideal:01"] - expected)) < 1e-12
-    assert np.max(r.series["p_ideal:01"]) > 0.99  # 真的掃過一整圈，不是平的
+    assert np.max(np.abs(r.series["p_ideal:10"] - expected)) < 1e-12
+    assert np.max(r.series["p_ideal:10"]) > 0.99  # 真的掃過一整圈，不是平的
 
 
 def test_the_default_range_follows_how_the_gate_writes_theta(gui) -> None:
@@ -167,7 +167,7 @@ def test_probability_and_expectation_curves_for_a_parameter(gui, qtbot) -> None:
     gui.ctx.settings.set("sim.noise_enabled", False)
     panel = panel_of(gui)
     pick(panel, "parameter", "theta")
-    panel.pauli.setText("IZ")  # q0 的 Z
+    panel.pauli.setText("ZI")  # q0 的 Z（最左邊是 q0）
     panel.points.setValue(21)
     run_and_wait(panel, qtbot)
     r = panel._result

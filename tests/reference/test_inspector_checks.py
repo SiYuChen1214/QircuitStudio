@@ -57,10 +57,11 @@ def test_bell_written_in_different_ways_is_the_bell_state_from_qiskit(text: str)
 def test_amplitudes_phases_and_bit_order() -> None:
     got = checks.parse_state(r"\frac{|00\rangle - i|11\rangle}{\sqrt{2}}", 2)
     assert np.allclose(got, [S2, 0, 0, -1j * S2])
-    assert np.allclose(checks.parse_state("|01>", 2), [0, 1, 0, 0])  # 最右邊是 q0
-    assert np.allclose(checks.parse_state("|10⟩", 2), [0, 0, 1, 0])
-    three = checks.parse_state("|101>", 3)
-    assert three[5] == 1 and np.count_nonzero(three) == 1
+    # 最左邊是 q0：|01⟩ 是 q0=0、q1=1，在 Qiskit 向量裡是索引 2
+    assert np.allclose(checks.parse_state("|01>", 2), [0, 0, 1, 0])
+    assert np.allclose(checks.parse_state("|10⟩", 2), [0, 1, 0, 0])
+    three = checks.parse_state("|110>", 3)  # q0=1、q1=1、q2=0：Qiskit 索引 3
+    assert three[3] == 1 and np.count_nonzero(three) == 1
     phased = checks.parse_state(r"e^{i\pi/4}|0>", 1)  # 整體相位保留，但保真度不受影響
     assert abs(phased[0] - np.exp(1j * np.pi / 4)) < 1e-12
     assert (
@@ -154,7 +155,9 @@ def test_breakpoints_match_a_brute_force_recomputation(seed: int) -> None:
     threshold = rng.choice([0.05, 0.2, 0.5])
     cond = checks.Condition(checks.PROB, ">", threshold, bits=bits)
     series = [
-        float(abs(prefix_state(model, k).data[int(bits, 2)]) ** 2) for k in range(tl.last_step + 1)
+        # bits 是介面上的字串（最左邊是 q0）；倒過來才是 Qiskit 向量的索引
+        float(abs(prefix_state(model, k).data[int(bits[::-1], 2)]) ** 2)
+        for k in range(tl.last_step + 1)
     ]
     want = next(
         (

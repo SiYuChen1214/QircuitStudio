@@ -6,8 +6,10 @@
     項     := 因子 (('*' | '/') 因子)*
     因子   := 數字 | pi | sqrt(算式) | Pauli 字串 | '(' 算式 ')' | '-' 因子
 
-- **Pauli 字串**由大寫的 I、X、Y、Z 組成，長度要等於位元數，**最右邊是 q0**（Qiskit 的慣例）。
-  例如 3 個位元的 "XIZ"：q2 做 X、q1 不動、q0 做 Z。
+- **Pauli 字串**由大寫的 I、X、Y、Z 組成，長度要等於位元數，**最左邊是 q0**（介面順序，
+  見 `qcs.core.bitorder`）。例如 3 個位元的 "XIZ"：q0 做 X、q1 不動、q2 做 Z。
+  讀進來之後一律轉成 Qiskit 的字串（最右邊是 q0），所以 `Term.label`、SparsePauliOp 都是 Qiskit 慣例；
+  要顯示給使用者看，用 `bitorder.pauli_to_display`。
 - 係數可以是數字、分數（1/2）、pi、sqrt(2)、括號算式；一個項裡只能有「一個」Pauli 字串
   （不能把兩個 Pauli 字串相乘，因為會冒出虛數相位，期望值就不再是實數）。
 - 係數一律是實數，所以結果是 Hermitian 運算子，期望值一定是實數。
@@ -19,6 +21,7 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from qcs.core import bitorder
 from qcs.core.messages import lmsg
 
 if TYPE_CHECKING:
@@ -35,7 +38,7 @@ class PauliExprError(ValueError):
 @dataclass(frozen=True)
 class Term:
     coeff: float
-    label: str  # Pauli 字串，最右邊是 q0
+    label: str  # Qiskit 的 Pauli 字串（最右邊是 q0；使用者輸入的最左邊是 q0）
 
 
 # ── 詞彙 ───────────────────────────────────────────────
@@ -166,7 +169,7 @@ class _Parser:
                     lmsg("core.analysis.pauli_expr.05", text=text, text2=len(text), n=self.n),
                     token,
                 )
-            return _Op([Term(1.0, text)])
+            return _Op([Term(1.0, bitorder.pauli_from_display(text))])
         if kind == "name":
             self.take()
             if text == "pi":
@@ -271,7 +274,7 @@ class PauliExpectation:
 
     value: float
     variance: float  # ⟨O²⟩ − ⟨O⟩²
-    terms: tuple[tuple[float, str, float], ...]  # （係數, Pauli 字串, 這一項的 ⟨P⟩）
+    terms: tuple[tuple[float, str, float], ...]  # （係數, Qiskit 的 Pauli 字串, 這一項的 ⟨P⟩）
 
     @property
     def std(self) -> float:

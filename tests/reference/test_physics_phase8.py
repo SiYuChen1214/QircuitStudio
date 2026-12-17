@@ -9,6 +9,7 @@ from scipy.linalg import expm
 
 from qcs.core.analysis.info import entanglement_entropy
 from qcs.core.convert import to_qiskit
+from qcs.core.io.migrations import CURRENT_VERSION
 from qcs.core.io.project import Project, from_dict, to_dict
 from qcs.core.model import CircuitModel
 from qcs.core.model.experiment import Experiment
@@ -70,7 +71,8 @@ def test_paper_axis_conventions_and_periodic_bonds():
 
 def test_custom_latex_and_plain_strings_match_native_sparse_pauli():
     expected = SparsePauliOp(["IZZ", "ZZI", "IIX"], coeffs=[-1, -1, -0.5])
-    expressions = (r"-Z_0 Z_1 - Z_1 Z_2 - \frac{1}{2}\,X_{0}", "-1*IZZ - 1*ZZI - 0.5*IIX")
+    # 沒有下標的字串最左邊是 q0（介面順序）；SparsePauliOp 的字串最右邊是 q0
+    expressions = (r"-Z_0 Z_1 - Z_1 Z_2 - \frac{1}{2}\,X_{0}", "-1*ZZI - 1*IZZ - 0.5*XII")
     for expression in expressions:
         op = build_hamiltonian(HamiltonianSpec("custom", 3, expression=expression))
         np.testing.assert_allclose(op.to_matrix(), expected.to_matrix())
@@ -133,7 +135,7 @@ def test_exact_dynamics_and_entropy_curve_match_each_state():
 def test_project_round_trip_and_old_version():
     spec = HamiltonianSpec(kind="custom", qubits=2, expression="-Z_0 Z_1")
     payload = to_dict(Project(CircuitModel(), Experiment(), hamiltonian=spec))
-    assert payload["format_version"] == 7
+    assert payload["format_version"] == CURRENT_VERSION
     assert from_dict(payload).hamiltonian == spec
     legacy = dict(payload, format_version=6)
     del legacy["hamiltonian"]

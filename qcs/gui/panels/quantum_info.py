@@ -33,6 +33,7 @@ from qcs.app.info_report import (
     exact_probabilities,
 )
 from qcs.app.step_inspector import displayed_ideal, displayed_noisy, inspector_of
+from qcs.core import bitorder
 from qcs.core.analysis import info
 from qcs.core.analysis.info import AnalysisError
 from qcs.core.analysis.reference import (
@@ -415,7 +416,8 @@ class QuantumInfoPanel(_ResultPanel):
             ]
             if len(r.pauli.terms) > 1:
                 lines += [
-                    lmsg("gui.panels.quantum_info.01", c=c, p=p, v=v) for c, p, v in r.pauli.terms
+                    lmsg("gui.panels.quantum_info.01", c=c, p=bitorder.pauli_to_display(p), v=v)
+                    for c, p, v in r.pauli.terms
                 ]
             self.pauli_result.setText("\n".join(lines))
         elif "pauli" in reasons:
@@ -429,7 +431,7 @@ class QuantumInfoPanel(_ResultPanel):
             self.sampling.setText(
                 tr(
                     "info.sampling.summary", shots=c.shots, tv=f"{c.total_variation:.4f}",
-                    z=f"{c.max_abs_z:.2f}", outcome=worst.outcome, exact=f"{worst.exact:.4f}",
+                    z=f"{c.max_abs_z:.2f}", outcome=bitorder.to_display(worst.outcome), exact=f"{worst.exact:.4f}",
                     sampled=f"{worst.sampled:.4f}",
                 )
             )  # fmt: skip

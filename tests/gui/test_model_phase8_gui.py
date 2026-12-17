@@ -15,14 +15,14 @@ def test_model_panel_can_preview_save_and_reopen(gui, qtbot, tmp_path):
     assert isinstance(panel, ModelPanel)
     panel.kind.setCurrentIndex(panel.kind.findData("custom"))
     panel.expr.setText("-Z_0 Z_1 + 0.25 X_0")
-    qtbot.waitUntil(lambda: "IIZZ" in panel.preview.toPlainText() and gui.ctx.document.dirty)
+    qtbot.waitUntil(lambda: "ZZII" in panel.preview.toPlainText() and gui.ctx.document.dirty)
     assert gui.ctx.document.dirty
     path = save_project_to(gui.ctx, tmp_path / "model")
     new_project(gui.ctx)
     assert panel.kind.currentData() == "transverse"
     open_project_from(gui.ctx, path)
     assert panel.kind.currentData() == "custom"
-    assert "IIIX" in panel.preview.toPlainText()
+    assert "XIII" in panel.preview.toPlainText()  # 最左邊是 q0
     panel.expr.setText("X_20")
     qtbot.waitUntil(lambda: "20" in panel.status.text())
     assert not panel.preview.toPlainText()

@@ -25,6 +25,7 @@ from typing import Any
 
 import numpy as np
 
+from qcs.core import bitorder
 from qcs.core.expr import ExprError, evaluate, evaluate_complex
 from qcs.core.inspector.entanglement import measure_state
 from qcs.core.inspector.timeline import IDEAL, NOISY, Timeline
@@ -62,7 +63,7 @@ class Condition:
     kind: str  # PROB / RADIUS / ENTROPY / NEGATIVITY
     op: str  # OPS 其中之一
     value: float
-    bits: str = ""  # PROB：位元字串（最右邊是 q0）
+    bits: str = ""  # PROB：使用者寫的位元字串（最左邊是 q0，見 qcs.core.bitorder）
     qubit: int = -1  # RADIUS
 
 
@@ -128,7 +129,7 @@ def condition_value(
     if snap is None:
         return None
     if cond.kind == PROB:
-        return float(snap.probabilities[int(cond.bits, 2)])
+        return float(snap.probabilities[bitorder.index_of(cond.bits)])
     return float(np.linalg.norm(snap.bloch[cond.qubit]))
 
 
@@ -149,7 +150,9 @@ _KET = re.compile(r"\\ket\{\s*([01]+)\s*\}|\|\s*([01]+)\s*(?:\\rangle|⟩|>)")
 
 
 def parse_state(text: str, num_qubits: int) -> np.ndarray:
-    r"""`|…⟩` 的線性組合 → 正規化的狀態向量。`|01⟩` 的最右邊是 q0（Qiskit 慣例）。"""
+    r"""`|…⟩` 的線性組合 → 正規化的狀態向量（Qiskit 的索引）。
+
+    `|01⟩` 的最左邊是 q0（介面順序）：q0 = 0、q1 = 1。"""
     text = text.strip()
     if not text or len(text) > MAX_TEXT * 2:
         raise ValueError(lmsg("core.inspector.checks.05"))
@@ -192,7 +195,7 @@ def parse_state(text: str, num_qubits: int) -> np.ndarray:
         two[i] = 2 + 0j
         if abs(evaluate_with(two) - 2 * amplitude) > 1e-9:
             raise ValueError(lmsg("core.inspector.checks.07"))
-        vector[int(k.group(1) or k.group(2), 2)] += amplitude
+        vector[bitorder.index_of(k.group(1) or k.group(2))] += amplitude
     # 全部一起代成 1 的結果要等於各自振幅的總和；不等就是 |…⟩ 被乘在一起（例如 |00⟩*|00⟩）
     if abs(evaluate_with([1 + 0j] * m) - vector.sum()) > 1e-9:
         raise ValueError(lmsg("core.inspector.checks.07"))

@@ -31,7 +31,8 @@ def test_random_pauli_against_dense_centered_moments():
         a, b, c = rng.normal(size=3) * 1e-6
         op = a * np.kron(x, y) + b * np.kron(z, z) + c * np.kron(x, np.eye(2))
         expected = np.vdot(v, op @ v).real
-        actual = pauli_expectation(v, f"{a}*XY + {b}*ZZ + {c}*XI", 2)
+        # np.kron(A, B) 的 A 作用在 q1；介面上的字串最左邊是 q0，所以寫成 BA
+        actual = pauli_expectation(v, f"{a}*YX + {b}*ZZ + {c}*IX", 2)
         assert actual.value == pytest.approx(expected, abs=1e-19)
         assert actual.variance == pytest.approx(
             np.linalg.norm(op @ v - expected * v) ** 2, abs=1e-24

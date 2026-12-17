@@ -16,6 +16,7 @@ from qiskit.quantum_info import DensityMatrix, Pauli, Statevector
 from qcs.app.builtin import DEFAULT_ACCENT
 from qcs.app.style.themes import BUILTIN_THEMES
 from qcs.app.style.tokens import build_tokens
+from qcs.core import bitorder
 from qcs.core.analysis.info import AnalysisError
 from qcs.core.expr import evaluate
 from qcs.core.viz import quantum_plots as Q  # noqa: N812
@@ -160,9 +161,11 @@ def test_amplitudes_that_are_not_nice_fall_back_to_decimals_that_still_match() -
 def test_ket_terms_are_ordered_by_basis_state_and_carry_the_exact_amplitude() -> None:
     vec = qi.random_statevector(8, seed=5).data
     terms = Q.ket_terms(vec)
-    assert [t.index for t in terms] == list(range(8))
+    # 依介面上的位元字串排列（最左邊是 q0）；index 是 Qiskit 狀態向量的索引
+    assert [t.index for t in terms] == list(bitorder.order(3))
     assert [t.ket for t in terms] == [format(i, "03b") for i in range(8)]
-    assert np.allclose([t.amplitude for t in terms], vec)
+    assert all(t.ket == bitorder.label(t.index, 3) for t in terms)
+    assert np.allclose([t.amplitude for t in terms], vec[bitorder.order(3)])
 
 
 @pytest.mark.parametrize("n", [1, 2, 3])
@@ -194,7 +197,7 @@ def test_matrix_latex_of_known_gates_and_round_trip(n) -> None:
 def test_qsphere_points_sit_on_the_unit_sphere_with_hamming_weight_latitude(n) -> None:
     vec = qi.random_statevector(2**n, seed=40 + n).data
     points = Q.qsphere_points(vec)
-    assert [p.index for p in points] == list(range(2**n))
+    assert [p.index for p in points] == list(bitorder.order(n))  # 依介面上的字串排列
     for p in points:
         assert p.x**2 + p.y**2 + p.z**2 == pytest.approx(1.0, abs=1e-12)
         weight = bin(p.index).count("1")
@@ -234,7 +237,7 @@ def test_city_data_lists_exactly_the_nonzero_real_and_imaginary_parts() -> None:
         rebuilt[bar.row, bar.col] += bar.value
     for bar in imag:
         rebuilt[bar.row, bar.col] += 1j * bar.value
-    assert np.allclose(rebuilt, rho, atol=1e-8)
+    assert np.allclose(rebuilt, bitorder.matrix(rho), atol=1e-8)  # 列與行依介面順序
     bell = np.outer([S, 0, 0, S], [S, 0, 0, S]).astype(complex)
     real, imag = Q.city_data(bell)
     assert {(b.row, b.col) for b in real} == {(0, 0), (0, 3), (3, 0), (3, 3)} and all(
@@ -263,7 +266,8 @@ def test_paulivec_values_match_qiskit_expectation_values_for_every_pauli_string(
         assert labels == Q.pauli_labels(n) and len(values) == 4**n
         for label, value in zip(labels, values, strict=True):
             assert value == pytest.approx(
-                float(rho.expectation_value(Pauli(label)).real), abs=1e-10
+                float(rho.expectation_value(Pauli(bitorder.pauli_from_display(label))).real),
+                abs=1e-10,
             ), label
         assert values[0] == pytest.approx(1.0, abs=1e-10)  # ⟨I…I⟩ = Tr ρ = 1
         # Σ⟨P⟩² = 2ⁿ·Tr(ρ²)（Pauli 展開的 Parseval 恆等式）

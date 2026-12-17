@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from qcs.core import bitorder
 from qcs.core.convert import lower_for_noise, to_qiskit
 from qcs.core.convert.to_qiskit import aer_unsupported_gates
 from qcs.core.messages import lmsg
@@ -267,7 +268,9 @@ def run_scan(
         result.notes.append(
             lmsg("core.sim.scan.14", MAX_PROBABILITY_QUBITS=MAX_PROBABILITY_QUBITS, n=2**n)
         )
-    labels = [format(i, f"0{n}b") for i in range(2**n)]
+    # 機率欄依介面順序排列與命名（最左邊是 q0）；positions[k] 是 labels[k] 在 Qiskit 向量裡的索引
+    positions = bitorder.order(n)
+    labels = [format(k, f"0{n}b") for k in range(2**n)]
     cols: dict[str, list[float]] = {}
 
     def add(name: str, value: float) -> None:
@@ -276,7 +279,7 @@ def run_scan(
     def ideal_values(vector: np.ndarray) -> dict[str, float]:
         values: dict[str, float] = {}
         if want_probs:
-            for label, p in zip(labels, np.abs(vector) ** 2, strict=True):
+            for label, p in zip(labels, (np.abs(vector) ** 2)[positions], strict=True):
                 values[f"p_ideal:{label}"] = float(p)
         if op is not None:
             values["expval_ideal"] = float(np.real(Statevector(vector).expectation_value(op)))
@@ -288,7 +291,7 @@ def run_scan(
             add("fidelity", float(state_fidelity(rho, Statevector(vector))))
         if want_probs:
             measured = readout_matrix(p01, p10) @ np.real(np.diag(rho.data))
-            for label, p in zip(labels, measured, strict=True):
+            for label, p in zip(labels, measured[positions], strict=True):
                 add(f"p:{label}", p)
         if op is not None:
             add("expval", float(np.real(rho.expectation_value(readout_observable(op, p01, p10)))))
