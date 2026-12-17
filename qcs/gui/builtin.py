@@ -659,7 +659,7 @@ def register(api: PluginAPI) -> None:
             keywords=("workspace", "工作區", "切換", str(n)),
         ))  # fmt: skip
     # 內建工作區也列在「檢視」選單裡（編輯、分析、報告截圖、程式碼、全面；工具列的切換也走這些命令），不必記快捷鍵或先開命令面板
-    for workspace_id in ("edit", "analysis", "report", "code", "all"):
+    for workspace_id in ("edit", "analysis", "report", "code", "all", "beginner"):
         c.register(Command(
             id=f"view.workspace.{workspace_id}", title_key=f"cmd.view.workspace.{workspace_id}",
             category="cat.view",

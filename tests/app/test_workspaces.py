@@ -18,6 +18,7 @@ def test_builtin_workspaces_only_reference_real_panels() -> None:
         "builtin.report",
         "builtin.code",  # 放在最後：Ctrl+Alt+1～3 的編號不變
         "builtin.all",  # 全面（預設）：Ctrl+Alt+5
+        "builtin.beginner",  # 入門：Ctrl+Alt+6
     ]
     for b in BUILTINS:
         assert set(b.panels) <= set(ALL_PANELS) and "circuit.canvas" in b.panels
@@ -32,6 +33,19 @@ def test_edit_mode_collapses_the_code_panel_and_code_mode_has_it() -> None:
     code = next(b for b in BUILTINS if b.id == "builtin.code")
     assert "code.view" not in edit.panels and "gates.palette" in edit.panels
     assert set(code.panels) == {"app.toolbar", "circuit.canvas", "code.view"}
+
+
+def test_beginner_workspace_keeps_only_the_basic_panels() -> None:
+    beginner = next(b for b in BUILTINS if b.id == "builtin.beginner")
+    assert set(beginner.panels) == {
+        "app.toolbar",
+        "circuit.canvas",
+        "gates.palette",
+        "gate.inspector",
+        "results.histogram",
+        "results.bloch",
+    }
+    assert not beginner.everything and not beginner.overrides
 
 
 def test_save_list_rename_delete_roundtrip(tmp_path) -> None:
