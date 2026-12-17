@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from qcs.core import bitorder
 from qcs.core.messages import lmsg
 from qcs.core.physics.hamiltonian import HamiltonianSpec, build_hamiltonian
 from qcs.core.sim.service import SimCancelled
@@ -63,7 +64,8 @@ def calculate(request: ModelRequest, *, cancelled=None, progress=None):
             ):
                 raise ValueError(lmsg("physics.error.state"))
             initial = np.zeros(1 << request.spec.qubits, dtype=complex)
-            initial[int(request.initial or "0", 2)] = 1
+            # 使用者寫的位元字串最左邊是 q0（介面順序）
+            initial[bitorder.index_of(request.initial or "0")] = 1
             times = np.linspace(0, request.stop, request.samples)
             states = evolution_states(
                 op, initial, times, method=request.method, steps=request.steps, cancel=cancelled

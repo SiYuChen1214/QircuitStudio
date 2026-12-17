@@ -10,6 +10,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from qiskit.quantum_info import SparsePauliOp
 
+from qcs.core import bitorder
 from qcs.core.analysis.pauli_expr import (
     MAX_TEXT,
     PauliExprError,
@@ -19,7 +20,8 @@ from qcs.core.analysis.pauli_expr import (
 
 
 def terms(text: str, n: int = 2) -> dict[str, float]:
-    return {t.label: t.coeff for t in parse_terms(text, n)}
+    """讀出來的項，字串寫回介面順序（最左邊是 q0），和輸入的寫法一樣。"""
+    return {bitorder.pauli_to_display(t.label): t.coeff for t in parse_terms(text, n)}
 
 
 @pytest.mark.parametrize(
@@ -56,10 +58,10 @@ def test_identical_strings_are_merged_and_cancelling_terms_stay_as_zero() -> Non
 def test_the_result_is_a_sparse_pauli_op_with_qiskit_label_order() -> None:
     op = parse_pauli_expression("0.5*XI + 2*IZ", 2)
     assert isinstance(op, SparsePauliOp)
-    expected = SparsePauliOp(["XI", "IZ"], coeffs=[0.5, 2.0])
+    expected = SparsePauliOp(["IX", "ZI"], coeffs=[0.5, 2.0])
     assert np.allclose(op.to_matrix(), expected.to_matrix())
-    # XI：最左邊是 q1，所以是 q1 做 X
-    assert op.paulis[0].to_label() == "XI"
+    # 使用者寫的 XI：最左邊是 q0，所以是 q0 做 X；Qiskit 的字串是 IX
+    assert op.paulis[0].to_label() == "IX"
 
 
 @pytest.mark.parametrize(
@@ -137,5 +139,6 @@ COEFFS = st.floats(min_value=-5, max_value=5, allow_nan=False, allow_infinity=Fa
 def test_random_sums_of_terms_equal_the_qiskit_construction(pairs) -> None:
     text = " + ".join(f"({c!r})*{label}" for c, label in pairs)
     ours = parse_pauli_expression(text, 3)
-    theirs = SparsePauliOp([label for _c, label in pairs], coeffs=[c for c, _l in pairs])
+    # 使用者的字串最左邊是 q0；Qiskit 的字串最右邊是 q0
+    theirs = SparsePauliOp([label[::-1] for _c, label in pairs], coeffs=[c for c, _l in pairs])
     assert np.allclose(ours.to_matrix(), theirs.to_matrix(), atol=1e-12)

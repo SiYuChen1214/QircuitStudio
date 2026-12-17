@@ -58,7 +58,7 @@ def test_the_panel_and_the_export_label_angles_in_the_chosen_unit(gui, qtbot, tm
     from qcs.gui.export import ExportOptions, export_figures
 
     gui.ctx.document.execute(AddOperation("h", (0,)))
-    gui.ctx.document.execute(AddOperation("z", (0,)))  # |01⟩ 的相位 π
+    gui.ctx.document.execute(AddOperation("z", (0,)))  # |10⟩（最左邊是 q0）的相位 π
     dock = gui.window.docking.docks["results.statevector"]
     dock.toggleView(True)
     dock.raise_()

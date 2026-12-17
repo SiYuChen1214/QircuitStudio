@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
+from qcs.core import bitorder
 from qcs.core.messages import lmsg
 from qcs.core.sim.service import SimResult
 
@@ -55,7 +56,8 @@ def numbers_rows(result: SimResult) -> list[list[str]]:
         ):
             if counts is None:
                 continue
-            for state, n in sorted(counts.items()):
+            # 位元字串依介面順序（最左邊是 q0／c0），和直方圖一致
+            for state, n in sorted(bitorder.display_counts(counts).items()):
                 rows.append(
                     [
                         lmsg("core.io.exports.16", label=label, basis=basis, state=state),

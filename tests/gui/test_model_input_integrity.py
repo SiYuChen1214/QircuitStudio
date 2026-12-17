@@ -111,4 +111,4 @@ def test_unicode_minus_has_the_same_meaning_as_in_vqe(model_panel):
     panel.qubits.setValue(2)
     panel.kind.setCurrentIndex(panel.kind.findData("custom"))
     panel.expr.setText("−Z_0 Z_1 − 0.5 X_0")
-    assert panel.preview.toPlainText().splitlines() == ["-1  ZZ", "-0.5  IX"]
+    assert panel.preview.toPlainText().splitlines() == ["-1  ZZ", "-0.5  XI"]  # 最左邊是 q0

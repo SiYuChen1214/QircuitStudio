@@ -1,0 +1,23 @@
+{
+  "format_version": 7,
+  "app": "Qircuit Studio",
+  "app_version": "位元順序改版以前",
+  "circuit": {
+    "num_qubits": 2,
+    "operations": [
+      {"id": 1, "gate": "x", "qubits": [0]}
+    ],
+    "next_id": 2,
+    "variables": {}
+  },
+  "experiment": {"bases": ["Z"], "shots": 1024, "seed": 7},
+  "inspector": {
+    "breakpoints": [
+      {"id": 1, "kind": "condition", "text": "P(|01⟩) > 0.5", "op": null, "state": "ideal", "enabled": true}
+    ],
+    "assertions": [
+      {"id": 2, "op": 1, "expected_kind": "text", "expected": "|01⟩", "threshold": 0.99, "state": "ideal", "enabled": true}
+    ]
+  },
+  "hamiltonian": {"kind": "custom", "qubits": 2, "J": 1.0, "h": 1.0, "g": 1.0, "periodic": false, "expression": "-ZI + 0.5*X_1"}
+}

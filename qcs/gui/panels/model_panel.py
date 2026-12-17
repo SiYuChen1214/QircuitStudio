@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from qcs.app.edits import ReplaceCircuit
 from qcs.app.paths import free_path
 from qcs.app.physics_model import model_of
+from qcs.core import bitorder
 from qcs.core.analysis.pauli_expr import MAX_TERMS, MAX_TEXT
 from qcs.core.io.exports import write_csv
 from qcs.core.physics.hamiltonian import MAX_QUBITS, MODELS, HamiltonianSpec, preview_terms
@@ -335,7 +336,10 @@ class ModelPanel(QWidget):
             self.preview.clear()
             self.status.setText(self.ctx.tr("physics.invalid_preview", reason=str(exc)))
             return False
-        self.preview.setPlainText("\n".join(f"{coeff:+.8g}  {word}" for word, coeff in terms))
+        # 預覽的 Pauli 字串依介面順序（最左邊是 q0）
+        self.preview.setPlainText(
+            "\n".join(f"{coeff:+.8g}  {bitorder.pauli_to_display(word)}" for word, coeff in terms)
+        )
         if commit:
             self._committing = True
             try:

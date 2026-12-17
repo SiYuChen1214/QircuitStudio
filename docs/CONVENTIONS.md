@@ -27,7 +27,10 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
   - **介面文字一律加進每個語言檔**（`qcs/app/i18n/zh_TW.json` 和 `en.json`，鍵一模一樣、`{參數}` 一樣）；`tests/app/test_i18n_complete.py` 會檢查。英文檔裡不能有中文。
   - 單元測試的名稱用英文，例如 `test_bell_counts_match_native_qiskit`。
 - 註解和 docstring 用**繁體中文**，說明「為什麼」，不要重複程式碼本身已經說了的事。
-- 量子位元順序依照 Qiskit 慣例（little-endian）。計數字串 `"q1q0"` 的最右邊是 q0。介面上顯示位元字串的地方，都要標明順序。
+- 量子位元順序分兩層（`qcs/core/bitorder.py`）：
+  - **內部**（模擬、計數、狀態向量、讀取錯誤修正、IBM 結果、外掛的取樣後端）依照 Qiskit 慣例（little-endian）：計數字串 `"q1q0"` 的最右邊是 q0。
+  - **介面**（圖表、表格、ket、Pauli 字串、斷點、斷言、匯出的 CSV）一律是最左邊是 q0（`|q0 q1 …⟩`）。只在顯示與讀取使用者輸入的地方用 `bitorder` 轉換，不要把介面順序存進內部資料。
+  - 介面上顯示位元字串的地方，都要標明順序。
 - 錯誤訊息透過 `app.errors.explain()` 轉成白話（標題、原因、解法、技術細節收起）。
 
 ## 測試

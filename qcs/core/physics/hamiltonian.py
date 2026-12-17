@@ -1,4 +1,7 @@
-"""自旋鏈與自訂 Pauli 哈密頓量；q0 為最右一位。"""
+"""自旋鏈與自訂 Pauli 哈密頓量。
+
+使用者寫的 Pauli 字串最左邊是 q0（介面順序）；`preview_terms` 回傳的是 Qiskit 的字串（最右邊是 q0），
+要顯示時用 `bitorder.pauli_to_display`。"""
 
 from __future__ import annotations
 
@@ -49,7 +52,8 @@ def _normalise(expression: str, qubits: int) -> str:
                 if i >= qubits or i in sites:
                     raise ValueError(lmsg("physics.error.site", site=i))
                 sites[i] = pauli
-            return "".join(sites.get(i, "I") for i in reversed(range(qubits)))
+            # 寫成介面順序（最左邊是 q0），之後 parse_terms 再轉成 Qiskit 慣例
+            return "".join(sites.get(i, "I") for i in range(qubits))
 
         word = rf"{indexed}(?:\s*(?:\*\s*)?{indexed})*"
         text = re.sub(word, convert_word, text)

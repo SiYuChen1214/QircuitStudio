@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from qcs.app.context import AppContext
 from qcs.app.step_inspector import StepInspector
+from qcs.core import bitorder
 from qcs.core.analysis.reference import PLUS, ZERO
 from qcs.core.inspector import IDEAL, NOISY, checks
 from qcs.gui.metrics import space
@@ -239,10 +240,11 @@ class ChecksPage(QWidget):
     def _describe_vector(self, vector) -> str:
         n = self._qubits
         parts = []
-        for index, amp in enumerate(vector):
+        for index in bitorder.order(n):  # 依介面順序（最左邊是 q0）
+            amp = vector[index]
             if abs(amp) > 1e-9:
                 value = f"{amp.real:.3f}" if abs(amp.imag) < 1e-9 else f"({amp:.3f})"
-                parts.append(f"{value}|{index:0{n}b}⟩")
+                parts.append(f"{value}|{bitorder.label(index, n)}⟩")
         return " + ".join(parts[:6]) + (" …" if len(parts) > 6 else "")
 
     # ── 動作 ───────────────────────────────────────────

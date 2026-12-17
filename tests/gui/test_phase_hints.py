@@ -72,15 +72,16 @@ def test_statevector_bar_tip_shows_state_amplitude_probability_phase(gui, qtbot)
     sv = dock_widget(gui, "results.statevector")
     qtbot.waitUntil(lambda: gui.ctx.results.statevector is not None, timeout=30000)
     sv.refresh()
-    tip = sv.bar_tip(hover(sv, 1, 0.3))  # |01⟩：H 然後 Z → 振幅 −1/√2
+    # 橫軸依介面順序（最左邊是 q0）：q0 做 H 然後 Z，|10⟩ 是第 3 根長條（x = 2）
+    tip = sv.bar_tip(hover(sv, 2, 0.3))  # |10⟩：振幅 −1/√2
     assert tip is not None
-    assert "|01⟩" in tip and "-0.7071" in tip and "0.5000" in tip and "1.0000π" in tip
-    zero = sv.bar_tip(hover(sv, 2, 0.01))  # |10⟩ 振幅 0：相位 N/A，不是 0
+    assert "|10⟩" in tip and "-0.7071" in tip and "0.5000" in tip and "1.0000π" in tip
+    zero = sv.bar_tip(hover(sv, 1, 0.01))  # |01⟩ 振幅 0：相位 N/A，不是 0
     assert zero is not None and "N/A" in zero
-    assert sv.bar_tip(hover(sv, 1, 0.9)) is None  # 長條上方的空白
+    assert sv.bar_tip(hover(sv, 2, 0.9)) is None  # 長條上方的空白
     assert sv.bar_tip(hover(sv, 9, 0.1)) is None  # 沒有這根長條
     gui.ctx.settings.set("edit.angle_unit", "deg")
-    assert "180.00°" in sv.bar_tip(hover(sv, 1, 0.3))
+    assert "180.00°" in sv.bar_tip(hover(sv, 2, 0.3))
 
 
 # ── 步驟的性質 ─────────────────────────────────────────

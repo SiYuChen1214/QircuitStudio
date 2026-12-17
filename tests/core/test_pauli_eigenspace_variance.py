@@ -11,10 +11,11 @@ from qcs.core.analysis.pauli_expr import pauli_expectation
 @pytest.mark.parametrize("mixed", [False, True])
 def test_variance_preserves_small_term_on_pauli_eigenspace(sign, large, small, mixed):
     if mixed:
-        # First qubit is in a fixed X eigenspace; the other is maximally mixed.
+        # q1 is in a fixed X eigenspace; q0 is maximally mixed.
+        # Pauli strings are written with q0 leftmost, so q1 is the second letter.
         rho = np.array([[1.0, sign], [sign, 1.0]]) / 2
         state = np.kron(rho, np.eye(2) / 2)
-        expr = f"{large}*XI + {small}*ZI"
+        expr = f"{large}*IX + {small}*IZ"
         n = 2
     else:
         state = np.array([1.0, sign]) / np.sqrt(2)
