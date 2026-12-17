@@ -32,15 +32,25 @@ def near(actual: list[int], expected: list[int], tol: int = 8) -> bool:
 
 
 def settle(docking, qtbot, probe=None) -> list[float]:
-    """等所有分割器的滑動結束；每一輪量一次 probe()，回傳量到的值（看有沒有中間的畫面）。"""
+    """等所有分割器的滑動結束；動畫每畫一格就量一次 probe()，回傳量到的值（看有沒有中間的畫面）。
+
+    在每一格動畫之後量，而不是在 waitUntil 每次輪詢時量：機器忙的時候（例如 CI 平行跑測試），
+    兩次輪詢之間可能已經跑過好幾格，只在輪詢時量會錯過中間的畫面。"""
     seen: list[float] = []
+    glides = list(docking.__dict__.get("_glides", {}).values())
 
-    def done() -> bool:
+    def record(_t: float) -> None:
+        seen.append(probe())
+
+    if probe is not None:
+        for glide in glides:  # 接在 SplitterGlide._apply 之後，量到的是這一格設定好的大小
+            glide._spring.changed.connect(record)
+    try:
+        qtbot.waitUntil(lambda: not any(g.gliding() for g in glides), timeout=5000)
+    finally:
         if probe is not None:
-            seen.append(probe())
-        return not any(g.gliding() for g in docking.__dict__.get("_glides", {}).values())
-
-    qtbot.waitUntil(done, timeout=5000)
+            for glide in glides:
+                glide._spring.changed.disconnect(record)
     return seen
 
 

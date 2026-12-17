@@ -34,6 +34,8 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
       - run: python -m pip install -r requirements.txt
+      # CI 機器的核心數不一定每次一樣，印出來，比較每次的耗時才有根據（-n auto 依這個開行程數）
+      - run: python -c "import os; print('CPU 核心數：', os.cpu_count())"
       - run: python -m ruff format --check .
       - run: python -m ruff check .
       # 不需要介面的測試只要一兩分鐘，只在第 1 台跑；GUI 測試（主要的時間都在這裡）兩台各跑一半。

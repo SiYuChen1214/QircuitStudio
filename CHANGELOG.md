@@ -8,6 +8,10 @@
 
 - CI 改用 pytest-xdist 平行跑測試（`-n auto`），並拆成兩步：先跑不含 GUI 的測試（幾分鐘就知道有沒有壞），再跑 GUI 測試（`--dist worksteal`）。兩步合起來仍是完整的 `-m "not slow"`，沒有少跑任何測試。本機預設仍不平行。
 - GUI 測試再分成兩份，兩台機器同時跑：新增 `pytest --shard K/N`（`tests/conftest.py`，依 nodeid 的 CRC32 分份，N 份合起來不漏不重複，`tests/test_shard.py` 檢查）。不含 GUI 的測試只在第 1 台跑。
+
+### 修正
+
+- `test_splitter_glide.py` 在機器忙時（CI 平行跑）偶爾失敗：原本只在 `waitUntil` 每次輪詢時量一次畫布比例，兩次輪詢之間已跑過好幾格動畫，就量不到中間的畫面。改成動畫每畫一格就量一次，檢查的條件不變。
 - CI 加上 `concurrency`：同一個分支或 PR 推了新 commit，就取消還在跑的舊那次；加上 `timeout-minutes: 90`，卡住時不會一直佔用；每步印出最慢的測試（`--durations`）。
 - `requirements.txt` 加上 `pytest-xdist==3.9.0`。平行跑時每個測試行程用自己的暫存資料夾（主題圖示快取不會兩個行程搶寫同一個檔）。
 
