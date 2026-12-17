@@ -1,8 +1,53 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "qcircuitstudio"
 version = "1.0.2"
 description = "Windows 桌面量子電路編輯與模擬程式"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
+# 執行需要的套件：和 requirements.txt 上半部一致（tests/test_environment.py 仍以 requirements.txt 為準）
+dependencies = [
+    "qiskit==2.6.2",
+    "qiskit-aer==0.18.4",
+    "PySide6-Essentials==6.12.0",
+    "PySide6-QtAds==5.1.1.1",
+    "matplotlib==3.11.2",
+    "pylatexenc==2.11",
+    "psutil==7.2.2",
+    "qiskit_qasm3_import==0.6.0",
+    "qiskit-ibm-runtime==0.52.1",
+    "keyring==25.7.0",
+    "scipy==1.18.1",
+]
+
+[project.optional-dependencies]
+# 開發與測試用：和 requirements.txt 下半部一致
+dev = [
+    "pytest==9.2.0",
+    "pytest-qt==4.5.0",
+    "pytest-xdist==3.9.0",
+    "hypothesis==6.170.15",
+    "ruff==0.17.5",
+    "pyinstaller==6.22.3",
+    "pyinstaller-hooks-contrib==2026.10",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["qcs*"]
+exclude = ["tests*", "tools*", "docs*", "plugins*"]
+
+[tool.setuptools.package-data]
+# 執行時會讀的資料檔（翻譯、主題、樣式範本、圖示）；這些資料夾沒有 __init__.py，所以用相對 qcs 的路徑列出
+qcs = [
+    "app/i18n/*.json",
+    "app/style/brand_themes/*.json",
+    "core/messages/*.json",
+    "gui/assets/*",
+    "gui/theme/*.tpl",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -31,7 +76,7 @@ ignore = [
     "N802",    # Qt 的方法名稱（closeEvent 等）是 camelCase
     "N818",    # SimCancelled 是控制流程用的例外，不是錯誤，不加 Error 後綴
     "RUF046",
-    "UP046",   # Registry 刻意用 Generic[T]，保持與 Python 3.11 相容
+    "UP046",   # Registry 刻意用 Generic[T]，不改成 PEP 695 的型別參數語法
 ]
 
 [tool.ruff.format]

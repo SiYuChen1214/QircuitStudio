@@ -244,7 +244,8 @@ def test_run_produces_results_in_all_panels(ran) -> None:
     ctx = ran.ctx
     result = ctx.results.result
     assert result.revision == ctx.document.revision
-    assert round(result.fidelity, 4) == 0.9578
+    # 0.95775 剛好在四捨五入的中點，round() 會因平台得到 0.9577；改用容許誤差判斷
+    assert result.fidelity == pytest.approx(0.9578, abs=5e-5)
     hist = panel(ran, "results.histogram")
     assert isinstance(hist, HistogramPanel)
     assert hist.stack.currentWidget() is hist.figure
