@@ -2,7 +2,11 @@
 
 [![CI](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/SiYuChen1214/QircuitStudio)](https://github.com/SiYuChen1214/QircuitStudio/releases/latest) ![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-blue)
 
-在 Windows 上拖放量子閘來畫電路，馬上模擬，用直方圖、布洛赫球和 Q-sphere 看量子態，也能加入雜訊、逐步檢視每一個閘的效果。類似 IBM Quantum Composer，但功能更完整，介面和外觀可以自己調整。
+給學量子計算的人用的 Windows 桌面程式：拖放量子閘畫電路、馬上模擬，用直方圖、布洛赫球看量子態，並能逐步檢視每一個閘做了什麼。不需要安裝 Python，介面有繁體中文與英文。
+
+同一個程式也能往研究方向延伸：雜訊模擬、量子資訊分析、哈密頓量與 VQE、IBM 真機，同一個專案檔從入門用到研究。
+
+> **發展方向**：正在規劃「入門模式」（預設只顯示基本閘與少數面板）與引導式教學單元，第一批對象是大學入門課。目前還沒有，進度見 [ROADMAP.md](docs/ROADMAP.md)。研究功能（階段 8 之後）仍在驗證中，視為實驗性。
 
 **[⬇ 下載 Windows 版](https://github.com/SiYuChen1214/QircuitStudio/releases/latest)**　解壓縮後雙擊 `QircuitStudio.exe`，不需要安裝 Python。　[English](#english)
 
@@ -65,7 +69,9 @@ python -m venv .venv
 
 ## English
 
-A Windows desktop editor and simulator for quantum circuits. Build circuits with drag-and-drop gates, simulate them instantly, and explore results with histograms, Bloch spheres, and Q-spheres. Add noise models, step through a circuit gate by gate, and customize the workspace, themes, and plugins. All simulation is done by Qiskit and Aer.
+A Windows desktop app for learning quantum computing. Build circuits with drag-and-drop gates, simulate them instantly, explore results with histograms and Bloch spheres, and step through a circuit gate by gate. No Python installation needed; the UI is available in Traditional Chinese and English. The same app extends toward research: noise models, quantum-information analysis, Hamiltonians and VQE, and IBM Quantum hardware. All simulation is done by Qiskit and Aer.
+
+> **Direction**: a beginner mode (basic gates and a few panels by default) and guided lessons are being planned, starting with university intro courses. They do not exist yet; see [ROADMAP.md](docs/ROADMAP.md). The research features (phase 8 onward) are still being validated and should be treated as experimental.
 
 **[⬇ Download for Windows](https://github.com/SiYuChen1214/QircuitStudio/releases/latest)** — extract the ZIP and run `QircuitStudio.exe`. No Python installation needed. Windows may warn about an unknown publisher because the app is unsigned: choose **More info → Run anyway**.
 

@@ -431,7 +431,7 @@ P～7 與上一節的補強驗收後，介面又打磨了一輪（已提交的 3
 
 GitHub 上已有 MIT 授權、CITATION.cff、CHANGELOG、CI 徽章、雙語 README、v1.0.1 Release。這一階段只修**對外的說明**，不動程式功能。
 
-- [ ] README 第一段改寫定位：給誰用、解決什麼（入門＋研究），目前的「IBM Quantum Composer 替代品」改成次要說明
+- [x] README 第一段改寫定位：給誰用、解決什麼（入門＋研究），移除「IBM Quantum Composer 替代品」的說法；並加註入門模式與教學單元尚未實作（2026-12-17）
 - [ ] 截圖：`docs/screenshots/phase1-*.png` 改成描述性檔名；階段 14 完成後補一張「入門模式」截圖與一段拖拉出 Bell 態的短動畫（GIF）
 - [ ] 打包並發佈 v1.0.2（原始碼版本號已是 1.0.2，Releases 最新仍是 v1.0.1）；Release 說明附 SHA256 驗證方式，並把「未簽章警告」寫得更顯眼
 - [ ] 公開版路線圖：把本檔的結論整理成簡短版放進 README 或 Issues，研究階段標「實驗性」、入門模式標「進行中」
