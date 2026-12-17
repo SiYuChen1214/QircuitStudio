@@ -13,8 +13,15 @@ concurrency:
 jobs:
   test:
     runs-on: windows-latest
-    # 正常約半小時內跑完；卡住時最多等這麼久，不會白白佔用 6 小時
-    timeout-minutes: 90
+    # GUI 測試分成兩份，兩台機器同時跑（tests/conftest.py 的 --shard）；
+    # 一份壞了另一份照樣跑完，才看得到全部的失敗
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    name: test (${{ matrix.shard }}/2)
+    # 正常約 15～20 分鐘跑完；卡住時最多等這麼久，不會白白佔用 6 小時
+    timeout-minutes: 60
     env:
       QT_QPA_PLATFORM: offscreen
       QT_QPA_FONTDIR: C:/Windows/Fonts
@@ -29,10 +36,11 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m ruff format --check .
       - run: python -m ruff check .
-      # 先跑不需要介面的測試（幾分鐘），壞了就早點知道；再跑 GUI 測試（主要的時間都在這裡）。
-      # 兩步合起來正好是 -m "not slow"。-n auto：CI 機器有幾個核心就開幾個行程平行跑
+      # 不需要介面的測試只要一兩分鐘，只在第 1 台跑；GUI 測試（主要的時間都在這裡）兩台各跑一半。
+      # 全部合起來正好是 -m "not slow"。-n auto：CI 機器有幾個核心就開幾個行程平行跑
       # （本機預設仍然不平行，見 docs/CONVENTIONS.md「全套測試要跑多久」）。
       - name: 快速測試（不含 GUI）
+        if: matrix.shard == 1
         run: python -m pytest -m "not slow and not gui" -q -n auto --durations=15
-      - name: GUI 測試
-        run: python -m pytest -m "gui and not slow" -q -n auto --dist worksteal --durations=25
+      - name: GUI 測試（第 ${{ matrix.shard }}/2 份）
+        run: python -m pytest -m "gui and not slow" -q -n auto --dist worksteal --durations=25 --shard ${{ matrix.shard }}/2
