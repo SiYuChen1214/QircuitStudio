@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import ROUND_HALF_UP, Decimal
+
 import numpy as np
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QAction, QCursor, QFont
@@ -957,6 +959,13 @@ class BlochPanel(_ResultPanel):
         self.stack.setCurrentWidget(self.figure)
 
 
+def _fixed4(value: float) -> str:
+    """小數 4 位、四捨五入（ROUND_HALF_UP）。
+
+    先取到小數 9 位去掉浮點雜訊：0.95775 剛好在中點，直接用 :.4f 會因平台印成 0.9577。"""
+    return str(Decimal(format(value, ".9f")).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+
+
 class NumbersPanel(_ResultPanel):
     """數值：四張統計卡（保真度、⟨ZZ⟩、⟨XX⟩、奇同位機率），每張卡有名稱、大數字、一行說明。
 
@@ -1100,7 +1109,7 @@ class NumbersPanel(_ResultPanel):
         none = self.ctx.tr("numbers.none")
         z, x = r.bases.get("Z"), r.bases.get("X")
         shown = {
-            "fidelity": f"{r.fidelity:.4f}" if r.fidelity is not None else None,
+            "fidelity": _fixed4(r.fidelity) if r.fidelity is not None else None,
             "zz": f"{z.noisy_parity:+.3f}" if z and z.noisy_parity is not None else None,
             "xx": f"{x.noisy_parity:+.3f}" if x and x.noisy_parity is not None else None,
             "odd": (
