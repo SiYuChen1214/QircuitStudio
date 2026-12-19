@@ -966,16 +966,19 @@ QScrollArea#dockWidgetScrollArea {
     border: none;
 }
 
-/* 功能區右上角的工作區切換：比一般的分段鈕矮一點，才放得進分頁列、不會被切到下緣 */
-QWidget#ToolbarModes QPushButton[qcsRole="segment"] {
+/* 功能區右上角的工作區切換（ToolbarModes）與介面模式膠囊（ToolbarUiMode）：比一般的分段鈕矮一點，才放得進分頁列、不會被切到下緣 */
+QWidget#ToolbarModes QPushButton[qcsRole="segment"],
+QWidget#ToolbarUiMode QPushButton[qcsRole="segment"] {
     padding: 0 {{space.3}}px;
     min-height: 0;
 }
-QWidget#ToolbarModes QPushButton[qcsSegment="first"] {
+QWidget#ToolbarModes QPushButton[qcsSegment="first"],
+QWidget#ToolbarUiMode QPushButton[qcsSegment="first"] {
     border-top-left-radius: {{control.radius.sm}}px;
     border-bottom-left-radius: {{control.radius.sm}}px;
 }
-QWidget#ToolbarModes QPushButton[qcsSegment="last"] {
+QWidget#ToolbarModes QPushButton[qcsSegment="last"],
+QWidget#ToolbarUiMode QPushButton[qcsSegment="last"] {
     border-top-right-radius: {{control.radius.sm}}px;
     border-bottom-right-radius: {{control.radius.sm}}px;
 }

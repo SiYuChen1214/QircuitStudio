@@ -25,6 +25,7 @@ from qcs.gui.ribbon_layout import (
     RIBBON_TABS,
     Item,
     hidden_path,
+    hidden_setting_key,
     is_item_hidden,
     item_key,
 )
@@ -40,18 +41,22 @@ class RibbonVisibilityDialog(MotionDialog):
         self.setWindowTitle(ctx.tr("ribbon.visibility.title"))
         self.resize(520, 560)
         self._titles = {c.id: ctx.command_title(c).replace("&", "") for c in ctx.commands}
+        # 入門與完整模式各記一份隱藏清單：編輯的是目前這個模式的那份
+        self.mode = str(ctx.settings.get("ui.mode"))
+        self.key = hidden_setting_key(self.mode)
 
         root = QVBoxLayout(self)
+        root.addWidget(QLabel(ctx.tr(f"ribbon.visibility.mode.{self.mode}")))
         root.addWidget(QLabel(ctx.tr("ribbon.visibility.hint")))
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setObjectName("RibbonVisibilityTree")
         root.addWidget(self.tree, 1)
-        self._fill(frozenset(ctx.settings.get("ribbon.hidden")))
+        self._fill(frozenset(ctx.settings.get(self.key)))
         self.tree.expandAll()
 
         self.reset_button = QPushButton(ctx.tr("ribbon.visibility.reset"))
-        self.reset_button.clicked.connect(lambda _c=False: self.show_all())
+        self.reset_button.clicked.connect(lambda _c=False: self.reset_to_default())
         root.addWidget(self.reset_button)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -110,6 +115,13 @@ class RibbonVisibilityDialog(MotionDialog):
             if leaf.flags() & Qt.ItemFlag.ItemIsUserCheckable:
                 leaf.setCheckState(0, Qt.CheckState.Checked)
 
+    def reset_to_default(self) -> None:
+        """還原這個模式的預設：完整模式是全部顯示，入門模式是入門版功能區。"""
+        default = frozenset(self.ctx.settings.specs.get(self.key).default)
+        self.tree.clear()
+        self._fill(default)
+        self.tree.expandAll()
+
     def hidden_paths(self) -> list[str]:
         """沒打勾的路徑。整個群組、整個分頁都沒打勾就只記上層（清單短、之後新增的按鈕也跟著藏）。"""
         paths: list[str] = []
@@ -129,7 +141,7 @@ class RibbonVisibilityDialog(MotionDialog):
         return paths
 
     def accept(self) -> None:
-        self.ctx.settings.set("ribbon.hidden", self.hidden_paths())
+        self.ctx.settings.set(self.key, self.hidden_paths())
         super().accept()
 
 

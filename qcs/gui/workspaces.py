@@ -63,6 +63,8 @@ class WorkspaceManager:
         # 切回去就照原樣還原，不是每次都回到預設版面（實測：調好的比例切一圈就沒了）
         self._memory: dict[str, dict[str, Any]] = {}
         self._pending_memory: dict[str, dict[str, Any]] = {}
+        # 進入入門模式前用的工作區：切回完整模式時回到那裡，不是一律「全面」
+        self._before_beginner: str | None = None
         self._memory_timer = QTimer(window)
         self._memory_timer.setSingleShot(True)
         self._memory_timer.timeout.connect(self.flush_memory)
@@ -86,6 +88,22 @@ class WorkspaceManager:
             self.window, self.ctx, self.docking.docks, saved=entry_id.startswith("user.")
         ):
             return self._switch(entry_id)
+
+    def enter_mode(self, mode: str) -> None:
+        """介面模式（ui.mode）換了，把版面一起帶過去。
+
+        入門：切到入門工作區，並記下原本在哪。完整：只有目前還停在入門工作區時才切走
+        （回到原本的、沒有就預設的「全面」）；使用者在入門模式自己換去別的工作區，就尊重他的選擇。
+        """
+        if mode == "beginner":
+            if self.current != "builtin.beginner":
+                self._before_beginner = self.current
+                self.switch("builtin.beginner")
+        elif self.current == "builtin.beginner":
+            target = self._before_beginner or DEFAULT_WORKSPACE
+            if not self.switch(target):
+                self.switch(DEFAULT_WORKSPACE)  # 原本的使用者工作區被刪了
+            self._before_beginner = None
 
     # ── 內建工作區的記憶 ─────────────────────────────────
     def _memory_dir(self) -> Path:

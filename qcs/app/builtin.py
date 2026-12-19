@@ -27,6 +27,29 @@ SECTION_GENERAL = "section.general"
 SECTION_RESULTS = "section.results"
 # 布洛赫球要顯示哪些東西（名稱、顯示開關）。預設都開；詳細數字另外在滑鼠懸停時顯示
 BLOCH_TOGGLES = ("grid", "axes", "labels", "values")
+# 入門模式功能區預設藏起來的項目（路徑：分頁、分頁/群組、分頁/群組/按鈕；格式見 gui/ribbon_layout.py）。
+# 留下：開檔存檔、復原重做、剪貼、範本、加減位元、刪除與整理欄、縮放、執行、逐步檢視、切換工作區。
+# 藏起來的只是功能區上的入口，命令面板與快捷鍵照常可用；「執行」永遠不會被藏
+BEGINNER_RIBBON_HIDDEN = (
+    "file/exchange/file.import_qasm",
+    "file/app/app.restart",
+    "home/code",
+    "insert/template/template.save_current",
+    "insert/gate",
+    "insert/register",
+    "circuit/edit/circuit.swap_control_target",
+    "circuit/edit/circuit.select_all",
+    "circuit/edit/gate.assign_qubits",
+    "circuit/column/circuit.compact_columns",
+    "sim/noise",
+    "sim/step/ribbon.menu.step_more",
+    "home/cat.view",  # 沒排進分頁、被自動放進「常用」的模型命令（基態、能階掃描…）與外掛的檢視命令
+    "analysis",
+    "view/layout",
+    "view/panels",
+    "view/workspace",
+    "view/look/ribbon.toggle_density",
+)
 
 
 def _register_settings(api: PluginAPI) -> None:
@@ -115,6 +138,24 @@ def _register_settings(api: PluginAPI) -> None:
         title_key="setting.ribbon.hidden", description_key="setting.ribbon.hidden.desc",
         section=SECTION_GENERAL, hidden=True,
         tags=("ribbon", "hidden", "toolbar", "功能區", "隱藏", "顯示", "工具列"),
+    ))  # fmt: skip
+    # 介面模式：入門（新手只看到基本功能）或完整（研究）。兩種模式共用同一個電路、同一份專案檔，
+    # 差別只在預設顯示什麼：入門收起研究面板、套用入門版功能區。預設「完整」：既有使用者不被打擾
+    s.register(SettingSpec(
+        id="ui.mode", type="enum", default="research", choices=("beginner", "research"),
+        title_key="setting.ui.mode", description_key="setting.ui.mode.desc",
+        section=SECTION_GENERAL,
+        tags=("mode", "beginner", "research", "learn", "模式", "入門", "完整", "研究", "學習"),
+    ))  # fmt: skip
+    # 入門模式的功能區要藏什麼（和 ribbon.hidden 同格式，各模式各記一份自訂，互不覆蓋）。
+    # 預設值是路徑字串；gui/ribbon_layout.py 有測試確認每一條都對得上真的分頁、群組、按鈕
+    s.register(SettingSpec(
+        id="ribbon.hidden.beginner", type="list", default=list(BEGINNER_RIBBON_HIDDEN),
+        validator=lambda v: all(isinstance(path, str) for path in v),
+        title_key="setting.ribbon.hidden.beginner",
+        description_key="setting.ribbon.hidden.beginner.desc",
+        section=SECTION_GENERAL, hidden=True,
+        tags=("ribbon", "hidden", "beginner", "功能區", "隱藏", "入門"),
     ))  # fmt: skip
     # 閘類別色：沒設定（reset）＝依主題自動產生
     for category in GATE_HUES:

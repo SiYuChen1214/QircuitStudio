@@ -627,7 +627,11 @@ class Ribbon(QWidget):
             if cmd.in_menu and cmd.id in known and cmd.id not in placed:
                 by_category.setdefault(cmd.category, []).append(cmd.id)
         # 群組的 key 直接用分類的 i18n 鍵，顯示時 ribbon.group.* 找不到就退回分類名稱
-        groups += [Group(cat, tuple(Item(i) for i in ids)) for cat, ids in by_category.items()]
+        # 沒排進分頁的命令（模型、外掛）也聽隱藏清單的：路徑是「home/分類鍵」或「home/分類鍵/命令 ID」
+        for cat, ids in by_category.items():
+            shown = [i for i in ids if not is_item_hidden(self.hidden_paths, "home", cat, Item(i))]
+            if shown:
+                groups.append(Group(cat, tuple(Item(i) for i in shown)))
         return groups
 
     def _group_title(self, key: str) -> str:

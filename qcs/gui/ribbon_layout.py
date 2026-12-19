@@ -301,6 +301,12 @@ HIDDEN_SEPARATOR = "/"
 PROTECTED_COMMANDS: frozenset[str] = frozenset({"sim.run", "ribbon.customize"})
 
 
+def hidden_setting_key(mode: str) -> str:
+    """這個介面模式（ui.mode）的隱藏清單存在哪個設定：完整模式沿用 ribbon.hidden，其他各有自己的。
+    各模式各記一份，切換模式時不會互相覆蓋使用者的自訂。"""
+    return "ribbon.hidden.beginner" if mode == "beginner" else "ribbon.hidden"
+
+
 def item_key(item: Item | MenuItem) -> str:
     """按鈕在隱藏路徑裡的名字：一般按鈕是命令 ID，下拉選單是它的 label_key。"""
     return item.command if isinstance(item, Item) else item.label_key
