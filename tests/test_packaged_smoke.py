@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -74,7 +75,18 @@ def test_plugins_and_docs_are_beside_the_exe() -> None:
     assert (APP / "plugins" / "ibm_quantum" / "plugin.toml").is_file()
     assert (APP / "plugins" / "examples" / "hello" / "plugin.toml").is_file()
     assert (APP / "docs").is_dir()
+    for name in ("LICENSE", "CITATION.cff"):
+        assert (APP / name).read_bytes() == (ROOT / name).read_bytes()
     assert not list((APP / "plugins").rglob("__pycache__"))
+
+
+@pytest.mark.parametrize("name", ["README.md", "docs/ROADMAP.md"])
+def test_portable_docs_have_no_broken_local_links(name: str) -> None:
+    page = APP / name
+    links = re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", page.read_text(encoding="utf-8"))
+    local = [link for link in links if "://" not in link]
+    assert local
+    assert not [link for link in local if not (page.parent / link).exists()]
 
 
 def test_smoke_did_not_create_data_folder_beside_exe(report: dict) -> None:

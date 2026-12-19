@@ -106,6 +106,31 @@ def test_running_instances_is_empty_for_an_exe_that_is_not_running(build_exe, tm
     assert build_exe.running_instances(tmp_path / "QircuitStudio.exe") == []
 
 
+def test_portable_docs_keep_local_guides_and_pin_source_links(build_exe, tmp_path) -> None:
+    (tmp_path / "docs").mkdir()
+    readme = tmp_path / "README.md"
+    roadmap = tmp_path / "docs" / "ROADMAP.md"
+    readme.write_text("[Guide](docs/使用說明.md) [Dev](.github/CONTRIBUTING.md#english)", "utf-8")
+    roadmap.write_text(
+        "[Test](../tests/gui/a.py) [Dev](../.github/b.md) [Home](../README.md)", "utf-8"
+    )
+    build_exe.link_source_files(tmp_path, "abc123")
+    base = "https://github.com/SiYuChen1214/QircuitStudio/blob/abc123/"
+    assert (
+        readme.read_text("utf-8")
+        == f"[Guide](docs/使用說明.md) [Dev]({base}.github/CONTRIBUTING.md#english)"
+    )
+    assert (
+        roadmap.read_text("utf-8")
+        == f"[Test]({base}tests/gui/a.py) [Dev]({base}.github/b.md) [Home](../README.md)"
+    )
+
+
+def test_source_archive_does_not_need_git(build_exe, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(build_exe, "ROOT", tmp_path)
+    assert build_exe.source_ref() == "main"
+
+
 def test_build_refuses_while_the_app_is_running(build_exe, monkeypatch) -> None:
     monkeypatch.setattr(build_exe, "running_instances", lambda _exe: [1234])
     called = []

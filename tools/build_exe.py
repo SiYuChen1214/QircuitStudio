@@ -17,6 +17,7 @@ r"""把 Qircuit Studio 打包成 dist\QircuitStudio\QircuitStudio.exe（資料�
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -33,6 +34,29 @@ IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
 # 打包前先把 data\ 搬到這裡：放在 dist\ 底下、但不在 dist\QircuitStudio 裡面。
 # 不能放 build\：PyInstaller 的 --clean 會清空整個 build\
 DATA_BACKUP = DIST / "_keep_data"
+
+
+def source_ref() -> str:
+    """可攜版的原始碼連結指向建置時的版本。從原始碼壓縮檔建置時改用主分支。"""
+    if (ROOT / ".git").exists():
+        try:
+            ref = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=5
+            ).strip()
+        except (OSError, subprocess.SubprocessError):
+            return "main"
+        if re.fullmatch(r"[a-f0-9]{40}", ref):
+            return ref
+    return "main"
+
+
+def link_source_files(app: Path, ref: str) -> None:
+    """只改打包副本。說明、截圖和授權保留相對路徑，未隨附的檔案連到 GitHub。"""
+    base = f"https://github.com/SiYuChen1214/QircuitStudio/blob/{ref}/"
+    for page in (app / "README.md", app / "docs" / "ROADMAP.md"):
+        text = page.read_text(encoding="utf-8")
+        text = re.sub(r"\]\((?:\.\./)?(?=\.github/|tests/)", f"]({base}", text)
+        page.write_text(text, encoding="utf-8")
 
 
 def running_instances(exe: Path) -> list[int]:
@@ -109,9 +133,9 @@ def _build() -> None:
         if target.exists():
             shutil.rmtree(target)  # 只刪建置產物（dist 底下），不碰專案的原始資料夾
         shutil.copytree(ROOT / name, target, ignore=IGNORE)
-    for name in ("README.md", "CHANGELOG.md"):
-        if (ROOT / name).is_file():
-            shutil.copy2(ROOT / name, APP / name)
+    for name in ("README.md", "CHANGELOG.md", "LICENSE", "CITATION.cff"):
+        shutil.copy2(ROOT / name, APP / name)
+    link_source_files(APP, source_ref())
     # 別台電腦用：放在 exe 旁邊，雙擊就能在桌面建立捷徑
     shutil.copy2(ROOT / "tools" / "建立捷徑_打包版.bat", APP / "建立桌面捷徑.bat")
     size = folder_size(APP) / 1024**3

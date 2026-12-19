@@ -1,9 +1,10 @@
 r"""補文件（docs\使用說明.md）裡「待補」的截圖，存到 docs\screenshots。
 
-用法（在專案資料夾；會短暫在螢幕上出現視窗，因為要用真實平台才有中文字型）：
+用法（在專案資料夾。Windows 離屏擷取時，將 QT_QPA_FONTDIR 設為 C:/Windows/Fonts）：
 
     .venv\Scripts\python.exe tools\screenshot_docs.py            # 全部
     .venv\Scripts\python.exe tools\screenshot_docs.py advanced info   # 只做這幾張
+    .venv\Scripts\python.exe tools\screenshot_docs.py beginner        # 首次啟動與兩種介面
 
 和 tools\screenshot.py（一次一個階段）不同：這支一個畫面一個函式，個別失敗不影響其他張。
 用「暫存的 data\」（不碰你的設定），外掛從專案的 plugins\ 找；IBM 的 keyring 換成記憶體版
@@ -22,8 +23,6 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtWidgets import QApplication, QMessageBox
-
-from tests.preset import apply_bell_noise_preset
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -79,12 +78,13 @@ def wait_until(env: Env, cond: Callable[[], bool], timeout: float = 120.0, what:
         time.sleep(0.03)
 
 
-def boot() -> Env:
+def boot(*, empty: bool = False) -> Env:
     from qcs.app.paths import AppPaths
     from qcs.app.startup import load_user_data
     from qcs.gui.app import build_context
     from qcs.gui.main_window import MainWindow
     from qcs.gui.theme.engine import ThemeEngine
+    from tests.preset import apply_bell_noise_preset
 
     sys.modules["keyring"] = MemoryKeyring()  # type: ignore[assignment]
     data = Path(tempfile.mkdtemp(prefix="qcs-shots-")) / "data"
@@ -103,7 +103,8 @@ def boot() -> Env:
     window.start_background_loading()
     env = Env(app, ctx, host, window)
     wait_until(env, lambda: ctx.qiskit_ready, 90, "Qiskit 載入")
-    ctx.run_command("template.load.bell.phi_plus")
+    if empty:
+        return env
     apply_bell_noise_preset(ctx)
     ctx.run_command("sim.run")
     wait_until(env, lambda: ctx.results.result is not None, 120, "第一次模擬")
@@ -140,11 +141,46 @@ def save(widget: Any, name: str) -> None:
     pixmap = widget.grab()
     if pixmap.isNull() or pixmap.width() < 50:
         raise RuntimeError(f"{name} 抓到空白")
-    pixmap.save(str(OUT / name))
+    if not pixmap.save(str(OUT / name)):
+        raise OSError(f"無法儲存截圖 {name}")
     print(f"  已存：{name}（{pixmap.width()}×{pixmap.height()}）")
 
 
 # ── 每一張圖 ───────────────────────────────────────────────
+def beginner(env: Env) -> None:
+    """示範入門模式與同一個 Bell 電路在完整模式的結果。"""
+    from qcs.gui.dialogs.first_run import FirstRunDialog
+
+    env.ctx.settings.set("appearance.motion", "off")
+    dialog = FirstRunDialog(env.ctx, env.window)
+    dialog.open()
+    pump(env.app)
+    save(dialog, "choose-interface.png")
+    dialog.reject()
+    env.ctx.run_command("ui.mode.beginner")
+    show_panel(env, "results.histogram")
+    pump(env.app, 1.0)
+    save(env.window, "beginner-bell.png")
+    env.ctx.selection.set({env.ctx.document.model.operations[-1].id})
+    env.ctx.run_command("view.toggle_gate_matrices")
+    pump(env.app)
+    save(env.window.docking.docks["gate.inspector"].widget(), "beginner-matrix.png")
+    env.ctx.selection.set(set())
+    env.ctx.run_command("view.toggle_gate_matrices")
+    env.ctx.run_command("ui.mode.research")
+    show_panel(env, "results.histogram")
+    pump(env.app, 1.0)
+    save(env.window, "full-bell-light.png")
+    env.ctx.settings.set("appearance.theme", "studio-dark")
+    pump(env.app, 1.0)
+    save(env.window, "full-bell-dark.png")
+    env.ctx.settings.set("appearance.theme", "studio-light")
+    env.ctx.run_command("ui.mode.beginner")
+    panel = float_panel(env, "results.statevector", (1024, 600))
+    pump(env.app, 0.7)
+    save(panel, "beginner-probabilities.png")
+
+
 def advanced(env: Env) -> None:
     panel = float_panel(env, "results.advanced")
     for kind, name in (("qsphere", "phase4-advanced.png"), ("city", "phase4-advanced-city.png")):
@@ -238,7 +274,7 @@ def export_dialog(env: Env) -> None:
     dialog.folder.setText(r"C:\Users\你的名字\Desktop")
     dialog.show()
     pump(env.app, 1.0)
-    save(dialog, "phase1-export.png")
+    save(dialog, "export-figures.png")
     dialog.close()
 
 
@@ -411,6 +447,7 @@ SHOTS: dict[str, Callable[[Env], None]] = {
     "step_entangle": step_entangle,
     "step_checks": step_checks,
     "step_optimize": step_optimize,
+    "beginner": beginner,
 }
 
 
