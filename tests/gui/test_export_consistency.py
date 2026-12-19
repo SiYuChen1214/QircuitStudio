@@ -56,6 +56,28 @@ def test_a_stale_result_is_not_exported_with_the_current_circuit(ran, tmp_path) 
     assert not list(tmp_path.glob("*.png"))  # 一張都沒寫（不能寫出一半新一半舊）
 
 
+def test_running_does_not_hide_stale_samples_from_the_export_guard(ran, tmp_path):
+    make_stale(ran)
+    ctx = ran.ctx
+    ctx.results.set_running(True)  # 正在重算，畫面還留有上一次的計數
+    try:
+        assert ctx.result_state() == "running"
+        with pytest.raises(StaleResultError):
+            export_figures(ctx, ExportOptions(REPORT, dpi=60, folder=tmp_path))
+        assert not list(tmp_path.glob("*.png"))
+    finally:
+        ctx.results.set_running(False)
+
+
+def test_unknown_figure_does_not_overwrite_the_first_file(gui, tmp_path):
+    original = tmp_path / "circuit_own.png"
+    original.write_bytes(b"previous")
+    options = ExportOptions(("circuit_own", "unknown"), folder=tmp_path, overwrite=True)
+    with pytest.raises(ValueError):
+        export_figures(gui.ctx, options)
+    assert original.read_bytes() == b"previous"
+
+
 def test_pending_ideal_state_does_not_mix_revisions_or_write_partial_batch(gui, tmp_path, qtbot):
     ctx = gui.ctx
     ctx.run_command("template.load.bell.phi_plus")

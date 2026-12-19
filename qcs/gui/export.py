@@ -64,10 +64,17 @@ def needs_run_result(keys: tuple[str, ...]) -> bool:
 
 def _check_sources(ctx: AppContext, keys: tuple[str, ...]) -> None:
     """先確認整批所需資料都有跟上目前電路，避免寫到中途才發現缺圖或混入舊的精確態。"""
-    if needs_run_result(keys) and ctx.result_state() == "stale":
-        raise StaleResultError(ctx.tr("export.stale"))
     result = ctx.results.result
+    # 執行中的狀態列會顯示 running，此時留在畫面上的上一批計數仍可能已過期。
+    if (
+        needs_run_result(keys)
+        and result is not None
+        and ctx.results.is_stale(ctx.current_config_hash())
+    ):
+        raise StaleResultError(ctx.tr("export.stale"))
     for key in keys:
+        if key not in FIGURE_KEYS:
+            raise ValueError(lmsg("gui.export.04", key=key))
         if key in ("hist_z", "hist_x"):
             if result is None or key[-1].upper() not in result.bases:
                 raise ValueError(ctx.tr("export.need_result"))

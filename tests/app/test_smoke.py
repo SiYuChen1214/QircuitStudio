@@ -40,6 +40,8 @@ def test_smoke_passes_from_source(tmp_path: Path) -> None:
     assert done.returncode == 0
     assert {c["name"] for c in report["checks"]} == EXPECTED
     assert report["frozen"] is False
+    detail = next(c["detail"] for c in report["checks"] if c["name"] == "主視窗與面板")
+    assert all(step in detail for step in ("Bell", ".qcs", "PNG"))
 
 
 def test_smoke_does_not_touch_real_data_folder() -> None:
