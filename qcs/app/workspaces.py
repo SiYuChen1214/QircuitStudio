@@ -128,6 +128,7 @@ BUILTINS: tuple[BuiltinWorkspace, ...] = (
 )
 
 DEFAULT_WORKSPACE = "builtin.all"
+REPORT_WORKSPACE = "builtin.report"  # 沒有功能區：要靠 Esc（workspace.leave_report）離開
 
 
 @dataclass
