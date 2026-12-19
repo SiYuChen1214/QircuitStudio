@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import Qt
 
 from qcs.app.builtin import BEGINNER_RIBBON_HIDDEN
 from qcs.app.project import save_project_to
-from qcs.gui.dialogs.ribbon_visibility_dialog import RibbonVisibilityDialog
+from qcs.gui.dialogs.ribbon_visibility_dialog import PATH_ROLE, RibbonVisibilityDialog
 from qcs.gui.ribbon_layout import RIBBON_TABS, item_key
 from tests.gui.test_ribbon import all_button_ids, ribbon
 
@@ -49,11 +50,74 @@ def test_switching_back_restores_the_full_ribbon(gui) -> None:
     assert "noise.add_rule" in all_button_ids(rb)
 
 
+def test_settings_editor_and_reset_switch_workspaces_like_the_toolbar(gui, qtbot) -> None:
+    from qcs.gui.dialogs.settings_dialog import SettingsDialog
+
+    gui.window.workspaces.switch("builtin.edit")
+    dialog = SettingsDialog(gui.ctx, gui.window)
+    qtbot.addWidget(dialog)
+    row = dialog.rows["ui.mode"]
+    row.editor.setCurrentIndex(row.editor.findData("beginner"))
+    assert gui.ctx.settings.get("ui.mode") == "beginner"
+    assert gui.window.workspaces.current == "builtin.beginner"
+    assert toolbar(gui).ui_mode_control.value == "beginner"
+    row.reset_button.click()
+    assert gui.window.workspaces.current == "builtin.edit"
+    assert toolbar(gui).ui_mode_control.value == "research"
+
+
+def test_changing_modes_after_a_manual_workspace_choice_forgets_the_older_target(gui) -> None:
+    manager = gui.window.workspaces
+    manager.switch("builtin.edit")
+    gui.ctx.run_command("ui.mode.beginner")
+    manager.switch("builtin.analysis")
+    gui.ctx.run_command("ui.mode.research")
+    manager.switch("builtin.beginner")
+    gui.ctx.run_command("ui.mode.beginner")
+    gui.ctx.run_command("ui.mode.research")
+    assert manager.current == "builtin.all"
+
+
 def test_toggle_command_flips_the_mode(gui) -> None:
     gui.ctx.run_command("ui.toggle_mode")
     assert gui.ctx.settings.get("ui.mode") == "beginner"
     gui.ctx.run_command("ui.toggle_mode")
     assert gui.ctx.settings.get("ui.mode") == "research"
+
+
+def test_window_buttons_align_when_resizing_during_mode_switch(gui, qtbot) -> None:
+    window = gui.window
+    gui.ctx.run_command("ui.mode.beginner")
+    window.resize(1160, 748)
+    bar = window.title_bar
+    row = window.toolbar.ribbon.tab_row
+    minimize = bar.buttons["min"]
+
+    def aligned():
+        if not row.isVisible() or not minimize.isVisible():
+            return False
+        y = minimize.mapTo(window, minimize.rect().center()).y()
+        tab_y = row.mapTo(window, row.rect().center()).y()
+        return abs(y - tab_y) < bar.height() / 3
+
+    qtbot.waitUntil(aligned, timeout=3000)
+    assert bar.y() == window._title_bar_y(bar)
+
+
+def test_renaming_or_deleting_the_return_workspace_does_not_open_an_error(gui, monkeypatch):
+    manager = gui.window.workspaces
+    errors = []
+    monkeypatch.setattr(gui.ctx, "report_error", lambda where, exc: errors.append(str(exc)))
+    manager.save_current("Alpha")
+    gui.ctx.run_command("ui.mode.beginner")
+    manager.rename("user.Alpha", "Beta")
+    gui.ctx.run_command("ui.mode.research")
+    assert manager.current == "user.Beta"
+    gui.ctx.run_command("ui.mode.beginner")
+    manager.delete("user.Beta")
+    gui.ctx.run_command("ui.mode.research")
+    assert manager.current == "builtin.all"
+    assert not errors
 
 
 def test_beginner_mode_brings_the_beginner_workspace_and_back(gui) -> None:
@@ -96,6 +160,18 @@ def test_capsule_follows_the_setting_and_clicking_it_switches_the_mode(gui) -> N
     assert toolbar(gui).ui_mode_control.value == "research"
 
 
+def test_imported_workspace_cannot_change_mode_or_trigger_nested_switch(gui) -> None:
+    manager = gui.window.workspaces
+    manager.save_current("Class", {"ui.mode": "beginner", "sim.shots": 512})
+    assert manager.switch("user.Class")
+    assert manager.current == "user.Class"
+    assert gui.ctx.settings.get("ui.mode") == "research"
+    assert gui.ctx.settings.get("sim.shots") == 512
+    assert manager.switch("builtin.beginner")
+    assert gui.ctx.settings.get("ui.mode") == "research"
+    assert gui.ctx.settings.get("sim.shots") != 512
+
+
 def test_each_mode_keeps_its_own_hidden_list(gui) -> None:
     gui.ctx.settings.set("ribbon.hidden", ["file"])  # 完整模式自己藏掉檔案分頁
     assert "file" not in ribbon(gui)._tab_buttons
@@ -119,8 +195,46 @@ def test_visibility_dialog_edits_the_list_of_the_current_mode(gui) -> None:
     reopened.accept()
     restored = gui.ctx.settings.get("ribbon.hidden.beginner")
     assert "analysis" in restored and "sim/noise" in restored
+    assert "home/cat.view" in restored
+    assert "physics.ground" not in all_button_ids(ribbon(gui))
     assert "file/exchange/file.import_qasm" in restored
     assert not any(path.startswith(("home/run", "sim/run")) for path in restored)
+
+
+def test_opening_and_accepting_visibility_keeps_auto_groups_and_missing_plugins(gui) -> None:
+    gui.ctx.run_command("ui.mode.beginner")
+    key = "ribbon.hidden.beginner"
+    original = [*gui.ctx.settings.get(key), "home/cat.missing/plugin.command"]
+    gui.ctx.settings.set(key, original)
+    dialog = RibbonVisibilityDialog(gui.ctx)
+    dialog.accept()
+    assert gui.ctx.settings.get(key) == original
+    assert "physics.ground" not in all_button_ids(ribbon(gui))
+    edited = RibbonVisibilityDialog(gui.ctx)
+    group = next(
+        group
+        for _tab, group, _leaf in edited._leaves()
+        if group.data(0, PATH_ROLE) == "home/cat.view"
+    )
+    group.setCheckState(0, Qt.CheckState.Checked)
+    edited.accept()
+    assert "home/cat.view" not in gui.ctx.settings.get(key)
+    assert "home/cat.missing/plugin.command" in gui.ctx.settings.get(key)
+    assert "physics.ground" in all_button_ids(ribbon(gui))
+
+
+def test_unchecking_tab_keeps_protected_run_button_checked(themed) -> None:
+    dialog = RibbonVisibilityDialog(themed.ctx)
+    tab, _group, run = next(
+        row for row in dialog._leaves() if row[2].data(0, PATH_ROLE) == "home/run/sim.run"
+    )
+    tab.setCheckState(0, Qt.CheckState.Unchecked)
+    assert run.checkState(0) == Qt.CheckState.Checked
+    assert tab.checkState(0) == Qt.CheckState.PartiallyChecked
+    assert "home" not in dialog.hidden_paths()
+    assert "home/run/sim.run" not in dialog.hidden_paths()
+    dialog.show_all()
+    assert not dialog.hidden_paths()
 
 
 def test_every_beginner_preset_path_matches_a_real_tab_group_or_button() -> None:

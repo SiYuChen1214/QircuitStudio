@@ -134,7 +134,12 @@ def run(argv: list[str] | None = None, early: EarlyStart | None = None) -> int:
     splash.set_stage("done")
     splash.finish(window)
     # 上次沒有正常結束就會留著復原檔：在使用者開始操作之前問要不要復原（安全模式也一樣，電路是使用者的）
+    recovering = window.autosave.store.exists()
     window.autosave.offer_restore()
+    if paths.first_run and not safe_mode and not recovering:
+        from qcs.gui.dialogs.first_run import FirstRunDialog
+
+        FirstRunDialog(ctx, window).open()
 
     code = app.exec()
     instance.release()

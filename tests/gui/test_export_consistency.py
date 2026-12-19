@@ -56,6 +56,25 @@ def test_a_stale_result_is_not_exported_with_the_current_circuit(ran, tmp_path) 
     assert not list(tmp_path.glob("*.png"))  # 一張都沒寫（不能寫出一半新一半舊）
 
 
+def test_pending_ideal_state_does_not_mix_revisions_or_write_partial_batch(gui, tmp_path, qtbot):
+    ctx = gui.ctx
+    ctx.run_command("template.load.bell.phi_plus")
+    qtbot.waitUntil(
+        lambda: ctx.results.statevector_revision == ctx.document.revision, timeout=30000
+    )
+    assert ctx.results.statevector is not None
+    ctx.document.execute(AddOperation("x", (0,)))
+    assert ctx.results.statevector_revision != ctx.document.revision
+    for key in ("statevector", "qsphere", "ket", "city_ideal", "hinton_ideal", "paulivec_ideal"):
+        with pytest.raises(ValueError, match="更新"):
+            export_figures(ctx, ExportOptions(("circuit_own", key), dpi=60, folder=tmp_path))
+        assert not list(tmp_path.glob("*.png"))
+    qtbot.waitUntil(
+        lambda: ctx.results.statevector_revision == ctx.document.revision, timeout=30000
+    )
+    assert len(export_figures(ctx, ExportOptions(("statevector",), dpi=60, folder=tmp_path))) == 1
+
+
 def test_figures_that_do_not_use_the_result_still_export_when_it_is_stale(
     ran, tmp_path, qtbot
 ) -> None:

@@ -297,15 +297,10 @@ def _workspace_manager(ctx: CommandContext):
 
 
 def _set_ui_mode(mode: str):
-    """切換介面模式（入門／完整）：寫進設定，再把版面一起帶過去。不碰電路與專案檔。"""
+    """與設定視窗共用同一條路徑。版面由 WorkspaceManager 監聽設定變更。"""
 
     def handler(ctx: CommandContext) -> None:
-        settings = ctx.app.settings
-        if settings.get("ui.mode") != mode:
-            settings.set("ui.mode", mode)
-        manager = ctx.app.services.get("workspaces")
-        if manager is not None:
-            manager.enter_mode(mode)
+        ctx.app.settings.set("ui.mode", mode)
 
     return handler
 

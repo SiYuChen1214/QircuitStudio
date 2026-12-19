@@ -13,16 +13,15 @@ from PySide6.QtCore import QMarginsF, QRectF, QSizeF
 from PySide6.QtGui import QColor, QImage, QPageLayout, QPageSize, QPainter, QPdfWriter
 from PySide6.QtSvg import QSvgGenerator
 
-from qcs.app.angles import format_phase
 from qcs.app.builtin import DEFAULT_ACCENT
 from qcs.app.context import AppContext
 from qcs.app.style.themes import BUILTIN_THEMES
 from qcs.app.style.tokens import FIXED_PHASE0, build_tokens
 from qcs.core.convert import to_qiskit
 from qcs.core.messages import lmsg
-from qcs.core.viz import save_figure, statevector_figure
+from qcs.core.viz import save_figure
 from qcs.gui.canvas.scene import CircuitScene
-from qcs.gui.panels.results import histogram_for
+from qcs.gui.panels.results import default_histogram_mode, histogram_for, statevector_for
 
 PRESETS = {"a4": (6.0, 4.0), "slides": (11.0, 6.2)}  # 圖的大小（吋）
 FORMATS = ("png", "svg", "pdf")
@@ -61,6 +60,25 @@ class StaleResultError(ValueError):
 def needs_run_result(keys: tuple[str, ...]) -> bool:
     """這些圖有沒有用到「執行結果」。狀態向量與理想態的圖用的是隨電路自動更新的精確態，不算。"""
     return any(k in ("hist_z", "hist_x") or k.endswith("_noisy") for k in keys)
+
+
+def _check_sources(ctx: AppContext, keys: tuple[str, ...]) -> None:
+    """先確認整批所需資料都有跟上目前電路，避免寫到中途才發現缺圖或混入舊的精確態。"""
+    if needs_run_result(keys) and ctx.result_state() == "stale":
+        raise StaleResultError(ctx.tr("export.stale"))
+    result = ctx.results.result
+    for key in keys:
+        if key in ("hist_z", "hist_x"):
+            if result is None or key[-1].upper() not in result.bases:
+                raise ValueError(ctx.tr("export.need_result"))
+        elif key.endswith("_noisy"):
+            if result is None or result.density_matrix is None:
+                raise ValueError(ctx.tr("export.need_noisy"))
+        elif key in ("statevector", "ket", "qsphere") or key.endswith("_ideal"):
+            if ctx.results.statevector is None:
+                raise ValueError(ctx.tr("export.need_result"))
+            if ctx.results.statevector_revision != ctx.document.revision:
+                raise ValueError(ctx.tr("export.state_pending"))
 
 
 def unique_batch_paths(folder: Path, names: list[str], fmt: str) -> list[Path]:
@@ -200,13 +218,15 @@ def export_figures(
     if options.fmt not in FORMATS:
         raise ValueError(lmsg("gui.export.03", fmt=options.fmt))
     folder = options.folder or ctx.export_start_dir()
-    if needs_run_result(options.figures) and ctx.result_state() == "stale":
-        raise StaleResultError(ctx.tr("export.stale"))
+    _check_sources(ctx, options.figures)
     tokens = export_tokens(ctx, options.theme)
     size = PRESETS[options.preset]
     result = ctx.results.result
     written: list[Path] = []
-    unit = ctx.settings.get("edit.angle_unit")  # 狀態向量圖的角度標籤用
+    window = ctx.services.get("window")
+    dock = window.docking.docks.get("results.histogram") if window is not None else None
+    histogram = dock.widget() if dock is not None else None
+    mode = histogram.mode_control.value if histogram is not None else default_histogram_mode(ctx)
     if options.overwrite:
         paths = [folder / f"{key}.{options.fmt}" for key in options.figures]
     else:
@@ -224,23 +244,13 @@ def export_figures(
             basis = key[-1].upper()
             if result is None or basis not in result.bases:
                 raise ValueError(ctx.tr("export.need_result"))
-            fig = histogram_for(ctx, result, basis, "counts", tokens, size=size)
+            fig = histogram_for(ctx, result, basis, mode, tokens, size=size)
             save_figure(fig, path, options.dpi)
         elif key == "statevector":
             vec = ctx.results.statevector
             if vec is None:
                 raise ValueError(ctx.tr("export.need_result"))
-            save_figure(
-                statevector_figure(
-                    vec,
-                    tokens,
-                    size=size,
-                    title=ctx.tr("results.sv.title"),
-                    angle_text=lambda phase: format_phase(phase, unit),
-                ),
-                path,
-                options.dpi,
-            )
+            save_figure(statevector_for(ctx, vec, tokens, size=size), path, options.dpi)
         elif key in ADVANCED_KEYS:
             save_figure(advanced_figure(ctx, key, tokens, size), path, options.dpi)
         else:

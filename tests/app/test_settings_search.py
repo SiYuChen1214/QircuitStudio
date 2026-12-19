@@ -17,6 +17,11 @@ def test_searching_shots_finds_the_shots_setting(ctx) -> None:
     assert "sim.shots" in ids(search(ctx, "shots"))
 
 
+@pytest.mark.parametrize("query", ["complex", "複數"])
+def test_find_beginner_amplitudes_in_advanced_settings(ctx, query) -> None:
+    assert "ui.beginner_amplitudes" in ids(search(ctx, query, show_advanced=True))
+
+
 @pytest.mark.parametrize(
     ("query", "expected"),
     [

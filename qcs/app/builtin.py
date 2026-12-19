@@ -147,6 +147,18 @@ def _register_settings(api: PluginAPI) -> None:
         section=SECTION_GENERAL,
         tags=("mode", "beginner", "research", "learn", "模式", "入門", "完整", "研究", "學習"),
     ))  # fmt: skip
+    s.register(SettingSpec(
+        id="ui.beginner_amplitudes", type="bool", default=False,
+        title_key="setting.ui.beginner_amplitudes", description_key="setting.ui.beginner_amplitudes.desc",
+        section=SECTION_GENERAL, advanced=True,
+        tags=("beginner", "amplitude", "complex", "statevector", "入門", "振幅", "複數", "態向量"),
+    ))  # fmt: skip
+    s.register(SettingSpec(
+        id="ui.beginner_matrices", type="bool", default=False,
+        title_key="setting.ui.beginner_matrices", description_key="setting.ui.beginner_matrices.desc",
+        section=SECTION_GENERAL, advanced=True,
+        tags=("beginner", "gate", "matrix", "matrices", "入門", "閘", "矩陣"),
+    ))  # fmt: skip
     # 入門模式的功能區要藏什麼（和 ribbon.hidden 同格式，各模式各記一份自訂，互不覆蓋）。
     # 預設值是路徑字串；gui/ribbon_layout.py 有測試確認每一條都對得上真的分頁、群組、按鈕
     s.register(SettingSpec(
@@ -279,6 +291,18 @@ def _reload_settings(ctx: CommandContext) -> None:
 
 def _register_commands(api: PluginAPI) -> None:
     c = api.commands
+    c.register(Command(
+        id="view.toggle_amplitudes", title_key="cmd.view.toggle_amplitudes", category="cat.view",
+        handler=_toggle_setting("ui.beginner_amplitudes"), in_menu=False,
+        when=lambda ctx: ctx.app.settings.get("ui.mode") == "beginner",
+        keywords=("statevector", "amplitude", "complex", "振幅", "複數", "入門"),
+    ))  # fmt: skip
+    c.register(Command(
+        id="view.toggle_gate_matrices", title_key="cmd.view.toggle_gate_matrices", category="cat.view",
+        handler=_toggle_setting("ui.beginner_matrices"), in_menu=False,
+        when=lambda ctx: ctx.app.settings.get("ui.mode") == "beginner",
+        keywords=("gate", "matrix", "matrices", "閘", "矩陣", "入門"),
+    ))  # fmt: skip
     c.register(Command(
         id="edit.undo", title_key="cmd.edit.undo", category="cat.edit", handler=_undo,
         default_keys=("Ctrl+Z",), when=lambda ctx: ctx.app.document.can_undo,

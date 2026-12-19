@@ -460,8 +460,9 @@ def statevector_figure(
     ylabel: str | None = None,  # None＝依目前的語言
     legend_title: str | None = None,
     angle_text: Callable[[float], str] | None = None,
+    probabilities: bool = False,
 ) -> Figure:
-    """狀態向量：長條高度＝振幅大小 |aᵢ|（複數振幅的模長），顏色＝相位（見 phase_color）。
+    """狀態向量：長條高度＝振幅大小 |aᵢ| 或機率 |aᵢ|²，顏色＝相位（見 phase_color）。
 
     angle_text：把相位（弧度）轉成文字的函式（呼叫的人依「角度單位」設定做，core 不依賴 app 層）。
     有給的話，長條不多（≤ MAX_ANGLE_LABELS 根）時在每根長條上方寫出角度，顏色就不再是唯一的線索
@@ -473,7 +474,7 @@ def statevector_figure(
     vector 是 Qiskit 的狀態向量；長條依介面順序（最左邊是 q0）排列，`_qcs_amplitudes` 也是這個順序。
     """
     vector = bitorder.vector(vector)
-    ylabel = ylabel or lmsg("core.viz.figures.07")
+    ylabel = ylabel or lmsg("core.viz.figures.05" if probabilities else "core.viz.figures.07")
     legend_title = legend_title or lmsg("core.viz.quantum_plots.03")
     n = int(round(np.log2(len(vector))))
     amps = np.abs(vector)
@@ -491,6 +492,7 @@ def statevector_figure(
         indices = np.arange(len(vector))
     states = [format(i, f"0{n}b") for i in indices]
     positions = np.arange(len(indices))
+    heights = amps[indices] ** 2 if probabilities else amps[indices]
     colors = [phase_color(float(np.angle(a)), phase_base(tokens)) for a in vector[indices]]
     with matplotlib.rc_context(mpl_rc(tokens)):
         fig = Figure(figsize=size)
@@ -501,15 +503,15 @@ def statevector_figure(
         legend = fig.add_subplot(grid[0, 1], projection="polar")
         legend.set_anchor("N")
         _draw_phase_legend(legend, tokens, legend_title)
-        ax.bar(positions, amps[indices], color=colors)
+        ax.bar(positions, heights, color=colors)
         labelled = angle_text is not None and len(indices) <= MAX_ANGLE_LABELS
         if labelled:
-            for pos, amp, value in zip(positions, amps[indices], vector[indices], strict=True):
-                if amp <= ANGLE_LABEL_MIN_AMPLITUDE:  # 振幅是 0 的態沒有相位：不標
+            for pos, height, value in zip(positions, heights, vector[indices], strict=True):
+                if abs(value) <= ANGLE_LABEL_MIN_AMPLITUDE:  # 振幅是 0 的態沒有相位：不標
                     continue
                 ax.annotate(
                     angle_text(float(np.angle(value))),
-                    (pos, float(amp)),
+                    (pos, float(height)),
                     xytext=(0, 2),
                     textcoords="offset points",
                     ha="center",
@@ -522,7 +524,7 @@ def statevector_figure(
         ax.set_xticks(
             positions, states, rotation=90 if many else 0, fontsize=6 if len(states) > 16 else None
         )
-        ax.set_ylim(0, max(1.0, float(amps.max()) * (1.2 if labelled else 1.1)))  # 標籤要有空間
+        ax.set_ylim(0, max(1.0, float(heights.max()) * (1.2 if labelled else 1.1)))  # 標籤要有空間
         ax.set_ylabel(ylabel)
         ax.set_xlabel(xlabel)
         for side in ("top", "right"):

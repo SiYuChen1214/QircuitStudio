@@ -31,6 +31,7 @@ from qcs.app.edits import AddOperation, AssignQubits, MoveOperation
 from qcs.app.qubit_slots import available_qubits, qubit_slots
 from qcs.core.gates import GATES, GateSpec
 from qcs.core.gates.custom import is_custom
+from qcs.core.gates.matrix import can_show_matrix, operation_matrix
 from qcs.core.messages import lmsg
 from qcs.core.model.layout import insertion_index
 from qcs.gui.canvas.animation import CanvasAnimator
@@ -573,6 +574,8 @@ class CircuitView(QGraphicsView):
         op = model.operations[model.index_of(op_id)]
         spec = model.spec(op.gate)
         lines = [spec.label if is_custom(op.gate) else self.ctx.gate_name(op.gate)]
+        if hint := self.ctx.gate_hint(op.gate):
+            lines.append(hint)
         n_controls = spec.control_count(len(op.qubits)) if spec is not None else 0
         if n_controls:
             controls = ", ".join(f"q{q}" for q in op.qubits[:n_controls])
@@ -585,7 +588,6 @@ class CircuitView(QGraphicsView):
             lines.append(self.ctx.tr("canvas.classical", bit=op.clbits[0]))
         if op.condition is not None:
             lines.append(self.ctx.tr("canvas.cond", bit=op.condition[0], value=op.condition[1]))
-        values: list[float] | None = None
         if op.params:
             try:
                 values = model.param_values(op)
@@ -593,11 +595,14 @@ class CircuitView(QGraphicsView):
             except ValueError as exc:
                 shown = lmsg("gui.canvas.view.03", params=", ".join(op.params), exc=exc)
             lines.append(self.ctx.tr("canvas.params", params=shown))
-        unitary = spec is not None and spec.category != "measure" and len(op.qubits) <= 2
-        if unitary and self.ctx.qiskit_ready and (values is not None or not op.params):
-            matrix = spec.matrix(values)
-            if len(matrix) <= 4:  # 3 位元以上的矩陣太大，放不進提示
-                lines.append(self.ctx.tr("canvas.matrix"))
+        if self.ctx.qiskit_ready:
+            if not self.ctx.show_gate_matrices():
+                if can_show_matrix(model, op):
+                    lines.append(self.ctx.tr("inspector.matrix_hint"))
+            elif (matrix := operation_matrix(model, op)) is not None:
+                lines.append(
+                    self.ctx.tr("canvas.matrix_order" if len(matrix) == 4 else "canvas.matrix")
+                )
                 for row in matrix:
                     lines.append("  " + "  ".join(_fmt(c) for c in row))
         return "\n".join(lines)
