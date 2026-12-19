@@ -48,6 +48,16 @@ python -m venv .venv
 
 日常啟動可以用 `tools\建立捷徑.bat` 在桌面建立捷徑。
 
+## 已知問題
+
+### 程式可能突然關閉（mimalloc 執行緒錯誤，已避開）
+
+- **現象**：使用中程式突然關閉，沒有錯誤訊息，Windows 結束代碼是 `0xC0000005`（access violation）。不是記憶體不夠，也不是量子模擬算錯。
+- **原因**：Qiskit 2.6.2 內建的記憶體配置器 mimalloc 3.3.2 有錯誤。它把「第一個載入它的執行緒」當成主執行緒；那條執行緒結束時，會把其他執行緒還在用的資料一起清掉。Qircuit 啟動時在短命的背景執行緒載入 Qiskit，正好踩到這個條件。上游已在 mimalloc 3.4.0 修正（[microsoft/mimalloc#1287](https://github.com/microsoft/mimalloc/issues/1287)），但 Qiskit 2.6.3 仍是 3.3.2。
+- **處理方式**：Qircuit 啟動時先在主執行緒載入 Qiskit 的原生元件（[`qcs/core/native_preload.py`](qcs/core/native_preload.py)，約 3～5 毫秒），避開觸發條件。這個修正之前打包的 exe 仍受影響，請改用新版。
+- **影響**：當次沒存的改動可能遺失（下次開啟會詢問是否從自動儲存復原）。
+- 等 Qiskit 改用 mimalloc 3.4.0 以上，這段處理就可以拿掉。
+
 ## 開發與外掛
 
 - 測試、格式檢查、打包指令與送出前的檢查清單：[參與開發](.github/CONTRIBUTING.md)
@@ -89,6 +99,10 @@ python -m venv .venv
 ```
 
 See [Contributing](.github/CONTRIBUTING.md#english) for tests and development.
+
+### Known issues
+
+- **Random crash (`0xC0000005`), worked around.** Qiskit 2.6.2 bundles mimalloc 3.3.2, which treats the first thread that loads it as the main thread and frees shared state when that thread exits ([microsoft/mimalloc#1287](https://github.com/microsoft/mimalloc/issues/1287), fixed in mimalloc 3.4.0; Qiskit 2.6.3 still ships 3.3.2). Qircuit used to load Qiskit on a short-lived background thread, so later allocations could hit an access violation. The app now preloads Qiskit's native module on the main thread at startup ([`qcs/core/native_preload.py`](qcs/core/native_preload.py)). Executables built before this fix are still affected.
 
 ### License
 

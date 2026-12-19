@@ -39,6 +39,7 @@ from qcs.app.style.themes import (
 )
 from qcs.app.style.tokens import build_tokens
 from qcs.core.messages import lmsg
+from qcs.core.native_preload import preload_qiskit_native
 from qcs.gui.app_icon import app_icon, set_windows_app_id
 from qcs.gui.single_instance import SingleInstance, bring_to_front
 from qcs.gui.splash import Splash, draw_splash
@@ -164,6 +165,9 @@ class _EngineImports(QThread):
 
 def prepare_application(early: EarlyStart) -> None:
     """模擬套件和不依賴引擎的介面匯入重疊；建立外掛和面板之前引擎必須載好。"""
+    # 背景執行緒載完 Qiskit 就結束；不先在主執行緒載入原生元件，mimalloc 3.3.x 會誤把那條
+    # 短命執行緒當成主執行緒，之後隨機 access violation（見 qcs.core.native_preload）
+    preload_qiskit_native()
     engine = _EngineImports()
     loop = QEventLoop()
     engine.finished.connect(loop.quit)

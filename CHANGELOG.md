@@ -2,6 +2,15 @@
 
 格式：依日期由新到舊，分「新增」「修改」「修正」。
 
+## 2026-12-19（修正隨機當機：mimalloc 執行緒錯誤）
+
+### 修正
+
+- 程式可能突然關閉（Windows 結束代碼 0xC0000005），未儲存的改動會遺失。原因是 Qiskit 2.6.2 內建的記憶體配置器 mimalloc 3.3.2 有錯誤（上游 microsoft/mimalloc#1287，3.4.0 修正；Qiskit 2.6.3 仍是 3.3.2）：它把第一個載入它的執行緒當成主執行緒，而 Qircuit 啟動時在短命的背景執行緒載入 Qiskit，那條執行緒一結束，配置器就清掉了其他執行緒還在用的資料。
+- 修法：啟動時先在主執行緒用 ctypes 載入 `qiskit/_accelerate` 原生檔（約 3～5 毫秒，不執行 `qiskit/__init__.py`，啟動速度不變），再照原本方式在背景載入 Qiskit（`qcs/core/native_preload.py`、`qcs/gui/early.py`）。等 Qiskit 改用 mimalloc ≥ 3.4.0 就可以拿掉。
+- 新增 `tests/core/test_native_preload.py`：在子行程重現「短命執行緒載入後多執行緒使用 Qiskit」，預先載入後 40 輪不當機（拿掉預先載入時，這台機器在第 30 輪 0xC0000005）。
+- `README.md` 新增「已知問題」（中英文），說明這個錯誤與處理方式。
+
 ## 2026-12-19（介面模式：入門／完整）
 
 ### 新增
