@@ -45,7 +45,7 @@ from qcs.core.viz import (
     statevector_figure,
     update_bloch_figure,
 )
-from qcs.core.viz.figures import MONO_FONTS
+from qcs.core.viz.figures import MONO_FONTS, largest_amplitude_indices
 from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.widgets.bloch_tip import BlochTip, TipData
@@ -445,18 +445,20 @@ def state_rows(
     2ⁿ 筆振幅不可能全部列出來（n = 20 就是一百萬筆），所以只列 limit 筆：
     - only_nonzero：先濾掉振幅是 0 的（疊加態常常只有少數幾項非零）。
     - by_probability：依機率由大到小；否則依介面上的位元字串（最左邊是 q0）。
-    大型向量用 argpartition 只挑出最大的 limit 筆再排序，不用把一百萬筆全部排一遍。
+    大型向量只排序入選的 limit 筆。和圖表使用相同門檻，機率相同時保持介面順序。
     回傳的是 Qiskit 狀態向量的索引。
     """
-    probs = np.abs(vector) ** 2
     index = bitorder.order(bitorder.num_qubits_of_length(len(vector)))  # 介面順序
+    if not only_nonzero and not by_probability:
+        return index[:limit], len(index)
+    magnitudes = np.abs(vector)
     if only_nonzero:
-        index = index[np.abs(vector[index]) > ZERO_AMPLITUDE]
+        index = index[magnitudes[index] > ZERO_AMPLITUDE]
     total = len(index)
     if by_probability:
-        if total > limit * 4:
-            index = index[np.argpartition(-probs[index], limit)[:limit]]
-        index = index[np.argsort(-probs[index], kind="stable")]
+        if total > limit:
+            index = index[largest_amplitude_indices(magnitudes[index], limit)]
+        index = index[np.argsort(-magnitudes[index], kind="stable")]
     return index[:limit], total
 
 
@@ -690,8 +692,9 @@ class StatevectorPanel(_ResultPanel):
         if not 0 <= pos < len(indices) or event.ydata is None:
             return None
         a = complex(amps[pos])
-        top = max(fig.axes[0].patches[pos].get_height(), 0.03)  # 很矮的長條也要指得到
-        if not -0.02 <= event.ydata <= top:
+        scale = fig.axes[0].get_ylim()[1]
+        top = max(fig.axes[0].patches[pos].get_height(), 0.03 * scale)  # 很矮的長條也要指得到
+        if not -0.02 * scale <= event.ydata <= top:
             return None
         tr = self.ctx.tr
         phase = float(np.angle(a)) if abs(a) > ZERO_AMPLITUDE else None

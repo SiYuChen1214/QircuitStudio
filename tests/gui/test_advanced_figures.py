@@ -182,6 +182,29 @@ def test_the_unitary_can_be_shown_as_rectangular_or_polar_and_copied_as_latex(gu
     assert text.startswith(r"\begin{pmatrix}") and r"\frac{1}{\sqrt{2}}" in text
 
 
+def test_matrix_hover_follows_the_displayed_basis_order_and_style(gui) -> None:
+    from types import SimpleNamespace
+
+    gui.ctx.document.execute(AddOperation("h", (0,)))
+    panel = panel_of(gui)
+    panel.set_kind("unitary")
+
+    def tip(x, y, axis=0):
+        event = SimpleNamespace(inaxes=panel.figure.figure.axes[axis], xdata=x, ydata=y)
+        return panel.matrix_tip(event)
+
+    assert tip(0, 2) == ("⟨10|U|00⟩", "0.707")
+    assert tip(0, 1) == ("⟨01|U|00⟩", "0")
+    assert tip(2, 2) == ("⟨10|U|10⟩", "-0.707")
+    assert all(tip(x, y) is None for x, y in [(None, 1), (-0.6, 0), (0, 3.5)])
+    assert tip(0, 0, 1) is None
+    panel.style.set_value("polar")
+    panel.refresh()
+    assert tip(0.1, 2.1) == ("⟨10|U|00⟩", "0.707∠0°")
+    panel.set_kind("ket")
+    assert tip(0, 0) is None
+
+
 def test_the_state_latex_is_copied_for_the_ket_view(gui, qtbot) -> None:
     bell(gui)
     wait_state(gui, qtbot)

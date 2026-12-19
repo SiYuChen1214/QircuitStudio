@@ -10,6 +10,7 @@ Hinton 圖、Pauli 向量圖、么正矩陣）。
 
 from __future__ import annotations
 
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -26,12 +27,14 @@ from qcs.core.analysis.info import AnalysisError
 from qcs.core.messages import lmsg
 from qcs.core.sim.channel import circuit_operator
 from qcs.core.viz import quantum_plots as plots
+from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import _ResultPanel, _unavailable_text, current_tokens
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.result_status import status_row
+from qcs.gui.widgets.rounded_tip import hide_tip, show_tip
 from qcs.gui.widgets.step_banner import StepBanner
 
 KINDS = ("ket", "qsphere", "city", "hinton", "paulivec", "unitary")
@@ -163,7 +166,11 @@ class AdvancedFiguresPanel(_ResultPanel):
         except AnalysisError as exc:
             self._show_message(str(exc), "results.adv.cannot_draw")
             return
+        self.figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT if kind == "unitary" else 0)
         self.figure.set_figure(fig)
+        if kind == "unitary" and self.figure.canvas is not None:
+            self.figure.canvas.mpl_connect("motion_notify_event", self._on_matrix_hover)
+            self.figure.canvas.mpl_connect("figure_leave_event", lambda _e: hide_tip())
         self.stack.setCurrentWidget(self.figure)
         self.copy_button.setEnabled(bool(self._latex))
         self._apply_state()
@@ -180,6 +187,30 @@ class AdvancedFiguresPanel(_ResultPanel):
         if kind == "hinton":
             return plots.hinton_figure(state, tokens, title=title)
         return plots.paulivec_figure(state, tokens, title=title)
+
+    def matrix_tip(self, event) -> tuple[str, str] | None:
+        """欄是輸入、列是輸出。直接讀圖中的矩陣，避免重算或重複反轉位元順序。"""
+        if self.kind != "unitary" or self.stack.currentWidget() is not self.figure:
+            return None
+        fig = self.figure.figure
+        data = getattr(fig, "_qcs_unitary", None)
+        if data is None or event.inaxes is not fig.axes[0]:
+            return None
+        x, y = event.xdata, event.ydata
+        dim = len(data)
+        if x is None or y is None or not (-0.5 <= x < dim - 0.5 and -0.5 <= y < dim - 0.5):
+            return None
+        row, col = int(y + 0.5), int(x + 0.5)
+        n = dim.bit_length() - 1
+        title = f"⟨{row:0{n}b}|U|{col:0{n}b}⟩"
+        return title, plots.format_complex(complex(data[row, col]), self.style.value)
+
+    def _on_matrix_hover(self, event) -> None:
+        if (tip := self.matrix_tip(event)) is None:
+            hide_tip()
+            return
+        title, value = tip
+        show_tip(value, QCursor.pos(), current_tokens(self.ctx), title=title)
 
     def copy_latex(self) -> None:
         """把目前這張圖的 LaTeX 原始碼放進剪貼簿（貼到論文或報告裡用）。"""

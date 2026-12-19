@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import warnings
 
 import numpy as np
@@ -9,7 +10,7 @@ import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 
 from qcs.app.style.tokens import build_tokens
-from qcs.core import bitorder
+from qcs.core import bitorder, messages
 from qcs.core.viz import histogram_figure, save_figure, statevector_figure
 
 TOKENS = build_tokens("light")
@@ -38,6 +39,31 @@ def test_statevector_figure_draws_without_warnings() -> None:
     draw_without_warnings(
         statevector_figure(np.array([1, 0, 0, 1]) / np.sqrt(2), TOKENS, title="狀態向量")
     )
+
+
+@pytest.mark.parametrize("n", [7, 14])
+def test_short_statevector_keeps_bars_and_readable_basis_labels_on_resize(n) -> None:
+    fig = statevector_figure(np.ones(2**n) / np.sqrt(2**n), TOKENS, title="理想狀態向量（測量前）")
+    canvas = FigureCanvasAgg(fig)
+    ax = fig.axes[0]
+    for size in [(3.82, 1.28), (12, 4), (7.26, 1.28)]:
+        fig.set_size_inches(*size)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            canvas.draw()
+        renderer = canvas.get_renderer()
+        ticks = ax.get_xticklabels()
+        assert 2 <= len(ticks) <= 64 and len(ax.patches) == 64
+        assert [t.get_text() for t in ticks] == [f"{i:0{n}b}" for i in ax.get_xticks().astype(int)]
+        assert [t.get_text() for t in (ticks[0], ticks[-1])] == [f"{0:0{n}b}", f"{63:0{n}b}"]
+        boxes = [t.get_window_extent(renderer) for t in ticks]
+        assert all(a.x1 < b.x0 for a, b in itertools.pairwise(boxes))
+        assert fig.bbox.contains(*ax.get_tightbbox(renderer).min)
+        assert fig.bbox.contains(*ax.get_tightbbox(renderer).max)
+        assert fig._qcs_amplitudes[0].tolist() == list(range(64))
+        assert 0 < ax.get_ylim()[1] < 2 / np.sqrt(2**n)
+        if size[1] == 4:
+            assert ax.title.get_visible() and len(ticks) > 32
 
 
 @pytest.mark.parametrize("size", [(12.7, 2.65), (6.0, 4.0), (5.0, 3.2), (11.0, 6.2)])
@@ -97,6 +123,43 @@ def test_crowded_value_labels_shrink_or_hide_instead_of_overlapping() -> None:
     fig.set_size_inches(9.5, 5.6)
     canvas.draw()
     assert len(visible_value_labels(fig)) == 6  # 放大後回來
+
+
+@pytest.mark.parametrize("n,probabilities", [(2, False), (4, False), (14, True)])
+def test_english_axes_fit_short_and_narrow_views(n, probabilities) -> None:
+    previous = messages.language()
+    try:
+        messages.set_language("en")
+        fig = statevector_figure(
+            np.ones(2**n) / np.sqrt(2**n),
+            TOKENS,
+            title="Ideal state vector (before measurement)",
+            probabilities=probabilities,
+        )
+    finally:
+        messages.set_language(previous)
+    canvas = FigureCanvasAgg(fig)
+    for size in [(7.4, 1.28), (3.2, 1.9), (5, 3.2)]:
+        fig.set_size_inches(*size)
+        canvas.draw()
+        renderer = canvas.get_renderer()
+        ax = fig.axes[0]
+        bounds = ax.get_tightbbox(renderer)
+        assert fig.bbox.contains(*bounds.min) and fig.bbox.contains(*bounds.max)
+        boxes = [t.get_window_extent(renderer) for t in ax.get_xticklabels()]
+        assert all(a.x1 < b.x0 for a, b in itertools.pairwise(boxes))
+
+
+def test_phase_values_hide_in_a_short_panel_and_return_after_resize() -> None:
+    fig = statevector_figure(
+        np.ones(16, dtype=complex) / 4, TOKENS, angle_text=lambda _phase: "0.0000π"
+    )
+    canvas = FigureCanvasAgg(fig)
+    for width, count in [(4, 0), (15, 16), (4, 0)]:
+        fig.set_size_inches(width, 3)
+        canvas.draw()
+        assert len(visible_value_labels(fig)) == count
+        assert not labels_overlap(fig)
 
 
 def test_large_statevector_keeps_largest_amplitudes_and_breaks_ties_by_index() -> None:

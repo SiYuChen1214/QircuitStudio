@@ -393,6 +393,28 @@ def test_figure_elements_match_the_data() -> None:
     assert len(big_unitary.axes[0].texts) == 0  # 4 位元以上只畫顏色
 
 
+@pytest.mark.parametrize("n", [2, 3, 5])
+def test_short_unitary_fits_and_restores_its_labels(n) -> None:
+    fig = Q.unitary_figure(qi.Operator.from_label("H" * n).data, tokens_for("dark"), title="U")
+    ax = fig.axes[0]
+    canvas = FigureCanvasAgg(fig)
+    for size in [(4.45, 1.28), (6.2, 5.4), (4.45, 1.28)]:
+        fig.set_size_inches(*size)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            canvas.draw()
+        renderer = canvas.get_renderer()
+        for axis in fig.axes:
+            box = axis.get_tightbbox(renderer)
+            assert fig.bbox.contains(*box.min) and fig.bbox.contains(*box.max)
+        side = ax.get_window_extent().width / 2**n
+        visible = [text for text in ax.texts if text.get_visible()]
+        assert all(text.get_window_extent(renderer).width <= side for text in visible)
+        if size[1] > 5:
+            assert ax.title.get_visible() and ax.xaxis.label.get_visible()
+            assert len(visible) == (4**n if n <= 3 else 0)
+
+
 def test_qsphere_marks_lit_points_and_hollow_dark_ones() -> None:
     tokens = tokens_for("dark")
     fig = Q.qsphere_figure(np.array([S, 0, 0, S], dtype=complex), tokens)

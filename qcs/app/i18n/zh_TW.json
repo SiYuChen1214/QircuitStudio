@@ -999,7 +999,7 @@
   "results.adv.note.city": "密度矩陣 ρ 的每個元素一根長條（左：實部，右：虛部）；位元數最多 4 個。純態的 ρ = |ψ⟩⟨ψ|。",
   "results.adv.note.hinton": "每個元素一個方塊：面積是 |ρᵢⱼ|，顏色是相位；位元數最多 5 個。",
   "results.adv.note.paulivec": "每個 Pauli 字串 P 的期望值 ⟨P⟩ = Tr(ρP)，字串的最左邊是 q0；位元數最多 5 個，太多根時只畫最大的 64 個。",
-  "results.adv.note.unitary": "電路的么正矩陣 U（結尾的測量不算）：底色深淺是 |uᵢⱼ|、顏色是相位；3 個位元以內會把複數寫在格子裡。位元數最多 5 個。",
+  "results.adv.note.unitary": "欄為輸入，列為輸出，q0 在最左。深淺代表 |uᵢⱼ|，顏色代表相位。指向方格查看複數值（最多 5 位元，略過末端測量）。",
   "results.adv.title.ket": "狀態向量",
   "results.adv.title.qsphere": "Q-sphere",
   "results.adv.title.city": "密度矩陣",
