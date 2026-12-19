@@ -57,8 +57,7 @@ def ctx(paths: AppPaths) -> AppContext:
     return context
 
 
-# 實測最慢的幾個測試（2026-11-26，`pytest --durations=40`：全套 2990 個測試共 2711 秒，
-# 這 10 個合計約 480 秒，佔 18%；那次機器同時在跑好幾組測試，數字比空閒時大，但排名可信）。
+# 依 pytest --durations=40 更新。註解秒數為當時的單機參考值，速度改善後要移回日常測試。
 # 標成 slow：日常改程式用 `pytest -m "not slow"` 跳過它們，commit 前仍然跑全套（預設就是全套）。
 # 用名單集中管理，而不是在每個測試上加 @pytest.mark.slow：它們散在很多檔案，
 # 之後重新量測時只要改這裡。名稱是測試函式名（不含參數）。
@@ -71,7 +70,6 @@ SLOW_TESTS = frozenset(
         "test_animation_objects_do_not_pile_up",  # 37 s
         "test_confirming_a_theme_card_changes_the_whole_ui",  # 35 s
         "test_switching_workspaces_repeatedly_with_the_inspector_open",  # 30 s
-        "test_a_good_stylesheet_has_no_error_for_every_builtin_theme",  # 25 s：每個內建主題都套一次
         "test_switching_with_the_event_loop_running_does_not_use_deleted_areas",  # 23 s
         "test_layout_survives_a_real_restart",  # 14 s：真的重新啟動一個行程
     }

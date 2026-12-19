@@ -16,9 +16,19 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import numpy as np
-from PySide6.QtCore import QEasingCurve, QEvent, QSize, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+)
 from PySide6.QtGui import QAction, QBrush, QColor, QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -151,6 +161,20 @@ def _teardown(disconnectors: list, insp: StepInspector) -> None:
         disconnect()
     insp.playing = False
     insp.set_active(False)
+
+
+@contextmanager
+def _fill_table(table: QTableWidget) -> Iterator[None]:
+    """填完一整頁再依內容調欄寬，避免每次 setItem 都重新量整張表的字型。"""
+    header = table.horizontalHeader()
+    with QSignalBlocker(table):
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        try:
+            yield
+        finally:
+            header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+            header.setStretchLastSection(True)
 
 
 class StepInspectorPanel(QWidget):
@@ -903,7 +927,7 @@ class StepInspectorPanel(QWidget):
             anim.stop()
             anim.deleteLater()
 
-    # 三頁 ---------------------------------------------------
+    # 結果分頁 ---------------------------------------------------
     def _render_page(self, page: str) -> None:
         if self.stack.currentIndex() != 1:
             return
@@ -911,14 +935,19 @@ class StepInspectorPanel(QWidget):
         if pair is None:
             return
         self._page_dirty[page] = False
-        {
+        render = {
             "metrics": self._render_metrics,
             "prob": self._render_prob,
             "phase": self._render_phase,
             "entangle": self._render_entangle,
             "checks": lambda _pair: self.checks_page.refresh(),
             "optimize": lambda _pair: self.optimize_page.refresh(),
-        }[page](pair)
+        }[page]
+        if page in ("metrics", "phase"):
+            with _fill_table(self.metrics if page == "metrics" else self.phase_table):
+                render(pair)
+        else:
+            render(pair)
 
     def _angle_unit(self) -> str:
         return self.ctx.settings.get("edit.angle_unit")
@@ -1159,11 +1188,7 @@ class StepInspectorPanel(QWidget):
         unit = self._angle_unit()
         lf, rt, d = pair.left, pair.right, pair.delta
         table = self.phase_table
-        table.blockSignals(True)
         table.setColumnCount(6)
-        # 欄是這時候才有的（建表時是 0 欄）：欄寬依內容，相位與機率看得到完整的值
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        table.horizontalHeader().setStretchLastSection(True)
         table.setHorizontalHeaderLabels(
             [
                 tr("inspect.col.state"),
@@ -1204,7 +1229,6 @@ class StepInspectorPanel(QWidget):
             self._phase_row = 0
         if self._phase_basis:
             table.selectRow(self._phase_row)
-        table.blockSignals(False)
         tokens = current_tokens(self.ctx)
         self.dial.set_colors(accent, tokens["color.text"], tokens["color.text-muted"])
         self._update_dial(animate=self._motion())

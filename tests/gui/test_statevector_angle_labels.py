@@ -18,8 +18,8 @@ def texts(fig) -> list[str]:
 
 
 @pytest.fixture
-def tokens(gui):
-    return gui.theme.tokens
+def tokens(themed):
+    return themed.theme.tokens
 
 
 def test_each_visible_bar_gets_its_angle_and_zero_amplitudes_get_none(tokens) -> None:

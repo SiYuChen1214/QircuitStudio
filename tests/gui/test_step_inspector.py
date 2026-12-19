@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QHeaderView
 
 from qcs.app.edits import AddOperation, RemoveOperations
 from qcs.app.step_inspector import READY, inspector_of
@@ -330,9 +330,18 @@ def test_phase_page_highlights_z_on_plus(gui, qtbot) -> None:
     assert table.item(2, 5).text() == "1.0000π"  # H 之後 Z：q0 = 1 的相位翻 π
     assert table.item(1, 5).text() == NA  # 振幅 0 的基底態：相位未定義，不是 0
     assert table.item(2, 5).background().color().alpha() > 0  # 相位差高亮
+    table.selectRow(2)
+    assert panel._phase_row == 2  # 批次填表後恢復選取訊號
     gui.ctx.settings.set("edit.angle_unit", "deg")
     panel._render_page("phase")
     assert table.item(2, 5).text() == "180.00°"
+    assert table.selectionModel().selectedRows()[0].row() == 2
+    assert not table.signalsBlocked()
+    assert table.horizontalHeader().sectionResizeMode(0) == QHeaderView.ResizeMode.ResizeToContents
+    assert table.horizontalHeader().stretchLastSection()
+    panel.insp.set_step(1)
+    assert table.item(2, 5).text() == NA  # 不能留下上一步的內容與高亮
+    assert table.item(2, 5).background().style() == Qt.BrushStyle.NoBrush
 
 
 def test_phase_is_na_for_mixed_and_undefined(gui, qtbot) -> None:
