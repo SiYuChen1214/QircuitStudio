@@ -398,7 +398,11 @@ class InspectorPanel(QWidget):
             item = layout.takeAt(i)
             if (widget := item.widget()) is not None:
                 # 選取已經改變。舊輸入框失焦時不能把 editingFinished 送到新閘。
-                widget.blockSignals(True)
+                for field in (widget, *widget.findChildren(QWidget)):
+                    field.blockSignals(True)
+                    # 延遲刪除期間，依名稱查找也只能取得新欄位。
+                    if field.objectName():
+                        field.setObjectName("")
                 widget.hide()
                 widget.deleteLater()
             elif item.layout() is not None:
