@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QToolButton, QVBoxLayout, QWidget
 
 from qcs.app.context import AppContext
 from qcs.gui.metrics import space
+from qcs.gui.ribbon_layout import hidden_setting_key
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.ribbon import ITEM_HEIGHT, Ribbon
 from qcs.gui.widgets.ribbon_icons import command_icon, glyph_icon
@@ -22,6 +23,15 @@ MODE_WORKSPACES = {
     "code": "builtin.code",
 }
 MODE_HEIGHT = ITEM_HEIGHT
+# 這些設定一改，功能區就要重建（ui.mode 換了，要用另一份隱藏清單、膠囊也要跟著亮）
+RIBBON_SETTINGS = (
+    "ribbon.custom",
+    "ribbon.mode",
+    "ribbon.hidden",
+    "ribbon.hidden.beginner",
+    "ui.mode",
+)
+UI_MODES = ("beginner", "research")  # 膠囊的兩段：入門、完整
 
 
 class ToolbarPanel(QWidget):
@@ -36,6 +46,7 @@ class ToolbarPanel(QWidget):
         self.setObjectName("ToolbarPanel")
         self._actions: dict = {}
         self.mode_control: SegmentedControl | None = None
+        self.ui_mode_control: SegmentedControl | None = None  # 入門｜完整 膠囊
         self.ribbon: Ribbon | None = None
         self._workspaces_disconnect = None
         self._column = QVBoxLayout(self)
@@ -45,11 +56,7 @@ class ToolbarPanel(QWidget):
         self._collapsed = False
         self._reserve = 124  # 視窗按鈕佔的寬度，由主視窗量好後設定
         ctx.settings.changed.connect(
-            lambda key: (
-                self.rebuild()
-                if key in ("ribbon.custom", "ribbon.mode") and self._actions
-                else None
-            )
+            lambda key: self.rebuild() if key in RIBBON_SETTINGS and self._actions else None
         )
         ctx.results.run_state_changed.connect(self.sync_run_state)
         theme = ctx.services.get("theme")
@@ -130,11 +137,24 @@ class ToolbarPanel(QWidget):
             segment.setFixedHeight(MODE_HEIGHT)
         self.mode_control.setToolTip(self.ctx.tr("toolbar.mode.tip"))
         self.mode_control.changed.connect(lambda key: self.ctx.run_command(f"view.workspace.{key}"))
+        # 入門｜完整 膠囊：介面模式（功能區顯示什麼、結果怎麼呈現），不是面板版面，所以放在工作區切換旁邊
+        ui_mode = str(self.ctx.settings.get("ui.mode"))
+        self.ui_mode_control = SegmentedControl(
+            [(key, self.ctx.tr(f"toolbar.ui_mode.{key}")) for key in UI_MODES],
+            ui_mode if ui_mode in UI_MODES else "research",
+            chip_gap=2,
+        )
+        self.ui_mode_control.setObjectName("ToolbarUiMode")
+        self.ui_mode_control.setFixedHeight(MODE_HEIGHT)
+        for segment in self.ui_mode_control._buttons.values():
+            segment.setFixedHeight(MODE_HEIGHT)
+        self.ui_mode_control.setToolTip(self.ctx.tr("toolbar.ui_mode.tip"))
+        self.ui_mode_control.changed.connect(lambda key: self.ctx.run_command(f"ui.mode.{key}"))
         self.ribbon = Ribbon(
             self.ctx,
             self._actions,
             leading=quick,
-            trailing=[self.mode_control],
+            trailing=[self.ui_mode_control, self.mode_control],
             icon_for=self._icon,
             glyph_for=self._glyph,
             mode=str(self.ctx.settings.get("ribbon.mode")),
@@ -142,6 +162,7 @@ class ToolbarPanel(QWidget):
             collapsed=self._collapsed,
             reserve=self._reserve,
             custom_ids=list(self.ctx.settings.get("ribbon.custom")),
+            hidden=list(self.ctx.settings.get(hidden_setting_key(ui_mode))),
         )
         self.ribbon.height_changed.connect(self._fix_height)
         self.ribbon.height_changed.connect(self.height_changed.emit)

@@ -272,6 +272,7 @@ RIBBON_TABS: tuple[Tab, ...] = (
 SETTINGS_MENU: tuple[str | None, ...] = (
     "settings.open",
     "ribbon.customize",
+    "ribbon.visibility",
     "ribbon.toggle_density",
     "settings.keymap",
     "settings.plugins",
@@ -289,3 +290,41 @@ SETTINGS_MENU: tuple[str | None, ...] = (
 HELP_MENU: tuple[str | None, ...] = ("help.about",)
 
 MINE_GROUP_KEY = "mine"  # 使用者自己挑的命令（設定 ribbon.custom），接在「常用」分頁最後面
+
+# ── 隱藏哪些按鈕（設定 ribbon.hidden）────────────────────────
+# 隱藏項目用路徑記：「分頁」「分頁/群組」「分頁/群組/按鈕」。群組名稱在不同分頁會重複
+# （例如「執行」同時在常用與模擬），所以一定要帶分頁；按鈕是命令 ID，下拉選單是它的 label_key。
+# 藏起來的只是功能區上的入口：命令還在，命令面板與快捷鍵照常能用（架構鐵則 5）。
+HIDDEN_SEPARATOR = "/"
+
+# 永遠不會被藏起來的命令，避免使用者把自己鎖在外面（執行不了、改不回來）
+PROTECTED_COMMANDS: frozenset[str] = frozenset({"sim.run", "ribbon.customize"})
+
+
+def hidden_setting_key(mode: str) -> str:
+    """這個介面模式（ui.mode）的隱藏清單存在哪個設定：完整模式沿用 ribbon.hidden，其他各有自己的。
+    各模式各記一份，切換模式時不會互相覆蓋使用者的自訂。"""
+    return "ribbon.hidden.beginner" if mode == "beginner" else "ribbon.hidden"
+
+
+def item_key(item: Item | MenuItem) -> str:
+    """按鈕在隱藏路徑裡的名字：一般按鈕是命令 ID，下拉選單是它的 label_key。"""
+    return item.command if isinstance(item, Item) else item.label_key
+
+
+def hidden_path(*parts: str) -> str:
+    return HIDDEN_SEPARATOR.join(parts)
+
+
+def is_item_hidden(hidden: frozenset[str], tab: str, group: str, item: Item | MenuItem) -> bool:
+    """這顆按鈕要不要藏：它自己、所在群組、所在分頁，任何一層被列進清單就藏。"""
+    if isinstance(item, Item) and item.command in PROTECTED_COMMANDS:
+        return False
+    return bool(
+        hidden
+        and (
+            tab in hidden
+            or hidden_path(tab, group) in hidden
+            or hidden_path(tab, group, item_key(item)) in hidden
+        )
+    )

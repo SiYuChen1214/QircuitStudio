@@ -45,6 +45,7 @@ from qcs.gui.ribbon_layout import (
     Item,
     MenuItem,
     Tab,
+    is_item_hidden,
 )
 from qcs.gui.widgets.focus_ring import FocusRingToolButton
 from qcs.gui.widgets.ribbon_icons import PanelIconMenu, glyph_for_command
@@ -435,6 +436,7 @@ class Ribbon(QWidget):
         current: str | None = None,
         collapsed: bool = False,
         custom_ids: list[str] | None = None,
+        hidden: list[str] | None = None,
         reserve: int = WINDOW_BUTTONS_RESERVE,
         mode: str = "full",
     ) -> None:
@@ -447,6 +449,8 @@ class Ribbon(QWidget):
         self.collapsed = collapsed
         self.mode = mode if mode in MODES else "full"
         self.custom_ids = list(custom_ids or [])
+        # 設定 ribbon.hidden：藏起來的分頁、群組、按鈕路徑（hidden_tabs 是另一回事：窄視窗收進「更多」的分頁）
+        self.hidden_paths = frozenset(hidden or [])
         self._tab_buttons: dict[str, QToolButton] = {}
         self.hidden_tabs: list[str] = []
         self._lifts: list[QWidget] = []  # 左右兩邊的東西各放在一個盒子裡（見 _lift）
@@ -517,6 +521,7 @@ class Ribbon(QWidget):
         self.collapse_button.clicked.connect(
             lambda _c=False: self.set_collapsed(not self.collapsed)
         )
+        row.addSpacing(space(self.ctx, 2))  # 原本用樣式表的 margin-left，會讓文字左右留白不對稱
         row.addWidget(self._lift(self.collapse_button))
         self._reserve = QWidget()  # 右上角浮著視窗按鈕，這裡讓出等寬的空位
         self._reserve.setFixedWidth(reserve)
@@ -560,7 +565,9 @@ class Ribbon(QWidget):
         return STRIP_COMPACT if self.mode == "compact" else STRIP_FULL
 
     def _resolve_tabs(self) -> list[Tab]:
-        """濾掉不存在的命令；自己挑的命令和沒被排進任何分頁的選單命令（外掛）接在「常用」後面。"""
+        """濾掉不存在的命令；自己挑的命令和沒被排進任何分頁的選單命令（外掛）接在「常用」後面。
+
+        使用者藏起來的按鈕照樣算「已放置」，不然它們會被當成沒人要的命令，掉進「常用」後面。"""
         known = set(self._actions)
         placed: set[str] = set()
         tabs: list[Tab] = []
@@ -569,16 +576,19 @@ class Ribbon(QWidget):
             for group in tab.groups:
                 items: list[Item | MenuItem] = []
                 for item in group.items:
+                    hide = is_item_hidden(self.hidden_paths, tab.key, group.key, item)
                     if isinstance(item, Item):
                         if item.command in known:
-                            items.append(item)
+                            if not hide:
+                                items.append(item)
                             placed.add(item.command)
                     else:
                         ids = self._expand(item.commands)
                         if ids:
-                            items.append(
-                                MenuItem(item.label_key, tuple(ids), item.glyph, item.large)
-                            )
+                            if not hide:
+                                items.append(
+                                    MenuItem(item.label_key, tuple(ids), item.glyph, item.large)
+                                )
                             placed.update(ids)
                 if items:
                     groups.append(Group(group.key, tuple(items)))
@@ -617,7 +627,11 @@ class Ribbon(QWidget):
             if cmd.in_menu and cmd.id in known and cmd.id not in placed:
                 by_category.setdefault(cmd.category, []).append(cmd.id)
         # 群組的 key 直接用分類的 i18n 鍵，顯示時 ribbon.group.* 找不到就退回分類名稱
-        groups += [Group(cat, tuple(Item(i) for i in ids)) for cat, ids in by_category.items()]
+        # 沒排進分頁的命令（模型、外掛）也聽隱藏清單的：路徑是「home/分類鍵」或「home/分類鍵/命令 ID」
+        for cat, ids in by_category.items():
+            shown = [i for i in ids if not is_item_hidden(self.hidden_paths, "home", cat, Item(i))]
+            if shown:
+                groups.append(Group(cat, tuple(Item(i) for i in shown)))
         return groups
 
     def _group_title(self, key: str) -> str:

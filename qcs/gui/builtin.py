@@ -132,6 +132,12 @@ def _open_ribbon_customize(ctx: CommandContext) -> None:
     RibbonCustomDialog(ctx.app, ctx.app.services.get("window")).exec()
 
 
+def _open_ribbon_visibility(ctx: CommandContext) -> None:
+    from qcs.gui.dialogs.ribbon_visibility_dialog import RibbonVisibilityDialog
+
+    RibbonVisibilityDialog(ctx.app, ctx.app.services.get("window")).exec()
+
+
 def _make_custom_gate(ctx: CommandContext) -> None:
     from PySide6.QtWidgets import QInputDialog
 
@@ -288,6 +294,25 @@ def _rename_register(ctx: CommandContext) -> None:
 
 def _workspace_manager(ctx: CommandContext):
     return ctx.app.services["workspaces"]
+
+
+def _set_ui_mode(mode: str):
+    """切換介面模式（入門／完整）：寫進設定，再把版面一起帶過去。不碰電路與專案檔。"""
+
+    def handler(ctx: CommandContext) -> None:
+        settings = ctx.app.settings
+        if settings.get("ui.mode") != mode:
+            settings.set("ui.mode", mode)
+        manager = ctx.app.services.get("workspaces")
+        if manager is not None:
+            manager.enter_mode(mode)
+
+    return handler
+
+
+def _toggle_ui_mode(ctx: CommandContext) -> None:
+    mode = "research" if ctx.app.settings.get("ui.mode") == "beginner" else "beginner"
+    _set_ui_mode(mode)(ctx)
 
 
 def _switch_workspace_n(n: int):
@@ -590,6 +615,11 @@ def register(api: PluginAPI) -> None:
         keywords=("ribbon", "customize", "toolbar", "自訂", "功能區", "工具列", "按鈕"),
     ))  # fmt: skip
     c.register(Command(
+        id="ribbon.visibility", title_key="cmd.ribbon.visibility", category="cat.settings",
+        handler=_open_ribbon_visibility,
+        keywords=("ribbon", "hide", "show", "visible", "顯示", "隱藏", "功能區", "按鈕", "分頁"),
+    ))  # fmt: skip
+    c.register(Command(
         id="app.restart", title_key="cmd.app.restart", category="cat.file",
         handler=_service("restart"), default_keys=("Ctrl+Shift+R",),
         keywords=("reset", "restart", "reload", "update", "重置", "重新啟動", "重開", "更新", "套用更新"),
@@ -667,6 +697,19 @@ def register(api: PluginAPI) -> None:
             keywords=("workspace", "mode", "layout", "工作區", "模式", "版面", "切換",
                       workspace_id),
         ))  # fmt: skip
+    # 介面模式：功能區右上角的「入門｜完整」膠囊走這些命令；其餘只放命令面板（in_menu=False）
+    for mode in ("beginner", "research"):
+        c.register(Command(
+            id=f"ui.mode.{mode}", title_key=f"cmd.ui.mode.{mode}", category="cat.view",
+            handler=_set_ui_mode(mode), in_menu=False,
+            keywords=("mode", "beginner", "learn", "research", "full", "studio", "模式", "入門",
+                      "完整", "學習", "研究", mode),
+        ))  # fmt: skip
+    c.register(Command(
+        id="ui.toggle_mode", title_key="cmd.ui.toggle_mode", category="cat.view",
+        handler=_toggle_ui_mode, in_menu=False,
+        keywords=("mode", "toggle", "beginner", "research", "模式", "切換", "入門", "完整"),
+    ))  # fmt: skip
     for view in BLOCH_VIEWS:
         c.register(Command(
             id=f"bloch.view.{view}", title_key=f"cmd.bloch.view.{view}", category="cat.view",
