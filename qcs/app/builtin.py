@@ -107,6 +107,15 @@ def _register_settings(api: PluginAPI) -> None:
         section=SECTION_GENERAL, hidden=True,
         tags=("ribbon", "custom", "toolbar", "功能區", "自訂", "工具列"),
     ))  # fmt: skip
+    # 功能區上藏起來的分頁、群組、按鈕（路徑清單，見 gui/ribbon_layout.py 的「隱藏」一節）。
+    # 預設是空清單：全部顯示，既有使用者的功能區不變
+    s.register(SettingSpec(
+        id="ribbon.hidden", type="list", default=[],
+        validator=lambda v: all(isinstance(path, str) for path in v),
+        title_key="setting.ribbon.hidden", description_key="setting.ribbon.hidden.desc",
+        section=SECTION_GENERAL, hidden=True,
+        tags=("ribbon", "hidden", "toolbar", "功能區", "隱藏", "顯示", "工具列"),
+    ))  # fmt: skip
     # 閘類別色：沒設定（reset）＝依主題自動產生
     for category in GATE_HUES:
         s.register(SettingSpec(

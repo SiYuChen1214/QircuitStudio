@@ -1804,5 +1804,13 @@
   "vqe.failed": "VQE 未完成：{reason}",
   "vqe.cancelled": "已取消。畫面保留目前最佳能量，但這不是完整結果。",
   "vqe.evaluations": "評估次數",
-  "vqe.plot_energy": "能量"
+  "vqe.plot_energy": "能量",
+  "setting.ribbon.hidden": "功能區隱藏的項目",
+  "setting.ribbon.hidden.desc": "功能區上藏起來的分頁、群組、按鈕（路徑清單，例如 analysis、sim/noise）。命令本身還在，命令面板與快捷鍵照常可用。",
+  "cmd.ribbon.visibility": "選擇功能區顯示的按鈕…",
+  "ribbon.visibility.title": "功能區顯示哪些按鈕",
+  "ribbon.visibility.hint": "打勾的會顯示在功能區上。藏起來的只是入口，命令面板（Ctrl+P）與快捷鍵照常能用。",
+  "ribbon.visibility.reset": "全部顯示（還原預設）",
+  "ribbon.visibility.locked": "這顆按鈕不能藏，避免功能區變得無法操作。",
+  "ribbon.short.ribbon.visibility": "顯示的按鈕"
 }

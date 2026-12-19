@@ -1010,7 +1010,8 @@ QToolButton#RibbonCollapse {
     border: none;
     border-radius: {{control.radius.sm}}px;  /* 按鈕高 22：半徑不能超過一半 */
     padding: 0 {{space.2}}px;
-    margin-left: {{space.2}}px;
+    /* 不用 margin-left：Qt 會把它算進內容區，「收合」左邊就比箭頭右邊多出一截（左右不對稱）。
+       和左邊控制項的距離改由功能區的版面間距負責（ribbon.py 加在收合鈕前面） */
 }
 QToolButton#RibbonCollapse:hover {
     background: {{glass.hover}};

@@ -47,7 +47,7 @@ class ToolbarPanel(QWidget):
         ctx.settings.changed.connect(
             lambda key: (
                 self.rebuild()
-                if key in ("ribbon.custom", "ribbon.mode") and self._actions
+                if key in ("ribbon.custom", "ribbon.mode", "ribbon.hidden") and self._actions
                 else None
             )
         )
@@ -142,6 +142,7 @@ class ToolbarPanel(QWidget):
             collapsed=self._collapsed,
             reserve=self._reserve,
             custom_ids=list(self.ctx.settings.get("ribbon.custom")),
+            hidden=list(self.ctx.settings.get("ribbon.hidden")),
         )
         self.ribbon.height_changed.connect(self._fix_height)
         self.ribbon.height_changed.connect(self.height_changed.emit)

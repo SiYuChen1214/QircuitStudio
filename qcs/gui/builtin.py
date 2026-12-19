@@ -132,6 +132,12 @@ def _open_ribbon_customize(ctx: CommandContext) -> None:
     RibbonCustomDialog(ctx.app, ctx.app.services.get("window")).exec()
 
 
+def _open_ribbon_visibility(ctx: CommandContext) -> None:
+    from qcs.gui.dialogs.ribbon_visibility_dialog import RibbonVisibilityDialog
+
+    RibbonVisibilityDialog(ctx.app, ctx.app.services.get("window")).exec()
+
+
 def _make_custom_gate(ctx: CommandContext) -> None:
     from PySide6.QtWidgets import QInputDialog
 
@@ -588,6 +594,11 @@ def register(api: PluginAPI) -> None:
         id="ribbon.customize", title_key="cmd.ribbon.customize", category="cat.settings",
         handler=_open_ribbon_customize,
         keywords=("ribbon", "customize", "toolbar", "自訂", "功能區", "工具列", "按鈕"),
+    ))  # fmt: skip
+    c.register(Command(
+        id="ribbon.visibility", title_key="cmd.ribbon.visibility", category="cat.settings",
+        handler=_open_ribbon_visibility,
+        keywords=("ribbon", "hide", "show", "visible", "顯示", "隱藏", "功能區", "按鈕", "分頁"),
     ))  # fmt: skip
     c.register(Command(
         id="app.restart", title_key="cmd.app.restart", category="cat.file",

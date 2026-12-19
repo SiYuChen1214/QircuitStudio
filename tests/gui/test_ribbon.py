@@ -488,3 +488,103 @@ def test_content_is_the_same_distance_from_the_top_and_bottom_outline(gui) -> No
             top - strip_top,
             strip_bottom - bottom,
         )
+
+
+# ── 隱藏功能區的分頁、群組、按鈕（設定 ribbon.hidden）────────────────────────
+
+
+def all_button_ids(rb) -> set[str]:
+    return {
+        b.property("commandId")
+        for page in rb._page_widgets.values()
+        for b in page.findChildren(RibbonButton)
+        if b.property("commandId")
+    }
+
+
+def test_nothing_is_hidden_by_default(gui) -> None:
+    assert gui.ctx.settings.get("ribbon.hidden") == []
+    assert "analysis" in ribbon(gui)._tab_buttons
+
+
+def test_hiding_a_tab_removes_it_and_its_buttons_do_not_leak_into_home(gui) -> None:
+    gui.ctx.settings.set("ribbon.hidden", ["analysis"])
+    rb = ribbon(gui)  # 設定一改，功能區就重建
+    assert "analysis" not in rb._tab_buttons
+    assert "compare.run" not in all_button_ids(rb)  # 沒有被丟進「常用」後面
+    assert "scan.run" not in all_button_ids(rb)
+    assert "file" in rb._tab_buttons and "sim" in rb._tab_buttons
+
+
+def test_hiding_a_group_keeps_the_rest_of_the_tab(gui) -> None:
+    gui.ctx.settings.set("ribbon.hidden", ["sim/noise"])
+    rb = ribbon(gui)
+    assert "sim" in rb._tab_buttons
+    ids = all_button_ids(rb)
+    assert "noise.add_rule" not in ids and "inspect.step_next" in ids
+
+
+def test_hiding_one_button_only_hides_that_path(gui) -> None:
+    gui.ctx.settings.set("ribbon.hidden", ["file/exchange/file.import_qasm"])
+    ids = all_button_ids(ribbon(gui))
+    assert "file.import_qasm" not in ids and "file.save" in ids
+
+
+def test_hidden_commands_still_exist_in_the_command_palette(gui) -> None:
+    gui.ctx.settings.set("ribbon.hidden", ["analysis"])
+    assert any(c.id == "compare.run" for c in gui.ctx.commands)
+
+
+def test_run_and_customize_can_never_be_hidden(gui) -> None:
+    gui.ctx.settings.set("ribbon.hidden", ["home", "sim", "home/run", "sim/run"])
+    ids = all_button_ids(ribbon(gui))
+    assert "sim.run" in ids and "ribbon.customize" in ids
+
+
+def test_unknown_hidden_paths_are_ignored(gui) -> None:
+    before = all_button_ids(ribbon(gui))
+    gui.ctx.settings.set("ribbon.hidden", ["no.such.tab", "file/no.group", "a/b/c"])
+    assert all_button_ids(ribbon(gui)) == before
+
+
+def test_visibility_dialog_saves_unchecked_paths_and_collapses_whole_tabs(gui) -> None:
+    from PySide6.QtCore import Qt
+
+    from qcs.gui.dialogs.ribbon_visibility_dialog import PATH_ROLE, RibbonVisibilityDialog
+
+    dialog = RibbonVisibilityDialog(gui.ctx)
+    for _tab, _group, leaf in dialog._leaves():
+        path = leaf.data(0, PATH_ROLE)
+        if path.startswith("analysis/") or path.startswith("sim/noise/"):
+            leaf.setCheckState(0, Qt.CheckState.Unchecked)
+    dialog.accept()
+    assert sorted(gui.ctx.settings.get("ribbon.hidden")) == ["analysis", "sim/noise"]
+
+    reopened = RibbonVisibilityDialog(gui.ctx)  # 再開一次：打勾狀態要和設定一致
+    unchecked = {
+        leaf.data(0, PATH_ROLE)
+        for _t, _g, leaf in reopened._leaves()
+        if leaf.checkState(0) == Qt.CheckState.Unchecked
+    }
+    assert any(p.startswith("analysis/") for p in unchecked)
+    assert not any(p.startswith("file/") for p in unchecked)
+    reopened.show_all()
+    reopened.accept()
+    assert gui.ctx.settings.get("ribbon.hidden") == []
+
+
+def test_visibility_dialog_keeps_protected_buttons_checked(gui) -> None:
+    from PySide6.QtCore import Qt
+
+    from qcs.gui.dialogs.ribbon_visibility_dialog import PATH_ROLE, RibbonVisibilityDialog
+
+    dialog = RibbonVisibilityDialog(gui.ctx)
+    for _tab, _group, leaf in dialog._leaves():  # 全部取消打勾：鎖住的兩顆還在
+        if leaf.flags() & Qt.ItemFlag.ItemIsUserCheckable:
+            leaf.setCheckState(0, Qt.CheckState.Unchecked)
+    dialog.accept()
+    ids = all_button_ids(ribbon(gui))
+    assert "sim.run" in ids
+    assert dialog.hidden_paths()  # 有存東西
+    assert all(not p.endswith("sim.run") for p in dialog.hidden_paths())
+    assert PATH_ROLE is not None
