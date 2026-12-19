@@ -1,27 +1,35 @@
-"""啟動時在背景載入 Qiskit。
-
-import qiskit 要花 1～3 秒，放在背景執行緒，主視窗就能先出現，狀態列再顯示「已就緒」。
-"""
+"""啟動畫面顯示後，在主執行緒載入 Qiskit。只有 Aer 可與介面並行載入。"""
 
 from __future__ import annotations
 
-import logging
+import threading
+from types import ModuleType
 
-from PySide6.QtCore import QThread, Signal
-
-log = logging.getLogger(__name__)
+from PySide6.QtCore import QThread
 
 
-class QiskitLoader(QThread):
-    ready = Signal(str, str)  # (qiskit 版本, aer 版本)
-    failed = Signal(str)
+def load_qiskit() -> ModuleType:
+    """讓原生模組的首次載入者存活到程式結束，包含離屏測試與截圖工具。"""
+    from importlib import import_module
+
+    # Qiskit 2.6.2 的 _accelerate 使用 mimalloc。首次載入的執行緒若提早結束，
+    # 後續建立電路時可能發生 Windows 0xC0000005。見 microsoft/mimalloc#1287。
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError("Qiskit 必須在主執行緒初始化")
+    return import_module("qiskit")
+
+
+class AerLoader(QThread):
+    """在 Qiskit 就緒後預載 Aer，失敗時由啟動畫面回報原因。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.error: BaseException | None = None
 
     def run(self) -> None:
-        try:
-            import qiskit
-            import qiskit_aer
+        from importlib import import_module
 
-            self.ready.emit(qiskit.__version__, qiskit_aer.__version__)
-        except Exception as exc:
-            log.exception("Qiskit 載入失敗")
-            self.failed.emit(str(exc))
+        try:
+            import_module("qiskit_aer")
+        except BaseException as exc:
+            self.error = exc

@@ -320,6 +320,12 @@ def test_model_qiskit_roundtrip(model):
 - 主題相容性逐個參數化，讓 pytest-xdist 可以分配工作，找出是哪個主題失敗。保留完整的主題集合，字型不支援時只標示受影響的個案。
 - 取樣和精確態可依任何順序完成。兩者都需要時，等 `ctx.result_state() == "valid"` 且 `ctx.results.statevector_revision == ctx.document.revision`。只有畫面的第一個欄位正確仍可能漏掉事件處理的例外，測試可用 `caplog` 檢查。
 
+#### 冷啟動與原生模組
+
+正式啟動、離屏工具和打包版自測都用 `qcs.gui.early.prepare_application()`。先顯示啟動畫面，再由主執行緒第一次載入 Qiskit 與 `qiskit._accelerate`，之後才並行載入 Aer 與介面。Qiskit 2.6.2 在 Windows 若由短命的執行緒先載入，該執行緒退出後，後續模擬可能發生 `0xC0000005`。相關背景見 [mimalloc 的上游修正](https://github.com/microsoft/mimalloc/commit/b92c116b67d0)。
+
+修改啟動順序或套件版本後，跑 `python -m pytest tests/gui/test_early_start.py tests/app/test_smoke.py`。其中一項會在全新的行程追蹤原生模組第一次載入的位置，避免已經載入的模組讓錯誤通過。不能只靠固定輪數判斷有沒有重現。
+
 #### 長時間穩定性與操作示範
 
 以下命令從專案根目錄執行。壓力測試預設跑 4 小時，每分鐘開始一輪，使用暫存設定與本機模擬。輸出檔必須尚未存在，可先用 `--minutes 2 --interval 5` 試跑。

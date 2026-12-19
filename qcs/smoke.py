@@ -53,6 +53,20 @@ def check_versions() -> str:
     )
 
 
+def check_startup() -> str:
+    """在任何量子運算之前走正式的預載路徑，避免只測到快取的模組。"""
+    from PySide6.QtWidgets import QApplication
+
+    from qcs.gui.early import prepare_application
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setStyle("Fusion")
+    prepare_application()
+    if not {"qiskit", "qiskit._accelerate", "qiskit_aer"} <= sys.modules.keys():
+        raise AssertionError("啟動後缺少 Qiskit 原生模組或 Aer")
+    return "主執行緒載入 Qiskit，Aer 和介面已就緒"
+
+
 def check_bell_simulation() -> str:
     """作業驗收的實驗：本機 Aer 的計數、雜訊保真度要和解析值一致。"""
     from qcs.core.analysis import probabilities
@@ -283,6 +297,9 @@ def check_main_window(temp_data: Path) -> str:
     try:
         window.show()
         app.processEvents()
+        window.show_engine_versions()
+        if not ctx.qiskit_ready:
+            raise AssertionError("主視窗未收到引擎就緒通知")
         missing = [pid for pid, *_ in PANELS if pid not in window.docking.docks]
         if missing:
             raise AssertionError(f"這些面板沒建出來：{missing}")
@@ -322,6 +339,7 @@ def run_smoke(out: Path | None = None) -> int:
         data = Path(tmp) / "data"
         checks: list[tuple[str, Check]] = [
             ("版本", check_versions),
+            ("啟動與引擎載入", check_startup),
             ("Bell 模擬（Aer 與解析值）", check_bell_simulation),
             ("工作行程（spawn）", check_worker_process),
             ("資源檔（語言、主題、樣式）", check_resources),

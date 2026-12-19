@@ -130,7 +130,7 @@ def run(argv: list[str] | None = None, early: EarlyStart | None = None) -> int:
     early.mark("shown")
     # 使用者說「有時候啟動很久」時，看這一行就知道慢在哪一段（matplotlib 重建字型快取會另外記一行）
     log.info("啟動耗時（秒）：%s", early.timeline_text())
-    window.start_background_loading()
+    window.show_engine_versions()
     splash.set_stage("done")
     splash.finish(window)
     # 上次沒有正常結束就會留著復原檔：在使用者開始操作之前問要不要復原（安全模式也一樣，電路是使用者的）

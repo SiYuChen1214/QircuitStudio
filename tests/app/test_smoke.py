@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED = {
     "版本",
+    "啟動與引擎載入",
     "Bell 模擬（Aer 與解析值）",
     "工作行程（spawn）",
     "資源檔（語言、主題、樣式）",
@@ -39,6 +40,7 @@ def test_smoke_passes_from_source(tmp_path: Path) -> None:
     assert report["ok"], report["failed"]
     assert done.returncode == 0
     assert {c["name"] for c in report["checks"]} == EXPECTED
+    assert [c["name"] for c in report["checks"]][:2] == ["版本", "啟動與引擎載入"]
     assert report["frozen"] is False
     detail = next(c["detail"] for c in report["checks"] if c["name"] == "主視窗與面板")
     assert all(step in detail for step in ("Bell", ".qcs", "PNG"))

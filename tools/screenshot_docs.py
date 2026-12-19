@@ -82,6 +82,7 @@ def boot(*, empty: bool = False) -> Env:
     from qcs.app.paths import AppPaths
     from qcs.app.startup import load_user_data
     from qcs.gui.app import build_context
+    from qcs.gui.early import prepare_application
     from qcs.gui.main_window import MainWindow
     from qcs.gui.theme.engine import ThemeEngine
     from tests.preset import apply_bell_noise_preset
@@ -92,6 +93,7 @@ def boot(*, empty: bool = False) -> Env:
     paths.ensure_dirs()
     app = QApplication.instance() or QApplication([])
     app.setStyle("Fusion")
+    prepare_application()
     ctx, host = build_context(paths, gui=True)
     load_user_data(ctx)
     ThemeEngine(app, ctx, watch=False).apply()
@@ -100,9 +102,8 @@ def boot(*, empty: bool = False) -> Env:
     window = MainWindow(ctx, restore_layout=False)
     window.resize(1360, 820)
     window.show()
-    window.start_background_loading()
+    window.show_engine_versions()
     env = Env(app, ctx, host, window)
-    wait_until(env, lambda: ctx.qiskit_ready, 90, "Qiskit 載入")
     if empty:
         return env
     apply_bell_noise_preset(ctx)

@@ -47,7 +47,7 @@
   - [x] `qcs.gui.docking`：QtAds 停靠框架＋面板註冊表，關閉程式時記住版面
   - [x] `qcs.app.plugins`：外掛探索與載入，內建功能也透過它註冊
   - [x] `qcs.app.i18n`：zh_TW 字串表
-  - [x] 啟動畫面；Qiskit 在背景載入
+  - [x] 啟動畫面與引擎預載。後續調整為由主執行緒首次載入 Qiskit，再並行載入 Aer 與介面。
 - [x] `main.py`、`tools\啟動.bat`
 
 ### 驗收標準

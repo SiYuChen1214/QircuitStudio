@@ -33,7 +33,7 @@ from qcs.gui.file_actions import FileController
 from qcs.gui.jobs.runner import JobRunner
 from qcs.gui.metrics import STATUS_GATES_MAX_WIDTH, STATUS_PROGRESS_WIDTH, space
 from qcs.gui.panels.experiment_card import stage_text
-from qcs.gui.startup import QiskitLoader
+from qcs.gui.startup import load_qiskit
 from qcs.gui.title_bar import EdgeResizer, TitleBar
 from qcs.gui.widgets.busy import BusyIndicator
 from qcs.gui.widgets.elided_label import ElidedLabel
@@ -126,15 +126,14 @@ class MainWindow(QMainWindow):
             lambda k: self._update_run_summary() if k.startswith("sim.") or k == "ui.mode" else None
         )
         self._update_status()
-        self._loader = QiskitLoader(self)
-        self._loader.ready.connect(self._on_qiskit_ready)
-        self._loader.failed.connect(
-            lambda _msg: self.qiskit_label.setText(ctx.tr("status.qiskit_failed"))
-        )
         self.qiskit_label.setText(ctx.tr("status.qiskit_loading"))
 
-    def start_background_loading(self) -> None:
-        self._loader.start()
+    def show_engine_versions(self) -> None:
+        """正式啟動與離屏工具都已預載引擎，直接取版本，避免再啟動短命執行緒。"""
+        qiskit = load_qiskit()
+        import qiskit_aer
+
+        self._on_qiskit_ready(qiskit.__version__, qiskit_aer.__version__)
 
     # ── 填滿螢幕（取代系統最大化）─────────────────────────
     filled = False
@@ -268,9 +267,6 @@ class MainWindow(QMainWindow):
         if inspector_runner is not None:  # 逐步檢視的背景計算：結束前一定要等它停下來
             inspector_runner.shutdown()
         self.runner.shutdown()
-        # Qiskit 還在背景載入時就關視窗，要等它結束，否則 Qt 會警告「QThread destroyed while running」
-        if self._loader.isRunning():
-            self._loader.wait(8000)
         try:
             self.save_layout()
             self.workspaces.flush_memory()
