@@ -1826,5 +1826,21 @@
   "toolbar.ui_mode.research": "Full",
   "toolbar.ui_mode.tip": "Interface mode: Beginner (simpler ribbon and panels) or Full (everything). Your circuit and project file are unaffected; switch any time.",
   "ribbon.visibility.mode.beginner": "Editing: the Beginner-mode ribbon",
-  "ribbon.visibility.mode.research": "Editing: the Full-mode ribbon"
+  "ribbon.visibility.mode.research": "Editing: the Full-mode ribbon",
+  "setting.updates.check": "Check for new package versions on startup",
+  "setting.updates.check.desc": "At most once a day, checks in the background whether qiskit, qiskit-aer, qiskit-ibm-runtime and PySide6 have newer versions. It only tells you; it never upgrades anything. It contacts PyPI (one public lookup, no personal data); turn it off if you prefer not to go online.",
+  "setting.updates.last_check": "Date of the last package-update check",
+  "cmd.help.check_updates": "Check for package updates",
+  "update.button": "{count} package update(s)",
+  "update.button.tip": "Click to see which packages have newer versions and the upgrade command",
+  "update.found": "{count} package(s) have newer versions; click the notice in the status bar",
+  "update.latest": "All core packages are up to date",
+  "update.failed": "Couldn't reach PyPI to check for updates (offline or timed out); try again later",
+  "update.packaged": "The packaged app ships fixed package versions; wait for a new release (GitHub Releases) to upgrade",
+  "update.title": "Package updates available",
+  "update.body": "{count} package(s) have newer versions (installed → latest):\n\n{lines}",
+  "update.how": "To upgrade, run this in a terminal in the project folder:\n\n{command}\n\nRestart afterwards, run the tests to make sure nothing broke, and update the pinned versions in requirements.txt too. Not upgrading is fine; your current versions keep working.",
+  "update.copy": "Copy upgrade command",
+  "cmd.workspace.leave_report": "Leave report screenshot mode",
+  "workspace.report.hint": "Report screenshot mode: press Esc to leave and go back to your workspace"
 }

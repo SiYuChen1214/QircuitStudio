@@ -33,6 +33,7 @@ from qcs.app.workspaces import (
     ALL_PANELS,
     BUILTINS,
     DEFAULT_WORKSPACE,
+    REPORT_WORKSPACE,
     BuiltinWorkspace,
     UserWorkspace,
 )
@@ -65,6 +66,8 @@ class WorkspaceManager:
         self._pending_memory: dict[str, dict[str, Any]] = {}
         # 進入入門模式前用的工作區：切回完整模式時回到那裡，不是一律「全面」
         self._before_beginner: str | None = None
+        # 報告截圖模式沒有功能區（畫面才乾淨），沒有按鈕可以切回去：記下從哪來，Esc 帶你回去
+        self._before_report: str | None = None
         self._memory_timer = QTimer(window)
         self._memory_timer.setSingleShot(True)
         self._memory_timer.timeout.connect(self.flush_memory)
@@ -88,6 +91,16 @@ class WorkspaceManager:
             self.window, self.ctx, self.docking.docks, saved=entry_id.startswith("user.")
         ):
             return self._switch(entry_id)
+
+    def leave_report(self) -> bool:
+        """離開報告截圖模式，回到進來之前的工作區（沒記到或已被刪掉就回預設的「全面」）。"""
+        if self.current != REPORT_WORKSPACE:
+            return False
+        target = self._before_report or DEFAULT_WORKSPACE
+        self._before_report = None
+        if not self.switch(target):
+            self.switch(DEFAULT_WORKSPACE)
+        return True
 
     def enter_mode(self, mode: str) -> None:
         """介面模式（ui.mode）換了，把版面一起帶過去。
@@ -267,6 +280,11 @@ class WorkspaceManager:
                 "workspace.switch",
                 ValueError(lmsg("gui.workspaces.02")),
             )
+        if entry_id == REPORT_WORKSPACE and self.current != REPORT_WORKSPACE:
+            self._before_report = self.current
+            notify = getattr(self.window, "notify_status", None)
+            if notify is not None:
+                notify("workspace.report.hint")
         self.current = entry_id
         self.changed.emit()
         return True
