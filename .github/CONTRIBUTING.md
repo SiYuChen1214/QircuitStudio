@@ -19,17 +19,28 @@ python -m venv .venv
 
 啟用 `.venv` 後，可用以下指令執行測試。
 
+先在 PowerShell 設定離屏介面與字型目錄，與 Windows CI 一致。
+
+```powershell
+$env:QT_QPA_PLATFORM = "offscreen"
+$env:QT_QPA_FONTDIR = "C:/Windows/Fonts"
+```
+
 | 用途 | 指令 |
 | --- | --- |
-| 快速測試（約 2 分鐘，不含 GUI） | `python -m pytest -m "not slow and not gui" -q` |
-| GUI 測試（需 Qt，以 PowerShell 離屏執行） | `$env:QT_QPA_PLATFORM="offscreen"; python -m pytest -m gui -q` |
+| 快速測試（不含 GUI） | `python -m pytest -m "not slow and not gui" -q` |
+| 入門模式、升級和匯出 | `python -m pytest -q tests/gui/test_ui_mode.py tests/gui/test_first_run.py tests/gui/test_gate_guidance.py tests/gui/test_beginner_results.py` |
+| 日常 GUI 測試 | `python -m pytest -m "gui and not slow" -q --durations=15` |
+| 全部 GUI 測試（含長測） | `python -m pytest -m gui -q` |
 | 全部測試 | `python -m pytest` |
 | Bell 態參考驗收測試（永遠不能壞） | `python -m pytest -m acceptance -v` |
 | 格式化與檢查 | `python -m ruff format .`、`python -m ruff check .` |
 | 打包成 exe（先關閉程式） | `python tools\build_exe.py` |
 | 檢查打包版是否完整 | `dist\QircuitStudio\QircuitStudio.exe --smoke --smoke-out 結果.json` |
 
-在 Linux/macOS 上，離屏 GUI 指令為 `QT_QPA_PLATFORM=offscreen python -m pytest -m gui -q`。`-m "not slow"` 仍包含所有 GUI 測試，依序跑要 1～2 小時；CI 用 pytest-xdist（`-n auto`）平行跑。
+CI 用 pytest-xdist 與兩組分片執行日常 GUI 測試。建議先在本機跑受影響的檔案，再視可用記憶體加上 `-n 2 --dist worksteal`。打包後用 `python -m pytest -m packaged -v` 驗證。測試環境的選擇和獨立長測見[測試指南](../docs/CONVENTIONS.md#選擇-gui-測試環境)。
+
+Linux/macOS 上可試用 `QT_QPA_PLATFORM=offscreen python -m pytest -m gui -q`，正式桌面版支援 Windows。
 
 ## 送出前
 
@@ -64,17 +75,26 @@ python -m venv .venv
 
 Activate `.venv` before running these test commands.
 
+Prepare the same offscreen Qt environment as Windows CI in PowerShell.
+
+```powershell
+$env:QT_QPA_PLATFORM = "offscreen"
+$env:QT_QPA_FONTDIR = "C:/Windows/Fonts"
+```
+
 | Purpose | Command |
 | --- | --- |
-| Quick tests (about 2 minutes, no GUI) | `python -m pytest -m "not slow and not gui" -q` |
-| GUI tests (requires Qt, offscreen in PowerShell) | `$env:QT_QPA_PLATFORM="offscreen"; python -m pytest -m gui -q` |
+| Quick tests without the GUI | `python -m pytest -m "not slow and not gui" -q` |
+| Beginner mode, upgrades and exports | `python -m pytest -q tests/gui/test_ui_mode.py tests/gui/test_first_run.py tests/gui/test_gate_guidance.py tests/gui/test_beginner_results.py` |
+| Routine GUI tests | `python -m pytest -m "gui and not slow" -q --durations=15` |
+| All GUI tests, including slow tests | `python -m pytest -m gui -q` |
 | All tests | `python -m pytest` |
 | Bell-state acceptance tests (must never break) | `python -m pytest -m acceptance -v` |
 | Format and lint | `python -m ruff format .`, `python -m ruff check .` |
 | Build the exe (close the app first) | `python tools\build_exe.py` |
 | Check the packaged build | `dist\QircuitStudio\QircuitStudio.exe --smoke --smoke-out result.json` |
 
-On Linux and macOS, run offscreen GUI tests with `QT_QPA_PLATFORM=offscreen python -m pytest -m gui -q`. The `-m "not slow"` selection still includes all GUI tests and takes 1–2 hours in a single process; CI runs it in parallel with pytest-xdist (`-n auto`).
+CI uses pytest-xdist across two GUI shards. Start with affected files locally and add `-n 2 --dist worksteal` if memory allows. After packaging, run `python -m pytest -m packaged -v`. On Linux and macOS, try `QT_QPA_PLATFORM=offscreen python -m pytest -m gui -q`. Windows is the supported desktop platform.
 
 ### Before submitting
 

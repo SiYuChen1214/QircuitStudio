@@ -58,6 +58,7 @@ def test_place_expand_and_delete_custom_gate(gui, monkeypatch) -> None:
     view = panel(gui, "circuit.canvas").findChild(CircuitView)
     view.drop_gate("custom:bellpair", 3, 1)  # 再放一個到 q1、q2
     assert ops(gui)[-1].qubits == (1, 2)
+    gui.ctx.qiskit_ready = True  # 引擎載入後也不能把複合閘當成內建 Qiskit 類別查詢
     assert "bellpair" in view.tooltip_for(ops(gui)[-1].id)
     gui.ctx.selection.set({ops(gui)[-1].id})
     assert gui.ctx.run_command("gate.expand_custom")

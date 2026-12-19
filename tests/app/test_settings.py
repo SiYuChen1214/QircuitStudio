@@ -1,9 +1,53 @@
 import json
+import os
 
 import pytest
 
 from qcs.app.registry import Registry
-from qcs.app.settings import Settings, SettingSpec, validate_value
+from qcs.app.settings import Settings, SettingSpec, validate_value, write_text
+
+
+@pytest.mark.parametrize("code", [5, 32, 33])
+def test_transient_windows_lock_retries_the_same_atomic_replacement(tmp_path, monkeypatch, code):
+    path = tmp_path / "settings.json"
+    path.write_text("old")
+    replace = os.replace
+    calls = []
+
+    def locked_once(src, dst):
+        calls.append(src)
+        assert path.read_text() == "old"
+        if len(calls) == 1:
+            exc = PermissionError("locked")
+            exc.winerror = code
+            raise exc
+        replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", locked_once)
+    write_text(path, "new")
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert path.read_text() == "new"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+@pytest.mark.parametrize(("code", "attempts"), [(5, 3), (123, 1)])
+def test_persistent_or_other_write_error_keeps_original(tmp_path, monkeypatch, code, attempts):
+    path = tmp_path / "settings.json"
+    path.write_text("old")
+    calls = []
+
+    def denied(src, dst):
+        calls.append(src)
+        exc = PermissionError("denied")
+        exc.winerror = code
+        raise exc
+
+    monkeypatch.setattr(os, "replace", denied)
+    with pytest.raises(PermissionError, match="denied"):
+        write_text(path, "new")
+    assert len(calls) == attempts
+    assert path.read_text() == "old"
+    assert not list(tmp_path.glob("*.tmp"))
 
 
 def make(path=None) -> Settings:

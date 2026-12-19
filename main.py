@@ -27,7 +27,7 @@ if __name__ == "__main__":
             out = Path(sys.argv[sys.argv.index("--smoke-out") + 1])
         sys.exit(run_smoke(out))
 
-    # 啟動畫面出現後才匯入介面依賴；Qiskit/Aer 與介面並行載入。
+    # 先畫啟動畫面，在主執行緒載入 Qiskit，再讓 Aer 與介面並行載入。
     from qcs.gui.early import begin, prepare_application
 
     early = begin()

@@ -92,7 +92,7 @@ testpaths = ["tests"]
 markers = [
   "reference: 和 Qiskit 原生結果比對",
   "acceptance: 作業驗收標準",
-  "slow: 特別慢的測試（名單在 tests/conftest.py 的 SLOW_TESTS，實測前 10 名）",
+  "slow: 執行較久的測試",
   "gui: 需要 Qt 的測試",
 ]
 ```
@@ -103,15 +103,23 @@ markers = [
 
 | 用途 | 指令 |
 | --- | --- |
-| 快速測試（約 2900 項、約 2 分鐘，不含 GUI） | `python -m pytest -m "not slow and not gui" -q` |
-| GUI 測試（約 1705 項，需 Qt，以 PowerShell 離屏執行） | `$env:QT_QPA_PLATFORM="offscreen"; python -m pytest -m gui -q` |
-| 全部測試（4642 項） | `python -m pytest` |
+| 快速測試（不含 GUI） | `python -m pytest -m "not slow and not gui" -q` |
+| 入門模式與升級 | `python -m pytest -q tests/gui/test_ui_mode.py tests/gui/test_first_run.py tests/gui/test_gate_guidance.py tests/gui/test_beginner_results.py` |
+| 日常 GUI 測試（需 Qt） | `python -m pytest -m "gui and not slow" -q --durations=15` |
+| GUI 測試含記憶體長測 | `python -m pytest -m gui -q` |
+| 全部測試 | `python -m pytest` |
 | 只跑作業驗收 | `pytest -m acceptance -v` |
 | 只跑上次失敗的 | `pytest --lf` |
 
 #### Windows 離屏測試的字型
 
-在 PowerShell 跑介面或整套測試前，先設 `$env:QT_QPA_FONTDIR = 'C:/Windows/Fonts'`。
+在 PowerShell 跑介面或整套測試前，先用與 CI 相同的設定。
+
+```powershell
+$env:QT_QPA_PLATFORM = "offscreen"
+$env:QT_QPA_FONTDIR = "C:/Windows/Fonts"
+```
+
 Qt 的 offscreen 外掛透過 FreeType 載入字型。長時間測試累積許多字型後，可能用完 Windows C 執行階段預設的 512 條檔案串流；此時後備字型載入失敗，pytest-qt 會保留每一筆警告。「逐步檢視」反覆量表格欄寬時，這些記錄也會計入記憶體成長。
 
 `tests/gui/conftest.py` 僅在 Windows 的 offscreen 測試行程內把串流容量調至至少 2048。這不改系統設定、正式程式或 Windows 原生畫面測試，也不關閉警告擷取。記憶體測試仍逐項檢查 8 MiB、1,500 個物件、圖表座標軸和時間軸快取上限。
@@ -299,13 +307,36 @@ def test_model_qiskit_roundtrip(model):
 
 #### 全套測試要跑多久
 
-全套有 4642 項測試。快速測試約需 2 分鐘，適合日常開發。`-m "not slow"` 仍包含所有 GUI 測試，一個行程依序跑要 1～2 小時；CI 用 pytest-xdist 平行跑（見下）。
-
-實測全套耗時：17 分鐘（2026-11-25）、30 分鐘（同一天稍晚）、45 分鐘（2026-11-26，機器上同時有 8 個 pytest 行程）。同時在跑的測試組數越多，耗時越長。所以：
+測試數量隨參數化與外掛變動，可用 `python -m pytest --collect-only -q` 查目前清單。要比較改動前後的耗時，兩次都固定 Python 版本、檔案清單、字型與行程數，記下測試數和 `--durations=40` 的輸出。單檔速度不能直接推算整條 CI。
 
 - **同一台機器上一次只跑一組全套測試。** 同時跑好幾組，每組都會慢好幾倍，還會吃掉 Windows 的「提交記憶體」上限（RAM 加分頁檔；每個 Qiskit＋Qt 的行程都要預訂不少），嚴重時整個工作階段會當掉。
 - 平行跑（pytest-xdist）：**CI 有啟用**（`-n auto`，CI 機器是全新的虛擬機，沒有本機的提交記憶體問題），GUI 測試用 `--shard 1/2`、`--shard 2/2` 分給兩台機器同時跑（`tests/conftest.py`，依測試名稱的雜湊分，兩份合起來正好是全部），不含 GUI 的測試只在第 1 台跑。**本機預設不平行**；要用就加 `-n 2` 之類，先看「提交記憶體」還剩多少。平行時每個行程用自己的暫存資料夾（`tests/conftest.py`）。
 - 要找出現在最慢的測試：`pytest --durations=40`。
+
+#### 選擇 GUI 測試環境
+
+- 純設定、搜尋和命令邏輯先用 `ctx`。只需要真實字型、樣式、對話框或單一元件時用 `themed`，以 `qtbot.addWidget` 登記自建視窗。避免讓單一元件測試為每個主題重建整個主視窗。
+- 跨面板、快捷鍵、儲存版面、切換模式與模擬流程用 `gui`。需要驗證升級時，用相同的暫存資料目錄重開。分別檢查畫面、儲存資料及結果的版本。
+- 主題相容性逐個參數化，讓 pytest-xdist 可以分配工作，找出是哪個主題失敗。保留完整的主題集合，字型不支援時只標示受影響的個案。
+- 取樣和精確態可依任何順序完成。兩者都需要時，等 `ctx.result_state() == "valid"` 且 `ctx.results.statevector_revision == ctx.document.revision`。只有畫面的第一個欄位正確仍可能漏掉事件處理的例外，測試可用 `caplog` 檢查。
+
+#### 冷啟動與原生模組
+
+正式啟動、離屏工具和打包版自測都用 `qcs.gui.early.prepare_application()`。先顯示啟動畫面，再由主執行緒第一次載入 Qiskit 與 `qiskit._accelerate`，之後才並行載入 Aer 與介面。Qiskit 2.6.2 在 Windows 若由短命的執行緒先載入，該執行緒退出後，後續模擬可能發生 `0xC0000005`。相關背景見 [mimalloc 的上游修正](https://github.com/microsoft/mimalloc/commit/b92c116b67d0)。
+
+修改啟動順序或套件版本後，跑 `python -m pytest tests/gui/test_early_start.py tests/app/test_smoke.py`。其中一項會在全新的行程追蹤原生模組第一次載入的位置，避免已經載入的模組讓錯誤通過。不能只靠固定輪數判斷有沒有重現。
+
+#### 長時間穩定性與操作示範
+
+以下命令從專案根目錄執行。壓力測試預設跑 4 小時，每分鐘開始一輪，使用暫存設定與本機模擬。輸出檔必須尚未存在，可先用 `--minutes 2 --interval 5` 試跑。
+
+```powershell
+python -m tools.stress_gui --minutes 240 --interval 60 --output gui-stress.csv
+python tools/screenshot_docs.py beginner
+python -m tools.record_bell
+```
+
+每輪依序切換主題與工作區、編輯並復原 Bell 電路、模擬、逐步播放、掃描雙位元雜訊與執行單位元 Z 的 VQE。程式對照解析保真度與基態能量，發生例外或逾時即停止，保留先前的 CSV。每輪完成後記錄主程式常駐與私人記憶體、子行程數與常駐記憶體、執行緒、Qt 元件數和誤差。在 Windows 比較暖機後各時段的中位數與趨勢，另檢查元件、子行程有沒有持續增加。這些是輪次結束時的樣本，不含運算中的瞬時峰值。
 
 #### 測試要穩定
 

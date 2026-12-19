@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication
 
 from qcs.app.paths import resolve_paths
 from qcs.gui.app import build_context
+from qcs.gui.early import prepare_application
 from qcs.gui.main_window import MainWindow
 from qcs.gui.theme.engine import ThemeEngine
 from tests.preset import apply_bell_noise_preset
@@ -26,17 +27,14 @@ def main(stage: str) -> None:
     paths = resolve_paths(program=Path(tempfile.mkdtemp()))
     app = QApplication([])
     app.setStyle("Fusion")
+    prepare_application()
     ctx, _ = build_context(paths, gui=True)
     ThemeEngine(app, ctx).apply()
     window = MainWindow(ctx, restore_layout=False)
     window.resize(1360, 820)
     window.show()
     app.processEvents()
-    window.start_background_loading()  # 正式啟動時由 app.py 呼叫，截圖腳本要自己呼叫
-    deadline = time.time() + 60
-    while not ctx.qiskit_ready and time.time() < deadline:  # 等 Qiskit 在背景載入完
-        app.processEvents()
-        time.sleep(0.05)
+    window.show_engine_versions()
     if stage != "phase0":
         ctx.run_command("template.load.bell.phi_plus")
         apply_bell_noise_preset(ctx)

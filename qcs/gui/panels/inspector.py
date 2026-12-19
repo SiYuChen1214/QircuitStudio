@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -37,6 +38,7 @@ from qcs.app.edits import (
 from qcs.core.expr import ExprError, evaluate
 from qcs.core.gates import GATES
 from qcs.core.gates.custom import is_custom
+from qcs.core.gates.matrix import can_show_matrix, format_matrix, operation_matrix
 from qcs.core.model.circuit import MAX_CLBITS
 from qcs.gui.metrics import INSPECTOR_SLIDER_MIN_WIDTH, space
 from qcs.gui.motion import enter
@@ -216,6 +218,14 @@ class InspectorPanel(QWidget):
         self.extra_box.setSpacing(space(self.ctx, 2))
         gate_layout.addLayout(self.extra_box)
         gate_layout.addWidget(self.error)
+        self.matrix_toggle = QCheckBox(ctx.tr("inspector.show_matrix"))
+        self.matrix_toggle.setObjectName("InspectorShowMatrix")
+        self.matrix_toggle.setToolTip(ctx.tr("inspector.matrix_tip"))
+        self.matrix_toggle.clicked.connect(lambda: ctx.run_command("view.toggle_gate_matrices"))
+        gate_layout.addWidget(self.matrix_toggle)
+        self.matrix_text: QPlainTextEdit | None = None
+        self._matrix_box = QVBoxLayout()
+        gate_layout.addLayout(self._matrix_box)
         v.addWidget(gate_section)
 
         # ── 具名參數 ──
@@ -252,6 +262,7 @@ class InspectorPanel(QWidget):
         ctx.document.changed.connect(lambda _rev: self.refresh())
         ctx.selection.changed.connect(self.refresh)
         ctx.settings.changed.connect(self._on_setting_changed)
+        ctx.qiskit_ready_changed.connect(self._refresh_matrix)
         self.refresh()
 
     # ── 角度單位 ───────────────────────────────────────
@@ -263,6 +274,9 @@ class InspectorPanel(QWidget):
         self.ctx.settings.set("edit.angle_unit", self.unit_box.currentData())
 
     def _on_setting_changed(self, key: str) -> None:
+        if key in ("ui.mode", "ui.beginner_matrices"):
+            self._refresh_matrix()
+            return
         if key != "edit.angle_unit":
             return
         self.unit_box.blockSignals(True)
@@ -283,7 +297,38 @@ class InspectorPanel(QWidget):
 
     def refresh(self) -> None:
         self._refresh_gate()
+        self._refresh_matrix()
         self._refresh_variables()
+
+    def _refresh_matrix(self) -> None:
+        # 具名參數可能改值，但閘的參數文字沒變。即使輸入框不用重建，矩陣仍要重算。
+        ctx = self.ctx
+        model = ctx.document.model
+        op = self._selected_op() if ctx.settings.get("ui.mode") == "beginner" else None
+        available = op is not None and ctx.qiskit_ready and can_show_matrix(model, op)
+        self.matrix_toggle.setVisible(available)
+        self.matrix_toggle.setChecked(ctx.settings.get("ui.beginner_matrices"))
+        matrix = (
+            operation_matrix(model, op) if available and self.matrix_toggle.isChecked() else None
+        )
+        if matrix is None:
+            if self.matrix_text is not None:
+                self.matrix_text.hide()
+            return
+        if self.matrix_text is None:
+            self.matrix_text = QPlainTextEdit()
+            self.matrix_text.setObjectName("InspectorMatrix")
+            self.matrix_text.setAccessibleName(ctx.tr("canvas.matrix"))
+            self.matrix_text.setReadOnly(True)
+            self.matrix_text.setProperty("qcsRole", "code")
+            self.matrix_text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+            self.matrix_text.setToolTip(ctx.tr("inspector.matrix_tip"))
+            self._matrix_box.addWidget(self.matrix_text)
+        self.matrix_text.setPlainText(format_matrix(matrix))
+        self.matrix_text.show()
+        self.matrix_text.setFixedHeight(
+            self.matrix_text.fontMetrics().lineSpacing() * len(matrix) + space(ctx, 8)
+        )
 
     def _refresh_gate(self) -> None:
         op = self._selected_op()
@@ -298,11 +343,8 @@ class InspectorPanel(QWidget):
         if key == self._shown:
             return  # 沒變：不要重建，免得打字打到一半被打斷
         self._shown = key
-        for i in reversed(range(self.param_grid.count())):
-            item = self.param_grid.takeAt(i)
-            if item.widget() is not None:
-                item.widget().deleteLater()
-        self._clear_extras()
+        self._clear_fields(self.param_grid)
+        self._clear_fields(self.extra_box)
         self._validate_timer.stop()
         self.edits = []
         self.error.hide()
@@ -351,16 +393,20 @@ class InspectorPanel(QWidget):
             self.edits.append(edit)
 
     # ── 測量目標、位元數、條件 ──────────────────────────
-    def _clear_extras(self) -> None:
-        def clear(layout) -> None:
-            for i in reversed(range(layout.count())):
-                item = layout.takeAt(i)
-                if item.widget() is not None:
-                    item.widget().deleteLater()
-                elif item.layout() is not None:
-                    clear(item.layout())
-
-        clear(self.extra_box)
+    def _clear_fields(self, layout) -> None:
+        for i in reversed(range(layout.count())):
+            item = layout.takeAt(i)
+            if (widget := item.widget()) is not None:
+                # 選取已經改變。舊輸入框失焦時不能把 editingFinished 送到新閘。
+                for field in (widget, *widget.findChildren(QWidget)):
+                    field.blockSignals(True)
+                    # 延遲刪除期間，依名稱查找也只能取得新欄位。
+                    if field.objectName():
+                        field.setObjectName("")
+                widget.hide()
+                widget.deleteLater()
+            elif item.layout() is not None:
+                self._clear_fields(item.layout())
 
     def _spin(self, low: int, high: int, value: int, name: str) -> QSpinBox:
         spin = QSpinBox()
@@ -460,6 +506,7 @@ class InspectorPanel(QWidget):
         if list(variables) != list(self.rows):
             for row in self.rows.values():
                 self.var_box.removeWidget(row)
+                row.hide()
                 row.deleteLater()
             self.rows = {}
             for name, value in variables.items():

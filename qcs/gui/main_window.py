@@ -33,7 +33,7 @@ from qcs.gui.file_actions import FileController
 from qcs.gui.jobs.runner import JobRunner
 from qcs.gui.metrics import STATUS_GATES_MAX_WIDTH, STATUS_PROGRESS_WIDTH, space
 from qcs.gui.panels.experiment_card import stage_text
-from qcs.gui.startup import QiskitLoader
+from qcs.gui.startup import load_qiskit
 from qcs.gui.title_bar import EdgeResizer, TitleBar
 from qcs.gui.widgets.busy import BusyIndicator
 from qcs.gui.widgets.elided_label import ElidedLabel
@@ -87,7 +87,7 @@ class MainWindow(QMainWindow):
         # 功能區展開／收合：停靠區的高度要跟著變（視窗還沒顯示時由預設比例處理）
         self.toolbar.outline_changed.connect(self.docking.refresh_toolbar_outline)
         self.toolbar.height_changed.connect(
-            lambda: self.isVisible() and QTimer.singleShot(0, self, self.docking.fit_toolbar_height)
+            lambda: self.isVisible() and QTimer.singleShot(0, self, self._fit_toolbar)
         )
         self._size_defaults_on_show = True  # 預設版面的欄寬要等視窗真的顯示、有實際大小才能算
         if restore_layout:
@@ -103,6 +103,10 @@ class MainWindow(QMainWindow):
             # 上次的版面照原樣還原，不動使用者自己選的分頁
             self.docking.show_primary_result()
         self.workspaces.infer_current()  # 預設版面（全部打開）就是「全面」；還原的版面也對一下
+        if self._size_defaults_on_show and ctx.settings.get("ui.mode") == "beginner":
+            # 首次選完模式後若未正常關閉，設定可能比上次版面早一步存好。
+            self.workspaces.enter_mode("beginner")
+            self._size_defaults_on_show = False  # 不用全面工作區的比例蓋掉入門版面
         ctx.error_occurred.connect(self.show_error)
         theme = ctx.services.get("theme")
         if (
@@ -119,18 +123,17 @@ class MainWindow(QMainWindow):
         ctx.results.run_state_changed.connect(self._update_run_state)
         ctx.document.changed.connect(self._update_run_summary)
         ctx.settings.changed.connect(
-            lambda k: self._update_run_summary() if k.startswith("sim.") else None
+            lambda k: self._update_run_summary() if k.startswith("sim.") or k == "ui.mode" else None
         )
         self._update_status()
-        self._loader = QiskitLoader(self)
-        self._loader.ready.connect(self._on_qiskit_ready)
-        self._loader.failed.connect(
-            lambda _msg: self.qiskit_label.setText(ctx.tr("status.qiskit_failed"))
-        )
         self.qiskit_label.setText(ctx.tr("status.qiskit_loading"))
 
-    def start_background_loading(self) -> None:
-        self._loader.start()
+    def show_engine_versions(self) -> None:
+        """正式啟動與離屏工具都已預載引擎，直接取版本，避免再啟動短命執行緒。"""
+        qiskit = load_qiskit()
+        import qiskit_aer
+
+        self._on_qiskit_ready(qiskit.__version__, qiskit_aer.__version__)
 
     # ── 填滿螢幕（取代系統最大化）─────────────────────────
     filled = False
@@ -185,6 +188,11 @@ class MainWindow(QMainWindow):
         # 左右兩邊的東西比分頁抬高一點（見 Ribbon._lift），視窗按鈕和它們同一條中線
         center = row.mapTo(self, row.rect().center()).y() + ribbon.item_center_offset()
         return center - bar.buttons["min"].geometry().center().y()
+
+    def _fit_toolbar(self) -> None:
+        self.docking.fit_toolbar_height()
+        # 切換模式重建功能區時，等新分頁列排好再對齊視窗按鈕。
+        self._place_title_bar()
 
     def _place_title_bar(self) -> None:
         bar = self.title_bar
@@ -259,9 +267,6 @@ class MainWindow(QMainWindow):
         if inspector_runner is not None:  # 逐步檢視的背景計算：結束前一定要等它停下來
             inspector_runner.shutdown()
         self.runner.shutdown()
-        # Qiskit 還在背景載入時就關視窗，要等它結束，否則 Qt 會警告「QThread destroyed while running」
-        if self._loader.isRunning():
-            self._loader.wait(8000)
         try:
             self.save_layout()
             self.workspaces.flush_memory()
@@ -374,22 +379,29 @@ class MainWindow(QMainWindow):
             self.run_label.setText("")
             return
         label = {"running": "running", "stale": "stale"}.get(state, "completed")
-        self.run_label.setText(
-            ctx.tr(
-                "status.run_summary",
-                qubits=result.num_qubits,
-                depth=result.depth,
-                shots=result.shots,
-                mode=ctx.tr(
-                    "status.run_summary.noisy"
-                    if result.noise_enabled
-                    else "status.run_summary.ideal"
-                ),
-                seed=result.seed,
-                time=time.strftime("%H:%M:%S", time.localtime(result.finished_at)),
-                state=ctx.tr(f"status.run_summary.{label}"),
-            )
+        mode = ctx.tr(
+            "status.run_summary.noisy" if result.noise_enabled else "status.run_summary.ideal"
         )
+        state_text = ctx.tr(f"status.run_summary.{label}")
+        summary = ctx.tr(
+            "status.run_summary",
+            qubits=result.num_qubits,
+            depth=result.depth,
+            shots=result.shots,
+            mode=mode,
+            seed=result.seed,
+            time=time.strftime("%H:%M:%S", time.localtime(result.finished_at)),
+            state=state_text,
+        )
+        beginner = ctx.settings.get("ui.mode") == "beginner"
+        self.run_label.setText(
+            ctx.tr("status.run_summary.beginner", mode=mode, state=state_text)
+            if beginner
+            else summary
+        )
+        if beginner:
+            # ElidedLabel.setText 會同步更新提示，必須在它之後再放入完整數據。
+            self.run_label.setToolTip(summary)
 
     def _update_run_state(self) -> None:
         r = self.ctx.results

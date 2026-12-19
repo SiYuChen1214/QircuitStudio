@@ -21,7 +21,10 @@ import time
 import traceback
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from qcs.gui.main_window import MainWindow
 
 Check = Callable[[], str]  # 回傳一句「看到了什麼」；不通過就丟例外
 
@@ -48,6 +51,20 @@ def check_versions() -> str:
             *(f"{n} {_version(n)}" for n in names),
         ]
     )
+
+
+def check_startup() -> str:
+    """在任何量子運算之前走正式的預載路徑，避免只測到快取的模組。"""
+    from PySide6.QtWidgets import QApplication
+
+    from qcs.gui.early import prepare_application
+
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    app.setStyle("Fusion")
+    prepare_application()
+    if not {"qiskit", "qiskit._accelerate", "qiskit_aer"} <= sys.modules.keys():
+        raise AssertionError("啟動後缺少 Qiskit 原生模組或 Aer")
+    return "主執行緒載入 Qiskit，Aer 和介面已就緒"
 
 
 def check_bell_simulation() -> str:
@@ -206,6 +223,57 @@ def check_keyring() -> str:
     return f"keyring 後端：{name}"
 
 
+def _check_bell_workflow(window: MainWindow, folder: Path) -> None:
+    """透過正式命令走一次 README 的流程，只有檔案選擇器改用測試路徑。"""
+    from PySide6.QtCore import QEventLoop, QTimer
+    from PySide6.QtGui import QImage
+
+    from qcs.gui.export import ExportOptions, export_figures
+
+    ctx, files = window.ctx, window.files
+    if not ctx.run_command("ui.mode.beginner") or not ctx.run_command(
+        "template.load.bell.phi_plus"
+    ):
+        raise AssertionError("無法切換入門模式或載入 Bell 範本")
+    if window.workspaces.current != "builtin.beginner":
+        raise AssertionError("沒有切到入門工作區")
+    snapshot = ctx.document.model.snapshot()
+    if [op.gate for op in ctx.document.model.operations] != ["h", "cx"]:
+        raise AssertionError("Bell 範本的閘不正確")
+    project = folder / "Bell 測試.qcs"
+    files.pick_save_path = lambda *_args, **_kwargs: project
+    if not files.save():
+        raise AssertionError("無法儲存專案")
+    files.new()
+    files.open(project)
+    if ctx.project_path != project or ctx.document.model.snapshot() != snapshot:
+        raise AssertionError("重新開啟的電路與儲存前不同")
+
+    if not ctx.run_command("sim.run"):
+        raise AssertionError("無法執行模擬")
+    if ctx.results.running:
+        loop = QEventLoop()
+        disconnect = ctx.results.run_state_changed.connect(
+            lambda: loop.quit() if not ctx.results.running else None
+        )
+        try:
+            QTimer.singleShot(120_000, loop, loop.quit)
+            loop.exec()
+        finally:
+            disconnect()
+    if ctx.result_state() != "valid":
+        raise AssertionError(f"模擬未完成或結果失效（{ctx.result_state()}）")
+    result = ctx.results.result
+    counts = result.bases["Z"].ideal_counts
+    if set(counts) != {"00", "11"} or sum(counts.values()) != result.shots:
+        raise AssertionError(f"開檔後理想計數不對：{counts}")
+    figures = export_figures(ctx, ExportOptions(("circuit_own", "hist_z"), dpi=96, folder=folder))
+    if len(figures) != 2 or any(QImage(str(path)).isNull() for path in figures):
+        raise AssertionError("電路或直方圖的 PNG 無法讀回")
+    if not ctx.run_command("ui.mode.research") or ctx.document.model.snapshot() != snapshot:
+        raise AssertionError("切回完整模式時電路沒有保留")
+
+
 def check_main_window(temp_data: Path) -> str:
     """離屏（offscreen）建立完整的主視窗：所有面板都建得起來、主題套得上、Bell 範本載得進去。"""
     from PySide6.QtWidgets import QApplication
@@ -229,12 +297,16 @@ def check_main_window(temp_data: Path) -> str:
     try:
         window.show()
         app.processEvents()
+        window.show_engine_versions()
+        if not ctx.qiskit_ready:
+            raise AssertionError("主視窗未收到引擎就緒通知")
         missing = [pid for pid, *_ in PANELS if pid not in window.docking.docks]
         if missing:
             raise AssertionError(f"這些面板沒建出來：{missing}")
         if not theme.stylesheet:
             raise AssertionError("樣式表是空的")
-        return f"主視窗建立完成，{len(PANELS)} 個面板都在"
+        _check_bell_workflow(window, temp_data)
+        return f"{len(PANELS)} 個面板，Bell 範本、.qcs 存取、模擬、PNG 匯出與模式切換通過"
     finally:
         window.files.prompt_unsaved = lambda: "discard"
         window.close()
@@ -267,6 +339,7 @@ def run_smoke(out: Path | None = None) -> int:
         data = Path(tmp) / "data"
         checks: list[tuple[str, Check]] = [
             ("版本", check_versions),
+            ("啟動與引擎載入", check_startup),
             ("Bell 模擬（Aer 與解析值）", check_bell_simulation),
             ("工作行程（spawn）", check_worker_process),
             ("資源檔（語言、主題、樣式）", check_resources),

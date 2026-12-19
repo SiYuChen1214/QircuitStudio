@@ -11,7 +11,7 @@ import os
 import sys
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -76,6 +76,8 @@ class AppPaths:
     used_fallback: bool  # True 表示 data\ 不能寫入，改用了 %APPDATA%
     # 匯出檔案預設放的資料夾（桌面）。None 就用 output\：測試和找不到桌面的時候，才不會把檔案丟到真正的桌面
     export_base: Path | None = None
+    # 路徑探測本身就會建立資料夾；等到 GUI 啟動後才查存在與否已經太晚。
+    first_run: bool = field(default=False, compare=False)
 
     @property
     def settings_file(self) -> Path:
@@ -170,11 +172,15 @@ def resolve_paths(
     preferred = prog / "data"
     # 只有正式啟動（沒有指定程式資料夾）才用真正的桌面；指定了（測試）就用 output 資料夾
     desktop = desktop_dir() if program is None else None
+    existed = preferred.exists()
     if writable(preferred):
-        paths = AppPaths(prog, preferred, used_fallback=False, export_base=desktop)
-    else:
         paths = AppPaths(
-            prog, fallback or appdata_fallback_dir(), used_fallback=True, export_base=desktop
+            prog, preferred, used_fallback=False, export_base=desktop, first_run=not existed
+        )
+    else:
+        target = fallback or appdata_fallback_dir()
+        paths = AppPaths(
+            prog, target, used_fallback=True, export_base=desktop, first_run=not target.exists()
         )
     paths.ensure_dirs()
     return paths

@@ -124,6 +124,7 @@ BUILTINS: tuple[BuiltinWorkspace, ...] = (
             "results.histogram",
             "results.bloch",
         ),
+        canvas_ratio=0.40,  # 切換時可能已跑過模擬，不會再觸發第一次結果的自動展開
     ),
 )
 

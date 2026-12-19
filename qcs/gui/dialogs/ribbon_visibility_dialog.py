@@ -21,13 +21,14 @@ from PySide6.QtWidgets import (
 from qcs.app.context import AppContext
 from qcs.gui.motion import MotionDialog
 from qcs.gui.ribbon_layout import (
+    MINE_GROUP_KEY,
     PROTECTED_COMMANDS,
-    RIBBON_TABS,
     Item,
     hidden_path,
     hidden_setting_key,
     is_item_hidden,
     item_key,
+    resolved_tabs,
 )
 
 PATH_ROLE = Qt.ItemDataRole.UserRole
@@ -51,8 +52,9 @@ class RibbonVisibilityDialog(MotionDialog):
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setObjectName("RibbonVisibilityTree")
+        self.tree.itemChanged.connect(self._keep_locked_checked)
         root.addWidget(self.tree, 1)
-        self._fill(frozenset(ctx.settings.get(self.key)))
+        self._fill(ctx.settings.get(self.key))
         self.tree.expandAll()
 
         self.reset_button = QPushButton(ctx.tr("ribbon.visibility.reset"))
@@ -66,21 +68,25 @@ class RibbonVisibilityDialog(MotionDialog):
         root.addWidget(buttons)
 
     # ── 清單 ────────────────────────────────────────────
-    def _fill(self, hidden: frozenset[str]) -> None:
-        known = set(self._titles)
+    def _fill(self, paths: list[str]) -> None:
+        hidden = frozenset(paths)
         parent_flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable
-        for tab in RIBBON_TABS:
+        for tab in resolved_tabs(
+            self.ctx.commands, self._titles, self.ctx.settings.get("ribbon.custom")
+        ):
             tab_item = QTreeWidgetItem([self.ctx.tr(f"ribbon.tab.{tab.key}")])
             tab_item.setFlags(parent_flags | Qt.ItemFlag.ItemIsAutoTristate)
             tab_item.setData(0, PATH_ROLE, tab.key)
             for group in tab.groups:
-                group_item = QTreeWidgetItem([self.ctx.tr(f"ribbon.group.{group.key}")])
+                if group.key == MINE_GROUP_KEY:
+                    continue  # 「我的功能」在自訂功能區視窗管理
+                key = f"ribbon.group.{group.key}"
+                title = self.ctx.tr(key if self.ctx.catalog.has(key) else group.key)
+                group_item = QTreeWidgetItem([title])
                 group_item.setFlags(parent_flags | Qt.ItemFlag.ItemIsAutoTristate)
                 group_item.setData(0, PATH_ROLE, hidden_path(tab.key, group.key))
                 for item in group.items:
                     if isinstance(item, Item):
-                        if item.command not in known:
-                            continue  # 命令不存在（外掛沒裝）：功能區上本來就看不到，不用列
                         title = self._titles[item.command]
                     else:
                         title = self.ctx.tr(item.label_key)
@@ -101,6 +107,20 @@ class RibbonVisibilityDialog(MotionDialog):
                     tab_item.addChild(group_item)
             if tab_item.childCount():
                 self.tree.addTopLevelItem(tab_item)
+        # 使用者可能只暫時關閉外掛；編輯其他群組時要保留樹上沒有的路徑。
+        known = {node.data(0, PATH_ROLE) for row in self._leaves() for node in row}
+        self._unlisted = [p for p in paths if p not in known]
+        self._original = list(paths)
+        self._initial = self._collect_hidden()
+
+    @staticmethod
+    def _keep_locked_checked(item: QTreeWidgetItem, column: int) -> None:
+        # Qt 對上層打勾時會連不可點的子項目一起改。維持鎖定按鈕的勾選與父節點的半選狀態。
+        if (
+            not item.flags() & Qt.ItemFlag.ItemIsUserCheckable
+            and item.checkState(column) != Qt.CheckState.Checked
+        ):
+            item.setCheckState(column, Qt.CheckState.Checked)
 
     def _leaves(self):
         for t in range(self.tree.topLevelItemCount()):
@@ -111,32 +131,36 @@ class RibbonVisibilityDialog(MotionDialog):
                     yield tab_item, group_item, group_item.child(i)
 
     def show_all(self) -> None:
+        self._unlisted.clear()
         for _tab, _group, leaf in self._leaves():
             if leaf.flags() & Qt.ItemFlag.ItemIsUserCheckable:
                 leaf.setCheckState(0, Qt.CheckState.Checked)
 
     def reset_to_default(self) -> None:
         """還原這個模式的預設：完整模式是全部顯示，入門模式是入門版功能區。"""
-        default = frozenset(self.ctx.settings.specs.get(self.key).default)
+        default = list(self.ctx.settings.specs.get(self.key).default)
         self.tree.clear()
         self._fill(default)
         self.tree.expandAll()
 
     def hidden_paths(self) -> list[str]:
+        paths = self._collect_hidden()
+        return self._original.copy() if paths == self._initial else paths
+
+    def _collect_hidden(self) -> list[str]:
         """沒打勾的路徑。整個群組、整個分頁都沒打勾就只記上層（清單短、之後新增的按鈕也跟著藏）。"""
-        paths: list[str] = []
+        paths: list[str] = self._unlisted.copy()
         for t in range(self.tree.topLevelItemCount()):
             tab_item = self.tree.topLevelItem(t)
-            tab_leaves = [leaf for _t, _g, leaf in self._leaves() if _t is tab_item]
-            if tab_leaves and all(_unchecked(leaf) for leaf in tab_leaves):
+            if _unchecked(tab_item):
                 paths.append(tab_item.data(0, PATH_ROLE))
                 continue
             for g in range(tab_item.childCount()):
                 group_item = tab_item.child(g)
-                leaves = [group_item.child(i) for i in range(group_item.childCount())]
-                if all(_unchecked(leaf) for leaf in leaves):
+                if _unchecked(group_item):
                     paths.append(group_item.data(0, PATH_ROLE))
                     continue
+                leaves = (group_item.child(i) for i in range(group_item.childCount()))
                 paths += [leaf.data(0, PATH_ROLE) for leaf in leaves if _unchecked(leaf)]
         return paths
 
@@ -145,5 +169,5 @@ class RibbonVisibilityDialog(MotionDialog):
         super().accept()
 
 
-def _unchecked(leaf: QTreeWidgetItem) -> bool:
-    return leaf.checkState(0) == Qt.CheckState.Unchecked
+def _unchecked(item: QTreeWidgetItem) -> bool:
+    return item.checkState(0) == Qt.CheckState.Unchecked

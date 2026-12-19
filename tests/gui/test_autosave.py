@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from qcs.app.edits import AddOperation
 from qcs.app.project import new_project, save_project_to
@@ -218,7 +218,7 @@ class _FakeInstance:
         pass
 
 
-def run_startup(qapp, qtbot, paths, monkeypatch, answer: str):
+def run_startup(qapp, qtbot, paths, monkeypatch, answer: str, *, safe_mode: bool = False):
     from qcs.gui import app as app_module
     from qcs.gui.early import EarlyStart
 
@@ -231,7 +231,7 @@ def run_startup(qapp, qtbot, paths, monkeypatch, answer: str):
     monkeypatch.setattr(AutosaveController, "prompt_restore", fake_prompt)
     # exec() 馬上回傳：run() 會跑完整個啟動流程，而不會卡在事件迴圈
     monkeypatch.setattr(QApplication, "exec", staticmethod(lambda: 0))
-    early = EarlyStart(paths, qapp, _FakeInstance(), None, False)
+    early = EarlyStart(paths, qapp, _FakeInstance(), None, safe_mode)
     assert app_module.run(early=early) == 0
     window = early.shown[0]
     qtbot.addWidget(window)
@@ -254,6 +254,7 @@ def test_startup_asks_and_restores_the_leftover_circuit(
     window, asked = run_startup(qapp, qtbot, paths, monkeypatch, RESTORE)
     try:
         assert asked == [2]  # 啟動時問了一次
+        assert window.findChild(QWidget, "FirstRunDialog") is None
         assert [op.gate for op in window.ctx.document.model.operations] == ["h", "cx"]
         assert window.ctx.document.dirty
     finally:

@@ -10,12 +10,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
 
 from qcs.app.context import AppContext
 from qcs.app.paths import AppPaths
+
+if TYPE_CHECKING:
+    from qcs.gui.theme.engine import ThemeEngine
 
 pytestmark = pytest.mark.gui
 
@@ -120,8 +124,13 @@ def gui(qapp, qtbot, paths) -> Gui:
     return make_gui(qapp, qtbot, paths)
 
 
+class Themed(NamedTuple):
+    ctx: AppContext
+    theme: ThemeEngine
+
+
 @pytest.fixture
-def themed(qapp, paths) -> Iterator[tuple]:
+def themed(qapp, paths) -> Iterator[Themed]:
     """只套用主題、不建主視窗（比 gui 快很多）。測完把樣式表清掉，不影響後面的測試。"""
     from qcs.app.startup import load_user_data
     from qcs.gui.app import build_context
@@ -131,7 +140,9 @@ def themed(qapp, paths) -> Iterator[tuple]:
     ctx, _host = build_context(paths, gui=True)
     load_user_data(ctx)
     theme = ThemeEngine(qapp, ctx)
-    theme.apply()
-    yield ctx, theme
-    theme.shutdown()
-    qapp.setStyleSheet("")
+    try:
+        theme.apply()
+        yield Themed(ctx, theme)
+    finally:
+        theme.shutdown()
+        qapp.setStyleSheet("")

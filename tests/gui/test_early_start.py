@@ -372,7 +372,9 @@ assert channel_params(NOISE_CHANNELS.get('amplitude_damping'), {}) == {'gamma': 
     assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
-def test_waiting_for_engine_keeps_qt_events_running(qapp, monkeypatch) -> None:
+def test_qiskit_loads_on_main_thread_and_qt_keeps_running_while_loading_aer(
+    qapp, monkeypatch
+) -> None:
     import importlib
     from threading import Event, get_ident
     from types import SimpleNamespace
@@ -383,14 +385,18 @@ def test_waiting_for_engine_keeps_qt_events_running(qapp, monkeypatch) -> None:
 
     main_thread = get_ident()
     ui_responded = Event()
+    imports = []
     real_import = importlib.import_module
 
     def delayed_import(name):
         if name == "qiskit":
-            assert get_ident() != main_thread
-            assert ui_responded.wait(5.0), "Qt events stopped while the engine loaded"
+            imports.append(name)
+            assert get_ident() == main_thread
             return None
         if name == "qiskit_aer":
+            assert imports == ["qiskit"]
+            assert get_ident() != main_thread
+            assert ui_responded.wait(5.0), "Qt events stopped while Aer loaded"
             raise ModuleNotFoundError("simulated missing Aer")
         return real_import(name)
 
@@ -399,6 +405,50 @@ def test_waiting_for_engine_keeps_qt_events_running(qapp, monkeypatch) -> None:
     with pytest.raises(ModuleNotFoundError, match="simulated missing Aer"):
         prepare_application(SimpleNamespace(splash=None, catalog=None))
     assert ui_responded.is_set()
+
+
+def test_background_thread_cannot_own_qiskit_initialization() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from qcs.gui.startup import load_qiskit
+
+    with ThreadPoolExecutor(max_workers=1) as pool, pytest.raises(RuntimeError, match="主執行緒"):
+        pool.submit(load_qiskit).result(timeout=5)
+
+
+def test_native_qiskit_extension_first_load_belongs_to_main_thread() -> None:
+    """冷啟動才測得出首次載入者。不要在已有 Qiskit 的 pytest 行程裡猜測。"""
+    code = """
+import sys
+import threading
+from types import SimpleNamespace
+
+owners = {}
+class Trace:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname in ('qiskit', 'qiskit._accelerate', 'qiskit_aer'):
+            owners.setdefault(fullname, threading.current_thread() is threading.main_thread())
+        return None
+
+sys.meta_path.insert(0, Trace())
+from PySide6.QtWidgets import QApplication
+from qcs.gui.early import prepare_application
+app = QApplication([])
+prepare_application(SimpleNamespace(splash=None, catalog=None))
+assert owners.get('qiskit') and owners.get('qiskit._accelerate'), owners
+assert 'qiskit_aer' in sys.modules
+"""
+    done = subprocess.run(
+        [sys.executable, "-B", "-c", code],
+        cwd=ROOT,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=90,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 def test_complete_qiskit_script_appears_only_when_engine_ready(gui) -> None:

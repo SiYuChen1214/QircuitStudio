@@ -14,7 +14,6 @@ qcsRole：ribbonGroupLabel）。
 
 from __future__ import annotations
 
-import fnmatch
 import re
 from collections.abc import Callable
 
@@ -38,14 +37,12 @@ from qcs.gui.metrics import RIBBON_ICON_BUTTON_MIN_WIDTH, RIBBON_LARGE_BUTTON_MI
 from qcs.gui.motion import crossfade, enter, switch
 from qcs.gui.ribbon_layout import (
     HELP_MENU,
-    MINE_GROUP_KEY,
-    RIBBON_TABS,
     SETTINGS_MENU,
     Group,
     Item,
     MenuItem,
     Tab,
-    is_item_hidden,
+    resolved_tabs,
 )
 from qcs.gui.widgets.focus_ring import FocusRingToolButton
 from qcs.gui.widgets.ribbon_icons import PanelIconMenu, glyph_for_command
@@ -470,7 +467,9 @@ class Ribbon(QWidget):
             row.addWidget(self._lift(widget))
         if leading:
             row.addSpacing(8)
-        self._tabs = self._resolve_tabs()
+        self._tabs = resolved_tabs(
+            self.ctx.commands, self._actions, self.custom_ids, self.hidden_paths
+        )
         # 分頁放在自己的容器裡，寬度不計入分頁列的最小寬度：視窗窄時是分頁收進「更多」，
         # 而不是右邊的工作區切換、收合鈕被擠出視窗外
         tab_box = _TabBox(self._fit_tabs)
@@ -563,76 +562,6 @@ class Ribbon(QWidget):
     # ── 內容 ────────────────────────────────────────────
     def _strip_height(self) -> int:
         return STRIP_COMPACT if self.mode == "compact" else STRIP_FULL
-
-    def _resolve_tabs(self) -> list[Tab]:
-        """濾掉不存在的命令；自己挑的命令和沒被排進任何分頁的選單命令（外掛）接在「常用」後面。
-
-        使用者藏起來的按鈕照樣算「已放置」，不然它們會被當成沒人要的命令，掉進「常用」後面。"""
-        known = set(self._actions)
-        placed: set[str] = set()
-        tabs: list[Tab] = []
-        for tab in RIBBON_TABS:
-            groups = []
-            for group in tab.groups:
-                items: list[Item | MenuItem] = []
-                for item in group.items:
-                    hide = is_item_hidden(self.hidden_paths, tab.key, group.key, item)
-                    if isinstance(item, Item):
-                        if item.command in known:
-                            if not hide:
-                                items.append(item)
-                            placed.add(item.command)
-                    else:
-                        ids = self._expand(item.commands)
-                        if ids:
-                            if not hide:
-                                items.append(
-                                    MenuItem(item.label_key, tuple(ids), item.glyph, item.large)
-                                )
-                            placed.update(ids)
-                if items:
-                    groups.append(Group(group.key, tuple(items)))
-            if groups:
-                tabs.append(Tab(tab.key, tuple(groups)))
-        placed.update(c for c in (*SETTINGS_MENU, *HELP_MENU) if c)
-        extra = self._extra_groups(placed, known)
-        if extra:
-            index = next((i for i, t in enumerate(tabs) if t.key == "home"), 0)
-            home = tabs[index] if tabs else Tab("home", ())
-            merged = Tab("home", (*home.groups, *extra))
-            if tabs:
-                tabs[index] = merged
-            else:
-                tabs.append(merged)
-        return tabs
-
-    def _expand(self, patterns: tuple[str, ...]) -> list[str]:
-        ids: list[str] = []
-        for pattern in patterns:
-            if pattern.endswith("*"):
-                ids += [c for c in self._actions if fnmatch.fnmatchcase(c, pattern)]
-            elif pattern in self._actions:
-                ids.append(pattern)
-        return ids
-
-    def _extra_groups(self, placed: set[str], known: set[str]) -> list[Group]:
-        groups: list[Group] = []
-        mine = [c for c in self.custom_ids if c in known]
-        customize = ["ribbon.customize"] if "ribbon.customize" in known else []
-        if mine or customize:
-            groups.append(Group(MINE_GROUP_KEY, tuple(Item(c) for c in (*mine, *customize))))
-            placed.update(mine)
-        by_category: dict[str, list[str]] = {}
-        for cmd in self.ctx.commands:
-            if cmd.in_menu and cmd.id in known and cmd.id not in placed:
-                by_category.setdefault(cmd.category, []).append(cmd.id)
-        # 群組的 key 直接用分類的 i18n 鍵，顯示時 ribbon.group.* 找不到就退回分類名稱
-        # 沒排進分頁的命令（模型、外掛）也聽隱藏清單的：路徑是「home/分類鍵」或「home/分類鍵/命令 ID」
-        for cat, ids in by_category.items():
-            shown = [i for i in ids if not is_item_hidden(self.hidden_paths, "home", cat, Item(i))]
-            if shown:
-                groups.append(Group(cat, tuple(Item(i) for i in shown)))
-        return groups
 
     def _group_title(self, key: str) -> str:
         title = self.ctx.tr(f"ribbon.group.{key}")

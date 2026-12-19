@@ -64,7 +64,8 @@ class WorkspaceManager:
         self._memory: dict[str, dict[str, Any]] = {}
         self._pending_memory: dict[str, dict[str, Any]] = {}
         # 進入入門模式前用的工作區：切回完整模式時回到那裡，不是一律「全面」
-        self._before_beginner: str | None = None
+        self.before_beginner: str | None = None
+        ctx.settings.changed.connect(self._on_setting_changed)
         self._memory_timer = QTimer(window)
         self._memory_timer.setSingleShot(True)
         self._memory_timer.timeout.connect(self.flush_memory)
@@ -89,6 +90,10 @@ class WorkspaceManager:
         ):
             return self._switch(entry_id)
 
+    def _on_setting_changed(self, key: str) -> None:
+        if key == "ui.mode":
+            self.enter_mode(self.ctx.settings.get(key))
+
     def enter_mode(self, mode: str) -> None:
         """介面模式（ui.mode）換了，把版面一起帶過去。
 
@@ -97,13 +102,24 @@ class WorkspaceManager:
         """
         if mode == "beginner":
             if self.current != "builtin.beginner":
-                self._before_beginner = self.current
+                self.before_beginner = self.current
                 self.switch("builtin.beginner")
-        elif self.current == "builtin.beginner":
-            target = self._before_beginner or DEFAULT_WORKSPACE
-            if not self.switch(target):
-                self.switch(DEFAULT_WORKSPACE)  # 原本的使用者工作區被刪了
-            self._before_beginner = None
+        else:
+            # 即使中途手動換了工作區，這次的返回位置也已失效。
+            target = self.before_beginner
+            self.before_beginner = None
+            if self.current == "builtin.beginner":
+                # 上次關閉後，使用者工作區可能已從磁碟移除。失效的名稱直接退回全面。
+                if (
+                    not target
+                    or target == "builtin.beginner"
+                    or (
+                        not self._is_builtin(target)
+                        and target not in {e.id for e in self.entries()}
+                    )
+                ):
+                    target = DEFAULT_WORKSPACE
+                self.switch(target)
 
     # ── 內建工作區的記憶 ─────────────────────────────────
     def _memory_dir(self) -> Path:
@@ -341,6 +357,9 @@ class WorkspaceManager:
         """先把上一個工作區的覆寫還原，再套用新的。"""
         settings = self.ctx.settings
         self.release_overrides()
+        # 手動換工作區不能切換介面模式，舊版或匯入的覆寫也不能觸發巢狀切換。
+        if "ui.mode" in overrides:
+            overrides = {key: value for key, value in overrides.items() if key != "ui.mode"}
         if "appearance.theme" in overrides or "appearance.follow_system" in overrides:
             # 舊工作區的明確主題優先於跟隨系統，但離開工作區後必須連同模式一起還原。
             overrides = {
@@ -372,12 +391,16 @@ class WorkspaceManager:
             self.ctx.workspaces.delete(entry_id.removeprefix("user."))
             if self.current == entry_id:
                 self.current = None
+            if self.before_beginner == entry_id:
+                self.before_beginner = None
             self.changed.emit()
 
     def rename(self, entry_id: str, new_name: str) -> None:
         self.ctx.workspaces.rename(entry_id.removeprefix("user."), new_name)
         if self.current == entry_id:
             self.current = f"user.{new_name.strip()}"
+        if self.before_beginner == entry_id:
+            self.before_beginner = f"user.{new_name.strip()}"
         self.changed.emit()
 
     # ── 命令用的互動流程 ─────────────────────────────────

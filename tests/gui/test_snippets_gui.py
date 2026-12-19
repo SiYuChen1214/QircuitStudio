@@ -25,6 +25,13 @@ GOOD = "QPushButton#SnippetProbe { background: #ff0000; border: none; }"
 BROKEN = "QPushButton#SnippetProbe { background: #00ff00;"  # 少了 }
 
 
+@pytest.fixture
+def styles(themed):
+    # 比對實際畫出的顏色時只看穩定畫面，避免讀到換主題的淡入中間色。
+    themed.ctx.settings.set("appearance.motion", "off")
+    return themed
+
+
 def put(gui, name: str, text: str) -> Path:
     folder = gui.ctx.paths.snippets_dir
     folder.mkdir(parents=True, exist_ok=True)
@@ -99,13 +106,13 @@ def test_check_qss_is_not_polluted_by_the_app_stylesheet(qapp) -> None:
         qapp.setStyleSheet(old)
 
 
-def test_a_good_snippet_gets_no_warning_when_a_misspelled_one_is_also_applied(gui) -> None:
-    put(gui, "10-good.qss", 'QLabel[qcsRole="heading"] { color: #123456; }')
-    put(gui, "20-typo.qss", "QLabel { colour: red; }")
-    put(gui, "30-good.qss", 'QPushButton[qcsRole="segment"] { color: #123456; }')
-    enable(gui, "10-good.qss", "20-typo.qss", "30-good.qss")
-    gui.theme.apply()  # 再套用一次：這時應用程式樣式表裡已經有拼錯的那一條
-    good1, typo, good2 = gui.theme.snippets
+def test_a_good_snippet_gets_no_warning_when_a_misspelled_one_is_also_applied(styles) -> None:
+    put(styles, "10-good.qss", 'QLabel[qcsRole="heading"] { color: #123456; }')
+    put(styles, "20-typo.qss", "QLabel { colour: red; }")
+    put(styles, "30-good.qss", 'QPushButton[qcsRole="segment"] { color: #123456; }')
+    enable(styles, "10-good.qss", "20-typo.qss", "30-good.qss")
+    styles.theme.apply()  # 再套用一次：這時應用程式樣式表裡已經有拼錯的那一條
+    good1, typo, good2 = styles.theme.snippets
     assert good1.warnings == [] and good2.warnings == []
     assert len(typo.warnings) == 1 and "colour" in typo.warnings[0]
 
@@ -126,95 +133,95 @@ def test_check_qss_restores_the_qt_message_handler(qapp) -> None:
 
 
 # ── 套用 ────────────────────────────────────────────────
-def test_enabled_qss_snippet_is_appended_after_the_base_style(gui, qapp) -> None:
-    base = gui.theme.stylesheet
-    put(gui, "mine.qss", GOOD)
-    gui.theme.apply()
-    assert gui.theme.stylesheet == base  # 還沒開：新放進資料夾的片段預設是關的
-    enable(gui, "mine.qss")
+def test_enabled_qss_snippet_is_appended_after_the_base_style(styles, qapp) -> None:
+    base = styles.theme.stylesheet
+    put(styles, "mine.qss", GOOD)
+    styles.theme.apply()
+    assert styles.theme.stylesheet == base  # 還沒開：新放進資料夾的片段預設是關的
+    enable(styles, "mine.qss")
     sheet = qapp.styleSheet()
     assert sheet.startswith(base) and sheet.rstrip().endswith(GOOD)
     assert "/* 樣式片段：mine.qss */" in sheet
-    assert gui.theme.snippets[0].applied
+    assert styles.theme.snippets[0].applied
 
 
 def test_snippet_really_changes_the_widgets_and_turning_it_off_restores_them(
-    gui, qapp, qtbot, probe
+    styles, qapp, qtbot, probe
 ) -> None:
     before = probe_color(qapp, qtbot, probe)
     assert before != (255, 0, 0)
-    put(gui, "mine.qss", GOOD)
-    enable(gui, "mine.qss")
+    put(styles, "mine.qss", GOOD)
+    enable(styles, "mine.qss")
     assert probe_color(qapp, qtbot, probe) == (255, 0, 0)
-    gui.theme.set_snippet_enabled("mine.qss", False)
+    styles.theme.set_snippet_enabled("mine.qss", False)
     assert probe_color(qapp, qtbot, probe) == before
 
 
-def test_later_snippets_override_earlier_ones(gui, qapp, qtbot, probe) -> None:
-    put(gui, "10-a.qss", GOOD)
-    put(gui, "20-b.qss", GOOD.replace("#ff0000", "#0000ff"))
-    enable(gui, "10-a.qss", "20-b.qss")
+def test_later_snippets_override_earlier_ones(styles, qapp, qtbot, probe) -> None:
+    put(styles, "10-a.qss", GOOD)
+    put(styles, "20-b.qss", GOOD.replace("#ff0000", "#0000ff"))
+    enable(styles, "10-a.qss", "20-b.qss")
     assert probe_color(qapp, qtbot, probe) == (0, 0, 255)
 
 
-def test_placeholders_follow_the_theme(gui, qapp) -> None:
-    put(gui, "accent.qss", "QLabel { color: {{color.accent}}; }")
-    enable(gui, "accent.qss")
-    first = gui.theme.tokens["color.accent"]
+def test_placeholders_follow_the_theme(styles, qapp) -> None:
+    put(styles, "accent.qss", "QLabel { color: {{color.accent}}; }")
+    enable(styles, "accent.qss")
+    first = styles.theme.tokens["color.accent"]
     assert f"color: {first};" in qapp.styleSheet()
-    gui.ctx.settings.set("appearance.accent", "#2ec4b6")
-    second = gui.theme.tokens["color.accent"]
+    styles.ctx.settings.set("appearance.accent", "#2ec4b6")
+    second = styles.theme.tokens["color.accent"]
     assert second != first and f"color: {second};" in qapp.styleSheet()
 
 
-def test_snippet_survives_theme_switches(gui, qapp, qtbot, probe) -> None:
-    put(gui, "mine.qss", GOOD)
-    enable(gui, "mine.qss")
+def test_snippet_survives_theme_switches(styles, qapp, qtbot, probe) -> None:
+    put(styles, "mine.qss", GOOD)
+    enable(styles, "mine.qss")
     for theme_id in ("dark", "paper", "high-contrast-light", "light"):
-        gui.ctx.settings.set("appearance.theme", theme_id)
+        styles.ctx.settings.set("appearance.theme", theme_id)
         assert probe_color(qapp, qtbot, probe) == (255, 0, 0), theme_id
 
 
 # ── 壞片段不拖累別人 ─────────────────────────────────────
-def test_broken_snippet_is_skipped_and_good_ones_still_work(gui, qapp, qtbot, probe) -> None:
+def test_broken_snippet_is_skipped_and_good_ones_still_work(styles, qapp, qtbot, probe) -> None:
     """Qt 遇到語法錯誤會把「壞處之後」的規則全丟掉，所以每個片段要單獨驗證。"""
-    base = gui.theme.stylesheet
-    put(gui, "10-bad.qss", BROKEN)
-    put(gui, "20-good.qss", GOOD)
-    enable(gui, "10-bad.qss", "20-good.qss")
-    bad, good = gui.theme.snippets
+    base = styles.theme.stylesheet
+    put(styles, "10-bad.qss", BROKEN)
+    put(styles, "20-good.qss", GOOD)
+    enable(styles, "10-bad.qss", "20-good.qss")
+    bad, good = styles.theme.snippets
     assert bad.error and not bad.applied and good.applied and not good.error
     assert qapp.styleSheet().startswith(base)  # 基底樣式完整
     assert BROKEN not in qapp.styleSheet()
     assert probe_color(qapp, qtbot, probe) == (255, 0, 0)  # 壞片段後面的好片段照樣生效
 
 
-def test_problem_is_reported_once_until_it_changes_or_is_fixed(gui) -> None:
+def test_problem_is_reported_once_until_it_changes_or_is_fixed(styles) -> None:
     problems: list[tuple[str, str]] = []
-    gui.theme.snippet_problem.connect(lambda n, m: problems.append((n, m)))
-    path = put(gui, "bad.qss", BROKEN)
-    enable(gui, "bad.qss")
+    styles.theme.snippet_problem.connect(lambda n, m: problems.append((n, m)))
+    path = put(styles, "bad.qss", BROKEN)
+    enable(styles, "bad.qss")
     assert [n for n, _ in problems] == ["bad.qss"] and "語法" in problems[0][1]
-    gui.theme.apply()
-    gui.ctx.settings.set("appearance.radius", 8)  # 別的設定改變也會重新套用，不重複提醒
+    styles.theme.apply()
+    styles.ctx.settings.set("appearance.radius", 8)  # 別的設定改變也會重新套用，不重複提醒
     assert len(problems) == 1
     path.write_text(GOOD, encoding="utf-8")  # 修好
-    gui.theme.apply()
-    assert not gui.theme.snippets[0].error and len(problems) == 1
+    styles.theme.apply()
+    assert not styles.theme.snippets[0].error and len(problems) == 1
     path.write_text(BROKEN, encoding="utf-8")  # 又壞了：再提醒一次
-    gui.theme.apply()
+    styles.theme.apply()
     assert len(problems) == 2
 
 
-def test_disabled_broken_snippet_is_not_reported(gui) -> None:
+def test_disabled_broken_snippet_is_not_reported(styles) -> None:
     problems: list = []
-    gui.theme.snippet_problem.connect(lambda n, m: problems.append(n))
-    put(gui, "bad.qss", BROKEN)
-    gui.theme.apply()
+    styles.theme.snippet_problem.connect(lambda n, m: problems.append(n))
+    put(styles, "bad.qss", BROKEN)
+    styles.theme.apply()
     # 沒開的片段不驗證、也不打擾使用者（開了才檢查，這樣每次存檔不會白做工）
-    assert not gui.theme.snippets[0].error and not problems
-    enable(gui, "bad.qss")
-    assert gui.theme.snippets[0].error and len(problems) == 1
+    assert not styles.theme.snippets[0].error and not problems
+    enable(styles, "bad.qss")
+    assert styles.theme.snippets[0].error and len(problems) == 1
 
 
 def test_problem_shows_in_the_status_bar_not_a_dialog(gui) -> None:
@@ -224,27 +231,27 @@ def test_problem_shows_in_the_status_bar_not_a_dialog(gui) -> None:
     assert "bad.qss" in message and "已略過" in message
 
 
-def test_unknown_token_placeholder_is_a_plain_error(gui, qapp) -> None:
-    base = gui.theme.stylesheet
-    put(gui, "typo.qss", "QLabel { color: {{color.acent}}; }")
-    enable(gui, "typo.qss")
-    snippet = gui.theme.snippets[0]
+def test_unknown_token_placeholder_is_a_plain_error(styles, qapp) -> None:
+    base = styles.theme.stylesheet
+    put(styles, "typo.qss", "QLabel { color: {{color.acent}}; }")
+    enable(styles, "typo.qss")
+    snippet = styles.theme.snippets[0]
     assert "color.acent" in snippet.error and not snippet.applied
     assert qapp.styleSheet() == base
 
 
-def test_misspelled_property_is_applied_with_a_warning(gui) -> None:
-    put(gui, "typo.qss", "QLabel { colour: red; }")
-    enable(gui, "typo.qss")
-    snippet = gui.theme.snippets[0]
+def test_misspelled_property_is_applied_with_a_warning(styles) -> None:
+    put(styles, "typo.qss", "QLabel { colour: red; }")
+    enable(styles, "typo.qss")
+    snippet = styles.theme.snippets[0]
     assert snippet.applied and not snippet.error and "colour" in snippet.warnings[0]
 
 
-def test_non_utf8_snippet_is_reported(gui) -> None:
-    path = gui.ctx.paths.snippets_dir / "big5.qss"
+def test_non_utf8_snippet_is_reported(styles) -> None:
+    path = styles.ctx.paths.snippets_dir / "big5.qss"
     path.write_bytes("QLabel { /* 中文 */ }".encode("big5"))
-    enable(gui, "big5.qss")
-    assert "UTF-8" in gui.theme.snippets[0].error
+    enable(styles, "big5.qss")
+    assert "UTF-8" in styles.theme.snippets[0].error
 
 
 # ── 權杖片段 ─────────────────────────────────────────────
@@ -260,59 +267,61 @@ def test_token_snippet_overrides_tokens_everywhere(gui) -> None:
     assert gui.theme.tokens["gate.pauli"] == default and "radius.gate" not in gui.theme.tokens
 
 
-def test_token_snippet_beats_the_theme_file_and_comments_are_ignored(gui) -> None:
-    themes = gui.ctx.paths.themes_dir
+def test_token_snippet_beats_the_theme_file_and_comments_are_ignored(styles) -> None:
+    themes = styles.ctx.paths.themes_dir
     themes.mkdir(parents=True, exist_ok=True)
     (themes / "mine.json").write_text(
         json.dumps({"base": "dark", "tokens": {"gate.pauli": "#111111", "gate.phase": "#333333"}}),
         encoding="utf-8",
     )
-    gui.theme.reload_themes()
-    gui.ctx.settings.set("appearance.theme", "mine")
-    assert gui.theme.tokens["gate.pauli"] == "#111111"
-    put(gui, "over.tokens.json", '{"gate.pauli": "#222222", "_gate.phase": "#999999"}')
-    enable(gui, "over.tokens.json")
-    assert gui.theme.tokens["gate.pauli"] == "#222222"  # 片段最優先
-    assert gui.theme.tokens["gate.phase"] == "#333333"  # _ 開頭的只是註解
+    styles.theme.reload_themes()
+    styles.ctx.settings.set("appearance.theme", "mine")
+    assert styles.theme.tokens["gate.pauli"] == "#111111"
+    put(styles, "over.tokens.json", '{"gate.pauli": "#222222", "_gate.phase": "#999999"}')
+    enable(styles, "over.tokens.json")
+    assert styles.theme.tokens["gate.pauli"] == "#222222"  # 片段最優先
+    assert styles.theme.tokens["gate.phase"] == "#333333"  # _ 開頭的只是註解
 
 
-def test_misspelled_token_name_gets_a_warning_but_still_applies(gui) -> None:
+def test_misspelled_token_name_gets_a_warning_but_still_applies(styles) -> None:
     """打錯名稱不會報錯、也不會有效果，所以要特別提醒；正確的名稱照常生效。"""
-    put(gui, "gates.tokens.json", '{"gate.paulli": "#e05a47", "gate.clifford": "#abcdef"}')
-    enable(gui, "gates.tokens.json")
-    snippet = gui.theme.snippets[0]
+    put(styles, "gates.tokens.json", '{"gate.paulli": "#e05a47", "gate.clifford": "#abcdef"}')
+    enable(styles, "gates.tokens.json")
+    snippet = styles.theme.snippets[0]
     assert snippet.applied and not snippet.error
     assert len(snippet.warnings) == 1 and "gate.paulli" in snippet.warnings[0]
-    assert gui.theme.tokens["gate.clifford"] == "#abcdef"
-    put(gui, "ok.tokens.json", '{"gate.phase": "#123456", "_gate.paulli": "#fff"}')
-    enable(gui, "ok.tokens.json")
-    assert gui.theme.snippets[1].warnings == []  # 底線開頭的是註解，不提醒
+    assert styles.theme.tokens["gate.clifford"] == "#abcdef"
+    put(styles, "ok.tokens.json", '{"gate.phase": "#123456", "_gate.paulli": "#fff"}')
+    enable(styles, "ok.tokens.json")
+    assert styles.theme.snippets[1].warnings == []  # 底線開頭的是註解，不提醒
 
 
-def test_broken_token_snippet_is_skipped(gui) -> None:
-    default = gui.theme.tokens["gate.pauli"]
-    put(gui, "bad.tokens.json", '{"gate.pauli": ')
-    put(gui, "good.tokens.json", '{"gate.clifford": "#abcdef"}')
-    enable(gui, "bad.tokens.json", "good.tokens.json")
-    assert gui.theme.tokens["gate.pauli"] == default
-    assert gui.theme.tokens["gate.clifford"] == "#abcdef"
-    assert "JSON" in gui.theme.snippets[0].error
+def test_broken_token_snippet_is_skipped(styles) -> None:
+    default = styles.theme.tokens["gate.pauli"]
+    put(styles, "bad.tokens.json", '{"gate.pauli": ')
+    put(styles, "good.tokens.json", '{"gate.clifford": "#abcdef"}')
+    enable(styles, "bad.tokens.json", "good.tokens.json")
+    assert styles.theme.tokens["gate.pauli"] == default
+    assert styles.theme.tokens["gate.clifford"] == "#abcdef"
+    assert "JSON" in styles.theme.snippets[0].error
 
 
 # ── 存檔即時套用（驗收：1 秒內）─────────────────────────
-def test_saving_a_snippet_applies_it_within_one_second(gui, qapp, qtbot) -> None:
-    put(gui, "hot.qss", "/* v1 */ QLabel { color: #010101; }")
-    enable(gui, "hot.qss")
+def test_saving_a_snippet_applies_it_within_one_second(styles, qapp, qtbot) -> None:
+    put(styles, "hot.qss", "/* v1 */ QLabel { color: #010101; }")
+    enable(styles, "hot.qss")
     assert "#010101" in qapp.styleSheet()
-    put(gui, "hot.qss", "/* v2 */ QLabel { color: #020202; }")  # 原地改內容，沒有任何人呼叫重新載入
+    put(
+        styles, "hot.qss", "/* v2 */ QLabel { color: #020202; }"
+    )  # 原地改內容，沒有任何人呼叫重新載入
     qtbot.waitUntil(lambda: "#020202" in qapp.styleSheet(), timeout=1000)
     assert "#010101" not in qapp.styleSheet()
 
 
-def test_editor_style_atomic_save_keeps_working(gui, qapp, qtbot) -> None:
+def test_editor_style_atomic_save_keeps_working(styles, qapp, qtbot) -> None:
     """很多編輯器存檔是「寫暫存檔、改名蓋掉原檔」，原本監看的檔案就消失了。"""
-    path = put(gui, "hot.qss", "/* v1 */ QLabel { color: #010101; }")
-    enable(gui, "hot.qss")
+    path = put(styles, "hot.qss", "/* v1 */ QLabel { color: #010101; }")
+    enable(styles, "hot.qss")
     for n in (2, 3, 4):
         tmp = path.with_suffix(".qss.tmp")
         tmp.write_text(f"/* v{n} */ QLabel {{ color: #0{n}0{n}0{n}; }}", encoding="utf-8")
@@ -327,38 +336,38 @@ def test_editor_style_atomic_save_keeps_working(gui, qapp, qtbot) -> None:
         else:
             pytest.fail("os.replace 一直被拒絕")
         qtbot.waitUntil(lambda n=n: f"#0{n}0{n}0{n}" in qapp.styleSheet(), timeout=3000)
-    assert not any(s.name.endswith(".tmp") for s in gui.theme.snippets)  # 暫存檔不算片段
+    assert not any(s.name.endswith(".tmp") for s in styles.theme.snippets)  # 暫存檔不算片段
 
 
 def test_a_broken_save_does_not_break_the_ui_and_fixing_it_recovers(
-    gui, qapp, qtbot, probe
+    styles, qapp, qtbot, probe
 ) -> None:
-    base = gui.theme.stylesheet  # 還沒有任何片段時的基底樣式
-    path = put(gui, "hot.qss", GOOD)
-    enable(gui, "hot.qss")
+    base = styles.theme.stylesheet  # 還沒有任何片段時的基底樣式
+    path = put(styles, "hot.qss", GOOD)
+    enable(styles, "hot.qss")
     assert probe_color(qapp, qtbot, probe) == (255, 0, 0)
     path.write_text(BROKEN, encoding="utf-8")
-    qtbot.waitUntil(lambda: gui.theme.snippets[0].error != "", timeout=3000)
+    qtbot.waitUntil(lambda: styles.theme.snippets[0].error != "", timeout=3000)
     assert qapp.styleSheet().startswith(base) and probe_color(qapp, qtbot, probe) != (255, 0, 0)
     path.write_text(GOOD, encoding="utf-8")
     qtbot.waitUntil(lambda: probe_color(qapp, qtbot, probe) == (255, 0, 0), timeout=3000)
 
 
-def test_new_and_deleted_files_are_picked_up(gui, qapp, qtbot) -> None:
-    path = put(gui, "late.qss", "/* hi */ QLabel { color: #030303; }")
-    qtbot.waitUntil(lambda: [s.name for s in gui.theme.snippets] == ["late.qss"], timeout=3000)
-    enable(gui, "late.qss")
+def test_new_and_deleted_files_are_picked_up(styles, qapp, qtbot) -> None:
+    path = put(styles, "late.qss", "/* hi */ QLabel { color: #030303; }")
+    qtbot.waitUntil(lambda: [s.name for s in styles.theme.snippets] == ["late.qss"], timeout=3000)
+    enable(styles, "late.qss")
     assert "#030303" in qapp.styleSheet()
     path.unlink()
-    qtbot.waitUntil(lambda: not gui.theme.snippets, timeout=3000)
+    qtbot.waitUntil(lambda: not styles.theme.snippets, timeout=3000)
     assert "#030303" not in qapp.styleSheet()
 
 
-def test_many_rapid_saves_are_batched(gui, qapp, qtbot) -> None:
-    path = put(gui, "hot.qss", "/* v0 */")
-    enable(gui, "hot.qss")
+def test_many_rapid_saves_are_batched(styles, qapp, qtbot) -> None:
+    path = put(styles, "hot.qss", "/* v0 */")
+    enable(styles, "hot.qss")
     calls: list = []
-    gui.theme.changed.connect(lambda _t: calls.append(1))
+    styles.theme.changed.connect(lambda _t: calls.append(1))
     for i in range(1, 8):  # 編輯器存一次檔常常連續觸發好幾個事件
         path.write_text(f"/* v{i} */ QLabel {{ color: #0{i}0{i}0{i}; }}", encoding="utf-8")
     qtbot.waitUntil(lambda: "#070707" in qapp.styleSheet(), timeout=3000)
@@ -421,14 +430,14 @@ def test_enabling_saves_to_settings_and_survives_restart(qapp, qtbot, paths) -> 
     assert second.theme.snippets[0].applied
 
 
-def test_snippet_folder_is_created_at_startup(gui) -> None:
-    assert gui.ctx.paths.snippets_dir.is_dir()
+def test_snippet_folder_is_created_at_startup(styles) -> None:
+    assert styles.ctx.paths.snippets_dir.is_dir()
 
 
 # ── 管理視窗 ────────────────────────────────────────────
 @pytest.fixture
-def dialog(gui, qtbot) -> SnippetsDialog:
-    d = SnippetsDialog(gui.ctx, gui.window)
+def dialog(styles, qtbot) -> SnippetsDialog:
+    d = SnippetsDialog(styles.ctx)
     qtbot.addWidget(d)
     d.show()
     return d
@@ -440,11 +449,11 @@ def test_empty_folder_shows_a_helpful_empty_state(dialog) -> None:
     assert not dialog.disable_button.isEnabled()
 
 
-def test_dialog_lists_snippets_with_kind_and_status(gui, dialog) -> None:
-    put(gui, "10-a.qss", GOOD)
-    put(gui, "20-b.qss", BROKEN)
-    put(gui, "30-c.tokens.json", '{"gate.pauli": "#e05a47"}')
-    enable(gui, "10-a.qss", "20-b.qss")
+def test_dialog_lists_snippets_with_kind_and_status(styles, dialog) -> None:
+    put(styles, "10-a.qss", GOOD)
+    put(styles, "20-b.qss", BROKEN)
+    put(styles, "30-c.tokens.json", '{"gate.pauli": "#e05a47"}')
+    enable(styles, "10-a.qss", "20-b.qss")
     t = dialog.table
     assert t.rowCount() == 3 and not dialog.empty_label.isVisibleTo(dialog)
     assert [t.item(r, 1).text() for r in range(3)] == ["10-a.qss", "20-b.qss", "30-c.tokens.json"]
@@ -461,23 +470,23 @@ def test_dialog_lists_snippets_with_kind_and_status(gui, dialog) -> None:
     ]
 
 
-def test_ticking_a_row_enables_and_applies_the_snippet(gui, dialog, qapp, qtbot, probe) -> None:
-    put(gui, "mine.qss", GOOD)
-    gui.theme.apply()  # 重新掃描資料夾（實際使用時由檔案監看自動做）
+def test_ticking_a_row_enables_and_applies_the_snippet(styles, dialog, qapp, qtbot, probe) -> None:
+    put(styles, "mine.qss", GOOD)
+    styles.theme.apply()  # 重新掃描資料夾（實際使用時由檔案監看自動做）
     row = dialog.row_of("mine.qss")
     assert probe_color(qapp, qtbot, probe) != (255, 0, 0)
     dialog.table.item(row, COL_ON).setCheckState(Qt.CheckState.Checked)
-    assert gui.ctx.settings.get("style.snippets_enabled") == ["mine.qss"]
+    assert styles.ctx.settings.get("style.snippets_enabled") == ["mine.qss"]
     assert probe_color(qapp, qtbot, probe) == (255, 0, 0)
     dialog.table.item(dialog.row_of("mine.qss"), COL_ON).setCheckState(Qt.CheckState.Unchecked)
-    assert gui.ctx.settings.get("style.snippets_enabled") == []
+    assert styles.ctx.settings.get("style.snippets_enabled") == []
     assert probe_color(qapp, qtbot, probe) != (255, 0, 0)
 
 
-def test_detail_shows_the_error_and_warnings_of_the_selected_row(gui, dialog) -> None:
-    put(gui, "bad.qss", BROKEN)
-    put(gui, "typo.qss", "QLabel { colour: red; }")
-    enable(gui, "bad.qss", "typo.qss")
+def test_detail_shows_the_error_and_warnings_of_the_selected_row(styles, dialog) -> None:
+    put(styles, "bad.qss", BROKEN)
+    put(styles, "typo.qss", "QLabel { colour: red; }")
+    enable(styles, "bad.qss", "typo.qss")
     dialog.select("bad.qss")
     assert "語法" in dialog.detail.text()
     dialog.select("typo.qss")
@@ -485,77 +494,79 @@ def test_detail_shows_the_error_and_warnings_of_the_selected_row(gui, dialog) ->
     assert dialog.table.item(dialog.row_of("typo.qss"), COL_STATUS).text().startswith("已套用（1")
 
 
-def test_new_qss_snippet_is_created_enabled_selected_and_harmless(gui, dialog, monkeypatch) -> None:
+def test_new_qss_snippet_is_created_enabled_selected_and_harmless(
+    styles, dialog, monkeypatch
+) -> None:
     opened: list[Path] = []
     monkeypatch.setattr(snippets_dialog, "open_in_editor", opened.append)
-    before = gui.theme.stylesheet
+    before = styles.theme.stylesheet
     path = dialog.create("My Cards", "qss", open_editor=True)
-    assert path == gui.ctx.paths.snippets_dir / "My-Cards.qss"
+    assert path == styles.ctx.paths.snippets_dir / "My-Cards.qss"
     assert path.read_text(encoding="utf-8") == STARTER_QSS
-    assert gui.ctx.settings.get("style.snippets_enabled") == ["My-Cards.qss"]
+    assert styles.ctx.settings.get("style.snippets_enabled") == ["My-Cards.qss"]
     assert dialog.selected_name() == "My-Cards.qss" and opened == [path]
     assert "My-Cards.qss" in dialog.message.text()
-    assert gui.theme.snippets[0].applied and not gui.theme.snippets[0].error
+    assert styles.theme.snippets[0].applied and not styles.theme.snippets[0].error
     # 範例裡的規則全部是註解：建立之後介面看起來完全一樣（基底之後只多了註解）
-    assert gui.theme.stylesheet.startswith(before)
-    added = gui.theme.stylesheet[len(before) :]
+    assert styles.theme.stylesheet.startswith(before)
+    added = styles.theme.stylesheet[len(before) :]
     assert re.sub(r"/\*.*?\*/", "", added, flags=re.DOTALL).strip() == ""
 
 
-def test_new_tokens_snippet_and_duplicate_names(gui, dialog) -> None:
+def test_new_tokens_snippet_and_duplicate_names(styles, dialog) -> None:
     first = dialog.create("gates", "tokens")
     second = dialog.create("gates", "tokens")
     assert (first.name, second.name) == ("gates.tokens.json", "gates-2.tokens.json")
-    assert [s.kind for s in gui.theme.snippets] == ["tokens", "tokens"]
-    assert not any(s.error for s in gui.theme.snippets)
+    assert [s.kind for s in styles.theme.snippets] == ["tokens", "tokens"]
+    assert not any(s.error for s in styles.theme.snippets)
 
 
-def test_creating_with_an_empty_name_explains_why(gui, dialog) -> None:
+def test_creating_with_an_empty_name_explains_why(styles, dialog) -> None:
     assert dialog.create("???", "qss") is None
     assert "名稱" in dialog.message.text()
     assert any("名稱" in t for t in close_message_boxes(dialog))
-    assert not list(gui.ctx.paths.snippets_dir.glob("*"))
+    assert not list(styles.ctx.paths.snippets_dir.glob("*"))
 
 
-def test_disable_all_button_is_the_emergency_exit(gui, dialog, qapp, qtbot, probe) -> None:
-    put(gui, "a.qss", GOOD)
-    put(gui, "b.tokens.json", '{"gate.pauli": "#e05a47"}')
-    enable(gui, "a.qss", "b.tokens.json")
+def test_disable_all_button_is_the_emergency_exit(styles, dialog, qapp, qtbot, probe) -> None:
+    put(styles, "a.qss", GOOD)
+    put(styles, "b.tokens.json", '{"gate.pauli": "#e05a47"}')
+    enable(styles, "a.qss", "b.tokens.json")
     assert dialog.disable_button.isEnabled()
     dialog.disable_button.click()
-    assert gui.ctx.settings.get("style.snippets_enabled") == []
+    assert styles.ctx.settings.get("style.snippets_enabled") == []
     assert probe_color(qapp, qtbot, probe) != (255, 0, 0)
-    assert gui.theme.tokens["gate.pauli"] != "#e05a47"
+    assert styles.theme.tokens["gate.pauli"] != "#e05a47"
     assert not dialog.disable_button.isEnabled() and "停用" in dialog.message.text()
-    assert len(gui.theme.snippets) == 2  # 只是關掉，檔案都還在
+    assert len(styles.theme.snippets) == 2  # 只是關掉，檔案都還在
 
 
-def test_reload_button_picks_up_changes(gui, dialog) -> None:
-    put(gui, "a.qss", GOOD)
+def test_reload_button_picks_up_changes(styles, dialog) -> None:
+    put(styles, "a.qss", GOOD)
     dialog.reload_button.click()
     assert dialog.row_of("a.qss") >= 0 and "1 個" in dialog.message.text()
 
 
-def test_dialog_follows_files_changed_outside(gui, dialog, qtbot) -> None:
-    put(gui, "late.qss", GOOD)
+def test_dialog_follows_files_changed_outside(styles, dialog, qtbot) -> None:
+    put(styles, "late.qss", GOOD)
     qtbot.waitUntil(lambda: dialog.row_of("late.qss") >= 0, timeout=3000)
 
 
-def test_edit_button_opens_that_file(gui, dialog, monkeypatch) -> None:
+def test_edit_button_opens_that_file(styles, dialog, monkeypatch) -> None:
     opened: list[Path] = []
     monkeypatch.setattr(snippets_dialog, "open_in_editor", opened.append)
-    path = put(gui, "a.qss", GOOD)
-    gui.theme.apply()
+    path = put(styles, "a.qss", GOOD)
+    styles.theme.apply()
     dialog.findChild(QPushButton, "SnippetEdit_a.qss").click()
     assert opened == [path]
 
 
-def test_selection_survives_refresh(gui, dialog) -> None:
-    put(gui, "a.qss", GOOD)
-    put(gui, "b.qss", GOOD)
-    gui.theme.apply()
+def test_selection_survives_refresh(styles, dialog) -> None:
+    put(styles, "a.qss", GOOD)
+    put(styles, "b.qss", GOOD)
+    styles.theme.apply()
     dialog.select("b.qss")
-    gui.ctx.settings.set("appearance.radius", 5)  # 觸發重新套用與重畫
+    styles.ctx.settings.set("appearance.radius", 5)  # 觸發重新套用與重畫
     assert dialog.selected_name() == "b.qss"
 
 

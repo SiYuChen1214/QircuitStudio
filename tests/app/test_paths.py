@@ -10,6 +10,13 @@ def test_portable_mode_uses_data_next_to_program(tmp_path: Path) -> None:
     assert p.settings_file == tmp_path / "data" / "settings.json"
     assert p.workspaces_dir.is_dir()
     assert p.logs_dir.is_dir()
+    assert p.first_run
+    assert not resolve_paths(program=tmp_path).first_run
+
+
+def test_preexisting_portable_directory_with_no_settings_is_an_upgrade(tmp_path: Path) -> None:
+    (tmp_path / "data").mkdir()
+    assert not resolve_paths(program=tmp_path).first_run
 
 
 def test_falls_back_to_appdata_when_data_not_writable(tmp_path: Path) -> None:
@@ -19,6 +26,10 @@ def test_falls_back_to_appdata_when_data_not_writable(tmp_path: Path) -> None:
     assert p.used_fallback
     assert p.data == fallback
     assert fallback.is_dir()
+    assert p.first_run
+    assert not resolve_paths(
+        program=tmp_path / "prog", fallback=fallback, writable=lambda _d: False
+    ).first_run
 
 
 def test_is_writable_really_creates_and_cleans_probe(tmp_path: Path) -> None:

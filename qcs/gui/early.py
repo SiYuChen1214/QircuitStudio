@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QByteArray, QEventLoop, QPoint, Qt, QThread, Signal
+from PySide6.QtCore import QByteArray, QEventLoop, QPoint, Qt
 from PySide6.QtGui import QGuiApplication, QScreen
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -42,6 +42,7 @@ from qcs.core.messages import lmsg
 from qcs.gui.app_icon import app_icon, set_windows_app_id
 from qcs.gui.single_instance import SingleInstance, bring_to_front
 from qcs.gui.splash import Splash, draw_splash
+from qcs.gui.startup import AerLoader, load_qiskit
 from qcs.gui.theme.system import system_mode
 
 log = logging.getLogger("qcs")
@@ -142,40 +143,17 @@ def preload_modules(early: EarlyStart | None) -> None:
         importlib.import_module(module)
 
 
-class _EngineImports(QThread):
-    """只匯入引擎；不從背景執行緒操作 Qt 視窗。"""
-
-    loading_aer = Signal()
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.error: BaseException | None = None
-
-    def run(self) -> None:
-        from importlib import import_module
-
-        try:
-            import_module("qiskit")
-            self.loading_aer.emit()
-            import_module("qiskit_aer")
-        except BaseException as exc:
-            self.error = exc
-
-
-def prepare_application(early: EarlyStart) -> None:
-    """模擬套件和不依賴引擎的介面匯入重疊；建立外掛和面板之前引擎必須載好。"""
-    engine = _EngineImports()
+def prepare_application(early: EarlyStart | None = None) -> None:
+    """先在主執行緒載入 Qiskit，再讓 Aer 與介面並行匯入，完成後才建立面板。"""
+    load_qiskit()
+    splash = early.splash if early is not None else None
+    catalog = early.catalog if early is not None else None
+    if splash is not None and catalog is not None:
+        splash.set_stage("aer", catalog.tr("splash.loading_aer"))
+        QApplication.processEvents()
+    engine = AerLoader()
     loop = QEventLoop()
     engine.finished.connect(loop.quit)
-    splash, catalog = early.splash, early.catalog
-    if splash is not None and catalog is not None:
-
-        def show_aer_stage() -> None:
-            # 介面匯入較慢時，晚收到的訊息不能覆蓋接下來的啟動階段。
-            if engine.isRunning():
-                splash.set_stage("aer", catalog.tr("splash.loading_aer"))
-
-        engine.loading_aer.connect(show_aer_stage, Qt.ConnectionType.QueuedConnection)
     engine.start()
     try:
         preload_modules(None)

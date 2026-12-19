@@ -66,10 +66,14 @@ class GateTile(QToolButton):
         每一欄的伸縮係數一樣，四個方塊才會一起等比例變寬。"""
         return QSize(TILE_HINT_WIDTH, 40)
 
-    def _tokens(self) -> Mapping[str, Any]:
+    def _palette(self) -> GatePalette | None:
         palette = self.parent()
         while palette is not None and not isinstance(palette, GatePalette):
             palette = palette.parent()
+        return palette
+
+    def _tokens(self) -> Mapping[str, Any]:
+        palette = self._palette()
         if palette is not None:
             from qcs.gui.panels.results import current_tokens
 
@@ -142,11 +146,20 @@ class GateTile(QToolButton):
     def tip_html(self) -> str:
         from html import escape
 
-        from qcs.core.gates.matrix import gate_matrix_text
+        from qcs.core.gates.matrix import gate_matrix_text, has_small_matrix
 
         text = f"<b>{escape(self._tip)}</b>"
+        palette = self._palette()
+        if palette is not None and (hint := palette.ctx.gate_hint(self.spec.id)):
+            text += f"<br>{escape(hint)}"
+        if palette is not None and not palette.ctx.show_gate_matrices():
+            if has_small_matrix(self.spec):
+                text += f"<br>{escape(palette.ctx.tr('inspector.matrix_hint'))}"
+            return text
         matrix = None if is_custom(self.spec.id) else gate_matrix_text(self.spec)
         if matrix:
+            if self.spec.num_qubits == 2 and palette is not None:
+                text += f"<br>{escape(palette.ctx.tr('canvas.matrix_order'))}"
             text += f"<pre style='margin:4px 0 0 0'>{escape(matrix)}</pre>"
         return text
 

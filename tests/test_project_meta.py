@@ -6,6 +6,8 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
+
 import qcs
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,12 +31,17 @@ def test_readme_exists_and_has_the_essentials() -> None:
         assert heading in text, heading
 
 
-def test_readme_relative_links_point_to_existing_files() -> None:
-    text = README.read_text(encoding="utf-8")
+@pytest.mark.parametrize(
+    "page",
+    [README, *sorted((ROOT / "docs").glob("ROADMAP*.md")), ROOT / "docs" / "使用說明.md"],
+    ids=lambda page: page.name,
+)
+def test_relative_links_point_to_existing_files(page: Path) -> None:
+    text = page.read_text(encoding="utf-8")
     links = re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", text)
     relative = [link for link in links if "://" not in link]
-    assert relative, "README 應該連到說明文件"
-    missing = [link for link in relative if not (ROOT / link).exists()]
+    assert relative, f"{page.name} 應該連到說明文件"
+    missing = [link for link in relative if not (page.parent / link).exists()]
     assert not missing, missing
 
 

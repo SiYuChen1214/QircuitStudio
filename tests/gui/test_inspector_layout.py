@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QApplication, QFrame
+from PySide6.QtWidgets import QApplication, QCheckBox, QFrame
 
 from qcs.app.edits import AddOperation
 
@@ -26,3 +26,11 @@ def test_empty_inspector_hides_gate_controls_and_keeps_sections_aligned(gui) -> 
     assert panel.empty_title.isHidden()
     assert not panel.unit_row.isHidden()
     assert not panel.gate_title.isHidden()
+
+    previous = panel.edits[0]
+    condition = panel.findChild(QCheckBox, "ConditionCheck")
+    assert not condition.isHidden()
+    gui.ctx.selection.set(set())
+    # deleteLater 還沒執行也不應看見舊的欄位蓋住空白提示。
+    assert previous.isHidden() and condition.isHidden()
+    assert not panel.empty_hint.isHidden()

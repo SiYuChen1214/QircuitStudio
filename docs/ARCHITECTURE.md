@@ -882,7 +882,10 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 - **資料檔**：語言檔、訊息檔、品牌主題、樣式範本是用「`Path(__file__)` 旁邊」讀的，spec 用 `collect_data_files("qcs")` 收。工作行程與外掛是用字串匯入，所以 `collect_submodules("qcs")` 收整個套件。Qiskit、Aer、IBM Runtime、qasm3-import、mitigation、QtAds 用 `collect_all`（原生函式庫、資料檔、entry point）；keyring 要後端模組與套件資訊（metadata），不然 Windows 認證管理員後端找不到。
 - **matplotlib 的字型快取要持久**（`app/mpl_cache.py`）：PyInstaller 的執行期掛鉤 `pyi_rth_mplconfig` 每次啟動都把 `MPLCONFIGDIR` 指到全新的暫存資料夾、結束時刪掉（為 onefile 模式設計：每次解壓到不同位置，快取會指到已刪除的路徑）。我們是 onedir、路徑固定，結果是**每次啟動都重掃系統所有字型**（exe 日誌每次都有 `generated new fontManager`；暖機時多 1～3 秒，磁碟快取冷的時候可到十幾秒）。`early.begin()` 在匯入 matplotlib 之前呼叫 `prepare_matplotlib_cache()`，把 `MPLCONFIGDIR` 改到 `data\cache\matplotlib`；旁邊的 `location.txt` 記著建在哪個安裝位置，搬家之後（快取裡 matplotlib 自帶字型的絕對路徑失效，會丟 `Could not open facefile`）就整個丟掉重建。資料夾建不起來就退回掛鉤的暫存資料夾（慢但能用）。開發版沿用 `%LOCALAPPDATA%\matplotlib`，不受影響。
 - **外掛與文件在 exe 旁邊，不在 `_internal\`**：使用者要看得到、能加外掛；`program_dir()` 在打包版是 exe 所在的資料夾，所以 `plugins\` 與 `data\` 的位置和開發時的規則一樣（見第 11 節）。
-- **不碰使用者設定的冒煙測試**：`main.py --smoke [--smoke-out 檔案.json]`（`qcs/smoke.py`）。用暫存的 `data\`（外掛仍從真正的程式資料夾找）、離屏 Qt，依序檢查：套件版本；Bell 的計數與雜訊保真度（和公式 `(1-p2)(1-p1/2)+p2/4` 比）；工作行程（spawn）算出的計數和主行程**完全相等**；語言檔、主題、樣式範本；假後端清單與雜訊模擬；轉譯檢視核心；外掛探索與啟用；keyring 後端（只載入，不讀不寫）；完整主視窗與全部面板。一項失敗不擋其他項，結果寫成 JSON，結束代碼 0／1。
+- **不碰使用者設定的冒煙測試**。執行 `main.py --smoke [--smoke-out 檔案.json]`（`qcs/smoke.py`）時使用暫存的 `data\` 和離屏 Qt，外掛仍從程式資料夾找。一項失敗會繼續檢查其他項目，並把結果寫成 JSON，結束代碼 0 表示全部通過。
+  - 先檢查套件版本，走正式的引擎預載流程，再核對 Bell 計數與解析保真度 `(1-p2)(1-p1/2)+p2/4`。工作行程（spawn）與主行程使用相同種子，計數必須完全相等。
+  - 確認語言、主題、樣式檔、假後端與雜訊模擬、轉譯檢視、外掛探索與啟用，以及 keyring 後端（只載入，不讀寫憑證）。
+  - 建立主視窗與全部面板，切到入門模式，儲存並重開含中文檔名的 Bell 專案，執行模擬並讀回兩張匯出圖。切回完整模式後電路應保持不變。
 - **測試**：`tests/app/test_smoke.py` 從原始碼跑一次；`tests/test_packaged_smoke.py`（標記 `packaged`）在 `dist\` 有打包才跑，用「PATH 只剩 Windows 系統資料夾」的環境執行 exe。這只是近似「沒裝 Python 的電腦」，不能取代真的在另一台電腦上試。
 - **啟動耗時記錄**：`EarlyStart.mark()` 在各階段記累計秒數（啟動畫面、匯入套件、設定與主題、外掛、建立主視窗、顯示視窗），`run()` 在視窗顯示後寫一行日誌「啟動耗時（秒）：…」（`timeline_text()` 把累計值換成每段自己的秒數）。使用者回報「有時候啟動很久」時，看日誌就知道慢在哪一段，不用重新量測。
 - **圖示**：用向量畫（`tools/make_icon.py` 產生 SVG，用 Qt 的 `QSvgRenderer` 渲染），不是點陣圖修出來的。設計：深紫色圓角方塊（上亮下暗漸層＋一圈淡亮邊，深色桌面上輪廓才不會消失）、紫色漸層的 Q、Q 裡面是作業的 Bell 態電路（q0 做 H，再 CNOT）。**每個尺寸各自渲染**：≥ 64 px 是完整版（Q＋H＋CNOT）；≤ 48 px 只放 Q（電路縮到那個大小會糊成一團，實際放大看過，放電路比只放 Q 更難看）。輸出 `tools/icon.svg`（完整版，用瀏覽器就能看）、`qcs/gui/assets/qircuit.png`（512 px）與多尺寸 `qircuit.ico`（16～256 px 共 9 張，每張各自渲染）。`.ico` 由 spec 的 `icon=` 嵌進 exe（檔案總管、桌面捷徑看到的）；執行中視窗與工作列的圖示由 `qcs/gui/app_icon.py` 設給 `QApplication`。開發模式（pythonw）另外設 AppUserModelID，工作列才不會顯示 Python 的圖示；**打包版不設**（設了，釘到工作列的捷徑和執行中的視窗會分成兩個圖示）。
@@ -1083,7 +1086,7 @@ IBM Quantum 的 API token **只存在 Windows 認證管理員**（透過 `keyrin
 | --- | --- | --- |
 | 介面縮放需重新啟動 | Qt 的整體縮放（`QT_SCALE_FACTOR`）只能在程式啟動前設定 | 字級、圓角、間距都可以即時調整；整體縮放改了之後，提示「重新啟動後生效」 |
 | QSS 沒有陰影與轉場 | Qt 樣式表不支援 `box-shadow` 和 `transition` | 層次改用明度差和細邊框；需要陰影的少數元件用 `QGraphicsDropShadowEffect`；介面轉場與互動動畫由 `qcs/gui/motion.py` 與 `qcs/app/spring.py`（`Spring1D` 彈簧）驅動，不靠 QSS；簡單的屬性動畫才用 `QPropertyAnimation` |
-| 啟動速度 | 光是 import qiskit 和 qiskit_aer 就要 1～3 秒 | 先顯示啟動畫面（splash），Qiskit 在背景載入，常駐工作行程也同時預熱 |
+| 啟動速度與穩定性 | Qiskit 與 Aer 匯入耗時，原生配置器的初始化執行緒也必須長期存活 | 先顯示啟動畫面，再由主執行緒載入 Qiskit，接著讓 Aer 與介面並行載入。模擬工作仍在背景執行 |
 | 打包體積 | PySide6、Qiskit、Aer、SciPy、matplotlib 加起來，.exe 資料夾解壓後約 360 MB（v1.0.1 的 ZIP 約 145 MB） | 用 PyInstaller 的 onedir 模式，排除用不到的 Qt 模組；只裝 `PySide6-Essentials`，不裝 Addons |
 | QtAds 版本相依 | QtAds 的 Python 綁定要和 PySide6 版本相容 | `requirements.txt` 鎖定兩者版本；升級時先跑 GUI 測試 |
 | QASM 3 匯入 | `qiskit.qasm3.loads` 需要額外的 `qiskit-qasm3-import` 套件，且不支援所有語法 | 匯入失敗時，白話說明是哪一行、哪種語法不支援 |
