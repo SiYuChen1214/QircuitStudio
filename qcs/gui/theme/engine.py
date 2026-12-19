@@ -837,13 +837,21 @@ class ThemeEngine(QObject):
             self._report_snippet_problems()
             self.snippets_changed.emit()
             return tokens
-        self._applied = (self.stylesheet, dict(tokens))
+        self._applied = None  # 失敗時仍要能重試，等全部套用成功再寫入快取。
 
         # 整個介面換樣式：舊畫面淡出，深淺色之間不會亮度驟變（動態設定為「關」時直接換）
         windows = [w for w in self._app.topLevelWidgets() if isinstance(w, QMainWindow)]
         with contextlib.ExitStack() as fade:
             for window in windows:
                 fade.enter_context(crossfade(window, self._ctx, response=0.20))
+            # 先取完過場快照，再暫停重繪。離開時只恢復本次停用的視窗，
+            # 外層工作區切換若已暫停更新，仍交由它決定何時恢復。
+            replacing = bool(self._app.styleSheet()) and any(w.isVisible() for w in windows)
+            if replacing:
+                for window in windows:
+                    if window.isVisible() and window.updatesEnabled():
+                        window.setUpdatesEnabled(False)
+                        fade.callback(window.setUpdatesEnabled, True)
             font = QFont()
             families = [tokens["font.cjk"], tokens["font.ui"], *UI_FONTS, *SYMBOL_FONTS]
             prefer = (
@@ -866,18 +874,21 @@ class ThemeEngine(QObject):
             font.setStyleStrategy(
                 QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.PreferQuality
             )
+            # 清空 QSS 可以加快純配色切換，但是會重設子元件的字型。
+            # 字型族、大小或字距有變更時，讓 Qt 原地替換 QSS 並保留繼承。
+            old_font = self._app.font()
+            same_font = (
+                old_font.families() == font.families()
+                and old_font.pixelSize() == font.pixelSize()
+                and old_font.letterSpacing() == font.letterSpacing()
+                and old_font.letterSpacingType() == font.letterSpacingType()
+            )
             self._app.setFont(font)
             self._app.setPalette(build_palette(tokens))
-            # 報告工作區切換時已暫停視窗更新。此時先卸下舊樣式再一次套上，
-            # 避免 Qt 在原樣式上反覆重算整棵子元件樹。一般主題預覽維持原流程。
-            replacing = bool(self._app.styleSheet()) and any(
-                w.isVisible() and not w.updatesEnabled() for w in windows
-            )
-            if replacing:
+            if replacing and same_font:
                 self._app.setStyleSheet("")
             self._app.setStyleSheet(self.stylesheet)
-            if replacing:
-                # 重建 Qt 樣式後，這些類別會改用系統字型，讓狀態列和表頭跳高。
+            if replacing and same_font:
                 for name in ("QStatusBar", "QTableView", "QHeaderView"):
                     self._app.setFont(font, name)
             self._update_spin_margins(int(tokens["space.3"]), int(tokens["stepper.alert-pad"]))
@@ -886,6 +897,7 @@ class ThemeEngine(QObject):
                 if popup.isVisible() and popup.inherits("QComboBoxPrivateContainer"):
                     position_choice(popup, self._ctx)
                     break
+        self._applied = (self.stylesheet, dict(tokens))
         self.changed.emit(dict[str, Any](tokens))
         self._report_snippet_problems()
         self.snippets_changed.emit()
