@@ -960,6 +960,18 @@ class Ribbon(QWidget):
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         button.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
 
+    def _fit_collapse_button(self) -> None:
+        """寬度剛好等於內容（左右留白＋文字＋間距＋箭頭）。
+
+        Qt 算出來的建議寬度比內容多約 11 px：平常文字靠左、箭頭靠右，中間留一大段空隙；
+        按住時 Qt 改成把內容集中排，文字就往右跑了約 7 px。寬度剛好時兩種排法重合，按住不會動。"""
+        button = self.collapse_button
+        button.ensurePolished()
+        icon_width = button.iconSize().width()
+        spacing = 4  # Qt 的圖示與文字間距（QToolButton 繪製時固定用 4）
+        text_width = button.fontMetrics().horizontalAdvance(button.text())
+        button.setFixedWidth(2 * space(self.ctx, 2) + text_width + spacing + icon_width)
+
     def _apply_collapsed(self) -> None:
         self._layout_row()
         self.strip.setVisible(not self.collapsed)
@@ -969,6 +981,7 @@ class Ribbon(QWidget):
             self.ctx.tr("ribbon.expand.label" if self.collapsed else "ribbon.collapse.label")
         )
         self._chevron(self.collapse_button, "chevron_down" if self.collapsed else "chevron_up")
+        self._fit_collapse_button()
         self.collapse_button.setToolTip(
             self.ctx.tr("ribbon.expand" if self.collapsed else "ribbon.collapse")
         )
