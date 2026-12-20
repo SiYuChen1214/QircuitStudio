@@ -139,6 +139,20 @@ def _register_settings(api: PluginAPI) -> None:
         section=SECTION_GENERAL, hidden=True,
         tags=("ribbon", "hidden", "toolbar", "功能區", "隱藏", "顯示", "工具列"),
     ))  # fmt: skip
+    # 啟動時檢查核心套件（qiskit 等）有沒有新版：每天最多查一次，只提醒、不自動升級。
+    # 要連 PyPI（只送一個公開的 GET，不帶使用者資料）；不想連網就關掉。見 app/update_check.py
+    s.register(SettingSpec(
+        id="updates.check", type="bool", default=True,
+        title_key="setting.updates.check", description_key="setting.updates.check.desc",
+        section=SECTION_GENERAL,
+        tags=("update", "version", "pypi", "qiskit", "更新", "版本", "新版", "檢查", "套件"),
+    ))  # fmt: skip
+    # 上次成功查完的日期（YYYY-MM-DD）；網路失敗不更新，下次開程式再試
+    s.register(SettingSpec(
+        id="updates.last_check", type="str", default="",
+        title_key="setting.updates.last_check", section=SECTION_GENERAL, hidden=True,
+        tags=("update", "更新"),
+    ))  # fmt: skip
     # 介面模式：入門（新手只看到基本功能）或完整（研究）。兩種模式共用同一個電路、同一份專案檔，
     # 差別只在預設顯示什麼：入門收起研究面板、套用入門版功能區。預設「完整」：既有使用者不被打擾
     s.register(SettingSpec(

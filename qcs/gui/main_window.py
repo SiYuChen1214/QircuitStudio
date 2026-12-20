@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import time
+from datetime import date
 from typing import Any
 
 from PySide6.QtCore import QEvent, Qt, QThread, QTimer, QUrl
@@ -18,12 +20,14 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QSizePolicy,
+    QToolButton,
     QWidget,
 )
 
 from qcs import __version__
 from qcs.app.context import AppContext
 from qcs.app.errors import ErrorInfo
+from qcs.app.update_check import find_updates, is_due, upgrade_command
 from qcs.core.messages import lmsg
 from qcs.gui.autosave import AutosaveController
 from qcs.gui.commands.actions import CommandActions
@@ -35,6 +39,7 @@ from qcs.gui.metrics import STATUS_GATES_MAX_WIDTH, STATUS_PROGRESS_WIDTH, space
 from qcs.gui.panels.experiment_card import stage_text
 from qcs.gui.startup import load_qiskit
 from qcs.gui.title_bar import EdgeResizer, TitleBar
+from qcs.gui.update_check import UpdateChecker
 from qcs.gui.widgets.busy import BusyIndicator
 from qcs.gui.widgets.elided_label import ElidedLabel
 from qcs.gui.widgets.scroll_fade import install_dock_fades
@@ -127,6 +132,7 @@ class MainWindow(QMainWindow):
             lambda k: self._update_run_summary() if k.startswith("sim.") or k == "ui.mode" else None
         )
         self._update_status()
+        self.pending_updates: list = []  # 查到有新版的套件（給提醒按鈕與對話框用）
         self.qiskit_label.setText(ctx.tr("status.qiskit_loading"))
 
     def show_engine_versions(self) -> None:
@@ -135,6 +141,68 @@ class MainWindow(QMainWindow):
         import qiskit_aer
 
         self._on_qiskit_ready(qiskit.__version__, qiskit_aer.__version__)
+
+    # ── 套件新版提醒 ─────────────────────────────────────
+    # 測試與離線環境可以換掉查詢函式；不換就是真的連 PyPI
+    _update_finder = staticmethod(find_updates)
+
+    def start_update_check(self, *, force: bool = False) -> None:
+        """背景查核心套件有沒有新版。自動檢查：設定開著、今天還沒查過、不是打包版才查；
+        手動（force）：不看開關與日期，查完一定告訴使用者結果。"""
+        settings = self.ctx.settings
+        packaged = bool(getattr(sys, "frozen", False))  # 打包版的套件版本固定，升級要換新的發行版
+        if packaged:
+            if force:
+                self.notify_status("update.packaged")
+            return
+        if not force and not (
+            settings.get("updates.check")
+            and is_due(settings.get("updates.last_check"), date.today())
+        ):
+            return
+        checker = getattr(self, "_update_checker", None)
+        if checker is not None and checker.running:
+            return
+        self._update_checker = UpdateChecker(type(self)._update_finder, self)
+        self._update_checker.done.connect(
+            lambda updates, complete, f=force: self._on_update_checked(updates, complete, f)
+        )
+        self._update_checker.start()
+
+    def _on_update_checked(self, updates: list, complete: bool, forced: bool) -> None:
+        if complete:  # 網路失敗不記，下次開程式再試
+            self.ctx.settings.set("updates.last_check", date.today().isoformat())
+        self.pending_updates = list(updates)
+        if updates:
+            self.update_button.setText(self.ctx.tr("update.button", count=len(updates)))
+            self.update_button.setToolTip(self.ctx.tr("update.button.tip"))
+            self.update_button.show()
+            self.notify_status("update.found", count=len(updates))
+            if forced:
+                self.show_updates()
+        else:
+            self.update_button.hide()
+            if forced:
+                self.notify_status("update.latest" if complete else "update.failed")
+
+    def show_updates(self) -> None:
+        if not self.pending_updates:
+            return
+        lines = "\n".join(f"{u.name}　{u.installed} → {u.latest}" for u in self.pending_updates)
+        command = upgrade_command(self.pending_updates)
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle(self.ctx.tr("update.title"))
+        box.setText(self.ctx.tr("update.body", count=len(self.pending_updates), lines=lines))
+        box.setInformativeText(self.ctx.tr("update.how", command=command))
+        copy = box.addButton(self.ctx.tr("update.copy"), QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        copy.clicked.connect(lambda _c=False: QGuiApplication.clipboard().setText(command))
+        box.open()
+        self._error_boxes.append(box)
+        box.finished.connect(
+            lambda _r, b=box: self._error_boxes.remove(b) if b in self._error_boxes else None
+        )
 
     # ── 填滿螢幕（取代系統最大化）─────────────────────────
     filled = False
@@ -304,6 +372,12 @@ class MainWindow(QMainWindow):
         self.depth_label = QLabel()
         self.gates_label = ElidedLabel()  # 閘的細項很長：窄了就縮略，完整內容在提示裡
         self.qiskit_label = QLabel()
+        # 查到套件有新版才會出現；點一下看清單與升級指令
+        self.update_button = QToolButton()
+        self.update_button.setObjectName("UpdateNotice")
+        self.update_button.setAutoRaise(True)
+        self.update_button.hide()
+        self.update_button.clicked.connect(lambda _c=False: self.show_updates())
         self.ready_label = QLabel(self.ctx.tr("status.ready"))
         self.ready_label.setObjectName("ReadyState")
 
@@ -335,6 +409,7 @@ class MainWindow(QMainWindow):
             self.stage_label,
             self.busy,
             self.progress,
+            self.update_button,
             self.qiskit_label,
             separator(),
             self.ready_label,
@@ -446,6 +521,7 @@ class MainWindow(QMainWindow):
         s["toggle_code_max"] = lambda: self.docking.toggle_panel_maximized("code.view")
         s["open_data_folder"] = self.open_data_folder
         s["about"] = self.show_about
+        s["check_updates"] = lambda: self.start_update_check(force=True)
         s["run_simulation"] = self.runner.run_experiment
         s["cancel_simulation"] = self.runner.cancel
         s["notify_status"] = self.notify_status

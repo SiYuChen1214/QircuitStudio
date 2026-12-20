@@ -677,6 +677,13 @@ def register(api: PluginAPI) -> None:
         handler=_manage_workspaces,
         keywords=("workspace", "manage", "rename", "delete", "工作區", "管理", "重新命名", "刪除"),
     ))  # fmt: skip
+    # 報告截圖模式沒有功能區，沒有按鈕可以切回去：Esc 回到進來之前的工作區（只在該模式下啟用）
+    c.register(Command(
+        id="workspace.leave_report", title_key="cmd.workspace.leave_report", category="cat.workspace",
+        handler=lambda ctx: _workspace_manager(ctx).leave_report(), default_keys=("Esc",),
+        when=lambda ctx: _workspace_manager(ctx).current == "builtin.report", in_menu=False,
+        keywords=("report", "screenshot", "leave", "exit", "esc", "報告", "截圖", "離開", "返回"),
+    ))  # fmt: skip
     for n in range(1, 10):
         c.register(Command(
             id=f"workspace.switch_{n}", title_key=f"cmd.workspace.switch_{n}", category="cat.workspace",
@@ -914,4 +921,11 @@ def register(api: PluginAPI) -> None:
     c.register(Command(
         id="help.about", title_key="cmd.help.about", category="cat.help",
         handler=_service("about"), keywords=("about", "version", "關於", "版本"),
+    ))  # fmt: skip
+    # 手動檢查套件有沒有新版（不看每天一次的限制）；只放命令面板
+    c.register(Command(
+        id="help.check_updates", title_key="cmd.help.check_updates", category="cat.help",
+        handler=_service("check_updates"), in_menu=False,
+        keywords=("update", "upgrade", "version", "qiskit", "pypi", "更新", "升級", "新版", "版本",
+                  "檢查", "套件"),
     ))  # fmt: skip

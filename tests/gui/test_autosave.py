@@ -303,6 +303,7 @@ class _FakeInstance:
 def run_startup(qapp, qtbot, paths, monkeypatch, answer: str, *, safe_mode: bool = False):
     from qcs.gui import app as app_module
     from qcs.gui.early import EarlyStart
+    from qcs.gui.main_window import MainWindow
 
     asked: list[int] = []
 
@@ -311,6 +312,8 @@ def run_startup(qapp, qtbot, paths, monkeypatch, answer: str, *, safe_mode: bool
         return answer
 
     monkeypatch.setattr(AutosaveController, "prompt_restore", fake_prompt)
+    # 保留真實啟動流程與背景接線，但測試不連到 PyPI。
+    monkeypatch.setattr(MainWindow, "_update_finder", staticmethod(lambda: ([], False)))
     # exec() 馬上回傳：run() 會跑完整個啟動流程，而不會卡在事件迴圈
     monkeypatch.setattr(QApplication, "exec", staticmethod(lambda: 0))
     early = EarlyStart(paths, qapp, _FakeInstance(), None, safe_mode)

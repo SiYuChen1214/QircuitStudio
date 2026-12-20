@@ -252,3 +252,34 @@ def test_every_beginner_preset_path_matches_a_real_tab_group_or_button() -> None
         if len(parts) == 3:
             assert parts[2] in {item_key(i) for i in groups[parts[1]].items}, path
         assert len(parts) <= 3, path
+
+
+def test_report_mode_can_be_left_with_the_leave_command(gui) -> None:
+    """報告截圖模式沒有功能區：切進去後要有辦法（Esc）回到原本的工作區。"""
+    manager = gui.window.workspaces
+    manager.switch("builtin.edit")
+    gui.ctx.run_command("view.workspace.report")
+    assert manager.current == "builtin.report"
+    assert gui.ctx.commands.get("workspace.leave_report").default_keys == ("Esc",)
+    gui.ctx.run_command("workspace.leave_report")
+    assert manager.current == "builtin.edit"
+
+
+def test_leaving_report_preserves_the_return_workspace_for_beginners(gui) -> None:
+    manager = gui.window.workspaces
+    manager.switch("builtin.edit")
+    gui.ctx.settings.set("ui.mode", "beginner")
+    assert manager.current == "builtin.beginner"
+    gui.ctx.run_command("view.workspace.report")
+    assert manager.current == "builtin.report"
+    gui.ctx.run_command("workspace.leave_report")
+    assert manager.current == "builtin.beginner"
+    gui.ctx.settings.set("ui.mode", "research")
+    assert manager.current == "builtin.edit"
+
+
+def test_leave_report_does_nothing_outside_report_mode(gui) -> None:
+    manager = gui.window.workspaces
+    manager.switch("builtin.edit")
+    gui.ctx.run_command("workspace.leave_report")  # when 不成立：被略過
+    assert manager.current == "builtin.edit"
