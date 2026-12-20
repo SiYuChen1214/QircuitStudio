@@ -2,7 +2,7 @@
 
 [下載公開版](https://github.com/SiYuChen1214/QircuitStudio/releases/latest) · [使用說明](使用說明.md) · [變更紀錄](../CHANGELOG.md) · [歷史里程碑](ROADMAP-archive.md) · [研究規格](ROADMAP-research.md)
 
-**更新於 2026-12-19**　公開的 Windows x64 打包版為 **v1.0.1**。原始碼版號已是 **1.0.2**，發佈日期待定。以下的勾選代表該項已有實作或驗證紀錄，實際下載內容以 [Releases](https://github.com/SiYuChen1214/QircuitStudio/releases) 為準。
+**更新於 2026-12-20**　公開的 Windows x64 打包版為 **v1.0.2**（2026-12-19 發佈，已有「入門｜完整」切換與各模式分開記憶的功能區）。首次啟動選擇、入門模式的機率呈現、閘用途說明與 Windows 模擬閃退修正是 v1.0.2 之後加入的，尚未發佈。以下的勾選代表該項已有實作或驗證紀錄，實際下載內容以 [Releases](https://github.com/SiYuChen1214/QircuitStudio/releases) 為準。
 
 ## 目前重點
 
@@ -41,7 +41,8 @@
 - [ ] 檢查 `docs/`、`plugins/` 與待發行 ZIP，確認沒有個人路徑、憑證、測試資料或 `data/`。
 - [ ] 在隔離資料夾打包並執行 [packaged 測試](../tests/test_packaged_smoke.py)，確認模擬、外掛、文件、授權與設定目錄符合預期。
 - [ ] 另在未安裝 Python 的乾淨 Windows 10／11 x64 上驗證啟動、開檔、F5、匯出與重開程式。測試連點捷徑、載入中再次啟動和異常退出留下鎖檔的情況。
-- [ ] 維護者檢查變更紀錄與測試結果後，發佈 v1.0.2 的 ZIP、`SHA256SUMS.txt` 和版本說明，並更新首頁的實際發行版本。
+- [x] 發佈 v1.0.2 的 ZIP、`SHA256SUMS.txt` 和版本說明（2026-12-19），首頁改為指向 v1.0.2。
+- [ ] 下一版打包前，先完成上面三項檢查。
 
 ### 階段 8 與 9a
 

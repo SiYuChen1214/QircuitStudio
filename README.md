@@ -13,7 +13,7 @@
 3. 按 `Ctrl+Shift+T`，選 **Bell 態 |Φ⁺⟩**，按 **載入**。範本會取代目前電路，可用 `Ctrl+Z` 復原。
 4. 按 `F5`，在「機率直方圖」選 **Z** 和 **機率**。看「理想」這一組，`00` 與 `11` 應各接近一半。含雜訊時，另一組也可能出現 `01` 與 `10`。
 
-> **版本提示**　最新公開打包版為 [v1.0.1](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.1)。下圖為尚未發佈的 1.0.2 原始碼版。入門模式會先顯示機率，完整模式可在同一份 `.qcs` 電路繼續分析。[查看變更](CHANGELOG.md)
+> **版本提示**　最新公開打包版為 [v1.0.2](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.2)。下圖為 v1.0.2 之後、尚未發佈的原始碼版。入門模式會先顯示機率，完整模式可在同一份 `.qcs` 電路繼續分析。[查看變更](CHANGELOG.md)
 
 ![入門模式的 Bell 電路。藍色圓點是理想取樣的機率，橙色方塊是含雜訊的機率。](docs/screenshots/beginner-bell.png)
 
@@ -32,7 +32,7 @@
 Windows 版尚未簽章，系統可能顯示「未知的發行者」。請確認下載來源，並遵守學校或機構的執行政策。在下載資料夾開啟 PowerShell，將檔名換成實際版本，對照同一版附的 `SHA256SUMS.txt`。
 
 ```powershell
-Get-FileHash .\QircuitStudio-v1.0.1-Windows-x64.zip -Algorithm SHA256
+Get-FileHash .\QircuitStudio-v1.0.2-Windows-x64.zip -Algorithm SHA256
 ```
 
 - 保留 `QircuitStudio.exe` 旁的所有檔案。設定通常在 `data\`，無法寫入時改存 `%APPDATA%\QCircuitStudio`。更新前先備份設定與專案檔。
@@ -94,6 +94,6 @@ Qircuit Studio is a bilingual Windows desktop app for learning and experimenting
 2. Press `Ctrl+Shift+T`, select **Bell state |Φ⁺⟩**, and click **Load**. Press `F5`.
 3. Select **Z** and **Probability**. Ideal samples should be split roughly evenly between `00` and `11`. Noise can also produce `01` or `10`.
 
-The screenshots show the upcoming 1.0.2 source build. Beginner and Full modes share the same circuit and project format. The latest packaged release is [v1.0.1](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.1).
+The screenshots show the unreleased source build after v1.0.2. Beginner and Full modes share the same circuit and project format. The latest packaged release is [v1.0.2](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.2).
 
 [Build and test with Python 3.12](.github/CONTRIBUTING.md#english) · [User guide (繁體中文)](docs/使用說明.md) · [Roadmap (繁體中文)](docs/ROADMAP.md) · [Report an issue](https://github.com/SiYuChen1214/QircuitStudio/issues/new/choose) · [MIT license](LICENSE)
