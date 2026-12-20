@@ -16,6 +16,7 @@ from qcs.app.commands import Command, CommandContext
 from qcs.app.panels import PanelSpec
 from qcs.app.paths import free_path
 from qcs.app.plugins import PluginAPI
+from qcs.app.workspaces import REPORT_WORKSPACE
 from qcs.core.io.exports import numbers_rows, write_csv
 from qcs.gui.canvas.view import CircuitView
 from qcs.gui.corners import CANVAS_FRAME_MARGIN
@@ -294,6 +295,12 @@ def _rename_register(ctx: CommandContext) -> None:
 
 def _workspace_manager(ctx: CommandContext):
     return ctx.app.services["workspaces"]
+
+
+def _in_report(ctx: CommandContext) -> bool:
+    # 建立 QAction 的第一次檢查早於主視窗註冊工作區服務。
+    manager = ctx.app.services.get("workspaces")
+    return manager is not None and manager.current == REPORT_WORKSPACE
 
 
 def _set_ui_mode(mode: str):
@@ -681,7 +688,7 @@ def register(api: PluginAPI) -> None:
     c.register(Command(
         id="workspace.leave_report", title_key="cmd.workspace.leave_report", category="cat.workspace",
         handler=lambda ctx: _workspace_manager(ctx).leave_report(), default_keys=("Esc",),
-        when=lambda ctx: _workspace_manager(ctx).current == "builtin.report", in_menu=False,
+        when=_in_report, in_menu=False,
         keywords=("report", "screenshot", "leave", "exit", "esc", "報告", "截圖", "離開", "返回"),
     ))  # fmt: skip
     for n in range(1, 10):

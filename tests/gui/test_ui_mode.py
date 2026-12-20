@@ -283,3 +283,23 @@ def test_leave_report_does_nothing_outside_report_mode(gui) -> None:
     manager.switch("builtin.edit")
     gui.ctx.run_command("workspace.leave_report")  # when 不成立：被略過
     assert manager.current == "builtin.edit"
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_report_esc_handles_a_renamed_or_deleted_workspace(gui, qtbot, deleted) -> None:
+    manager = gui.window.workspaces
+    manager.save_current("寫報告前")
+    gui.ctx.run_command("view.workspace.report")
+    assert gui.window.actions.actions["workspace.leave_report"].isEnabled()
+    if deleted:
+        manager.delete("user.寫報告前")
+    else:
+        manager.rename("user.寫報告前", "新名稱")
+    gui.window.activateWindow()
+    view = gui.ctx.services["canvas_view"]
+    view.setFocus()
+    qtbot.waitUntil(gui.window.isActiveWindow)
+    qtbot.keyClick(view, Qt.Key.Key_Escape)
+    assert manager.current == ("builtin.all" if deleted else "user.新名稱")
+    assert not gui.window._error_boxes
+    assert not gui.window.actions.actions["workspace.leave_report"].isEnabled()

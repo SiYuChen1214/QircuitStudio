@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import sys
 from datetime import date, timedelta
+from threading import Event
 
 import pytest
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QMessageBox
 
 from qcs.app.update_check import PackageUpdate
+from qcs.gui.update_check import UpdateChecker
 
 pytestmark = pytest.mark.gui
 
@@ -112,7 +114,6 @@ def test_packaged_app_never_checks_and_explains_when_asked(gui, monkeypatch) -> 
 def test_the_setting_is_on_by_default_and_the_app_starts_the_check(
     qapp, qtbot, paths, monkeypatch
 ) -> None:
-    from qcs.gui.update_check import UpdateChecker
     from tests.gui.test_autosave import RESTORE, run_startup
 
     checks = []
@@ -122,3 +123,55 @@ def test_the_setting_is_on_by_default_and_the_app_starts_the_check(
     assert checks == [window._update_checker]
     assert window.ctx.qiskit_ready
     assert not window.pending_updates
+
+
+def test_completed_checks_release_their_qt_objects(gui, qtbot, monkeypatch) -> None:
+    calls = []
+    use_finder(monkeypatch, gui, ([], True), calls)
+    for count in range(1, 4):
+        gui.window.statusBar().clearMessage()
+        gui.window.start_update_check(force=True)
+        qtbot.waitUntil(
+            lambda: gui.window.statusBar().currentMessage() == gui.ctx.tr("update.latest")
+        )
+        assert len(calls) == count
+    assert len(gui.window.findChildren(UpdateChecker)) <= 1
+
+
+@pytest.mark.parametrize("close", ["open", "cancel", "closed"])
+def test_manual_request_joins_an_active_check_without_reopening_a_closed_window(
+    gui, qtbot, monkeypatch, close
+) -> None:
+    started, release = Event(), Event()
+    calls, shown = [], []
+
+    def finder():
+        calls.append(1)
+        started.set()
+        if not release.wait(30):
+            raise TimeoutError
+        return UPDATES, True
+
+    window = gui.window
+    monkeypatch.setattr(type(window), "_update_finder", staticmethod(finder))
+    monkeypatch.setattr(window, "show_updates", lambda: shown.append(True))
+    window.start_update_check()
+    checker = window._update_checker
+    try:
+        qtbot.waitUntil(started.is_set)
+        window.start_update_check(force=True)
+        if close == "closed":
+            assert window.close()
+        elif close == "cancel":
+            with monkeypatch.context() as patch:
+                patch.setattr(window.files, "confirm_discard", lambda: False)
+                assert not window.close()
+    finally:
+        with qtbot.waitSignal(checker.done, timeout=5000):
+            release.set()
+    assert calls == [1]
+    if close == "closed":
+        assert not shown and not window.pending_updates
+        assert window.ctx.settings.get("updates.last_check") == ""
+    else:
+        assert shown == [True] and window.pending_updates == UPDATES

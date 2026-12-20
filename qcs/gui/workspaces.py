@@ -411,6 +411,8 @@ class WorkspaceManager:
                 self.current = None
             if self.before_beginner == entry_id:
                 self.before_beginner = None
+            if self._before_report == entry_id:
+                self._before_report = None
             self.changed.emit()
 
     def rename(self, entry_id: str, new_name: str) -> None:
@@ -419,6 +421,8 @@ class WorkspaceManager:
             self.current = f"user.{new_name.strip()}"
         if self.before_beginner == entry_id:
             self.before_beginner = f"user.{new_name.strip()}"
+        if self._before_report == entry_id:
+            self._before_report = f"user.{new_name.strip()}"
         self.changed.emit()
 
     # ── 命令用的互動流程 ─────────────────────────────────

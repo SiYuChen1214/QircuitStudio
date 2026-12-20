@@ -11,6 +11,7 @@ def test_run_logs_how_long_each_startup_phase_took(qapp, qtbot, paths, monkeypat
     caplog.set_level(logging.INFO, logger="qcs")
     window, _asked = run_startup(qapp, qtbot, paths, monkeypatch, DISCARD)
     try:
+        assert not [r for r in caplog.records if r.name == "qcs.app.commands" and r.exc_info]
         lines = [r.getMessage() for r in caplog.records if "啟動耗時" in r.getMessage()]
         assert len(lines) == 1, lines
         for label in ("匯入套件", "設定與主題", "外掛", "建立主視窗", "顯示視窗", "共"):

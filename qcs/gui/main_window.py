@@ -9,7 +9,7 @@ import time
 from datetime import date
 from typing import Any
 
-from PySide6.QtCore import QEvent, Qt, QThread, QTimer, QUrl
+from PySide6.QtCore import QEvent, Qt, QThread, QTimer, QUrl, Slot
 from PySide6.QtGui import QCloseEvent, QDesktopServices, QGuiApplication, QScreen
 from PySide6.QtWidgets import (
     QFrame,
@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 from qcs import __version__
 from qcs.app.context import AppContext
 from qcs.app.errors import ErrorInfo
-from qcs.app.update_check import find_updates, is_due, upgrade_command
+from qcs.app.update_check import PackageUpdate, find_updates, is_due, upgrade_command
 from qcs.core.messages import lmsg
 from qcs.gui.autosave import AutosaveController
 from qcs.gui.commands.actions import CommandActions
@@ -79,6 +79,8 @@ class MainWindow(QMainWindow):
         self.docking = DockingHost(self, ctx)
         self.actions = CommandActions(self, ctx)
         self.workspaces = WorkspaceManager(self, ctx, self.docking)
+        # 命令面板與還原版面不經過 QAction.triggered，也要同步報告模式的 Esc。
+        self.workspaces.changed.connect(self.actions.refresh_enabled)
         self._build_status_bar()
         self.files = FileController(self, ctx)
         install_dock_fades(self, ctx)  # 每個停靠面板內容太長時，底緣淡出提示還可以往下捲
@@ -132,7 +134,9 @@ class MainWindow(QMainWindow):
             lambda k: self._update_run_summary() if k.startswith("sim.") or k == "ui.mode" else None
         )
         self._update_status()
-        self.pending_updates: list = []  # 查到有新版的套件（給提醒按鈕與對話框用）
+        self.pending_updates: list[PackageUpdate] = []
+        self._update_checker: UpdateChecker | None = None
+        self._show_update_result = False
         self.qiskit_label.setText(ctx.tr("status.qiskit_loading"))
 
     def show_engine_versions(self) -> None:
@@ -160,16 +164,22 @@ class MainWindow(QMainWindow):
             and is_due(settings.get("updates.last_check"), date.today())
         ):
             return
-        checker = getattr(self, "_update_checker", None)
-        if checker is not None and checker.running:
+        # 執行緒退出後，結果可能還在 Qt 的事件佇列裡。主視窗收到結果前只共用這次查詢。
+        if self._update_checker is not None:
+            self._show_update_result |= force
             return
+        self._show_update_result = force
         self._update_checker = UpdateChecker(type(self)._update_finder, self)
-        self._update_checker.done.connect(
-            lambda updates, complete, f=force: self._on_update_checked(updates, complete, f)
-        )
+        self._update_checker.done.connect(self._on_update_checked)
+        self._update_checker.done.connect(self._update_checker.deleteLater)
         self._update_checker.start()
 
-    def _on_update_checked(self, updates: list, complete: bool, forced: bool) -> None:
+    @Slot(list, bool)
+    def _on_update_checked(self, updates: list, complete: bool) -> None:
+        if self._update_checker is None or self.sender() is not self._update_checker:
+            return  # 關閉已確認，不能再改設定或開啟提醒視窗。
+        self._update_checker = None
+        forced = self._show_update_result
         if complete:  # 網路失敗不記，下次開程式再試
             self.ctx.settings.set("updates.last_check", date.today().isoformat())
         self.pending_updates = list(updates)
@@ -322,6 +332,7 @@ class MainWindow(QMainWindow):
             self.restart_requested = False
             event.ignore()
             return
+        self._update_checker = None
         jobs = []
         for pid in ("results.info", "results.transpile"):
             dock = self.docking.docks.get(pid)
