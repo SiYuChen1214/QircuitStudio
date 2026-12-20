@@ -18,6 +18,12 @@
 - 隱私：只對 PyPI 公開網址送一個 GET，User-Agent 用通用名稱，不帶任何使用者或專案資訊。
 - 狀態列按鈕的 `objectName` 是 `UpdateNotice`。
 
+## 2026-12-20（收合按鈕按住時文字不再往右跑）
+
+### 修正
+
+- 功能區右上角「收合／展開」按鈕：按住時文字會往右跑約 7 px。原因是按鈕寬度比內容多約 11 px，平常文字靠左、箭頭靠右，按住時 Qt 改成集中排版。現在寬度固定為剛好等於內容（左右留白＋文字＋間距＋箭頭），兩種排法重合（`Ribbon._fit_collapse_button`）。新增測試 `test_collapse_button_text_does_not_jump_when_pressed`。
+
 ## 2026-12-19（介面模式：入門／完整）
 
 ### 新增
