@@ -927,6 +927,12 @@ def register(api: PluginAPI) -> None:
         id="help.about", title_key="cmd.help.about", category="cat.help",
         handler=_service("about"), keywords=("about", "version", "關於", "版本"),
     ))  # fmt: skip
+    c.register(Command(
+        id="help.whats_new", title_key="cmd.help.whats_new", category="cat.help",
+        handler=_service("whats_new"),
+        keywords=("what's new", "changelog", "release", "update", "version", "更新內容", "更新日誌",
+                  "新功能", "版本", "改了什麼"),
+    ))  # fmt: skip
     # 手動檢查套件有沒有新版（不看每天一次的限制）；只放命令面板
     c.register(Command(
         id="help.check_updates", title_key="cmd.help.check_updates", category="cat.help",

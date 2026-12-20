@@ -153,6 +153,7 @@ GLYPHS: dict[str, str] = {
     "workspace_beginner": '<path d="M12 21v-9"/><path d="M12 12C12 8 9 6 5 6c0 4 3 6 7 6z"/><path d="M12 15c0-3 2.5-5 6-5 0 3-2.5 5-6 5z"/>',
     "rule_add": '<path d="M4 6h9M4 12h6M4 18h9"/><path d="M17 11v7M13.5 14.5h7"/>',
     "customize": '<rect x="3" y="5" width="18" height="6" rx="1.5"/><rect x="3" y="13" width="8" height="6" rx="1.5"/><path d="M15 16h5M17.5 13.5v5"/>',
+    "sparkles": '<path d="M10 3l1.8 5.2L17 10l-5.2 1.8L10 17l-1.8-5.2L3 10l5.2-1.8z"/><path d="M18 14l.9 2.1L21 17l-2.1.9L18 20l-.9-2.1L15 17l2.1-.9z"/>',
     "visibility": '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     "density": '<path d="M4 5h16M4 19h16"/><path d="M12 8v3M9.5 9l2.5 2.5L14.5 9M12 16v-3M9.5 15l2.5-2.5 2.5 2.5"/>',
     "maximize_code": '<path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/><path d="M10 10l-2 2 2 2M14 10l2 2-2 2"/>',
@@ -258,7 +259,7 @@ _BY_COMMAND: dict[str, str] = {
     "settings.reload": "reload", "settings.open_folder": "folder", "settings.snippets": "braces",
     "settings.snippets_reload": "sync", "settings.snippets_disable_all": "block",
     "settings.profile_export": "settings_export", "settings.profile_import": "settings_import",
-    "help.about": "info",
+    "help.about": "info", "help.whats_new": "sparkles",
 }  # fmt: skip
 
 

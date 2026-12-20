@@ -1842,5 +1842,15 @@
   "update.how": "To upgrade, run this in a terminal in the project folder:\n\n{command}\n\nRestart afterwards, run the tests to make sure nothing broke, and update the pinned versions in requirements.txt too. Not upgrading is fine; your current versions keep working.",
   "update.copy": "Copy upgrade command",
   "cmd.workspace.leave_report": "Leave report screenshot mode",
-  "workspace.report.hint": "Report screenshot mode: press Esc to leave and go back to your workspace"
+  "workspace.report.hint": "Report screenshot mode: press Esc to leave and go back to your workspace",
+  "setting.whatsnew.seen": "Last version whose release notes you've seen",
+  "cmd.help.whats_new": "What's new",
+  "whatsnew.title": "What's new",
+  "whatsnew.current": "Current version: {version}",
+  "whatsnew.installed": "(installed)",
+  "whatsnew.new": "New",
+  "whatsnew.fixed": "Fixes and improvements",
+  "whatsnew.button": "What's new",
+  "whatsnew.button.tip": "The app was just updated; click to see what changed in this version",
+  "whatsnew.updated": "Updated to {version}; click \"What's new\" in the status bar to see what changed"
 }

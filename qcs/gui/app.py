@@ -131,6 +131,7 @@ def run(argv: list[str] | None = None, early: EarlyStart | None = None) -> int:
     # 使用者說「有時候啟動很久」時，看這一行就知道慢在哪一段（matplotlib 重建字型快取會另外記一行）
     log.info("啟動耗時（秒）：%s", early.timeline_text())
     window.start_background_loading()
+    window.offer_whats_new()  # 升級後第一次開：狀態列提示看更新內容
     window.start_update_check()  # 每天最多一次、背景查套件新版；設定可關（不在測試路徑上，測試不會連網）
     splash.set_stage("done")
     splash.finish(window)
