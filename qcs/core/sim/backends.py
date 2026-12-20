@@ -25,6 +25,9 @@ from qcs.core.messages import lmsg
 from qcs.core.registry import Registry
 
 DEFAULT_BACKEND = "aer"
+MPS_BACKEND = "aer_mps"
+DEFAULT_MPS_MAX_BOND_DIMENSION = 64
+DEFAULT_MPS_TRUNCATION_THRESHOLD = 1e-12
 
 # run_counts(電路, shots, seed, 雜訊模型或 None) → 原始計數
 RunCounts = Callable[[Any, int, int, Any], dict[str, int]]
@@ -45,6 +48,26 @@ class BackendError(ValueError):
     """選的後端不能用在目前的實驗（雜訊、位元數…）。訊息是白話。"""
 
 
+def mps_simulator(
+    *,
+    max_bond_dimension: int | None = DEFAULT_MPS_MAX_BOND_DIMENSION,
+    truncation_threshold: float = DEFAULT_MPS_TRUNCATION_THRESHOLD,
+    noise_model: Any = None,
+) -> Any:
+    """建立 Qiskit Aer 的矩陣乘積態（MPS）模擬器。"""
+    from qiskit_aer import AerSimulator
+
+    kwargs: dict[str, Any] = {
+        "method": "matrix_product_state",
+        "matrix_product_state_truncation_threshold": truncation_threshold,
+    }
+    if max_bond_dimension is not None:
+        kwargs["matrix_product_state_max_bond_dimension"] = max_bond_dimension
+    if noise_model is not None:
+        kwargs["noise_model"] = noise_model
+    return AerSimulator(**kwargs)
+
+
 def _aer_counts(qc: Any, noise_model: Any, shots: int, seed: int) -> dict[str, int]:
     from qiskit import transpile
     from qiskit_aer import AerSimulator
@@ -58,10 +81,27 @@ def _run_aer(qc: Any, shots: int, seed: int, noise_model: Any) -> dict[str, int]
     return _aer_counts(qc, noise_model, shots, seed)
 
 
+def _run_aer_mps(qc: Any, shots: int, seed: int, noise_model: Any) -> dict[str, int]:
+    from qiskit import transpile
+
+    sim = mps_simulator(noise_model=noise_model)
+    compiled = transpile(qc, sim, optimization_level=0)
+    return sim.run(compiled, shots=shots, seed_simulator=seed).result().get_counts()
+
+
 SAMPLING_BACKENDS: Registry[SamplingBackend] = Registry("kind.backend")
 SAMPLING_BACKENDS.register(
     SamplingBackend(
         DEFAULT_BACKEND, "backend.aer", _run_aer, supports_noise=True, title_literal="Aer"
+    )
+)
+SAMPLING_BACKENDS.register(
+    SamplingBackend(
+        MPS_BACKEND,
+        "backend.aer_mps",
+        _run_aer_mps,
+        supports_noise=True,
+        title_literal="Aer MPS",
     )
 )
 

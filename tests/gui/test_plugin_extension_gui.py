@@ -105,10 +105,12 @@ def test_the_export_command_is_in_the_file_menu_and_disappears_with_the_plugin(p
 def test_the_backend_menu_only_appears_when_a_plugin_adds_a_backend(plug, qtbot) -> None:
     gui, host = plug
     c = card(gui)
-    assert c.backend.isHidden() or not c._form.isRowVisible(c.backend)  # 只有 Aer：不顯示
+    builtin_count = len(SAMPLING_BACKENDS)
+    assert c._form.isRowVisible(c.backend) == (builtin_count > 1)
+    assert c.backend.count() == builtin_count
     host.enable(SAMPLER)
     QApplication.processEvents()
-    assert c._form.isRowVisible(c.backend) and c.backend.count() == 2
+    assert c._form.isRowVisible(c.backend) and c.backend.count() == builtin_count + 1
     assert c.backend.findData(BACKEND_ID) >= 0
     c.backend.setCurrentIndex(c.backend.findData(BACKEND_ID))
     assert gui.ctx.settings.get("sim.backend") == BACKEND_ID
@@ -119,11 +121,12 @@ def test_the_backend_menu_only_appears_when_a_plugin_adds_a_backend(plug, qtbot)
 def test_disabling_the_plugin_hides_the_menu_but_keeps_the_setting(plug) -> None:
     gui, host = plug
     c = card(gui)
+    builtin_count = len(SAMPLING_BACKENDS)
     host.enable(SAMPLER)
     gui.ctx.settings.set("sim.backend", BACKEND_ID)
     host.disable(SAMPLER)
     QApplication.processEvents()
-    assert not c._form.isRowVisible(c.backend) and c.backend.count() == 1
+    assert c.backend.count() == builtin_count and c.backend.findData(BACKEND_ID) == -1
     assert gui.ctx.settings.get("sim.backend") == BACKEND_ID  # 重新啟用後自動回來
     host.enable(SAMPLER)
     QApplication.processEvents()

@@ -7,6 +7,10 @@ from dataclasses import dataclass
 from qcs.core import bitorder
 from qcs.core.messages import lmsg
 from qcs.core.physics.hamiltonian import HamiltonianSpec, build_hamiltonian
+from qcs.core.sim.backends import (
+    DEFAULT_MPS_MAX_BOND_DIMENSION,
+    DEFAULT_MPS_TRUNCATION_THRESHOLD,
+)
 from qcs.core.sim.service import SimCancelled
 
 
@@ -23,6 +27,8 @@ class ModelRequest:
     steps: int = 8
     subsystem: tuple[int, ...] = (0,)
     initial: str = ""
+    max_bond_dimension: int = DEFAULT_MPS_MAX_BOND_DIMENSION
+    truncation_threshold: float = DEFAULT_MPS_TRUNCATION_THRESHOLD
 
 
 def calculate(request: ModelRequest, *, cancelled=None, progress=None):
@@ -35,15 +41,35 @@ def calculate(request: ModelRequest, *, cancelled=None, progress=None):
         subsystem_entropy_curve,
     )
     from qcs.core.physics.exact import ground_state, level_scan
+    from qcs.core.physics.mps import MpsOptions, evolve_mps
 
     if cancelled is not None and cancelled():
         raise SimCancelled
-    if request.kind in {"entropy", "scan"} and (
+    if request.kind in {"entropy", "scan", "mps"} and (
         type(request.samples) is not int or not 1 <= request.samples <= MAX_TIME_SAMPLES
     ):
         raise ValueError(lmsg("physics.error.time"))
-    op = build_hamiltonian(request.spec)
     try:
+        if request.method == "mps" or request.kind == "mps":
+            if request.kind in {"ground", "scan", "circuit"}:
+                raise ValueError(lmsg("physics.error.mps_unsupported"))
+            if request.kind in {"mps", "entropy"}:
+                times = np.linspace(0, request.stop, request.samples)
+                return evolve_mps(
+                    request.spec,
+                    times,
+                    initial=request.initial,
+                    steps=request.steps,
+                    options=MpsOptions(
+                        max_bond_dimension=request.max_bond_dimension,
+                        truncation_threshold=request.truncation_threshold,
+                        trotter_order=2,
+                    ),
+                    cancel=cancelled,
+                )
+            raise ValueError(request.kind)
+
+        op = build_hamiltonian(request.spec)
         if request.kind == "ground":
             ground = ground_state(op)
             return ground.energy, ground.gap

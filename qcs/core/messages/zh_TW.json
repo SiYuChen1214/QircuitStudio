@@ -469,5 +469,10 @@
   "vqe.error.hermitian": "哈密頓量的係數必須是有限實數。",
   "vqe.error.method": "請選擇 L-BFGS-B 或 COBYLA。",
   "vqe.error.budget": "請使用有效種子、1～{starts} 個初始點，且評估上限為 {count} 次。",
-  "vqe.error.energy": "能量不是有限數值。"
+  "vqe.error.energy": "能量不是有限數值。",
+  "physics.error.mps_chi": "MPS 最大鍵維度 χ 必須是 1 到 {limit} 之間的整數。",
+  "physics.error.mps_truncation": "MPS 截斷門檻必須是介於 0（含）與 1 之間的有限數值。",
+  "physics.error.mps_unsupported": "Aer MPS 僅支援時間演化與局域觀測量，不支援基態對角化、能階掃描或轉成畫布電路。",
+  "physics.mps.limit.state": "完整態檢視（狀態向量、密度矩陣、精確子系統熵）仍需完整態模擬。",
+  "physics.mps.limit.dmrg": "Aer MPS 不做 DMRG 基態求解，初態僅支援乘積態或電路製備態。"
 }
