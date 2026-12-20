@@ -11,6 +11,29 @@ from qcs.gui.theme.changes import commit_appearance
 pytestmark = pytest.mark.gui
 
 
+def test_motion_only_notifies_panels_without_reinstalling_the_stylesheet(themed, qapp, monkeypatch):
+    ctx, engine = themed
+    ctx.settings.set("appearance.motion", "on")
+    previous = qapp.styleSheet()
+    styles, changes = [], []
+    original = qapp.setStyleSheet
+
+    def record(css):
+        styles.append(len(css))
+        original(css)
+
+    monkeypatch.setattr(qapp, "setStyleSheet", record)
+    engine.changed.connect(lambda tokens: changes.append(tokens["motion"]))
+    for mode in ("off", "reduced", "on"):
+        ctx.settings.set("appearance.motion", mode)
+        assert engine.tokens["motion"] == mode
+        assert qapp.styleSheet() == engine.stylesheet == previous
+    assert changes == ["off", "reduced", "on"]
+    assert not styles
+    ctx.settings.set("appearance.theme", "emerald-dark")
+    assert styles and qapp.styleSheet() != previous
+
+
 def test_switching_a_theme_preserves_outer_update_state_and_restores_fonts(gui, qapp):
     window, settings = gui.window, gui.ctx.settings
     table = window.docking.docks["results.statevector"].widget().table

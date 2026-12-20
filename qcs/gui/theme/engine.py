@@ -626,26 +626,31 @@ class ThemeEngine(QObject):
         popup_filter.interaction_ctx = ctx
         ctx.settings.committed.connect(self._on_setting_changed)
 
-    def _update_spin_margins(self, margin: int, alert_margin: int) -> None:
-        """已經建好的數字框也要更新（密度改變時 space.3 會變）。"""
+    def _refresh_widgets(self, *, motion_only: bool = False) -> None:
+        """同步提示與互動狀態。只改動態效果時保留元件的版面。"""
         popup_filter = self._app.findChild(
             RoundedPopupFilter, options=Qt.FindChildOption.FindDirectChildrenOnly
         )
         if popup_filter is None:
             return
-        popup_filter.spin_margin = margin
-        popup_filter.spin_alert_margin = alert_margin
         t = self.tokens
         popup_filter.tip_tokens = dict(t)
-        popup_filter.row_style.radius = float(t["radius.md"])
-        popup_filter.row_style.fill = t["color.accent"]
-        popup_filter.row_style.text = t["color.on-accent"]
-        popup_filter.row_style.line = t["color.border"]
+        if motion_only and t["motion"] == "on":
+            return
+        if not motion_only:
+            popup_filter.spin_margin = int(t["space.3"])
+            popup_filter.spin_alert_margin = int(t["stepper.alert-pad"])
+            popup_filter.row_style.radius = float(t["radius.md"])
+            popup_filter.row_style.fill = t["color.accent"]
+            popup_filter.row_style.text = t["color.on-accent"]
+            popup_filter.row_style.line = t["color.border"]
         for widget in self._app.allWidgets():
             if t["motion"] != "on" and (
                 hasattr(widget, "_qcs_feedback") or hasattr(widget, "_qcs_cue")
             ):
                 reset_interaction(widget)
+            if motion_only:
+                continue
             if isinstance(widget, QAbstractSpinBox):
                 popup_filter.apply_spin_margin(widget)
             elif isinstance(widget, QTableView):
@@ -837,6 +842,16 @@ class ThemeEngine(QObject):
             self._report_snippet_problems()
             self.snippets_changed.emit()
             return tokens
+        # 重套相同的 QSS 會讓分頁在下一次排版前暫時變寬，拖曳時鄰頁就會跳動。
+        # 自訂片段也能引用動態權杖，須確認渲染結果確實沒變。
+        if self._applied and self._applied[0] == self.stylesheet == self._app.styleSheet():
+            previous = self._applied[1]
+            if previous.keys() == tokens.keys() and all(
+                key in ("motion", "motion.fast", "motion.normal") or previous[key] == value
+                for key, value in tokens.items()
+            ):
+                self._refresh_widgets(motion_only=True)
+                return self._publish(tokens)
         self._applied = None  # 失敗時仍要能重試，等全部套用成功再寫入快取。
 
         # 整個介面換樣式：舊畫面淡出，深淺色之間不會亮度驟變（動態設定為「關」時直接換）
@@ -891,12 +906,15 @@ class ThemeEngine(QObject):
             if replacing and same_font:
                 for name in ("QStatusBar", "QTableView", "QHeaderView"):
                     self._app.setFont(font, name)
-            self._update_spin_margins(int(tokens["space.3"]), int(tokens["stepper.alert-pad"]))
+            self._refresh_widgets()
             # 片段熱更新也會改變列高；選單開著時不會再收到 Show。
             for popup in self._app.topLevelWidgets():
                 if popup.isVisible() and popup.inherits("QComboBoxPrivateContainer"):
                     position_choice(popup, self._ctx)
                     break
+        return self._publish(tokens)
+
+    def _publish(self, tokens: Tokens) -> Tokens:
         self._applied = (self.stylesheet, dict(tokens))
         self.changed.emit(dict[str, Any](tokens))
         self._report_snippet_problems()

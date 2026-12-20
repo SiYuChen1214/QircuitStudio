@@ -174,6 +174,17 @@ def test_placeholders_follow_the_theme(styles, qapp) -> None:
     assert second != first and f"color: {second};" in qapp.styleSheet()
 
 
+def test_motion_change_updates_a_snippet_that_uses_the_duration(styles, qapp) -> None:
+    put(styles, "timing.qss", "QLabel#MotionProbe { min-width: {{motion.fast}}px; }")
+    enable(styles, "timing.qss")
+    first = qapp.styleSheet()
+    assert "QLabel#MotionProbe { min-width: 0px; }" in first
+    styles.ctx.settings.set("appearance.motion", "on")
+    duration = styles.theme.tokens["motion.fast"]
+    assert duration > 0
+    assert f"QLabel#MotionProbe {{ min-width: {duration}px; }}" in qapp.styleSheet()
+
+
 def test_snippet_survives_theme_switches(styles, qapp, qtbot, probe) -> None:
     put(styles, "mine.qss", GOOD)
     enable(styles, "mine.qss")
