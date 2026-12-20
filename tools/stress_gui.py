@@ -64,6 +64,9 @@ def cycle(env: Env, number: int) -> tuple[float, float]:
     run("edit.undo")
     previous = ctx.results.result
     run("sim.run")
+    recovery = window.autosave.store.read()
+    if recovery is None or recovery.project.model.snapshot() != ctx.document.model.snapshot():
+        raise ValueError("模擬啟動前沒有最新的復原副本")
     wait_for(
         lambda: (
             ctx.results.result is not previous
@@ -73,10 +76,18 @@ def cycle(env: Env, number: int) -> tuple[float, float]:
         "Bell",
     )
     counts = ctx.results.result.bases["Z"].ideal_counts
-    if any(value for bits, value in counts.items() if bits not in ("00", "11")):
+    if sum(counts.values()) != ctx.results.result.shots or any(
+        value for bits, value in counts.items() if bits not in ("00", "11")
+    ):
         raise ValueError("Bell 態的理想 Z 取樣出現非預期結果")
-    if not math.isclose(abs(ctx.results.statevector[0]) ** 2, 0.5, abs_tol=1e-12):
-        raise ValueError("Bell 態精確機率錯誤")
+    state = ctx.results.statevector
+    if (
+        len(state) != 4
+        or not math.isclose(abs(state[0]) ** 2, 0.5, rel_tol=0, abs_tol=1e-12)
+        or not abs(state[0] - state[3]) < 1e-12
+        or not abs(state[1]) + abs(state[2]) < 1e-12
+    ):
+        raise ValueError("Bell 態的精確機率或相對相位錯誤")
 
     run("ui.mode.research")
     if window.workspaces.current != "builtin.edit":
@@ -105,7 +116,9 @@ def cycle(env: Env, number: int) -> tuple[float, float]:
     )
     result = scan._result
     expected = (1 - result.x) * (1 - 0.01 / 2) + result.x / 4
-    scan_error = float(max(abs(result.series["fidelity"] - expected)))
+    if len(result.x) != 5:
+        raise ValueError("掃描點數錯誤")
+    scan_error = float(abs(result.series["fidelity"] - expected).max())
     if not scan_error < 1e-10:
         raise ValueError(f"掃描偏差 {scan_error}")
 
@@ -115,11 +128,12 @@ def cycle(env: Env, number: int) -> tuple[float, float]:
     vqe.depth.setValue(1)
     vqe.starts.setValue(1)
     vqe.operator.setText("Z")
+    before_vqe = vqe.result
     vqe.run_button.click()
     if vqe.job is None:
         raise RuntimeError(vqe.note.text())
     wait_for(lambda: vqe.job is None, "VQE")
-    if vqe.result is None or vqe.result.exact_energy != -1:
+    if vqe.result is None or vqe.result is before_vqe or vqe.result.exact_energy != -1:
         raise ValueError(vqe.note.text())
     vqe_error = abs(vqe.result.energy + 1)
     if not vqe_error < 1e-8:

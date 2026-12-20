@@ -206,7 +206,7 @@
   "file.recover.discard": "Discard",
   "status.recovered": "Restored the autosaved circuit (saved at {time}). Remember to save.",
   "setting.files.autosave": "Autosave",
-  "setting.files.autosave.desc": "While there are unsaved changes, the circuit is saved periodically to the data\\recovery folder. After a crash or power loss you are asked next time whether to restore it. Your own .qcs files are never touched.",
+  "setting.files.autosave.desc": "While you have unsaved changes, Qircuit Studio saves a copy of the circuit and experiment settings in data\\recovery periodically and before a simulation (F5). After an unexpected exit, you can restore the last successful copy on startup. Your .qcs file stays unchanged.",
   "setting.files.autosave_interval": "Autosave interval (seconds)",
   "setting.files.autosave_interval.desc": "How long to wait after the first change before writing. Shorter means less is lost in a crash.",
   "palette.placeholder": "Type a command name… (Chinese or English)",

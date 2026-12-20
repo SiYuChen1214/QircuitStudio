@@ -844,7 +844,7 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 - 條件是一行文字，手寫解析成 `Condition(kind, op, value)`；量一律用 `Timeline.snapshot()` 的解析值（機率、布洛赫向量）或 `measure_state()`（S、E_N），不取樣。斷點**邊緣觸發**：`breakpoint_hits(step)` 只在「step − 1 不成立、step 成立」時回報，`StepInspector.tick()` 播放時前進一步就檢查，有命中就停在那一步（不多走）；手動切步驟不檢查。閘斷點用 op id 當錨（`Timeline.step_of_op`），電路改了仍指到同一個閘。
 - 預期的態：把每個 `|…⟩` 代成 1（其他代成 0）用 `core.expr.evaluate_complex` 各算一次，得到各基底態的振幅；再用「全部代成 0＝0」「代成 2＝2 倍」「全部代成 1＝振幅總和」確認算式對 `|…⟩` 是線性的，擋掉 `|0⟩|1⟩`、`1+|0⟩`、`|00⟩*|00⟩`。斷言的保真度用 `qiskit.quantum_info.state_fidelity`，雜訊態用 `DensityMatrix`；斷言結果以（時間軸序號，斷言版本）當快取鍵。
 - 存檔：專案檔第 6 版的 `inspector` 欄位（`InspectorData`；`to_dict` 沒內容就不寫，`from_dict` 逐欄驗證型別、列舉、id 唯一、門檻 0～1、數量上限，壞了拋 `ValueError`，`project.from_dict` 轉成 `FormatError`）。斷點、斷言、基準都用 op id 記，不用步驟編號。`StepInspector.export_data()`／`load_data()` 由 `current_project`、`open_project_from`、`new_project`、當機復原 `restore_into` 呼叫（`load_data` 要在電路載入之後，基準才找得到步驟）。
-- 「改了斷點但電路沒動」：`Document.touch_extras()` 把 `extras_revision` 加 1 並標成未存變更，**不動 `revision`**（動了時間軸與所有結果都會被當成過期重算）；自動儲存用 `Document.version_key = (revision, extras_revision)` 判斷寫過沒有。
+- 「改了斷點但電路沒動」時，`Document.touch_extras()` 會遞增 `extras_revision` 並標成未存變更，保留 `revision` 讓時間軸與模擬結果繼續有效。自動儲存同時比對 `Document.version_key = (revision, extras_revision)` 與實驗設定。
 
 **電路最佳化提示（階段 5f 第 3 批）**：`core/inspector/optimize.py`（不依賴 Qt）。`find_hints(model)` 依 `execution_order` 掃過操作，用「每條線上最後碰到它的操作」判斷緊鄰：一個操作的所有位元，最後碰到它們的必須是同一個操作、而且位元集合一樣，才拿來比對（所以隔板、測量、其他閘都會擋住；帶條件的閘與自訂閘不碰）。比對規則是資料表：`SELF_INVERSE`、`INVERSE_OF`、`MERGEABLE`（角度相加）、`SYMMETRIC`（CZ、SWAP、CP、RXX/RYY/RZZ 位元可對調）。已經配成一組的操作不再配第二次，所以提示互不重疊，而且每一筆各自成立。為什麼不判斷交換：寧可少標、不能錯，保證套用前後 Operator 完全相同（測試用 Qiskit 與 hypothesis 驗證）。套用走 `ApplyOptimization`（`SnapshotEdit`，所以可以 Undo）：`apply_hints` 先對**原本的電路**驗證整組提示、再依序套用，不能每套一筆就重新找（前一筆套用後會出現新的相鄰組合，讓後面的提示被重新分組而失效）。`StepInspector.hints()` 以 revision 快取；`select_hint()` 用一般的 `ctx.selection` 高亮畫布上的兩個閘，沒有新的畫布繪圖程式。
 
@@ -961,11 +961,12 @@ QircuitStudio/
 - 打包成 .exe 之後：`<.exe 所在資料夾>\data\`
 - 位置由 `app.paths.data_dir()` 統一決定，其他程式一律不寫死路徑。
 - **只允許開一個**（`gui/single_instance.py`）：同一個 `data\` 同時只能有一個執行個體，否則設定、版面、最近檔案會互相覆蓋。互斥用 `QLockFile`（`data\qcs.lock`；當掉留下的鎖依行程編號判斷失效）；第二次啟動時透過 `QLocalServer`（名稱由 `data\` 的路徑決定）通知第一個把視窗叫到最前面，然後自己結束。要在讀寫任何設定之前決定。
-- **自動儲存與當機復原**（`app/recovery.py`、`gui/autosave.py`）：Undo 擋不住當機與斷電，所以有未存變更的電路定期寫到 `data\recovery\autosave.json`；正常結束就刪掉，**下次啟動時它還在，就代表上次沒有正常結束**，問使用者要不要復原。
+- **自動儲存與當機復原**（`app/recovery.py`、`gui/autosave.py`）將有未存變更的電路另存到 `data\recovery\autosave.json`。啟動時若有副本，就詢問使用者要不要復原。
   - **絕不改使用者自己的 `.qcs`**：復原檔是另一個檔案；使用者按「儲存」才寫回原檔。
   - 格式：外層 `{format_version, kind: "autosave", saved_at, project_path, project}`，`project` 就是專案檔（`core.io.project.to_dict`），驗證與版本升級重用 `from_dict`。外層版本目前只有 1；改格式時在 `RecoveryStore.read` 加升級函式。寫入用「先寫暫存檔再 `os.replace`」，寫到一半當機不會弄壞上一份。
-  - 時機：文件的 `changed`→ 有未存變更且計時器沒在跑，就啟動 `QTimer`（設定 `files.autosave_interval`，預設 30 秒；`files.autosave` 可關閉）→ 時間到 `flush()` 寫一次（同一個 `revision` 不重寫）；回到沒有未存變更就刪檔。「有未存變更」沿用 `Document.dirty`（比較 `revision`，所以 Undo 也算，和視窗標題的 `*` 一致）。寫在介面執行緒（毫秒等級），失敗只記日誌，不打斷使用者。
-  - 啟動時：`AutosaveController` 建立時若復原檔已存在，就進入「等回答」狀態（不寫、不刪，否則乾淨的新電路會先把還沒問過使用者的復原檔刪掉）；`app.run()` 在主視窗顯示後呼叫 `offer_restore()`。復原是 `Document.load` 加 `Document.mark_dirty()`，原檔還在就接回 `project_path`。讀不回來走 `quarantine()`（改名成 `autosave.bad.json`）與 `report_error`。
+  - `Document.dirty` 為真時，編輯與 `sim.*` 設定變更會在計時器閒置時啟動單次 `QTimer`。`files.autosave_interval` 預設 30 秒，修改間隔或重新啟用時會重新計時。停用 `files.autosave` 時停止計時，也跳過手動模擬前的寫入。
+  - 通過後端與記憶體檢查後，`JobRunner.experiment_starting` 在啟動模擬工作前同步觸發 `flush()`。與定時寫入共用相同邏輯，比對 `(document.version_key, experiment_from_settings(settings))` 去重。寫入失敗會記錄並安排重試，不中斷模擬。文件回到已儲存狀態就刪除副本。
+  - `AutosaveController` 建立時若有副本，會暫停寫入與清除。`app.run()` 顯示主視窗後呼叫 `offer_restore()`。只有明確選擇「捨棄」會刪除副本，Esc 或關閉提示視窗會走復原流程。`Document.load` 與 `Document.mark_dirty()` 會將復原內容放回編輯器，原檔仍在時接回 `project_path`。無法讀取時呼叫 `quarantine()` 與 `report_error`。
   - 正常結束：`MainWindow.closeEvent` 在 `confirm_discard()` 通過之後呼叫 `finish()` 刪檔；使用者按「取消」（還在編輯）就保留。
 - **寫入權限的保護**：啟動時先測試 `data\` 能不能寫入。如果程式被放在 Program Files 這類受保護的位置而無法寫入，就改用 `%APPDATA%\QCircuitStudio\`，並在狀態列提示一次。
 - `data\` 不進 git，你的個人設定不會被 commit。如果想把設定納入版本控制，可以用「匯出設定檔」另存一份。

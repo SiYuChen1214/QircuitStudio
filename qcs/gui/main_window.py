@@ -78,6 +78,7 @@ class MainWindow(QMainWindow):
         self.files = FileController(self, ctx)
         install_dock_fades(self, ctx)  # 每個停靠面板內容太長時，底緣淡出提示還可以往下捲
         self.autosave = AutosaveController(self, ctx)  # 啟動時的「要不要復原」由 app.run() 呼叫
+        self.runner.experiment_starting.connect(self.autosave.flush)
         self._register_services()
         # 先依預設建好全部面板；有上次的版面就讓 QtAds 還原，還原失敗就退回預設版面
         self.docking.build_default_layout()

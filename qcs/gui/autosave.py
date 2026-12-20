@@ -4,7 +4,7 @@
 「什麼時候寫」（QTimer）和「問使用者」（對話框，包成 `prompt_restore`，測試時直接換掉）。
 
 寫入時機：有未存變更、而且計時器沒在跑時，第一次修改後開始倒數（設定 `files.autosave_interval`，
-預設 30 秒），時間到就寫一次。所以不管編輯多頻繁，最多每個間隔寫一次；當機最多損失一個間隔的修改。
+預設 30 秒），時間到就寫一次。手動執行模擬前也立即檢查一次，縮短首次寫入前的空窗。
 電路一回到沒有未存變更（存檔、新增、開啟別的檔案），復原檔就刪掉。「有未存變更」沿用文件的定義
 （看版本號，所以 Undo 之後仍算有變更，和視窗標題的 * 一致）。
 
@@ -20,8 +20,10 @@ from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QMessageBox, QWidget
 
 from qcs.app.context import AppContext
+from qcs.app.experiment import experiment_from_settings
 from qcs.app.recovery import RecoveryInfo, RecoveryStore, restore_into
 from qcs.core.io.migrations import FormatError
+from qcs.core.model import Experiment
 
 log = logging.getLogger("qcs")
 
@@ -35,7 +37,7 @@ class AutosaveController(QObject):
         super().__init__(window)
         self.window, self.ctx = window, ctx
         self.store = store or RecoveryStore(ctx.paths.recovery_dir)
-        self._written_revision: tuple[int, int] | None = None
+        self._written_revision: tuple[tuple[int, int], Experiment] | None = None
         # 啟動時就有復原檔＝上次沒正常結束。在使用者回答「要不要復原」之前，什麼都不動
         # （不能因為一開始是乾淨的新電路，就把還沒問過使用者的復原檔刪掉）
         self._holding = self.store.exists()
@@ -43,6 +45,7 @@ class AutosaveController(QObject):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.flush)
         ctx.document.changed.connect(self._on_changed)
+        ctx.settings.changed.connect(self._on_setting_changed)
 
     # ── 設定 ───────────────────────────────────────────
     def enabled(self) -> bool:
@@ -50,6 +53,15 @@ class AutosaveController(QObject):
 
     def interval_ms(self) -> int:
         return int(self.ctx.settings.get("files.autosave_interval")) * 1000
+
+    def _on_setting_changed(self, key: str) -> None:
+        if self._holding or not self.ctx.document.dirty:
+            return
+        if key in ("files.autosave", "files.autosave_interval"):
+            self._timer.stop()
+        elif not key.startswith("sim."):
+            return
+        self._on_changed(self.ctx.document.revision)
 
     # ── 文件有變動 ─────────────────────────────────────
     def _on_changed(self, _revision: int) -> None:
@@ -64,19 +76,22 @@ class AutosaveController(QObject):
             self._timer.start(self.interval_ms())
 
     def flush(self) -> None:
-        """現在就寫（計時器到了、或測試／關閉前要立刻寫）。沒有未存變更或這個版本寫過了就不寫。"""
+        """計時器到期或即將執行模擬。電路、附加資料和實驗設定都沒變就不重寫。"""
         if self._holding or not self.enabled():
             return
         document = self.ctx.document
-        if not document.dirty or document.version_key == self._written_revision:
+        if not document.dirty:
             return
         try:
+            version = (document.version_key, experiment_from_settings(self.ctx.settings))
+            if version == self._written_revision:
+                return
             self.store.write(self.ctx)
-        except OSError:
+        except (OSError, TypeError, ValueError):
             log.warning("自動儲存失敗（會在下個間隔再試）", exc_info=True)
-            self._on_changed(document.revision)  # The single-shot timer has expired.
+            self._on_changed(document.revision)
             return
-        self._written_revision = document.version_key
+        self._written_revision = version
 
     def finish(self) -> None:
         """正常結束：使用者已經存檔或選了「不儲存」，復原檔不需要了。"""
@@ -105,10 +120,13 @@ class AutosaveController(QObject):
         restore = box.addButton(
             self.ctx.tr("file.recover.restore"), QMessageBox.ButtonRole.AcceptRole
         )
-        box.addButton(self.ctx.tr("file.recover.discard"), QMessageBox.ButtonRole.DestructiveRole)
+        discard = box.addButton(
+            self.ctx.tr("file.recover.discard"), QMessageBox.ButtonRole.DestructiveRole
+        )
         box.setDefaultButton(restore)  # 預設是復原：誤按 Enter 不會丟掉東西
+        box.setEscapeButton(restore)
         box.exec()
-        return RESTORE if box.clickedButton() is restore else DISCARD
+        return DISCARD if box.clickedButton() is discard else RESTORE
 
     def offer_restore(self) -> bool:
         """有復原檔就問使用者。回傳有沒有真的復原。要在主視窗顯示之後、使用者開始操作之前呼叫。"""

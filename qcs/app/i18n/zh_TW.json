@@ -206,7 +206,7 @@
   "file.recover.discard": "捨棄",
   "status.recovered": "已復原自動儲存的電路（儲存時間 {time}）。記得存檔。",
   "setting.files.autosave": "自動儲存",
-  "setting.files.autosave.desc": "有未存檔的變更時，定期把電路存到 data\\recovery 資料夾。程式當掉或斷電後，下次開啟會問你要不要復原。不會改到你自己的 .qcs 檔案。",
+  "setting.files.autosave.desc": "有未存變更時，定期及執行模擬（F5）前將電路和實驗設定另存到 data\\recovery。意外關閉後，下次啟動可復原最近一次成功寫入的副本。原本的 .qcs 檔案不會被改動。",
   "setting.files.autosave_interval": "自動儲存間隔（秒）",
   "setting.files.autosave_interval.desc": "第一次修改之後，隔多久寫一次。越短，當機時遺失的越少。",
   "palette.placeholder": "輸入命令名稱…（中文、英文都可以）",
