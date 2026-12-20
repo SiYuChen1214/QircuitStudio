@@ -588,3 +588,27 @@ def test_visibility_dialog_keeps_protected_buttons_checked(gui) -> None:
     assert dialog.hidden_paths()  # 有存東西
     assert all(not p.endswith("sim.run") for p in dialog.hidden_paths())
     assert PATH_ROLE is not None
+
+
+def test_collapse_button_text_does_not_jump_when_pressed(gui) -> None:
+    """按住「收合」時文字不能往右跑：按鈕寬度要剛好等於內容，沒有多餘空隙可以被重新分配。"""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from qcs.gui.metrics import space
+
+    button = gui.window.toolbar.ribbon.collapse_button
+    button.ensurePolished()
+    content = (
+        2 * space(gui.ctx, 2)
+        + button.fontMetrics().horizontalAdvance(button.text())
+        + 4
+        + button.iconSize().width()
+    )
+    assert button.maximumWidth() == content  # 寬度被固定在內容寬度，不是 Qt 多給的建議寬度
+    assert button.sizeHint().width() >= content
+    centre = QPoint(button.width() // 2, button.height() // 2)
+    QTest.mousePress(button, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, centre)
+    assert button.isDown()
+    assert button.width() == content  # 按住不改變大小
+    QTest.mouseRelease(button, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, centre)

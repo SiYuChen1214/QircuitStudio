@@ -1900,5 +1900,15 @@
   "update.how": "要升級的話，在專案資料夾的終端機執行：\n\n{command}\n\n升級後請重新啟動，先跑測試確認沒壞，再把 requirements.txt 的鎖定版本一起改掉。不升級也沒關係，現在的版本照常能用。",
   "update.copy": "複製升級指令",
   "cmd.workspace.leave_report": "離開報告截圖模式",
-  "workspace.report.hint": "報告截圖模式：按 Esc 可離開、回到原本的工作區"
+  "workspace.report.hint": "報告截圖模式：按 Esc 可離開、回到原本的工作區",
+  "setting.whatsnew.seen": "上次看過更新內容的版本",
+  "cmd.help.whats_new": "更新內容",
+  "whatsnew.title": "更新內容",
+  "whatsnew.current": "目前版本：{version}",
+  "whatsnew.installed": "（目前使用中）",
+  "whatsnew.new": "新增",
+  "whatsnew.fixed": "修正與改善",
+  "whatsnew.button": "新版內容",
+  "whatsnew.button.tip": "程式剛更新過，點一下看這個版本改了什麼",
+  "whatsnew.updated": "已更新到 {version}，點狀態列的「新版內容」看改了什麼"
 }

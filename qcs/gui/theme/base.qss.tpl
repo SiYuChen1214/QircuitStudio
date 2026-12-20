@@ -1021,6 +1021,7 @@ QToolButton#RibbonCollapse:hover {
 }
 QToolButton#RibbonCollapse:pressed {
     background: {{glass.pressed}};
+    padding: 0 {{space.2}}px;  /* 不重複寫的話，按住時 Qt 會換一套內容區，文字往右跑 */
 }
 QScrollArea#RibbonStrip {
     background: transparent;

@@ -291,7 +291,7 @@ SETTINGS_MENU: tuple[str | None, ...] = (
     "settings.reload",
     "settings.open_folder",
 )
-HELP_MENU: tuple[str | None, ...] = ("help.about",)
+HELP_MENU: tuple[str | None, ...] = ("help.whats_new", "help.about")
 
 MINE_GROUP_KEY = "mine"  # 使用者自己挑的命令（設定 ribbon.custom），接在「常用」分頁最後面
 

@@ -1,0 +1,56 @@
+[
+  {
+    "version": "1.0.2",
+    "date": "2026-12-19",
+    "zh_TW": {
+      "new": [
+        "入門模式：功能區右上角多了「入門｜完整」切換。入門模式只留最基本的按鈕與面板，適合剛開始學；完整模式是全部功能。切換不會改變你的電路或專案檔。",
+        "自訂功能區顯示的按鈕：齒輪選單 →「選擇功能區顯示的按鈕」，可以自己挑要顯示哪些分頁、群組與按鈕。藏起來的功能仍可用 Ctrl+P 找到。",
+        "套件新版提醒：每天最多一次，在背景檢查 qiskit 等核心套件有沒有新版，有的話狀態列會提示，只提醒、不自動升級，可在設定關閉。"
+      ],
+      "fixed": [
+        "切到「報告截圖模式」後沒辦法切回去：現在按 Esc 就能回到原本的工作區。",
+        "功能區「收合」按鈕左右留白不對稱。"
+      ]
+    },
+    "en": {
+      "new": [
+        "Beginner mode: a Beginner | Full switch at the top right of the ribbon. Beginner mode keeps only the basic buttons and panels; Full mode has everything. Switching never changes your circuit or project file.",
+        "Customize which ribbon buttons are shown: gear menu > choose the buttons shown in the ribbon. Hidden features can still be found with Ctrl+P.",
+        "Package update reminder: at most once a day, checks in the background whether qiskit and other core packages have newer versions. It only tells you, never upgrades, and can be turned off in Settings."
+      ],
+      "fixed": [
+        "Report screenshot mode had no way back: press Esc to return to your previous workspace.",
+        "The Collapse button's left and right padding were uneven."
+      ]
+    }
+  },
+  {
+    "version": "1.0.1",
+    "date": "2026-12-15",
+    "zh_TW": {
+      "new": [],
+      "fixed": ["改善切換版面（工作區）的速度。"]
+    },
+    "en": {
+      "new": [],
+      "fixed": ["Switching layouts (workspaces) is faster."]
+    }
+  },
+  {
+    "version": "1.0.0",
+    "date": "2026-12-14",
+    "zh_TW": {
+      "new": [
+        "第一個正式版：電路編輯、OpenQASM／LaTeX 匯出、直方圖與布洛赫球等視覺化、雜訊與讀取錯誤緩解、IBM Quantum 真機外掛，以及命令面板、工作區、主題、外掛等個人化功能。"
+      ],
+      "fixed": []
+    },
+    "en": {
+      "new": [
+        "First stable release: circuit editing, OpenQASM and LaTeX export, histogram and Bloch sphere visualizations, noise and readout-error mitigation, the IBM Quantum plugin, and customization through the command palette, workspaces, themes and plugins."
+      ],
+      "fixed": []
+    }
+  }
+]

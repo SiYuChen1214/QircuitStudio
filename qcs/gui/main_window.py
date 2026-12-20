@@ -28,6 +28,7 @@ from qcs import __version__
 from qcs.app.context import AppContext
 from qcs.app.errors import ErrorInfo
 from qcs.app.update_check import PackageUpdate, find_updates, is_due, upgrade_command
+from qcs.app.whats_new import has_unseen, load_notes
 from qcs.core.messages import lmsg
 from qcs.gui.autosave import AutosaveController
 from qcs.gui.commands.actions import CommandActions
@@ -94,6 +95,10 @@ class MainWindow(QMainWindow):
         self.actions.rebuilt.connect(lambda: self.toolbar.populate(self.actions.actions))
         # 功能區展開／收合：停靠區的高度要跟著變（視窗還沒顯示時由預設比例處理）
         self.toolbar.outline_changed.connect(self.docking.refresh_toolbar_outline)
+        # 功能區重建（切介面模式、換主題、改設定）或展開／收合後，分頁列的位置會變，
+        # 浮在右上角的視窗按鈕要重新對位；不然它們會停在舊的位置（偏高或偏低）
+        self.toolbar.height_changed.connect(self._replace_title_bar_soon)
+        self.toolbar.outline_changed.connect(self._replace_title_bar_soon)
         self.toolbar.height_changed.connect(
             lambda: self.isVisible() and QTimer.singleShot(0, self, self._fit_toolbar)
         )
@@ -145,6 +150,21 @@ class MainWindow(QMainWindow):
         import qiskit_aer
 
         self._on_qiskit_ready(qiskit.__version__, qiskit_aer.__version__)
+
+    # ── 更新內容 ─────────────────────────────────────────
+    def offer_whats_new(self) -> None:
+        """升級後第一次開程式：狀態列出現「新版內容」按鈕（不彈視窗）。看過這一版就不再出現。"""
+        notes = load_notes(self.ctx.catalog.language)
+        if has_unseen(notes, __version__, str(self.ctx.settings.get("whatsnew.seen"))):
+            self.whatsnew_button.show()
+            self.notify_status("whatsnew.updated", version=__version__)
+
+    def show_whats_new(self) -> None:
+        from qcs.gui.dialogs.whats_new_dialog import WhatsNewDialog
+
+        self.ctx.settings.set("whatsnew.seen", __version__)
+        self.whatsnew_button.hide()
+        WhatsNewDialog(self.ctx, self).exec()
 
     # ── 套件新版提醒 ─────────────────────────────────────
     # 測試與離線環境可以換掉查詢函式；不換就是真的連 PyPI
@@ -282,6 +302,12 @@ class MainWindow(QMainWindow):
         if toolbar is not None:  # 分頁列右邊讓出視窗按鈕的寬度，才不會疊在一起
             toolbar.set_right_reserve(bar.width() + 20)
 
+    def _replace_title_bar_soon(self) -> None:
+        """版面排好後再對位：先等事件迴圈跑完一輪，再補一次（停靠區高度調整會晚一點才定案）。"""
+        if self.isVisible():
+            QTimer.singleShot(0, self, self._place_title_bar)
+            QTimer.singleShot(120, self, self._place_title_bar)
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._place_title_bar()
@@ -389,6 +415,14 @@ class MainWindow(QMainWindow):
         self.update_button.setAutoRaise(True)
         self.update_button.hide()
         self.update_button.clicked.connect(lambda _c=False: self.show_updates())
+        # 程式剛升級過才出現；點開看更新內容，看過就記下目前版本、按鈕消失
+        self.whatsnew_button = QToolButton()
+        self.whatsnew_button.setObjectName("WhatsNewNotice")
+        self.whatsnew_button.setAutoRaise(True)
+        self.whatsnew_button.setText(self.ctx.tr("whatsnew.button"))
+        self.whatsnew_button.setToolTip(self.ctx.tr("whatsnew.button.tip"))
+        self.whatsnew_button.hide()
+        self.whatsnew_button.clicked.connect(lambda _c=False: self.show_whats_new())
         self.ready_label = QLabel(self.ctx.tr("status.ready"))
         self.ready_label.setObjectName("ReadyState")
 
@@ -420,6 +454,7 @@ class MainWindow(QMainWindow):
             self.stage_label,
             self.busy,
             self.progress,
+            self.whatsnew_button,
             self.update_button,
             self.qiskit_label,
             separator(),
@@ -532,6 +567,7 @@ class MainWindow(QMainWindow):
         s["toggle_code_max"] = lambda: self.docking.toggle_panel_maximized("code.view")
         s["open_data_folder"] = self.open_data_folder
         s["about"] = self.show_about
+        s["whats_new"] = self.show_whats_new
         s["check_updates"] = lambda: self.start_update_check(force=True)
         s["run_simulation"] = self.runner.run_experiment
         s["cancel_simulation"] = self.runner.cancel

@@ -6,6 +6,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton
 
+from qcs import __version__
 from qcs.app.paths import resolve_paths
 from qcs.gui.dialogs.first_run import FirstRunDialog
 from tests.gui.conftest import make_gui
@@ -63,6 +64,14 @@ def test_upgrade_keeps_existing_workspace_and_preferences(qapp, qtbot, paths, mo
     assert window.ctx.settings.get("sim.shots") == 733
     assert window.workspaces.current == "builtin.edit"
     assert window.ctx.settings.get("ui.mode") == "research"
+    assert window.whatsnew_button.isVisibleTo(window.statusBar())  # 升級的人才提示新版內容
+
+
+def test_fresh_install_does_not_announce_an_upgrade(qapp, qtbot, paths, monkeypatch):
+    window, _ = run_startup(qapp, qtbot, paths, monkeypatch, RESTORE)
+    assert window.findChild(FirstRunDialog) is not None
+    assert not window.whatsnew_button.isVisibleTo(window.statusBar())
+    assert window.ctx.settings.get("whatsnew.seen") == __version__
 
 
 def test_existing_directory_without_settings_never_prompts(qapp, qtbot, paths, monkeypatch):

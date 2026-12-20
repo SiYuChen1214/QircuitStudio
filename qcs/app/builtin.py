@@ -153,6 +153,12 @@ def _register_settings(api: PluginAPI) -> None:
         title_key="setting.updates.last_check", section=SECTION_GENERAL, hidden=True,
         tags=("update", "更新"),
     ))  # fmt: skip
+    # 上次看過「更新內容」的版本：不一樣（升級後）就在狀態列提醒一次，點開看過就記下來
+    s.register(SettingSpec(
+        id="whatsnew.seen", type="str", default="",
+        title_key="setting.whatsnew.seen", section=SECTION_GENERAL, hidden=True,
+        tags=("update", "更新"),
+    ))  # fmt: skip
     # 介面模式：入門（新手只看到基本功能）或完整（研究）。兩種模式共用同一個電路、同一份專案檔，
     # 差別只在預設顯示什麼：入門收起研究面板、套用入門版功能區。預設「完整」：既有使用者不被打擾
     s.register(SettingSpec(

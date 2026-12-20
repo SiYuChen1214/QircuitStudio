@@ -303,3 +303,21 @@ def test_report_esc_handles_a_renamed_or_deleted_workspace(gui, qtbot, deleted) 
     assert manager.current == ("builtin.all" if deleted else "user.新名稱")
     assert not gui.window._error_boxes
     assert not gui.window.actions.actions["workspace.leave_report"].isEnabled()
+
+
+def test_window_buttons_follow_the_ribbon_after_it_is_rebuilt(gui, qtbot) -> None:
+    """切介面模式、收合功能區會重建／改變分頁列：右上角的視窗按鈕要重新對位，不能停在舊位置。"""
+    window = gui.window
+    window.show()
+    qtbot.waitUntil(lambda: window.isVisible())
+    for action in (
+        lambda: gui.ctx.run_command("ui.mode.beginner"),
+        lambda: window.toolbar.ribbon.set_collapsed(True),
+        lambda: window.toolbar.ribbon.set_collapsed(False),
+        lambda: gui.ctx.run_command("ui.mode.research"),
+    ):
+        window.title_bar.move(window.title_bar.x(), window.title_bar.y() + 9)  # 故意弄歪
+        action()
+        qtbot.waitUntil(
+            lambda: window.title_bar.y() == window._title_bar_y(window.title_bar), timeout=3000
+        )

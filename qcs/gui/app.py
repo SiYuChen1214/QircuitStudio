@@ -131,6 +131,11 @@ def run(argv: list[str] | None = None, early: EarlyStart | None = None) -> int:
     # 使用者說「有時候啟動很久」時，看這一行就知道慢在哪一段（matplotlib 重建字型快取會另外記一行）
     log.info("啟動耗時（秒）：%s", early.timeline_text())
     window.show_engine_versions()
+    if paths.first_run:  # 全新安裝不算升級：記成已看過這一版，避免和首次選模式一起提示「已更新」
+        from qcs import __version__
+
+        ctx.settings.set("whatsnew.seen", __version__)
+    window.offer_whats_new()  # 升級後第一次開：狀態列提示看更新內容
     window.start_update_check()  # 獨立的套件版本檢查，與模擬引擎載入無關。
     splash.set_stage("done")
     splash.finish(window)
