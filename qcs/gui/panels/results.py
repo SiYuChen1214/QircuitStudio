@@ -45,7 +45,7 @@ from qcs.core.viz import (
     statevector_figure,
     update_bloch_figure,
 )
-from qcs.core.viz.figures import MONO_FONTS
+from qcs.core.viz.figures import MONO_FONTS, largest_amplitude_indices
 from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.widgets.bloch_tip import BlochTip, TipData
@@ -94,6 +94,10 @@ def series_for(
     return series
 
 
+def default_histogram_mode(ctx: AppContext) -> str:
+    return "prob" if ctx.settings.get("ui.mode") == "beginner" else "counts"
+
+
 def histogram_for(
     ctx: AppContext,
     result: SimResult,
@@ -121,16 +125,17 @@ def histogram_for(
         from qcs.core.viz import histogram_dots_figure
 
         extra = {"state_label": ctx.tr("results.axis.classical")} if result.measure_bits else {}
+        title = ctx.tr(f"results.title.{basis.lower()}")
+        if mode == "prob" and ctx.settings.get("ui.mode") == "beginner":
+            title = ctx.tr("results.sampled_prob", title=title)
+        else:
+            title = ctx.tr("results.title.shots", title=title, shots=f"{result.shots:,}")
         return histogram_dots_figure(
             series,
             bits,
             tokens,
             **extra,
-            title=ctx.tr(
-                "results.title.shots",
-                title=ctx.tr(f"results.title.{basis.lower()}"),
-                shots=f"{result.shots:,}",
-            ),
+            title=title,
             mode=mode,
             size=size,
             summary=summary,
@@ -251,7 +256,8 @@ class HistogramPanel(_ResultPanel):
         # 圖太矮時標題與圖例會被裁掉（實測）：面板不能被壓到比這更矮
         self.setMinimumHeight(self.MIN_HEIGHT)
         self._basis = "Z"
-        self._mode = "counts"
+        self._mode = default_histogram_mode(ctx)
+        self._mode_choices: dict[str, str] = {}
         self._summary_text = ""
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -263,9 +269,10 @@ class HistogramPanel(_ResultPanel):
         self.basis_control.changed.connect(self._set_basis)
         self.mode_control = SegmentedControl(
             [("counts", ctx.tr("results.mode.counts")), ("prob", ctx.tr("results.mode.prob"))],
-            "counts",
+            self._mode,
         )
         self.mode_control.changed.connect(self._set_mode)
+        ctx.settings.changed.connect(self._on_setting_changed)
         controls.addWidget(self.basis_control)
         controls.addWidget(self.mode_control)
         # 圖例開關：理想／含雜訊（雜訊關閉時沒有含雜訊那一組，兩個開關都不顯示）
@@ -322,16 +329,27 @@ class HistogramPanel(_ResultPanel):
 
     def _set_mode(self, mode: str) -> None:
         self._mode = mode
+        self._mode_choices[self.ctx.settings.get("ui.mode")] = mode
         self.refresh()
+
+    def _on_setting_changed(self, key: str) -> None:
+        if key == "ui.mode":
+            # 這是顯示單位，不會改動 shots、模擬結果或專案檔。手動選擇在兩個模式各自保留。
+            self._mode = self._mode_choices.get(
+                self.ctx.settings.get(key), default_histogram_mode(self.ctx)
+            )
+            self.mode_control.set_value(self._mode)
+            self.request_refresh()
 
     # ── 工作區：面板自己的狀態 ──
     def save_state(self) -> dict:
         return {"basis": self._basis, "mode": self._mode}
 
     def restore_state(self, state: dict) -> None:
-        basis, mode = state.get("basis", "Z"), state.get("mode", "counts")
+        basis, mode = state.get("basis", "Z"), state.get("mode", default_histogram_mode(self.ctx))
         if basis in ("Z", "X") and mode in ("counts", "prob"):
             self._basis, self._mode = basis, mode
+            self._mode_choices[self.ctx.settings.get("ui.mode")] = mode
             self.basis_control.set_value(basis)
             self.mode_control.set_value(mode)
             self.refresh()
@@ -427,19 +445,37 @@ def state_rows(
     2ⁿ 筆振幅不可能全部列出來（n = 20 就是一百萬筆），所以只列 limit 筆：
     - only_nonzero：先濾掉振幅是 0 的（疊加態常常只有少數幾項非零）。
     - by_probability：依機率由大到小；否則依介面上的位元字串（最左邊是 q0）。
-    大型向量用 argpartition 只挑出最大的 limit 筆再排序，不用把一百萬筆全部排一遍。
+    大型向量只排序入選的 limit 筆。和圖表使用相同門檻，機率相同時保持介面順序。
     回傳的是 Qiskit 狀態向量的索引。
     """
-    probs = np.abs(vector) ** 2
     index = bitorder.order(bitorder.num_qubits_of_length(len(vector)))  # 介面順序
+    if not only_nonzero and not by_probability:
+        return index[:limit], len(index)
+    magnitudes = np.abs(vector)
     if only_nonzero:
-        index = index[np.abs(vector[index]) > ZERO_AMPLITUDE]
+        index = index[magnitudes[index] > ZERO_AMPLITUDE]
     total = len(index)
     if by_probability:
-        if total > limit * 4:
-            index = index[np.argpartition(-probs[index], limit)[:limit]]
-        index = index[np.argsort(-probs[index], kind="stable")]
+        if total > limit:
+            index = index[largest_amplitude_indices(magnitudes[index], limit)]
+        index = index[np.argsort(-magnitudes[index], kind="stable")]
     return index[:limit], total
+
+
+def statevector_for(ctx: AppContext, vector: np.ndarray, tokens: dict, **kwargs):
+    """面板與匯出沿用同一組圖表單位、標題和相位格式。"""
+    beginner = ctx.settings.get("ui.mode") == "beginner"
+    unit = ctx.settings.get("edit.angle_unit")
+    return statevector_figure(
+        vector,
+        tokens,
+        title=ctx.tr("results.sv.prob_title" if beginner else "results.sv.title"),
+        ylabel=ctx.tr("results.mode.prob" if beginner else "results.sv.ylabel"),
+        legend_title=ctx.tr("results.sv.legend"),
+        angle_text=lambda phase: format_phase(phase, unit),
+        probabilities=beginner,
+        **kwargs,
+    )
 
 
 class StatevectorPanel(_ResultPanel):
@@ -462,7 +498,14 @@ class StatevectorPanel(_ResultPanel):
         self.note.setObjectName("StatevectorNote")
         self.note.setProperty("qcsRole", "muted")
         self.note.setToolTip(ctx.tr("results.sv.note.tip"))
-        card.body.addWidget(self.note)
+        self.note.setWordWrap(True)
+        self.amplitudes = QCheckBox(ctx.tr("results.sv.show_amplitudes"))
+        self.amplitudes.setObjectName("StatevectorAmplitudes")
+        self.amplitudes.clicked.connect(lambda: ctx.run_command("view.toggle_amplitudes"))
+        note_row = QHBoxLayout()
+        note_row.addWidget(self.note, 1)
+        note_row.addWidget(self.amplitudes)
+        card.body.addLayout(note_row)
         host = QWidget()
         self.stack = MotionStackedLayout(host, ctx)
         self.empty = EmptyState(ctx.tr("results.empty.sv.title"), ctx.tr("results.empty.sv.body"))
@@ -525,7 +568,21 @@ class StatevectorPanel(_ResultPanel):
         self._content = content
         card.body.addWidget(host, 1)
         self._fade_target = host
+        ctx.settings.changed.connect(self._on_setting_changed)
         self.refresh()
+
+    def _on_setting_changed(self, key: str) -> None:
+        if key in ("ui.mode", "edit.angle_unit"):
+            self.request_refresh()
+        elif key == "ui.beginner_amplitudes":
+            self._update_columns()
+
+    def _update_columns(self) -> None:
+        beginner = self.ctx.settings.get("ui.mode") == "beginner"
+        details = self.ctx.settings.get("ui.beginner_amplitudes")
+        self.amplitudes.setChecked(details)
+        self.amplitudes.setVisible(beginner and not self.note.isHidden())
+        self.table.setColumnHidden(1, beginner and not details)
 
     # ── 工作區：面板自己的狀態 ──
     def save_state(self) -> dict:
@@ -560,27 +617,21 @@ class StatevectorPanel(_ResultPanel):
             self.empty.body_label.setText(self.ctx.tr("inspect.mixed_state"))
             self.stack.setCurrentWidget(self.empty)
             self.note.hide()
+            self.amplitudes.hide()
             return
         if vec is None:
             self.empty.body_label.setText(_unavailable_text(self.ctx, "results.empty.sv.body"))
             self.stack.setCurrentWidget(self.empty)
             self.note.hide()
+            self.amplitudes.hide()
             return
         tr = self.ctx.tr
         tokens = current_tokens(self.ctx)
+        beginner = self.ctx.settings.get("ui.mode") == "beginner"
+        self.note.setText(tr("results.sv.prob_note" if beginner else "results.sv.note"))
         self.note.show()
-        self.figure.set_figure(
-            statevector_figure(
-                vec,
-                tokens,
-                title=tr("results.sv.title"),
-                ylabel=tr("results.sv.ylabel"),
-                legend_title=tr("results.sv.legend"),
-                angle_text=lambda phase: format_phase(
-                    phase, self.ctx.settings.get("edit.angle_unit")
-                ),
-            )
-        )
+        self._update_columns()
+        self.figure.set_figure(statevector_for(self.ctx, vec, tokens))
         if self.figure.canvas is not None:
             self.figure.canvas.mpl_connect("motion_notify_event", self._on_bar_hover)
             self.figure.canvas.mpl_connect("figure_leave_event", lambda _e: hide_tip())
@@ -641,13 +692,14 @@ class StatevectorPanel(_ResultPanel):
         if not 0 <= pos < len(indices) or event.ydata is None:
             return None
         a = complex(amps[pos])
-        top = max(abs(a), 0.03)  # 很矮的長條也要指得到
-        if not -0.02 <= event.ydata <= top:
+        scale = fig.axes[0].get_ylim()[1]
+        top = max(fig.axes[0].patches[pos].get_height(), 0.03 * scale)  # 很矮的長條也要指得到
+        if not -0.02 * scale <= event.ydata <= top:
             return None
         tr = self.ctx.tr
         phase = float(np.angle(a)) if abs(a) > ZERO_AMPLITUDE else None
         return tr(
-            "results.sv.bar_tip",
+            "results.sv.prob_tip" if self.table.isColumnHidden(1) else "results.sv.bar_tip",
             state=f"|{format(int(indices[pos]), f'0{n}b')}⟩",
             amp=f"{a.real:+.4f}{a.imag:+.4f}i",
             prob=f"{abs(a) ** 2:.4f}",

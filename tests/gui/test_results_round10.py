@@ -266,6 +266,26 @@ def test_state_rows_sorts_by_probability_and_limits() -> None:
     assert list(index) == [0, 2, 1]  # 介面順序：00、01、10
 
 
+@pytest.mark.parametrize("nonzero", [False, True])
+def test_state_rows_and_chart_agree_on_ties_at_the_cutoff(nonzero) -> None:
+    from qcs.app.style.tokens import build_tokens
+    from qcs.core import bitorder
+    from qcs.core.viz import statevector_figure
+    from qcs.gui.panels.results import state_rows
+
+    vec = np.ones(1024, dtype=complex)
+    vec[::7] = 0
+    vec[-2:] = 2j
+    vec /= np.linalg.norm(vec)
+    index, total = state_rows(vec, only_nonzero=nonzero, by_probability=True, limit=64)
+    order = bitorder.order(10)
+    expected = order[np.argsort(-np.abs(vec[order]), kind="stable")[:64]]
+    assert total == (np.count_nonzero(vec) if nonzero else len(vec))
+    np.testing.assert_array_equal(index, expected)
+    plotted, _, _ = statevector_figure(vec, build_tokens("light"))._qcs_amplitudes
+    np.testing.assert_array_equal(plotted, np.sort(order[index]))
+
+
 def test_state_rows_picks_the_same_top_rows_for_a_huge_vector() -> None:
     """大型向量只挑出最大的幾筆再排序（不用把幾十萬筆全部排一遍），結果要和完整排序一樣。"""
     from qcs.gui.panels.results import state_rows

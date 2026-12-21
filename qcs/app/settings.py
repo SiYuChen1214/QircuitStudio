@@ -10,6 +10,7 @@ import logging
 import math
 import os
 import tempfile
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -260,7 +261,15 @@ def write_text(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
-        os.replace(tmp, path)
+        # Windows 的掃描器可能暫時鎖住剛寫完的檔案。只重試取代，保留原檔和原子寫入。
+        for delay in (0.01, 0.03, None):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError as exc:
+                if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                    raise
+                time.sleep(delay)
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)

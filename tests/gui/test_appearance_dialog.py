@@ -51,21 +51,21 @@ def test_appearance_command_opens_the_dialog(gui) -> None:
     opened.close()
 
 
-def test_palette_finds_appearance_and_every_theme_command(gui) -> None:
-    ids = [c.id for c in rank_commands(gui.ctx, "外觀")]
+def test_palette_finds_appearance_and_every_theme_command(themed) -> None:
+    ids = [c.id for c in rank_commands(themed.ctx, "外觀")]
     assert "settings.appearance" in ids
-    assert "view.theme_paper" in [c.id for c in rank_commands(gui.ctx, "紙本")]
-    assert "view.theme_high_contrast_dark" in [c.id for c in rank_commands(gui.ctx, "高對比")]
+    assert "view.theme_paper" in [c.id for c in rank_commands(themed.ctx, "紙本")]
+    assert "view.theme_high_contrast_dark" in [c.id for c in rank_commands(themed.ctx, "高對比")]
     for theme_id in BUILTIN_THEMES:
-        assert f"view.theme_{theme_id.replace('-', '_')}" in gui.ctx.commands
+        assert f"view.theme_{theme_id.replace('-', '_')}" in themed.ctx.commands
 
 
 @pytest.mark.parametrize("theme_id", list(BUILTIN_THEMES))
-def test_each_theme_command_applies_that_theme(gui, theme_id: str) -> None:
-    assert gui.ctx.run_command(f"view.theme_{theme_id.replace('-', '_')}")
-    assert gui.ctx.settings.get("appearance.theme") == theme_id
+def test_each_theme_command_applies_that_theme(themed, theme_id: str) -> None:
+    assert themed.ctx.run_command(f"view.theme_{theme_id.replace('-', '_')}")
+    assert themed.ctx.settings.get("appearance.theme") == theme_id
     spec = BUILTIN_THEMES[theme_id]
-    t = gui.theme.tokens
+    t = themed.theme.tokens
     assert (t["mode"], t["theme.contrast"], t["theme.surface"]) == (
         spec.mode,
         spec.contrast,
@@ -73,12 +73,12 @@ def test_each_theme_command_applies_that_theme(gui, theme_id: str) -> None:
     )
 
 
-def test_toggle_theme_stays_in_the_same_contrast_family(gui) -> None:
-    gui.ctx.settings.set("appearance.theme", "high-contrast-light")
-    gui.ctx.run_command("view.toggle_theme")
-    assert gui.ctx.settings.get("appearance.theme") == "high-contrast-dark"
-    gui.ctx.run_command("view.toggle_theme")
-    assert gui.ctx.settings.get("appearance.theme") == "high-contrast-light"
+def test_toggle_theme_stays_in_the_same_contrast_family(themed) -> None:
+    themed.ctx.settings.set("appearance.theme", "high-contrast-light")
+    themed.ctx.run_command("view.toggle_theme")
+    assert themed.ctx.settings.get("appearance.theme") == "high-contrast-dark"
+    themed.ctx.run_command("view.toggle_theme")
+    assert themed.ctx.settings.get("appearance.theme") == "high-contrast-light"
 
 
 # ── 主題卡片 ─────────────────────────────────────────────
@@ -134,24 +134,24 @@ def test_theme_cards_paint_without_errors(dialog) -> None:
         assert not tile.grab().isNull()
 
 
-def test_report_mode_theme_is_paper_flat_white(gui) -> None:
-    gui.ctx.settings.set("appearance.theme", "paper")
-    t = gui.theme.tokens
+def test_report_mode_theme_is_paper_flat_white(themed) -> None:
+    themed.ctx.settings.set("appearance.theme", "paper")
+    t = themed.theme.tokens
     assert t["color.bg"] == "#ffffff" and t["theme.surface"] == "flat"
 
 
-def test_export_paper_tokens_ignore_the_ui_theme(gui) -> None:
-    gui.ctx.settings.set("appearance.theme", "dark")
-    t = export_tokens(gui.ctx, "paper")
+def test_export_paper_tokens_ignore_the_ui_theme(themed) -> None:
+    themed.ctx.settings.set("appearance.theme", "dark")
+    t = export_tokens(themed.ctx, "paper")
     assert t["color.bg"] == "#ffffff" and t["theme.surface"] == "flat" and t["mode"] == "light"
-    assert export_tokens(gui.ctx, "follow")["mode"] == "dark"  # 「跟隨介面」才是深色
+    assert export_tokens(themed.ctx, "follow")["mode"] == "dark"  # 「跟隨介面」才是深色
 
 
-def test_missing_theme_falls_back_to_light_with_a_warning(gui) -> None:
-    light_bg = gui.theme.tokens["color.bg"]
-    gui.ctx.settings.set("appearance.theme", "gone")
-    assert gui.theme.tokens["mode"] == "light" and gui.theme.tokens["color.bg"] == light_bg
-    assert any("gone" in w for w in gui.theme.warnings)
+def test_missing_theme_falls_back_to_light_with_a_warning(themed) -> None:
+    light_bg = themed.theme.tokens["color.bg"]
+    themed.ctx.settings.set("appearance.theme", "gone")
+    assert themed.theme.tokens["mode"] == "light" and themed.theme.tokens["color.bg"] == light_bg
+    assert any("gone" in w for w in themed.theme.warnings)
 
 
 def test_clicking_the_selected_card_or_swatch_keeps_it_selected(dialog, gui) -> None:

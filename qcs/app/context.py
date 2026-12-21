@@ -120,6 +120,18 @@ class AppContext:
         key = f"gate.name.{gate_id}"
         return self.tr(key) if self.catalog.has(key) else self.gate_full(gate_id)
 
+    def gate_hint(self, gate_id: str) -> str:
+        """入門提示只在顯示時查詢，切換模式不需要重建閘清單或改動搜尋用的名稱。"""
+        key = f"gate.hint.{gate_id}"
+        if self.settings.get("ui.mode") == "beginner" and self.catalog.has(key):
+            return self.tr(key)
+        return ""
+
+    def show_gate_matrices(self) -> bool:
+        return self.settings.get("ui.mode") != "beginner" or self.settings.get(
+            "ui.beginner_matrices"
+        )
+
     def command_title(self, cmd: Command) -> str:
         if cmd.title_literal and not self.catalog.has(cmd.title_key):
             return cmd.title_literal

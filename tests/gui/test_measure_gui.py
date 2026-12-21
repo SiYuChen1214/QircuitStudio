@@ -95,6 +95,25 @@ def test_inspector_sets_condition_and_it_is_undoable(gui) -> None:
     assert ops(gui)[1].condition == (3, 0)  # 取消條件也能復原
 
 
+def test_retired_condition_editors_cannot_edit_the_new_selection(gui) -> None:
+    view = canvas(gui)
+    view.drop_gate("x", 0, 0)
+    view.drop_gate("z", 1, 0)
+    select(gui, ops(gui)[0])
+    insp = inspector(gui)
+    insp.findChild(QCheckBox, "ConditionCheck").setChecked(True)
+    old_bit = insp.findChild(QSpinBox, "ConditionBitSpin")
+    old_check = insp.findChild(QCheckBox, "ConditionCheck")
+
+    # 不等待延遲刪除，立即切換選取並觸發舊欄位。
+    select(gui, ops(gui)[1])
+    active = insp.findChildren(QSpinBox, "ConditionBitSpin")
+    assert len(active) == 1 and active[0] is not old_bit
+    old_bit.setValue(4)
+    old_check.setChecked(False)
+    assert [op.condition for op in ops(gui)] == [(0, 1), None]
+
+
 def test_inspector_hides_condition_for_measure_and_barrier(gui) -> None:
     gui.ctx.document.model.num_qubits = 2
     view = canvas(gui)

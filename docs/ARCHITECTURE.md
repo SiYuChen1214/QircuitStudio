@@ -844,7 +844,7 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 - 條件是一行文字，手寫解析成 `Condition(kind, op, value)`；量一律用 `Timeline.snapshot()` 的解析值（機率、布洛赫向量）或 `measure_state()`（S、E_N），不取樣。斷點**邊緣觸發**：`breakpoint_hits(step)` 只在「step − 1 不成立、step 成立」時回報，`StepInspector.tick()` 播放時前進一步就檢查，有命中就停在那一步（不多走）；手動切步驟不檢查。閘斷點用 op id 當錨（`Timeline.step_of_op`），電路改了仍指到同一個閘。
 - 預期的態：把每個 `|…⟩` 代成 1（其他代成 0）用 `core.expr.evaluate_complex` 各算一次，得到各基底態的振幅；再用「全部代成 0＝0」「代成 2＝2 倍」「全部代成 1＝振幅總和」確認算式對 `|…⟩` 是線性的，擋掉 `|0⟩|1⟩`、`1+|0⟩`、`|00⟩*|00⟩`。斷言的保真度用 `qiskit.quantum_info.state_fidelity`，雜訊態用 `DensityMatrix`；斷言結果以（時間軸序號，斷言版本）當快取鍵。
 - 存檔：專案檔第 6 版的 `inspector` 欄位（`InspectorData`；`to_dict` 沒內容就不寫，`from_dict` 逐欄驗證型別、列舉、id 唯一、門檻 0～1、數量上限，壞了拋 `ValueError`，`project.from_dict` 轉成 `FormatError`）。斷點、斷言、基準都用 op id 記，不用步驟編號。`StepInspector.export_data()`／`load_data()` 由 `current_project`、`open_project_from`、`new_project`、當機復原 `restore_into` 呼叫（`load_data` 要在電路載入之後，基準才找得到步驟）。
-- 「改了斷點但電路沒動」：`Document.touch_extras()` 把 `extras_revision` 加 1 並標成未存變更，**不動 `revision`**（動了時間軸與所有結果都會被當成過期重算）；自動儲存用 `Document.version_key = (revision, extras_revision)` 判斷寫過沒有。
+- 「改了斷點但電路沒動」時，`Document.touch_extras()` 會遞增 `extras_revision` 並標成未存變更，保留 `revision` 讓時間軸與模擬結果繼續有效。自動儲存同時比對 `Document.version_key = (revision, extras_revision)` 與實驗設定。
 
 **電路最佳化提示（階段 5f 第 3 批）**：`core/inspector/optimize.py`（不依賴 Qt）。`find_hints(model)` 依 `execution_order` 掃過操作，用「每條線上最後碰到它的操作」判斷緊鄰：一個操作的所有位元，最後碰到它們的必須是同一個操作、而且位元集合一樣，才拿來比對（所以隔板、測量、其他閘都會擋住；帶條件的閘與自訂閘不碰）。比對規則是資料表：`SELF_INVERSE`、`INVERSE_OF`、`MERGEABLE`（角度相加）、`SYMMETRIC`（CZ、SWAP、CP、RXX/RYY/RZZ 位元可對調）。已經配成一組的操作不再配第二次，所以提示互不重疊，而且每一筆各自成立。為什麼不判斷交換：寧可少標、不能錯，保證套用前後 Operator 完全相同（測試用 Qiskit 與 hypothesis 驗證）。套用走 `ApplyOptimization`（`SnapshotEdit`，所以可以 Undo）：`apply_hints` 先對**原本的電路**驗證整組提示、再依序套用，不能每套一筆就重新找（前一筆套用後會出現新的相鄰組合，讓後面的提示被重新分組而失效）。`StepInspector.hints()` 以 revision 快取；`select_hint()` 用一般的 `ctx.selection` 高亮畫布上的兩個閘，沒有新的畫布繪圖程式。
 
@@ -882,7 +882,10 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 - **資料檔**：語言檔、訊息檔、品牌主題、樣式範本是用「`Path(__file__)` 旁邊」讀的，spec 用 `collect_data_files("qcs")` 收。工作行程與外掛是用字串匯入，所以 `collect_submodules("qcs")` 收整個套件。Qiskit、Aer、IBM Runtime、qasm3-import、mitigation、QtAds 用 `collect_all`（原生函式庫、資料檔、entry point）；keyring 要後端模組與套件資訊（metadata），不然 Windows 認證管理員後端找不到。
 - **matplotlib 的字型快取要持久**（`app/mpl_cache.py`）：PyInstaller 的執行期掛鉤 `pyi_rth_mplconfig` 每次啟動都把 `MPLCONFIGDIR` 指到全新的暫存資料夾、結束時刪掉（為 onefile 模式設計：每次解壓到不同位置，快取會指到已刪除的路徑）。我們是 onedir、路徑固定，結果是**每次啟動都重掃系統所有字型**（exe 日誌每次都有 `generated new fontManager`；暖機時多 1～3 秒，磁碟快取冷的時候可到十幾秒）。`early.begin()` 在匯入 matplotlib 之前呼叫 `prepare_matplotlib_cache()`，把 `MPLCONFIGDIR` 改到 `data\cache\matplotlib`；旁邊的 `location.txt` 記著建在哪個安裝位置，搬家之後（快取裡 matplotlib 自帶字型的絕對路徑失效，會丟 `Could not open facefile`）就整個丟掉重建。資料夾建不起來就退回掛鉤的暫存資料夾（慢但能用）。開發版沿用 `%LOCALAPPDATA%\matplotlib`，不受影響。
 - **外掛與文件在 exe 旁邊，不在 `_internal\`**：使用者要看得到、能加外掛；`program_dir()` 在打包版是 exe 所在的資料夾，所以 `plugins\` 與 `data\` 的位置和開發時的規則一樣（見第 11 節）。
-- **不碰使用者設定的冒煙測試**：`main.py --smoke [--smoke-out 檔案.json]`（`qcs/smoke.py`）。用暫存的 `data\`（外掛仍從真正的程式資料夾找）、離屏 Qt，依序檢查：套件版本；Bell 的計數與雜訊保真度（和公式 `(1-p2)(1-p1/2)+p2/4` 比）；工作行程（spawn）算出的計數和主行程**完全相等**；語言檔、主題、樣式範本；假後端清單與雜訊模擬；轉譯檢視核心；外掛探索與啟用；keyring 後端（只載入，不讀不寫）；完整主視窗與全部面板。一項失敗不擋其他項，結果寫成 JSON，結束代碼 0／1。
+- **不碰使用者設定的冒煙測試**。執行 `main.py --smoke [--smoke-out 檔案.json]`（`qcs/smoke.py`）時使用暫存的 `data\` 和離屏 Qt，外掛仍從程式資料夾找。一項失敗會繼續檢查其他項目，並把結果寫成 JSON，結束代碼 0 表示全部通過。
+  - 先檢查套件版本，走正式的引擎預載流程，再核對 Bell 計數與解析保真度 `(1-p2)(1-p1/2)+p2/4`。工作行程（spawn）與主行程使用相同種子，計數必須完全相等。
+  - 確認語言、主題、樣式檔、假後端與雜訊模擬、轉譯檢視、外掛探索與啟用，以及 keyring 後端（只載入，不讀寫憑證）。
+  - 建立主視窗與全部面板，切到入門模式，儲存並重開含中文檔名的 Bell 專案，執行模擬並讀回兩張匯出圖。切回完整模式後電路應保持不變。
 - **測試**：`tests/app/test_smoke.py` 從原始碼跑一次；`tests/test_packaged_smoke.py`（標記 `packaged`）在 `dist\` 有打包才跑，用「PATH 只剩 Windows 系統資料夾」的環境執行 exe。這只是近似「沒裝 Python 的電腦」，不能取代真的在另一台電腦上試。
 - **啟動耗時記錄**：`EarlyStart.mark()` 在各階段記累計秒數（啟動畫面、匯入套件、設定與主題、外掛、建立主視窗、顯示視窗），`run()` 在視窗顯示後寫一行日誌「啟動耗時（秒）：…」（`timeline_text()` 把累計值換成每段自己的秒數）。使用者回報「有時候啟動很久」時，看日誌就知道慢在哪一段，不用重新量測。
 - **圖示**：用向量畫（`tools/make_icon.py` 產生 SVG，用 Qt 的 `QSvgRenderer` 渲染），不是點陣圖修出來的。設計：深紫色圓角方塊（上亮下暗漸層＋一圈淡亮邊，深色桌面上輪廓才不會消失）、紫色漸層的 Q、Q 裡面是作業的 Bell 態電路（q0 做 H，再 CNOT）。**每個尺寸各自渲染**：≥ 64 px 是完整版（Q＋H＋CNOT）；≤ 48 px 只放 Q（電路縮到那個大小會糊成一團，實際放大看過，放電路比只放 Q 更難看）。輸出 `tools/icon.svg`（完整版，用瀏覽器就能看）、`qcs/gui/assets/qircuit.png`（512 px）與多尺寸 `qircuit.ico`（16～256 px 共 9 張，每張各自渲染）。`.ico` 由 spec 的 `icon=` 嵌進 exe（檔案總管、桌面捷徑看到的）；執行中視窗與工作列的圖示由 `qcs/gui/app_icon.py` 設給 `QApplication`。開發模式（pythonw）另外設 AppUserModelID，工作列才不會顯示 Python 的圖示；**打包版不設**（設了，釘到工作列的捷徑和執行中的視窗會分成兩個圖示）。
@@ -958,11 +961,12 @@ QircuitStudio/
 - 打包成 .exe 之後：`<.exe 所在資料夾>\data\`
 - 位置由 `app.paths.data_dir()` 統一決定，其他程式一律不寫死路徑。
 - **只允許開一個**（`gui/single_instance.py`）：同一個 `data\` 同時只能有一個執行個體，否則設定、版面、最近檔案會互相覆蓋。互斥用 `QLockFile`（`data\qcs.lock`；當掉留下的鎖依行程編號判斷失效）；第二次啟動時透過 `QLocalServer`（名稱由 `data\` 的路徑決定）通知第一個把視窗叫到最前面，然後自己結束。要在讀寫任何設定之前決定。
-- **自動儲存與當機復原**（`app/recovery.py`、`gui/autosave.py`）：Undo 擋不住當機與斷電，所以有未存變更的電路定期寫到 `data\recovery\autosave.json`；正常結束就刪掉，**下次啟動時它還在，就代表上次沒有正常結束**，問使用者要不要復原。
+- **自動儲存與當機復原**（`app/recovery.py`、`gui/autosave.py`）將有未存變更的電路另存到 `data\recovery\autosave.json`。啟動時若有副本，就詢問使用者要不要復原。
   - **絕不改使用者自己的 `.qcs`**：復原檔是另一個檔案；使用者按「儲存」才寫回原檔。
   - 格式：外層 `{format_version, kind: "autosave", saved_at, project_path, project}`，`project` 就是專案檔（`core.io.project.to_dict`），驗證與版本升級重用 `from_dict`。外層版本目前只有 1；改格式時在 `RecoveryStore.read` 加升級函式。寫入用「先寫暫存檔再 `os.replace`」，寫到一半當機不會弄壞上一份。
-  - 時機：文件的 `changed`→ 有未存變更且計時器沒在跑，就啟動 `QTimer`（設定 `files.autosave_interval`，預設 30 秒；`files.autosave` 可關閉）→ 時間到 `flush()` 寫一次（同一個 `revision` 不重寫）；回到沒有未存變更就刪檔。「有未存變更」沿用 `Document.dirty`（比較 `revision`，所以 Undo 也算，和視窗標題的 `*` 一致）。寫在介面執行緒（毫秒等級），失敗只記日誌，不打斷使用者。
-  - 啟動時：`AutosaveController` 建立時若復原檔已存在，就進入「等回答」狀態（不寫、不刪，否則乾淨的新電路會先把還沒問過使用者的復原檔刪掉）；`app.run()` 在主視窗顯示後呼叫 `offer_restore()`。復原是 `Document.load` 加 `Document.mark_dirty()`，原檔還在就接回 `project_path`。讀不回來走 `quarantine()`（改名成 `autosave.bad.json`）與 `report_error`。
+  - `Document.dirty` 為真時，編輯與 `sim.*` 設定變更會在計時器閒置時啟動單次 `QTimer`。`files.autosave_interval` 預設 30 秒，修改間隔或重新啟用時會重新計時。停用 `files.autosave` 時停止計時，也跳過手動模擬前的寫入。
+  - 通過後端與記憶體檢查後，`JobRunner.experiment_starting` 在啟動模擬工作前同步觸發 `flush()`。與定時寫入共用相同邏輯，比對 `(document.version_key, experiment_from_settings(settings))` 去重。寫入失敗會記錄並安排重試，不中斷模擬。文件回到已儲存狀態就刪除副本。
+  - `AutosaveController` 建立時若有副本，會暫停寫入與清除。`app.run()` 顯示主視窗後呼叫 `offer_restore()`。只有明確選擇「捨棄」會刪除副本，Esc 或關閉提示視窗會走復原流程。`Document.load` 與 `Document.mark_dirty()` 會將復原內容放回編輯器，原檔仍在時接回 `project_path`。無法讀取時呼叫 `quarantine()` 與 `report_error`。
   - 正常結束：`MainWindow.closeEvent` 在 `confirm_discard()` 通過之後呼叫 `finish()` 刪檔；使用者按「取消」（還在編輯）就保留。
 - **寫入權限的保護**：啟動時先測試 `data\` 能不能寫入。如果程式被放在 Program Files 這類受保護的位置而無法寫入，就改用 `%APPDATA%\QCircuitStudio\`，並在狀態列提示一次。
 - `data\` 不進 git，你的個人設定不會被 commit。如果想把設定納入版本控制，可以用「匯出設定檔」另存一份。
@@ -1083,7 +1087,7 @@ IBM Quantum 的 API token **只存在 Windows 認證管理員**（透過 `keyrin
 | --- | --- | --- |
 | 介面縮放需重新啟動 | Qt 的整體縮放（`QT_SCALE_FACTOR`）只能在程式啟動前設定 | 字級、圓角、間距都可以即時調整；整體縮放改了之後，提示「重新啟動後生效」 |
 | QSS 沒有陰影與轉場 | Qt 樣式表不支援 `box-shadow` 和 `transition` | 層次改用明度差和細邊框；需要陰影的少數元件用 `QGraphicsDropShadowEffect`；介面轉場與互動動畫由 `qcs/gui/motion.py` 與 `qcs/app/spring.py`（`Spring1D` 彈簧）驅動，不靠 QSS；簡單的屬性動畫才用 `QPropertyAnimation` |
-| 啟動速度 | 光是 import qiskit 和 qiskit_aer 就要 1～3 秒 | 先顯示啟動畫面（splash），Qiskit 在背景載入，常駐工作行程也同時預熱 |
+| 啟動速度與穩定性 | Qiskit 與 Aer 匯入耗時，原生配置器的初始化執行緒也必須長期存活 | 先顯示啟動畫面，再由主執行緒載入 Qiskit，接著讓 Aer 與介面並行載入。模擬工作仍在背景執行 |
 | 打包體積 | PySide6、Qiskit、Aer、SciPy、matplotlib 加起來，.exe 資料夾解壓後約 360 MB（v1.0.1 的 ZIP 約 145 MB） | 用 PyInstaller 的 onedir 模式，排除用不到的 Qt 模組；只裝 `PySide6-Essentials`，不裝 Addons |
 | QtAds 版本相依 | QtAds 的 Python 綁定要和 PySide6 版本相容 | `requirements.txt` 鎖定兩者版本；升級時先跑 GUI 測試 |
 | QASM 3 匯入 | `qiskit.qasm3.loads` 需要額外的 `qiskit-qasm3-import` 套件，且不支援所有語法 | 匯入失敗時，白話說明是哪一行、哪種語法不支援 |

@@ -44,44 +44,44 @@ def test_qt_really_rejects_an_unquoted_path_with_these_characters_but_accepts_a_
     assert not check_qss(f'QComboBox::down-arrow {{ image: url("{path}"); }}').error
 
 
-def test_icon_path_with_special_characters_does_not_break_the_stylesheet(gui) -> None:
+def test_icon_path_with_special_characters_does_not_break_the_stylesheet(themed) -> None:
     """圖示路徑是權杖（樣式片段也能覆寫）；含 { 之類字元的路徑要能通過解析。"""
-    put(gui, "icon.tokens.json", json.dumps({"icon.chevron-down": BRACE_PATH}))
-    put(gui, "probe.qss", GOOD)
-    gui.theme.set_snippet_enabled("icon.tokens.json", True)
-    gui.theme.set_snippet_enabled("probe.qss", True)
-    gui.theme.apply()
-    assert gui.theme.tokens["icon.chevron-down"] == BRACE_PATH
-    assert gui.theme.stylesheet_error == ""
-    assert f'url("{BRACE_PATH}")' in gui.theme.stylesheet  # 加了引號
-    probe = next(s for s in gui.theme.snippets if s.name == "probe.qss")
+    put(themed, "icon.tokens.json", json.dumps({"icon.chevron-down": BRACE_PATH}))
+    put(themed, "probe.qss", GOOD)
+    themed.theme.set_snippet_enabled("icon.tokens.json", True)
+    themed.theme.set_snippet_enabled("probe.qss", True)
+    themed.theme.apply()
+    assert themed.theme.tokens["icon.chevron-down"] == BRACE_PATH
+    assert themed.theme.stylesheet_error == ""
+    assert f'url("{BRACE_PATH}")' in themed.theme.stylesheet  # 加了引號
+    probe = next(s for s in themed.theme.snippets if s.name == "probe.qss")
     assert probe.applied and not probe.error
 
 
-def test_a_broken_base_stylesheet_marks_snippets_as_not_applied(gui, monkeypatch) -> None:
+def test_a_broken_base_stylesheet_marks_snippets_as_not_applied(themed, monkeypatch) -> None:
     """基底樣式表壞了（Qt 會把整份丟掉）：片段不能還顯示「已套用」，要說明原因。"""
-    put(gui, "probe.qss", GOOD)
-    gui.theme.set_snippet_enabled("probe.qss", True)
-    gui.theme.apply()
-    probe = next(s for s in gui.theme.snippets if s.name == "probe.qss")
+    put(themed, "probe.qss", GOOD)
+    themed.theme.set_snippet_enabled("probe.qss", True)
+    themed.theme.apply()
+    probe = next(s for s in themed.theme.snippets if s.name == "probe.qss")
     assert probe.applied  # 正常時有套用
 
     original = engine.render_qss
     monkeypatch.setattr(engine, "render_qss", lambda tpl, tokens: original(tpl, tokens) + "\n}}}\n")
-    gui.ctx.settings.set("appearance.theme", "studio-dark")  # 觸發重新套用
-    probe = next(s for s in gui.theme.snippets if s.name == "probe.qss")
-    assert gui.theme.stylesheet_error
+    themed.ctx.settings.set("appearance.theme", "studio-dark")  # 觸發重新套用
+    probe = next(s for s in themed.theme.snippets if s.name == "probe.qss")
+    assert themed.theme.stylesheet_error
     assert not probe.applied and probe.error and "解析失敗" in probe.error
 
 
-def test_a_good_stylesheet_has_no_error_for_every_builtin_theme(gui) -> None:
-    for theme_id in gui.theme.themes():
-        gui.ctx.settings.set("appearance.theme", theme_id)
-        assert gui.theme.stylesheet_error == "", theme_id
+def test_a_good_stylesheet_has_no_error_for_every_builtin_theme(themed) -> None:
+    for theme_id in themed.theme.themes():
+        themed.ctx.settings.set("appearance.theme", theme_id)
+        assert themed.theme.stylesheet_error == "", theme_id
 
 
 def test_the_icon_png_exists_even_when_the_temp_path_has_unusual_characters(
-    gui, tmp_path, monkeypatch
+    tmp_path, monkeypatch
 ) -> None:
     weird = tmp_path / "a{b} c"
     monkeypatch.setattr("tempfile.gettempdir", lambda: str(weird))

@@ -16,6 +16,7 @@ from qcs.app.commands import Command, CommandContext
 from qcs.app.panels import PanelSpec
 from qcs.app.paths import free_path
 from qcs.app.plugins import PluginAPI
+from qcs.app.workspaces import REPORT_WORKSPACE
 from qcs.core.io.exports import numbers_rows, write_csv
 from qcs.gui.canvas.view import CircuitView
 from qcs.gui.corners import CANVAS_FRAME_MARGIN
@@ -296,16 +297,17 @@ def _workspace_manager(ctx: CommandContext):
     return ctx.app.services["workspaces"]
 
 
+def _in_report(ctx: CommandContext) -> bool:
+    # 建立 QAction 的第一次檢查早於主視窗註冊工作區服務。
+    manager = ctx.app.services.get("workspaces")
+    return manager is not None and manager.current == REPORT_WORKSPACE
+
+
 def _set_ui_mode(mode: str):
-    """切換介面模式（入門／完整）：寫進設定，再把版面一起帶過去。不碰電路與專案檔。"""
+    """與設定視窗共用同一條路徑。版面由 WorkspaceManager 監聽設定變更。"""
 
     def handler(ctx: CommandContext) -> None:
-        settings = ctx.app.settings
-        if settings.get("ui.mode") != mode:
-            settings.set("ui.mode", mode)
-        manager = ctx.app.services.get("workspaces")
-        if manager is not None:
-            manager.enter_mode(mode)
+        ctx.app.settings.set("ui.mode", mode)
 
     return handler
 
@@ -686,7 +688,7 @@ def register(api: PluginAPI) -> None:
     c.register(Command(
         id="workspace.leave_report", title_key="cmd.workspace.leave_report", category="cat.workspace",
         handler=lambda ctx: _workspace_manager(ctx).leave_report(), default_keys=("Esc",),
-        when=lambda ctx: _workspace_manager(ctx).current == "builtin.report", in_menu=False,
+        when=_in_report, in_menu=False,
         keywords=("report", "screenshot", "leave", "exit", "esc", "報告", "截圖", "離開", "返回"),
     ))  # fmt: skip
     for n in range(1, 10):

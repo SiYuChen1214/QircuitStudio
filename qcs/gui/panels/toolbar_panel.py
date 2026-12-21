@@ -105,6 +105,8 @@ class ToolbarPanel(QWidget):
         while self._column.count():
             item = self._column.takeAt(0)
             if item.widget() is not None:
+                # takeAt 只移出版面。下一輪才 deleteLater，期間不能讓舊按鈕擋住新功能區。
+                item.widget().hide()
                 item.widget().deleteLater()
         for act in list(super().actions()):
             self.removeAction(act)

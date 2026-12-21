@@ -11,6 +11,67 @@ from qcs.gui.theme.changes import commit_appearance
 pytestmark = pytest.mark.gui
 
 
+def test_motion_only_notifies_panels_without_reinstalling_the_stylesheet(themed, qapp, monkeypatch):
+    ctx, engine = themed
+    ctx.settings.set("appearance.motion", "on")
+    previous = qapp.styleSheet()
+    styles, changes = [], []
+    original = qapp.setStyleSheet
+
+    def record(css):
+        styles.append(len(css))
+        original(css)
+
+    monkeypatch.setattr(qapp, "setStyleSheet", record)
+    engine.changed.connect(lambda tokens: changes.append(tokens["motion"]))
+    for mode in ("off", "reduced", "on"):
+        ctx.settings.set("appearance.motion", mode)
+        assert engine.tokens["motion"] == mode
+        assert qapp.styleSheet() == engine.stylesheet == previous
+    assert changes == ["off", "reduced", "on"]
+    assert not styles
+    ctx.settings.set("appearance.theme", "emerald-dark")
+    assert styles and qapp.styleSheet() != previous
+
+
+def test_switching_a_theme_preserves_outer_update_state_and_restores_fonts(gui, qapp):
+    window, settings = gui.window, gui.ctx.settings
+    table = window.docking.docks["results.statevector"].widget().table
+    assert window.updatesEnabled()
+    settings.set("appearance.theme", "emerald-dark")
+    for widget in (window.toolbar, gui.ctx.services["canvas_view"], table):
+        assert widget.font().families()[0] == qapp.font().families()[0]
+    assert window.updatesEnabled()
+    window.setUpdatesEnabled(False)
+    try:
+        settings.set("appearance.theme", "studio-light")
+        assert not window.updatesEnabled()
+    finally:
+        window.setUpdatesEnabled(True)
+    qapp.processEvents()
+    assert qapp.styleSheet() == gui.theme.stylesheet
+    for widget in (window.statusBar(), table, table.horizontalHeader()):
+        assert widget.font().pixelSize() == qapp.font().pixelSize()
+
+
+def test_failed_theme_refresh_does_not_freeze_the_window(gui, monkeypatch):
+    def fail(_tokens):
+        assert not gui.window.updatesEnabled()
+        raise RuntimeError("palette failed")
+
+    gui.theme._applied = None
+    with monkeypatch.context() as patch:
+        patch.setattr("qcs.gui.theme.engine.build_palette", fail)
+        with pytest.raises(RuntimeError, match="palette failed"):
+            gui.theme.apply()
+    assert gui.window.updatesEnabled()
+    changed = []
+    gui.theme.changed.connect(lambda _tokens: changed.append(True))
+    gui.theme.apply()
+    assert changed == [True]
+    assert gui.window.updatesEnabled()
+
+
 def test_commit_appearance_saves_and_applies_once(themed, monkeypatch) -> None:
     ctx, engine = themed
     ctx.settings.set("appearance.accent", "#d97757")

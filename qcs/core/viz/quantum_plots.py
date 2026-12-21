@@ -22,7 +22,9 @@ from typing import Any
 
 import matplotlib
 import numpy as np
+from matplotlib.artist import Artist
 from matplotlib.figure import Figure
+from matplotlib.layout_engine import ConstrainedLayoutEngine
 from matplotlib.patches import Rectangle
 
 from qcs.core import bitorder
@@ -612,6 +614,51 @@ def format_complex(z: complex, style: str = "rect", digits: int = 3) -> str:
     return f"{re:.{digits}g}{im:+.{digits}g}i"
 
 
+class _UnitaryLayout(ConstrainedLayoutEngine):
+    """窄小面板用刻度和面板說明標示輸入／輸出，放大後恢復標題。"""
+
+    def __init__(self, labels: list[str]) -> None:
+        super().__init__()
+        self.labels = labels
+
+    def execute(self, fig: Figure):
+        ax = fig.axes[0]
+        width, height = fig.get_size_inches() * 72
+        compact = height < 150 or width < 230
+        ax.set_anchor("C" if compact else "W")
+        for label in (ax.title, ax.xaxis.label, ax.yaxis.label):
+            label.set_visible(not compact)
+        side = min(width * 0.75, height) - (38 if compact else 75)
+        dim = len(self.labels)
+        step = max(1 if dim <= 16 else 2, math.ceil(dim * 10 / max(10, side)))
+        ticks = np.arange(0, dim, step)
+        labels = [self.labels[i] for i in ticks]
+        ax.set_xticks(ticks, labels)
+        ax.set_yticks(ticks, labels)
+        return super().execute(fig)
+
+
+class _FitCellLabels(Artist):
+    """依實際文字寬度判斷格子是否足夠寬，避免複數疊在相鄰數值上。"""
+
+    def __init__(self, dim: int) -> None:
+        super().__init__()
+        self.dim = dim
+        self.set_in_layout(False)
+        self.zorder = 0
+
+    def draw(self, renderer) -> None:
+        side = self.axes.get_window_extent(renderer).width / self.dim
+        for label in self.axes.texts:
+            label.set_visible(True)
+        fits = all(
+            max(box.width, box.height) + renderer.points_to_pixels(1) <= side
+            for box in (label.get_window_extent(renderer) for label in self.axes.texts)
+        )
+        for label in self.axes.texts:
+            label.set_visible(fits)
+
+
 def unitary_figure(
     matrix: Any,
     tokens: Mapping[str, Any],
@@ -633,15 +680,11 @@ def unitary_figure(
     card = matplotlib.colors.to_rgb(tokens["color.card"])
     with matplotlib.rc_context(mpl_rc(tokens)):
         fig = Figure(figsize=size)
-        grid = fig.add_gridspec(
-            2, 2, width_ratios=[1, 0.17], height_ratios=[0.5, 0.5], wspace=0.04, hspace=0.0
-        )
-        ax = fig.add_subplot(grid[:, 0])
-        _draw_phase_legend(
-            fig.add_subplot(grid[0, 1], projection="polar"),
-            tokens,
-            lmsg("core.viz.quantum_plots.03"),
-        )
+        grid = fig.add_gridspec(1, 2, width_ratios=[1, 0.17], wspace=0.04)
+        ax = fig.add_subplot(grid[0, 0])
+        legend = fig.add_subplot(grid[0, 1], projection="polar")
+        legend.set_anchor("N")
+        _draw_phase_legend(legend, tokens, lmsg("core.viz.quantum_plots.03"))
         image = np.zeros((dim, dim, 3))
         for i, j in np.ndindex(dim, dim):
             weight = min(abs(data[i, j]), 1.0)
@@ -653,6 +696,7 @@ def unitary_figure(
                 if abs(data[i, j]) > AMP_TOL:
                     ax.text(j, i, format_complex(complex(data[i, j]), style), ha="center", va="center",
                             fontsize=7 if dim <= 4 else 5.5, color=tokens["color.text"])  # fmt: skip
+            ax.add_artist(_FitCellLabels(dim))
         step = 1 if dim <= 16 else 2
         ticks = np.arange(0, dim, step)
         ax.set_xticks(ticks, [labels[i] for i in ticks], rotation=90 if n > 2 else 0, fontsize=6)
@@ -663,7 +707,8 @@ def unitary_figure(
             side.set_visible(False)
         if title:
             ax.set_title(title)
-        fig.set_layout_engine("constrained")
+        fig.set_layout_engine(_UnitaryLayout(labels))
+        fig._qcs_unitary = data  # 供面板提示使用，與畫面相同的 q0 最左順序。
     return fig
 
 

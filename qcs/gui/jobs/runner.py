@@ -110,6 +110,8 @@ class StateJob(QThread):
 
 
 class JobRunner(QObject):
+    experiment_starting = Signal()  # 通過後端與記憶體檢查，尚未啟動背景工作
+
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
         self.ctx = ctx
@@ -254,6 +256,7 @@ class JobRunner(QObject):
         job.was_cancelled.connect(self._on_cancelled)
         job.finished.connect(lambda: self._on_finished(job))
         self.job = job
+        self.experiment_starting.emit()
         ctx.results.set_message(None)
         ctx.results.set_running(True)
         job.start()

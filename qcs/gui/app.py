@@ -130,13 +130,22 @@ def run(argv: list[str] | None = None, early: EarlyStart | None = None) -> int:
     early.mark("shown")
     # 使用者說「有時候啟動很久」時，看這一行就知道慢在哪一段（matplotlib 重建字型快取會另外記一行）
     log.info("啟動耗時（秒）：%s", early.timeline_text())
-    window.start_background_loading()
+    window.show_engine_versions()
+    if paths.first_run:  # 全新安裝不算升級：記成已看過這一版，避免和首次選模式一起提示「已更新」
+        from qcs import __version__
+
+        ctx.settings.set("whatsnew.seen", __version__)
     window.offer_whats_new()  # 升級後第一次開：狀態列提示看更新內容
-    window.start_update_check()  # 每天最多一次、背景查套件新版；設定可關（不在測試路徑上，測試不會連網）
+    window.start_update_check()  # 獨立的套件版本檢查，與模擬引擎載入無關。
     splash.set_stage("done")
     splash.finish(window)
     # 上次沒有正常結束就會留著復原檔：在使用者開始操作之前問要不要復原（安全模式也一樣，電路是使用者的）
+    recovering = window.autosave.store.exists()
     window.autosave.offer_restore()
+    if paths.first_run and not safe_mode and not recovering:
+        from qcs.gui.dialogs.first_run import FirstRunDialog
+
+        FirstRunDialog(ctx, window).open()
 
     code = app.exec()
     instance.release()

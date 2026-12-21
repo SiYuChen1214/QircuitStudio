@@ -4,11 +4,20 @@ from __future__ import annotations
 
 import json
 
-from PySide6.QtWidgets import QApplication
+import pytest
+from PySide6.QtWidgets import QApplication, QWidget
 
 from qcs.app.edits import AddOperation
 from qcs.app.project import new_project, save_project_to
 from qcs.gui.autosave import DISCARD, RESTORE, AutosaveController
+
+
+@pytest.fixture
+def autosave(ctx, qtbot) -> AutosaveController:
+    """計時、設定與檔案測試只需要真實的 Qt 計時器及暫存的設定目錄。"""
+    window = QWidget()
+    qtbot.addWidget(window)
+    return AutosaveController(window, ctx)
 
 
 def recovery_file(g):
@@ -19,56 +28,118 @@ def gates(g) -> list[str]:
     return [op.gate for op in g.ctx.document.model.operations]
 
 
-def test_defaults_are_on_and_thirty_seconds(gui) -> None:
-    assert gui.ctx.settings.get("files.autosave") is True
-    assert gui.ctx.settings.get("files.autosave_interval") == 30
+def test_defaults_are_on_and_thirty_seconds(ctx) -> None:
+    assert ctx.settings.get("files.autosave") is True
+    assert ctx.settings.get("files.autosave_interval") == 30
 
 
-def test_first_edit_starts_the_timer_and_flush_writes(gui) -> None:
-    auto = gui.window.autosave
-    assert not auto._timer.isActive()  # 沒有變更：什麼都不做
-    gui.ctx.document.execute(AddOperation("h", (0,)))
-    assert auto._timer.isActive() and auto._timer.interval() == 30_000
-    assert not recovery_file(gui).exists()  # 還沒到時間
-    auto.flush()
-    assert recovery_file(gui).exists()
-    data = json.loads(recovery_file(gui).read_text(encoding="utf-8"))
+def test_first_edit_starts_the_timer_and_flush_writes(autosave) -> None:
+    assert not autosave._timer.isActive()  # 沒有變更：什麼都不做
+    autosave.ctx.document.execute(AddOperation("h", (0,)))
+    assert autosave._timer.isActive() and autosave._timer.interval() == 30_000
+    assert not autosave.store.path.exists()  # 還沒到時間
+    autosave.flush()
+    assert autosave.store.path.exists()
+    data = json.loads(autosave.store.path.read_text(encoding="utf-8"))
     assert data["project"]["circuit"]["operations"][0]["gate"] == "h"
 
 
-def test_an_unchanged_revision_is_not_written_twice(gui) -> None:
+@pytest.mark.parametrize("enabled", [True, False])
+def test_f5_checkpoints_unsaved_changes_before_the_job_starts(
+    gui, tmp_path, monkeypatch, enabled
+) -> None:
+    from qcs.gui.jobs.runner import SimJob
+
+    ctx = gui.ctx
     auto = gui.window.autosave
-    gui.ctx.document.execute(AddOperation("h", (0,)))
-    auto.flush()
-    first = recovery_file(gui).stat().st_mtime_ns
-    auto.flush()  # 同一個版本：不重寫
-    assert recovery_file(gui).stat().st_mtime_ns == first
-    gui.ctx.document.execute(AddOperation("x", (1,)))
-    auto.flush()
-    assert recovery_file(gui).stat().st_mtime_ns != first
+    ctx.settings.set("files.autosave", enabled)
+    ctx.settings.set("files.autosave_interval", 600)
+    ctx.document.execute(AddOperation("h", (0,)))
+    original = save_project_to(ctx, tmp_path / "原始電路.qcs")
+    saved = original.read_bytes()
+    ctx.document.execute(AddOperation("cx", (0, 1)))
+    assert not auto.store.exists()
+    captured = []
+    monkeypatch.setattr(SimJob, "start", lambda _job: captured.append(auto.store.read()))
+    try:
+        assert ctx.run_command("sim.run")
+        assert len(captured) == 1
+        if enabled:
+            info = captured[0]
+            assert info is not None and info.num_gates == 2 and info.project_path == original
+            assert info.project.model.snapshot() == ctx.document.model.snapshot()
+        else:
+            assert captured == [None] and not auto.store.exists()
+        assert ctx.document.dirty and original.read_bytes() == saved
+    finally:
+        ctx.results.set_running(False)
 
 
-def test_interval_follows_the_setting(gui) -> None:
-    gui.ctx.settings.set("files.autosave_interval", 7)
-    gui.ctx.document.execute(AddOperation("h", (0,)))
-    assert gui.window.autosave._timer.interval() == 7_000
+def test_changed_experiment_is_recovered_even_without_another_gate_edit(autosave) -> None:
+    ctx = autosave.ctx
+    ctx.document.execute(AddOperation("h", (0,)))
+    autosave._timer.stop()
+    autosave.flush()
+    ctx.settings.set("sim.shots", 321)
+    assert autosave._timer.isActive()
+    autosave.flush()
+    assert autosave.store.read().project.experiment.shots == 321
 
 
-def test_disabled_autosave_never_writes(gui) -> None:
-    gui.ctx.settings.set("files.autosave", False)
-    gui.ctx.document.execute(AddOperation("h", (0,)))
-    assert not gui.window.autosave._timer.isActive()
-    gui.window.autosave.flush()
-    assert not recovery_file(gui).exists()
+def test_enabling_autosave_after_an_edit_schedules_the_existing_changes(autosave) -> None:
+    ctx = autosave.ctx
+    ctx.settings.set("files.autosave", False)
+    ctx.document.execute(AddOperation("h", (0,)))
+    assert not autosave._timer.isActive()
+    ctx.settings.set("files.autosave", True)
+    assert autosave._timer.isActive()
+    ctx.settings.set("files.autosave_interval", 90)
+    assert autosave._timer.interval() == 90_000
+    ctx.settings.set("files.autosave", False)
+    assert not autosave._timer.isActive()
 
 
-def test_saving_clears_the_recovery_file(gui, tmp_path) -> None:
-    gui.ctx.document.execute(AddOperation("h", (0,)))
-    gui.window.autosave.flush()
-    assert recovery_file(gui).exists()
-    save_project_to(gui.ctx, tmp_path / "a.qcs")
-    assert not recovery_file(gui).exists()
-    assert not gui.window.autosave._timer.isActive()
+def test_an_unchanged_revision_is_not_written_twice(autosave, monkeypatch) -> None:
+    revisions = []
+    write = autosave.store.write
+
+    def record(ctx):
+        revisions.append(ctx.document.version_key)
+        write(ctx)
+
+    monkeypatch.setattr(autosave.store, "write", record)
+    doc = autosave.ctx.document
+    doc.execute(AddOperation("h", (0,)))
+    first = doc.version_key
+    autosave.flush()
+    autosave.flush()
+    assert revisions == [first]
+    doc.execute(AddOperation("x", (1,)))
+    autosave.flush()
+    assert revisions == [first, doc.version_key] and autosave.store.read().num_gates == 2
+
+
+def test_interval_follows_the_setting(autosave) -> None:
+    autosave.ctx.settings.set("files.autosave_interval", 7)
+    autosave.ctx.document.execute(AddOperation("h", (0,)))
+    assert autosave._timer.interval() == 7_000
+
+
+def test_disabled_autosave_never_writes(autosave) -> None:
+    autosave.ctx.settings.set("files.autosave", False)
+    autosave.ctx.document.execute(AddOperation("h", (0,)))
+    assert not autosave._timer.isActive()
+    autosave.flush()
+    assert not autosave.store.path.exists()
+
+
+def test_saving_clears_the_recovery_file(autosave, tmp_path) -> None:
+    autosave.ctx.document.execute(AddOperation("h", (0,)))
+    autosave.flush()
+    assert autosave.store.path.exists()
+    save_project_to(autosave.ctx, tmp_path / "a.qcs")
+    assert not autosave.store.path.exists()
+    assert not autosave._timer.isActive()
 
 
 def test_undo_keeps_the_file_because_the_document_still_counts_as_modified(gui) -> None:
@@ -84,21 +155,21 @@ def test_undo_keeps_the_file_because_the_document_still_counts_as_modified(gui) 
     assert info is not None and info.num_gates == 0
 
 
-def test_new_project_clears_it(gui) -> None:
-    gui.ctx.document.execute(AddOperation("h", (0,)))
-    gui.window.autosave.flush()
-    new_project(gui.ctx)
-    assert not recovery_file(gui).exists()
+def test_new_project_clears_it(autosave) -> None:
+    autosave.ctx.document.execute(AddOperation("h", (0,)))
+    autosave.flush()
+    new_project(autosave.ctx)
+    assert not autosave.store.path.exists()
 
 
-def test_a_failing_write_does_not_interrupt_the_user(gui, monkeypatch) -> None:
+def test_a_failing_write_does_not_interrupt_the_user(autosave, monkeypatch) -> None:
     def boom(_ctx) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(gui.window.autosave.store, "write", boom)
-    gui.ctx.document.execute(AddOperation("h", (0,)))
-    gui.window.autosave.flush()  # 不能丟例外
-    assert gui.window.autosave._written_revision is None  # 沒寫成：下次還會再試
+    monkeypatch.setattr(autosave.store, "write", boom)
+    autosave.ctx.document.execute(AddOperation("h", (0,)))
+    autosave.flush()  # 不能丟例外
+    assert autosave._written_revision is None  # 沒寫成：下次還會再試
 
 
 def test_closing_with_discard_removes_it_but_cancel_keeps_it(gui) -> None:
@@ -169,10 +240,9 @@ def must_not_ask(_info) -> str:
     raise AssertionError("不該問")
 
 
-def test_offer_does_nothing_when_there_is_no_recovery_file(gui) -> None:
-    auto = AutosaveController(gui.window, gui.ctx)
-    auto.prompt_restore = must_not_ask
-    assert auto.offer_restore() is False
+def test_offer_does_nothing_when_there_is_no_recovery_file(autosave) -> None:
+    autosave.prompt_restore = must_not_ask
+    assert autosave.offer_restore() is False
 
 
 def test_a_broken_file_is_quarantined_and_explained(gui) -> None:
@@ -191,6 +261,16 @@ def test_a_broken_file_is_quarantined_and_explained(gui) -> None:
     assert auto._timer.isActive()
 
 
+def test_only_an_explicit_discard_may_remove_the_recovery(gui, monkeypatch) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    auto = make_pending(gui)
+    monkeypatch.setattr(QMessageBox, "exec", lambda _box: 0)
+    monkeypatch.setattr(QMessageBox, "clickedButton", lambda _box: None)
+    assert auto.offer_restore()
+    assert gates(gui) == ["h", "cx"] and auto.store.exists()
+
+
 def test_the_prompt_dialog_has_restore_as_the_default(gui, monkeypatch) -> None:
     """真的建出對話框（不顯示）：預設按鈕是「復原」，誤按 Enter 不會丟掉東西。"""
     from PySide6.QtWidgets import QMessageBox
@@ -201,6 +281,7 @@ def test_the_prompt_dialog_has_restore_as_the_default(gui, monkeypatch) -> None:
 
     def fake_exec(box) -> int:
         seen["default"] = box.defaultButton().text()
+        seen["escape"] = box.escapeButton().text()
         seen["text"] = box.text()
         seen["clicked"] = box.defaultButton()
         return 0
@@ -209,6 +290,7 @@ def test_the_prompt_dialog_has_restore_as_the_default(gui, monkeypatch) -> None:
     monkeypatch.setattr(QMessageBox, "clickedButton", lambda box: seen["clicked"])
     assert auto.prompt_restore(info) == RESTORE
     assert seen["default"] == gui.ctx.tr("file.recover.restore")
+    assert seen["escape"] == seen["default"]
     assert "2" in seen["text"] and info.saved_at_text in seen["text"]
 
 
@@ -218,9 +300,10 @@ class _FakeInstance:
         pass
 
 
-def run_startup(qapp, qtbot, paths, monkeypatch, answer: str):
+def run_startup(qapp, qtbot, paths, monkeypatch, answer: str, *, safe_mode: bool = False):
     from qcs.gui import app as app_module
     from qcs.gui.early import EarlyStart
+    from qcs.gui.main_window import MainWindow
 
     asked: list[int] = []
 
@@ -229,9 +312,11 @@ def run_startup(qapp, qtbot, paths, monkeypatch, answer: str):
         return answer
 
     monkeypatch.setattr(AutosaveController, "prompt_restore", fake_prompt)
+    # 保留真實啟動流程與背景接線，但測試不連到 PyPI。
+    monkeypatch.setattr(MainWindow, "_update_finder", staticmethod(lambda: ([], False)))
     # exec() 馬上回傳：run() 會跑完整個啟動流程，而不會卡在事件迴圈
     monkeypatch.setattr(QApplication, "exec", staticmethod(lambda: 0))
-    early = EarlyStart(paths, qapp, _FakeInstance(), None, False)
+    early = EarlyStart(paths, qapp, _FakeInstance(), None, safe_mode)
     assert app_module.run(early=early) == 0
     window = early.shown[0]
     qtbot.addWidget(window)
@@ -254,6 +339,7 @@ def test_startup_asks_and_restores_the_leftover_circuit(
     window, asked = run_startup(qapp, qtbot, paths, monkeypatch, RESTORE)
     try:
         assert asked == [2]  # 啟動時問了一次
+        assert window.findChild(QWidget, "FirstRunDialog") is None
         assert [op.gate for op in window.ctx.document.model.operations] == ["h", "cx"]
         assert window.ctx.document.dirty
     finally:
@@ -271,9 +357,8 @@ def test_startup_does_not_ask_when_the_last_exit_was_normal(
         window.close()
 
 
-def test_timer_retries_transient_failure_without_another_edit(gui, monkeypatch) -> None:
-    auto = gui.window.autosave
-    write = auto.store.write
+def test_timer_retries_transient_failure_without_another_edit(autosave, monkeypatch) -> None:
+    write = autosave.store.write
     attempts = []
 
     def fail_once(ctx):
@@ -282,12 +367,12 @@ def test_timer_retries_transient_failure_without_another_edit(gui, monkeypatch) 
             raise OSError("disk full")
         write(ctx)
 
-    monkeypatch.setattr(auto.store, "write", fail_once)
-    gui.ctx.document.execute(AddOperation("h", (0,)))
-    auto._timer.stop()  # A single-shot timer is inactive when the timeout fires.
-    auto._timer.timeout.emit()
-    assert auto._timer.isActive() and not auto.store.exists()
-    auto._timer.stop()
-    auto._timer.timeout.emit()
+    monkeypatch.setattr(autosave.store, "write", fail_once)
+    autosave.ctx.document.execute(AddOperation("h", (0,)))
+    autosave._timer.stop()  # A single-shot timer is inactive when the timeout fires.
+    autosave._timer.timeout.emit()
+    assert autosave._timer.isActive() and not autosave.store.exists()
+    autosave._timer.stop()
+    autosave._timer.timeout.emit()
     assert len(attempts) == 2 and attempts[0] == attempts[1]
-    assert not auto._timer.isActive() and auto.store.read().num_gates == 1
+    assert not autosave._timer.isActive() and autosave.store.read().num_gates == 1

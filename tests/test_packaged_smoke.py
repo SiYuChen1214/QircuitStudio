@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -47,7 +48,7 @@ def report(tmp_path_factory: pytest.TempPathFactory) -> dict:
     out = tmp_path_factory.mktemp("packaged") / "report.json"
     # 使用者可能正在用這份 exe：dist\QircuitStudio\data 是他的設定，測試不能假設它不存在、更不能刪它
     data_existed_before = (APP / "data").exists()
-    subprocess.run(
+    done = subprocess.run(
         [str(EXE), "--smoke", "--smoke-out", str(out)],
         cwd=str(tmp_path_factory.getbasetemp()),  # 工作資料夾不是程式資料夾
         env=_scrubbed_env(),
@@ -55,6 +56,7 @@ def report(tmp_path_factory: pytest.TempPathFactory) -> dict:
     )
     assert out.is_file(), "打包版沒有產生結果檔：可能一開始就當掉了"
     result = json.loads(out.read_text(encoding="utf-8"))
+    assert done.returncode == 0, (done.returncode, result.get("failed"))
     result["_data_existed_before"] = data_existed_before
     return result
 
@@ -68,13 +70,27 @@ def test_every_check_passes(report: dict) -> None:
     failed = {c["name"]: c["detail"] for c in report["checks"] if not c["ok"]}
     assert not failed, failed
     assert report["ok"] is True
+    assert [c["name"] for c in report["checks"]][:2] == ["版本", "啟動與引擎載入"]
+    detail = next(c["detail"] for c in report["checks"] if c["name"] == "主視窗與面板")
+    assert all(step in detail for step in ("Bell", ".qcs", "PNG"))
 
 
 def test_plugins_and_docs_are_beside_the_exe() -> None:
     assert (APP / "plugins" / "ibm_quantum" / "plugin.toml").is_file()
     assert (APP / "plugins" / "examples" / "hello" / "plugin.toml").is_file()
     assert (APP / "docs").is_dir()
+    for name in ("LICENSE", "CITATION.cff"):
+        assert (APP / name).read_bytes() == (ROOT / name).read_bytes()
     assert not list((APP / "plugins").rglob("__pycache__"))
+
+
+@pytest.mark.parametrize("name", ["README.md", "docs/ROADMAP.md"])
+def test_portable_docs_have_no_broken_local_links(name: str) -> None:
+    page = APP / name
+    links = re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", page.read_text(encoding="utf-8"))
+    local = [link for link in links if "://" not in link]
+    assert local
+    assert not [link for link in local if not (page.parent / link).exists()]
 
 
 def test_smoke_did_not_create_data_folder_beside_exe(report: dict) -> None:

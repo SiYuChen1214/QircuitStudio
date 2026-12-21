@@ -2108,7 +2108,12 @@ class DockingHost:
             return False
 
     def save_to_file(self, path: Path) -> None:
-        write_json(path, self.save_state())
+        data = self.save_state()
+        # 返回位置只跟隨上次關閉的視窗，不放進自訂工作區或電路專案。
+        workspaces = self.ctx.services.get("workspaces")
+        if workspaces is not None and workspaces.before_beginner is not None:
+            data["before_beginner"] = workspaces.before_beginner
+        write_json(path, data)
 
     def restore_from_file(self, path: Path) -> bool:
         self._pristine = False
@@ -2119,7 +2124,13 @@ class DockingHost:
         except (OSError, ValueError):
             log.warning("版面檔讀取失敗：%s", path)
             return False
-        return isinstance(data, dict) and self.restore_state(data)
+        if not isinstance(data, dict) or not self.restore_state(data):
+            return False
+        workspaces = self.ctx.services.get("workspaces")
+        if workspaces is not None and self.ctx.settings.get("ui.mode") == "beginner":
+            target = data.get("before_beginner")
+            workspaces.before_beginner = target if isinstance(target, str) else None
+        return True
 
     def show_primary_result(self, *, only_from_tool_tab: bool = False) -> None:
         """把結果分頁區帶到「機率直方圖」。

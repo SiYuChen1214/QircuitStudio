@@ -20,6 +20,7 @@ import numpy as np
 from matplotlib.artist import Artist
 from matplotlib.collections import PolyCollection
 from matplotlib.figure import Figure
+from matplotlib.layout_engine import ConstrainedLayoutEngine
 from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 
 from qcs.core import bitorder
@@ -138,15 +139,16 @@ class _FitValueLabels(Artist):
     （zorder 0），在同一次繪製裡先量好每個數字的實際寬度，擠的話縮小一號，還是擠就整組不畫
     （逐步檢視的指標表、結果面板的表格都看得到數字）。放大視窗後重新判斷，數字會回來。"""
 
-    def __init__(self, labels: Sequence[Any]) -> None:
+    def __init__(self, labels: Sequence[Any], sizes: Sequence[float] = VALUE_LABEL_SIZES) -> None:
         super().__init__()
         self.zorder = 0
         self.set_in_layout(False)  # 本身沒有大小，不能讓排版把它算進去
         self._labels = list(labels)
+        self._sizes = sizes
 
     def draw(self, renderer) -> None:
         gap = renderer.points_to_pixels(VALUE_LABEL_GAP)
-        for size in VALUE_LABEL_SIZES:
+        for size in self._sizes:
             for label in self._labels:
                 label.set_visible(True)
                 label.set_fontsize(size)
@@ -451,6 +453,51 @@ def _draw_phase_legend(ax, tokens: Mapping[str, Any], title: str) -> None:
     ax.text(0, 0, title, ha="center", va="center", fontsize=6.5, color=tokens["color.text-muted"])
 
 
+def largest_amplitude_indices(magnitudes: np.ndarray, limit: int) -> np.ndarray:
+    """依輸入順序取出振幅大小前 limit 筆的索引，門檻同高時優先取前面的項目。"""
+    if limit <= 0:
+        return np.empty(0, dtype=np.intp)
+    if len(magnitudes) <= limit:
+        return np.arange(len(magnitudes))
+    cutoff = np.partition(magnitudes, -limit)[-limit]
+    larger = np.flatnonzero(magnitudes > cutoff)
+    tied = np.flatnonzero(magnitudes == cutoff)[: limit - len(larger)]
+    return np.sort(np.concatenate((larger, tied)))
+
+
+class _StatevectorLayout(ConstrainedLayoutEngine):
+    """長條很多時只縮減刻度，保留所有長條、滑鼠提示和首尾基底態。"""
+
+    def __init__(self, states: list[str]) -> None:
+        super().__init__()
+        self.states = states
+
+    def execute(self, fig: Figure):
+        ax = fig.axes[0]
+        width, height = fig.get_size_inches() * 72  # 點，與輸出解析度無關
+        bits = len(self.states[0])
+        compact = height < 105 + 4 * bits
+        if len(self.states) > 8:
+            # 不夠高時改用橫排。預留相位色環、縱軸標題及長條圖兩側的留白。
+            spacing = 5 * bits + 8 if compact else 8
+            count = len(self.states)
+            stride = math.ceil(count * spacing / max(1, width * 0.72 - 40))
+            ticks = np.linspace(0, count - 1, max(2, 1 + (count - 1) // stride), dtype=int)
+            ax.set_xticks(
+                ticks, [self.states[i] for i in ticks], rotation=0 if compact else 90, fontsize=6
+            )
+            labels = ax.get_xticklabels()
+            for label in labels:
+                label.set_ha("center")
+            if compact and len(labels) == 2:
+                labels[0].set_ha("left")
+                labels[-1].set_ha("right")
+        ax.title.set_visible(height >= 110 and width >= 280)
+        ax.xaxis.label.set_fontsize(7 if compact or width < 340 else 10)
+        ax.yaxis.label.set_fontsize(8 if height < 140 else 10)
+        return super().execute(fig)
+
+
 def statevector_figure(
     vector: np.ndarray,
     tokens: Mapping[str, Any],
@@ -460,8 +507,9 @@ def statevector_figure(
     ylabel: str | None = None,  # None＝依目前的語言
     legend_title: str | None = None,
     angle_text: Callable[[float], str] | None = None,
+    probabilities: bool = False,
 ) -> Figure:
-    """狀態向量：長條高度＝振幅大小 |aᵢ|（複數振幅的模長），顏色＝相位（見 phase_color）。
+    """狀態向量：長條高度＝振幅大小 |aᵢ| 或機率 |aᵢ|²，顏色＝相位（見 phase_color）。
 
     angle_text：把相位（弧度）轉成文字的函式（呼叫的人依「角度單位」設定做，core 不依賴 app 層）。
     有給的話，長條不多（≤ MAX_ANGLE_LABELS 根）時在每根長條上方寫出角度，顏色就不再是唯一的線索
@@ -473,24 +521,19 @@ def statevector_figure(
     vector 是 Qiskit 的狀態向量；長條依介面順序（最左邊是 q0）排列，`_qcs_amplitudes` 也是這個順序。
     """
     vector = bitorder.vector(vector)
-    ylabel = ylabel or lmsg("core.viz.figures.07")
+    ylabel = ylabel or lmsg("core.viz.figures.05" if probabilities else "core.viz.figures.07")
     legend_title = legend_title or lmsg("core.viz.quantum_plots.03")
     n = int(round(np.log2(len(vector))))
     amps = np.abs(vector)
     xlabel = lmsg("core.viz.figures.01")
+    indices = largest_amplitude_indices(amps, MAX_AMPLITUDE_BARS)
     if len(vector) > MAX_AMPLITUDE_BARS:
-        # 門檻上同高的長條優先保留小索引，最後仍按基底態排列。
-        cutoff = np.partition(amps, -MAX_AMPLITUDE_BARS)[-MAX_AMPLITUDE_BARS]
-        larger = np.flatnonzero(amps > cutoff)
-        tied = np.flatnonzero(amps == cutoff)[: MAX_AMPLITUDE_BARS - len(larger)]
-        indices = np.sort(np.concatenate((larger, tied)))
         xlabel += lmsg(
             "core.viz.figures.02", MAX_AMPLITUDE_BARS=MAX_AMPLITUDE_BARS, vector=len(vector)
         )
-    else:
-        indices = np.arange(len(vector))
     states = [format(i, f"0{n}b") for i in indices]
     positions = np.arange(len(indices))
+    heights = amps[indices] ** 2 if probabilities else amps[indices]
     colors = [phase_color(float(np.angle(a)), phase_base(tokens)) for a in vector[indices]]
     with matplotlib.rc_context(mpl_rc(tokens)):
         fig = Figure(figsize=size)
@@ -501,15 +544,15 @@ def statevector_figure(
         legend = fig.add_subplot(grid[0, 1], projection="polar")
         legend.set_anchor("N")
         _draw_phase_legend(legend, tokens, legend_title)
-        ax.bar(positions, amps[indices], color=colors)
+        ax.bar(positions, heights, color=colors)
         labelled = angle_text is not None and len(indices) <= MAX_ANGLE_LABELS
         if labelled:
-            for pos, amp, value in zip(positions, amps[indices], vector[indices], strict=True):
-                if amp <= ANGLE_LABEL_MIN_AMPLITUDE:  # 振幅是 0 的態沒有相位：不標
+            for pos, height, value in zip(positions, heights, vector[indices], strict=True):
+                if abs(value) <= ANGLE_LABEL_MIN_AMPLITUDE:  # 振幅是 0 的態沒有相位：不標
                     continue
                 ax.annotate(
                     angle_text(float(np.angle(value))),
-                    (pos, float(amp)),
+                    (pos, float(height)),
                     xytext=(0, 2),
                     textcoords="offset points",
                     ha="center",
@@ -517,21 +560,23 @@ def statevector_figure(
                     fontsize=7 if len(indices) > 8 else 8,
                     color=tokens["color.text-muted"],
                 )
+            ax.add_artist(_FitValueLabels(ax.texts, (7, 6) if len(indices) > 8 else (8, 7)))
         # 基底態很多時標籤直立、縮小：斜 60 度的 64 個七位數標籤會佔掉整片圖
         many = len(states) > 8
         ax.set_xticks(
             positions, states, rotation=90 if many else 0, fontsize=6 if len(states) > 16 else None
         )
-        ax.set_ylim(0, max(1.0, float(amps.max()) * (1.2 if labelled else 1.1)))  # 標籤要有空間
+        # 很多態均分機率時，固定到 1 會讓每一根都比一個像素矮。
+        peak = float(heights.max())
+        upper = peak * (1.2 if labelled else 1.1)
+        ax.set_ylim(0, upper if many and 0 < peak < 0.25 else max(1.0, upper))
         ax.set_ylabel(ylabel)
         ax.set_xlabel(xlabel)
         for side in ("top", "right"):
             ax.spines[side].set_visible(False)
         if title:
             ax.set_title(title)
-        fig.set_layout_engine(
-            "constrained"
-        )  # 視窗改變大小時，每次繪製都會重新排版（含極座標圖例，tight 不支援）
+        fig.set_layout_engine(_StatevectorLayout(states))
         fig._qcs_amplitudes = (indices, np.asarray(vector)[indices], n)  # 滑鼠提示用
     return fig
 

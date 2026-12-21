@@ -7,7 +7,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import fnmatch
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass, replace
+
+from qcs.app.commands import Command
 
 
 @dataclass(frozen=True)
@@ -328,3 +332,61 @@ def is_item_hidden(hidden: frozenset[str], tab: str, group: str, item: Item | Me
             or hidden_path(tab, group, item_key(item)) in hidden
         )
     )
+
+
+def resolved_tabs(
+    commands: Iterable[Command],
+    action_ids: Collection[str],
+    custom_ids: Iterable[str],
+    hidden: frozenset[str] = frozenset(),
+) -> list[Tab]:
+    """功能區與顯示設定共用的分頁。先分配命令再篩選，藏起來的項目才不會跑到常用分頁。"""
+    placed = {c for c in (*SETTINGS_MENU, *HELP_MENU) if c}
+    tabs = []
+    for tab in RIBBON_TABS:
+        groups = []
+        for group in tab.groups:
+            items: list[Item | MenuItem] = []
+            for item in group.items:
+                if isinstance(item, Item):
+                    if item.command not in action_ids:
+                        continue
+                    placed.add(item.command)
+                else:
+                    ids = []
+                    for pattern in item.commands:
+                        if pattern.endswith("*"):
+                            ids.extend(c for c in action_ids if fnmatch.fnmatchcase(c, pattern))
+                        elif pattern in action_ids:
+                            ids.append(pattern)
+                    if not ids:
+                        continue
+                    placed.update(ids)
+                    item = replace(item, commands=tuple(ids))
+                if not is_item_hidden(hidden, tab.key, group.key, item):
+                    items.append(item)
+            if items:
+                groups.append(Group(group.key, tuple(items)))
+        if groups or tab.key == "home":
+            tabs.append(Tab(tab.key, tuple(groups)))
+
+    # 「我的功能」由獨立的自訂視窗管理。選進去的命令不重複放入自動群組。
+    extra = []
+    mine = [cid for cid in custom_ids if cid in action_ids]
+    placed.update(mine)
+    if "ribbon.customize" in action_ids:
+        mine.append("ribbon.customize")
+    if mine:
+        extra.append(Group(MINE_GROUP_KEY, _items(*mine)))
+    by_category: dict[str, list[Item]] = {}
+    for cmd in commands:
+        if cmd.in_menu and cmd.id in action_ids and cmd.id not in placed:
+            item = Item(cmd.id)
+            if not is_item_hidden(hidden, "home", cmd.category, item):
+                by_category.setdefault(cmd.category, []).append(item)
+    extra.extend(Group(key, tuple(items)) for key, items in by_category.items())
+    return [
+        Tab("home", (*tab.groups, *extra)) if tab.key == "home" else tab
+        for tab in tabs
+        if tab.groups or (tab.key == "home" and extra)
+    ]
