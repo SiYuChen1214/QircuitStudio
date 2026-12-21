@@ -469,5 +469,10 @@
   "vqe.error.hermitian": "The Hamiltonian must have finite, real coefficients.",
   "vqe.error.method": "Choose L-BFGS-B or COBYLA.",
   "vqe.error.budget": "Use a valid seed, 1–{starts} starts and at most {count} total evaluations.",
-  "vqe.error.energy": "Energy is not finite."
+  "vqe.error.energy": "Energy is not finite.",
+  "physics.error.mps_chi": "MPS max bond dimension χ must be an integer between 1 and {limit}.",
+  "physics.error.mps_truncation": "MPS truncation threshold must be a finite number in [0, 1).",
+  "physics.error.mps_unsupported": "Aer MPS supports time evolution and local observables only; ground-state diagonalization, level scans, and circuit conversion are not supported.",
+  "physics.mps.limit.state": "Full-state inspection (statevector, density matrix, exact subsystem entropy) still requires full-state simulation.",
+  "physics.mps.limit.dmrg": "Aer MPS does not perform DMRG ground-state solving; initial states are limited to product or circuit-prepared states."
 }

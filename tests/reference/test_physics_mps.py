@@ -1,0 +1,230 @@
+"""階段 12：Qiskit Aer MPS 大系統模擬後端驗證與精度測試。"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from qiskit import QuantumCircuit
+from qiskit.quantum_info import Pauli, Statevector
+
+from qcs.core.model.circuit import MAX_QUBITS as CANVAS_MAX_QUBITS
+from qcs.core.physics.hamiltonian import HamiltonianSpec, build_hamiltonian, local_terms
+from qcs.core.physics.mps import (
+    MpsEvolutionResult,
+    MpsOptions,
+    evolve_mps,
+    mps_expectation_values,
+    mps_sample_counts,
+    trotter_mps_circuit,
+)
+from qcs.core.physics.service import ModelRequest, calculate
+from qcs.core.sim.backends import MPS_BACKEND, SAMPLING_BACKENDS, check_supported
+
+
+def _exact_trotter_observables(
+    spec: HamiltonianSpec,
+    evolution_time: float,
+    *,
+    initial: str = "",
+    steps: int = 4,
+    order: int = 2,
+) -> tuple[float, float, np.ndarray]:
+    """用完整 Statevector 計算同一 Trotter 電路的精確能量、平均磁化與各站 <Z_i>。"""
+    qc = trotter_mps_circuit(spec, evolution_time, initial=initial, steps=steps, order=order)
+    if spec.qubits >= 16:
+        from qiskit import transpile
+        from qiskit_aer import AerSimulator
+
+        sim = AerSimulator(method="statevector", device="CPU", precision="double")
+        probe = qc.copy()
+        probe.save_statevector()
+        sv = Statevector(
+            sim.run(transpile(probe, sim, optimization_level=0), shots=1).result().get_statevector()
+        )
+    else:
+        sv = Statevector.from_instruction(qc)
+
+    n = spec.qubits
+    site_z = np.empty(n, dtype=float)
+    for i in range(n):
+        label = ["I"] * n
+        label[n - 1 - i] = "Z"
+        site_z[i] = float(np.real(sv.expectation_value(Pauli("".join(label)))))
+    if n <= 14:
+        op = build_hamiltonian(spec, limit=n)
+        energy = float(np.real(sv.expectation_value(op)))
+    else:
+        energy = 0.0
+        for word, sites, coeff in local_terms(spec, limit=n):
+            label = ["I"] * n
+            for pauli, site in zip(word, sites, strict=True):
+                label[n - 1 - site] = pauli
+            energy += coeff * float(np.real(sv.expectation_value(Pauli("".join(label)))))
+    return energy, float(np.mean(site_z)), site_z
+
+
+def test_mps_canvas_limit_remains_30():
+    assert CANVAS_MAX_QUBITS == 30
+
+
+def test_mps_backend_registered_and_samples_asymmetric_bitorder():
+    assert MPS_BACKEND in SAMPLING_BACKENDS
+    check_supported(MPS_BACKEND, noise_enabled=False, num_qubits=10)
+    check_supported(MPS_BACKEND, noise_enabled=True, num_qubits=10)
+
+    # 非對稱電路：只在 q0 施加 X 閘。依 SamplingBackend 合約，原始計數為 Qiskit 慣例（q0 在最右）。
+    qc = QuantumCircuit(4)
+    qc.x(0)
+    qc.measure_all()
+    counts = mps_sample_counts(qc, shots=64, seed=7)
+    assert counts == {"0001": 64}
+
+
+def test_mps_asymmetric_initial_state_bitorder():
+    # 介面位元字串最左邊是 q0："1000" 表示 q0=|1>, q1=q2=q3=|0>
+    spec = HamiltonianSpec("transverse", qubits=4, J=1.0, h=0.8)
+    result = evolve_mps(spec, [0.0], initial="1000", steps=2)
+    assert np.allclose(result.site_z[0], [-1.0, 1.0, 1.0, 1.0], atol=1e-12)
+    assert result.magnetization_z[0] == pytest.approx(0.5, abs=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["transverse", "longitudinal", "cluster"])
+def test_mps_matches_statevector_small_models(kind: str):
+    spec = HamiltonianSpec(kind, qubits=6, J=1.0, h=0.7, g=0.35, periodic=False)
+    initial = "100100"
+    t_final = 0.8
+    steps = 4
+    exact_e, exact_mz, exact_z = _exact_trotter_observables(
+        spec, t_final, initial=initial, steps=steps, order=2
+    )
+    mps_res = evolve_mps(
+        spec,
+        [0.0, t_final],
+        initial=initial,
+        steps=steps,
+        options=MpsOptions(max_bond_dimension=64, truncation_threshold=1e-14, trotter_order=2),
+    )
+    assert abs(mps_res.energy[-1] - exact_e) < 1e-6
+    assert abs(mps_res.magnetization_z[-1] - exact_mz) < 1e-6
+    assert np.max(np.abs(mps_res.site_z[-1] - exact_z)) < 1e-6
+
+
+def test_mps_matches_statevector_n10_tfim():
+    spec = HamiltonianSpec("transverse", qubits=10, J=1.0, h=1.0)
+    initial = "1" + "0" * 9
+    t_final = 0.6
+    steps = 4
+    exact_e, exact_mz, exact_z = _exact_trotter_observables(
+        spec, t_final, initial=initial, steps=steps, order=2
+    )
+    mps_res = evolve_mps(
+        spec,
+        [0.0, t_final],
+        initial=initial,
+        steps=steps,
+        options=MpsOptions(max_bond_dimension=64, truncation_threshold=1e-14, trotter_order=2),
+    )
+    assert abs(mps_res.energy[-1] - exact_e) < 1e-6
+    assert abs(mps_res.magnetization_z[-1] - exact_mz) < 1e-6
+    assert np.max(np.abs(mps_res.site_z[-1] - exact_z)) < 1e-6
+
+
+def test_mps_expectation_values_asymmetric_pauli_order():
+    qc = QuantumCircuit(3)
+    qc.h(0)  # <X_0> = +1, <Z_0> = 0
+    qc.x(1)  # <Z_1> = -1
+    qc.ry(0.7, 2)  # <Z_2> = cos(0.7), <X_2> = sin(0.7)
+    vals = mps_expectation_values(
+        qc,
+        [
+            ("XZ", (0, 1), 1.0),
+            ("ZX", (0, 1), 1.0),
+            ("XZX", (0, 1, 2), 1.0),
+            ("XZ", (0, 2), 1.0),
+        ],
+    )
+    assert vals[0] == pytest.approx(-1.0, abs=1e-12)
+    assert vals[1] == pytest.approx(0.0, abs=1e-12)
+    assert vals[2] == pytest.approx(-np.sin(0.7), abs=1e-12)
+    assert vals[3] == pytest.approx(np.cos(0.7), abs=1e-12)
+
+
+def test_mps_service_rejects_unsupported_actions_and_runs_evolution():
+    spec = HamiltonianSpec("transverse", qubits=4, J=1.0, h=1.0)
+    for bad_kind in ("ground", "scan", "circuit"):
+        with pytest.raises(ValueError):
+            calculate(ModelRequest(spec, bad_kind, method="mps"))
+    result = calculate(
+        ModelRequest(
+            spec,
+            "mps",
+            stop=0.5,
+            samples=3,
+            method="mps",
+            steps=2,
+            max_bond_dimension=32,
+            truncation_threshold=1e-12,
+        )
+    )
+    assert isinstance(result, MpsEvolutionResult)
+    assert len(result.times) == 3
+    assert len(result.limitations) == 2
+    assert result.elapsed >= 0.0
+
+
+def test_mps_large_system_smoke_n40():
+    # 超過畫布 30 位元上限的快速煙霧測試
+    spec = HamiltonianSpec("transverse", qubits=40, J=1.0, h=1.0)
+    result = evolve_mps(
+        spec,
+        [0.0, 0.2, 0.4],
+        steps=2,
+        options=MpsOptions(max_bond_dimension=16, truncation_threshold=1e-10, trotter_order=2),
+    )
+    assert result.site_z.shape == (3, 40)
+    assert np.all(np.isfinite(result.magnetization_z))
+    assert np.all(np.isfinite(result.energy))
+    assert np.all((result.magnetization_z >= -1.0 - 1e-9) & (result.magnetization_z <= 1.0 + 1e-9))
+    assert result.magnetization_z[0] == pytest.approx(1.0, abs=1e-12)
+    assert result.magnetization_z[-1] < result.magnetization_z[0]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("qubits", [16, 20])
+def test_mps_matches_statevector_up_to_n20(qubits: int):
+    spec = HamiltonianSpec("transverse", qubits=qubits, J=1.0, h=0.8)
+    initial = "1" + "0" * (qubits - 1)
+    t_final = 0.5
+    steps = 3
+    exact_e, exact_mz, exact_z = _exact_trotter_observables(
+        spec, t_final, initial=initial, steps=steps, order=2
+    )
+    mps_res = evolve_mps(
+        spec,
+        [0.0, t_final],
+        initial=initial,
+        steps=steps,
+        options=MpsOptions(max_bond_dimension=128, truncation_threshold=1e-14, trotter_order=2),
+    )
+    assert abs(mps_res.energy[-1] - exact_e) < 1e-6
+    assert abs(mps_res.magnetization_z[-1] - exact_mz) < 1e-6
+    assert np.max(np.abs(mps_res.site_z[-1] - exact_z)) < 1e-6
+
+
+@pytest.mark.slow
+def test_mps_tfim_quench_n100_benchmark():
+    spec = HamiltonianSpec("transverse", qubits=100, J=1.0, h=1.0)
+    times = np.linspace(0.0, 1.0, 11)
+    result = evolve_mps(
+        spec,
+        times,
+        steps=2,
+        options=MpsOptions(max_bond_dimension=32, truncation_threshold=1e-12, trotter_order=2),
+    )
+    assert result.qubits == 100
+    assert result.site_z.shape == (11, 100)
+    assert np.all(np.isfinite(result.magnetization_z))
+    assert np.all(np.isfinite(result.energy))
+    assert np.all((result.magnetization_z >= -1.0 - 1e-9) & (result.magnetization_z <= 1.0 + 1e-9))
+    assert result.magnetization_z[0] == pytest.approx(1.0, abs=1e-12)
+    assert result.magnetization_z[-1] < 0.7
