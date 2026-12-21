@@ -1,4 +1,4 @@
-"""階段 12：Qiskit Aer MPS 大系統模擬後端驗證與精度測試。"""
+"""階段 10（原階段 12）：Qiskit Aer MPS 大系統模擬後端驗證與精度測試。"""
 
 from __future__ import annotations
 
