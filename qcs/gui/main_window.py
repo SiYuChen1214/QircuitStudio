@@ -33,6 +33,7 @@ from qcs.core.messages import lmsg
 from qcs.gui.autosave import AutosaveController
 from qcs.gui.commands.actions import CommandActions
 from qcs.gui.commands.palette import CommandPalette
+from qcs.gui.dialogs import release_when_closed
 from qcs.gui.docking.host import DockingHost
 from qcs.gui.file_actions import FileController
 from qcs.gui.jobs.runner import JobRunner
@@ -228,11 +229,7 @@ class MainWindow(QMainWindow):
         copy = box.addButton(self.ctx.tr("update.copy"), QMessageBox.ButtonRole.ActionRole)
         box.addButton(QMessageBox.StandardButton.Close)
         copy.clicked.connect(lambda _c=False: QGuiApplication.clipboard().setText(command))
-        box.open()
-        self._error_boxes.append(box)
-        box.finished.connect(
-            lambda _r, b=box: self._error_boxes.remove(b) if b in self._error_boxes else None
-        )
+        self._show_box(box)
 
     # ── 填滿螢幕（取代系統最大化）─────────────────────────
     filled = False
@@ -600,8 +597,7 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self)
         box.setWindowTitle(self.ctx.tr("dialog.about.title"))
         box.setText(self.ctx.tr("dialog.about.body", version=__version__))
-        box.open()
-        self._error_boxes.append(box)
+        self._show_box(box)
 
     def show_error(self, info: ErrorInfo) -> None:
         """白話錯誤：標題＋原因＋解法；技術細節收在「顯示詳細資料」。不阻塞（open 而不是 exec）。"""
@@ -613,8 +609,13 @@ class MainWindow(QMainWindow):
         lines += [self.ctx.tr(info.cause_key), self.ctx.tr(info.fix_key)]
         box.setInformativeText("\n".join(lines))
         box.setDetailedText(info.detail)
-        box.open()
+        self._show_box(box)
+
+    def _show_box(self, box: QMessageBox) -> None:
+        """顯示訊息但不阻塞；關掉就從清單拿掉並釋放。"""
+        release_when_closed(box)
         self._error_boxes.append(box)
         box.finished.connect(
-            lambda _r, b=box: self._error_boxes.remove(b) if b in self._error_boxes else None
+            lambda _r: self._error_boxes.remove(box) if box in self._error_boxes else None
         )
+        box.open()

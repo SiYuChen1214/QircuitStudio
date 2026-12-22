@@ -27,7 +27,7 @@ ARRIVE_OPACITY = 0.55  # 新結果剛算完時，圖表從這個透明度浮上�
 def set_stale_opacity(
     widget: QWidget, stale: bool, ctx: AppContext | None = None, *, arrived: bool = False
 ) -> None:
-    """過期時把圖表稍微壓淡（約 72%），仍看得清楚，但和有效的結果有差別。
+    """過期時把圖表壓淡（STALE_OPACITY），仍看得清楚，但和有效的結果有差別。
 
     給了 ctx 而且動態設定是「開」：過期→有效、有效→過期都用彈簧慢慢變；
     arrived=True（模擬剛跑完、新結果來了）：圖表從比較淡的樣子浮上來，不是整張突然換掉。

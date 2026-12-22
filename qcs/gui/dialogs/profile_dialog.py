@@ -32,6 +32,7 @@ from qcs.app.profile import (
     save_profile,
 )
 from qcs.core.messages import lmsg
+from qcs.gui.dialogs import release_when_closed
 from qcs.gui.motion import MotionDialog
 
 # 這幾類是「取代」，其他是「加進來（同名覆蓋）」
@@ -185,6 +186,7 @@ class ProfileImportDialog(MotionDialog):
             self.parent(),
         )
         box.setObjectName("ProfileResult")
+        release_when_closed(box)
         ctx.services["profile_result"] = box
         box.open()
 

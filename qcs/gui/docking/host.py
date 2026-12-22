@@ -1253,8 +1253,10 @@ class DockingHost:
         if theme is not None:
             theme.changed.connect(self._on_theme_changed)
         self._grips: list = []
+        # 放大之前的大小，「還原」用。之後又用別的方式改了大小就作廢（見 _forget_maximized）
         self._ratio_before_max: float | None = None
         self._saved_sizes: dict[str, list[int]] = {}
+        self._watched_splitters: set[int] = set()
         self._dbl_filter = DoubleClickFilter(self.toggle_canvas_maximized)
         self.manager.dockAreaCreated.connect(self._on_area_created)
         # QtAds 內建樣式表會蓋掉我們的主題，清掉它，改由 base.qss.tpl 統一管理
@@ -1675,20 +1677,34 @@ class DockingHost:
             return None, -1
         return splitter, splitter.indexOf(area)
 
-    def _watch_center(self, splitter) -> None:
-        """記下使用者有沒有親手拖過中央的上下分隔線。
+    def _watch_drag(self, splitter) -> None:
+        """記下使用者有沒有親手拖過分隔線。中央那一條用來決定要不要自動拉大結果區。
 
         以前用「目前比例和程式設的比例差多少」判斷，但改變視窗大小時分割器會因各區的最小高度
         而改變比例（實測 1360×820 縮到 1280×720：0.78 → 0.74），就被誤判成使用者拖過，
         第一次有結果時結果區不會拉大，小視窗下直方圖只剩一條縫。splitterMoved 只在拖分隔線時
-        發出（setSizes 與彈簧滑動都不會），才是可靠的訊號。"""
-        watched = self.__dict__.setdefault("_watched_splitters", set())
-        if id(splitter) in watched:
+        發出（setSizes 與彈簧滑動都不會），才是可靠的訊號。
+
+        用 C++ 物件的位址辨識：同一個分割器每次拿到的 Python 包裝可能不同，id() 會被別的物件重複使用。"""
+        key, watched = _cpp_id(splitter), self._watched_splitters
+        if key in watched:
             return
-        key = id(splitter)
         watched.add(key)
-        splitter.splitterMoved.connect(lambda *_: setattr(self, "_auto_ratio", None))
+        splitter.splitterMoved.connect(lambda *_: self._on_dragged(key))
         splitter.destroyed.connect(lambda *_: watched.discard(key))
+
+    def _on_dragged(self, key: int) -> None:
+        """親手調過大小就不再是「放大中」（和作業系統的視窗一樣）。中央和右欄各管各的。"""
+        center, _index = self._center_splitter()
+        if center is not None and _cpp_id(center) == key:
+            self._auto_ratio = self._ratio_before_max = None
+        else:
+            self._saved_sizes.clear()
+
+    def _forget_maximized(self) -> None:
+        """換了版面：放大之前的大小是上一個版面的，下一次按「最大化」要放大，不是跳回那個大小。"""
+        self._ratio_before_max = None
+        self._saved_sizes.clear()
 
     def _results_needed_height(self, splitter, index: int) -> int:
         """結果區要多高，目前顯示的結果面板才不用捲動（面板本身的最小高度＋分頁列等外框）。"""
@@ -1727,15 +1743,19 @@ class DockingHost:
 
     def glide_sizes(self, splitter, sizes: list[int], animate: bool = False) -> None:
         """把分割器的各區塊設成 sizes；animate=True 用彈簧滑過去（動態不是「開」就直接設定）。"""
-        if not animate:
-            splitter.setSizes(sizes)
-            return
         from qcs.gui.docking.splitter_glide import SplitterGlide
 
         glides = self.__dict__.setdefault("_glides", {})
         key = id(splitter)
         glide = glides.get(key)
-        if glide is None or glide._splitter is not splitter:
+        if glide is not None and glide._splitter is not splitter:
+            glide = None
+        if not animate:
+            if glide is not None:
+                glide.stop()  # 還在滑的話，下一格又會把大小拉走
+            splitter.setSizes(sizes)
+            return
+        if glide is None:
             glide = glides[key] = SplitterGlide(self.ctx, splitter)
         glide.to(sizes)
 
@@ -1752,7 +1772,8 @@ class DockingHost:
         total = sum(splitter.sizes())
         if total <= 0:
             return False
-        self._watch_center(splitter)
+        self._ratio_before_max = None
+        self._watch_drag(splitter)
         top = round(total * min(max(fraction, 0.1), 0.95))
         sizes = [total - top, top] if index == 1 else [top, total - top]
         self.glide_sizes(splitter, sizes, animate)
@@ -1770,26 +1791,18 @@ class DockingHost:
     def toggle_panel_maximized(self, panel_id: str, share: float = 0.9) -> bool:
         """讓某個面板在它所在的上下分割裡占大部分高度；再按一次還原成原本的高度。"""
         area = _area_of(self.docks.get(panel_id))
-        if area is None:
+        splitter = self._vertical_splitter_of(area)
+        if splitter is None:
             return False
-        splitter = area.parentWidget()
-        while splitter is not None and not isinstance(splitter, QSplitter):
-            splitter = splitter.parentWidget()
-        if splitter is None or splitter.orientation() != Qt.Orientation.Vertical:
-            return False
-        saved = self._saved_sizes.pop(panel_id, None)
-        cols_saved = self._saved_sizes.pop(f"{panel_id}:columns", None)
-        columns = self._find_column_splitter(self.manager.rootSplitter())
-        if cols_saved is not None and columns is not None and len(cols_saved) == columns.count():
-            self.glide_sizes(columns, cols_saved, animate=True)  # 欄寬也還原
-        if saved is not None and len(saved) == splitter.count():
-            self.glide_sizes(splitter, saved, animate=True)  # 還原：滑回去
+        if self._restore_panel(panel_id, animate=True):
             return True
+        columns = self._find_column_splitter(self.manager.rootSplitter())
         sizes = splitter.sizes()
         total, index = sum(sizes), splitter.indexOf(area)
         if total <= 0 or splitter.count() < 2:
             return False
         self._saved_sizes[panel_id] = sizes
+        self._watch_drag(splitter)
         self._widen_column_of(area, columns, panel_id)
         rest = (total - int(total * share)) // (splitter.count() - 1)
         self.glide_sizes(
@@ -1798,6 +1811,38 @@ class DockingHost:
             animate=True,  # 展開：面板長大、其他面板縮小，邊界滑過去
         )
         return True
+
+    @staticmethod
+    def _vertical_splitter_of(area) -> QSplitter | None:
+        """面板區域所在的上下分割器。"""
+        splitter = area.parentWidget() if area is not None else None
+        while splitter is not None and not isinstance(splitter, QSplitter):
+            splitter = splitter.parentWidget()
+        if splitter is None or splitter.orientation() != Qt.Orientation.Vertical:
+            return None
+        return splitter
+
+    def _restore_panel(self, panel_id: str, *, animate: bool) -> bool:
+        """展開過的面板還原成原本的高度，它那一欄的寬度也還原。沒有展開過就回傳 False。"""
+        saved = self._saved_sizes.pop(panel_id, None)
+        cols_saved = self._saved_sizes.pop(f"{panel_id}:columns", None)
+        columns = self._find_column_splitter(self.manager.rootSplitter())
+        if cols_saved is not None and columns is not None and len(cols_saved) == columns.count():
+            self.glide_sizes(columns, cols_saved, animate)
+        splitter = self._vertical_splitter_of(_area_of(self.docks.get(panel_id)))
+        if saved is None or splitter is None or len(saved) != splitter.count():
+            return False
+        self.glide_sizes(splitter, saved, animate)
+        return True
+
+    def leave_maximized(self) -> None:
+        """還原放大的畫布和展開的面板。放大是暫時的：換工作區之前先還原，不然會帶到別的工作區，
+        又被記成使用者調過的比例。"""
+        if self._ratio_before_max is not None:
+            self.set_canvas_ratio(self._ratio_before_max)
+        for panel_id in [key for key in self._saved_sizes if not key.endswith(":columns")]:
+            self._restore_panel(panel_id, animate=False)
+        self._saved_sizes.clear()
 
     def _widen_column_of(self, area, columns, panel_id: str, share: float = 0.78) -> None:
         """展開面板時，連它所在的那一欄也撐寬（長行才不會被截在原本的窄欄裡）。"""
@@ -1814,6 +1859,7 @@ class DockingHost:
         if index < 0 or total <= 0:
             return
         self._saved_sizes[f"{panel_id}:columns"] = sizes
+        self._watch_drag(columns)
         wide = int(total * share)
         rest = (total - wide) // (columns.count() - 1)
         self.glide_sizes(
@@ -1824,12 +1870,19 @@ class DockingHost:
         """電路畫布最大化／還原（雙擊畫布分頁，或用命令）。"""
         if self._ratio_before_max is not None:
             self.set_canvas_ratio(self._ratio_before_max, animate=True)
-            self._ratio_before_max = None
             return
-        current = self.canvas_ratio()
-        if current is not None and current < self.MAXIMIZED_RATIO - 0.01:
-            self._ratio_before_max = current
-            self.set_canvas_ratio(self.MAXIMIZED_RATIO, animate=True)
+        splitter, index = self._center_splitter()
+        if splitter is None or splitter.count() != 2 or (total := sum(splitter.sizes())) <= 0:
+            return
+        current = splitter.sizes()[index] / total
+        # 結果區有最小高度，視窗矮的時候到不了 MAXIMIZED_RATIO
+        room = 1 - splitter.widget(1 - index).minimumSizeHint().height() / total
+        if current >= min(self.MAXIMIZED_RATIO, room) - 0.01:
+            # 已經最大、又沒有記錄（自己拖的，或上次關閉時就放大了）：按了要有反應
+            self.set_canvas_ratio(self.CANVAS_RATIOS["balanced"], animate=True)
+            return
+        self.set_canvas_ratio(self.MAXIMIZED_RATIO, animate=True)
+        self._ratio_before_max = current  # 要在設定之後：設定比例會讓舊的記錄作廢
 
     def refresh_toolbar_outline(self) -> None:
         """功能區換了分頁：外框的凸起跟著移（FolderOutline 只認得 QtAds 自己的分頁切換）。"""
@@ -1880,6 +1933,7 @@ class DockingHost:
 
     def apply_panels(self, panel_ids, *, results_tab: str | None = None) -> None:
         """回到預設版面，再只顯示指定的面板（內建工作區用）。畫布一定保留。"""
+        self._forget_maximized()
         wanted = set(panel_ids) | {CENTER_PANEL_ID}
         key = frozenset(wanted)
         # 中間會把二十幾個面板開了又關：先停止重繪，做完再一次畫出來，
@@ -2090,6 +2144,7 @@ class DockingHost:
     def restore_state(self, data: dict[str, Any], *, restore_window_geometry: bool = True) -> bool:
         """還原停靠版面；啟動時也還原主視窗，手動切換工作區時則保留目前視窗。"""
         self._pristine = False
+        self._forget_maximized()
         try:
             if data.get("format_version") != LAYOUT_FORMAT_VERSION:
                 return False
@@ -2177,6 +2232,7 @@ class DockingHost:
 
         不能「全部移除再重建」：QtAds 的中央面板（電路畫布）只能設定一次，重建後畫布會消失。
         """
+        self._forget_maximized()
         if self._default_state is None:
             self.build_default_layout()
             return

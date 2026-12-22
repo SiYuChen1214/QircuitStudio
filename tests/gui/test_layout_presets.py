@@ -50,3 +50,113 @@ def test_results_area_grows_once_on_first_result_but_respects_manual_resize(gui,
     docking.set_canvas_ratio(0.9)  # 非 auto：視為使用者的選擇
     assert not docking.expand_results_once()
     assert docking.canvas_ratio() == pytest.approx(0.9, abs=0.04)
+
+
+def _drag(splitter, sizes: list[int]) -> None:
+    """像使用者拖分隔線：splitterMoved 只有親手拖才會發出，setSizes 不會。"""
+    splitter.setSizes(sizes)
+    splitter.splitterMoved.emit(splitter.sizes()[0], 1)
+
+
+@pytest.mark.parametrize("change", ["preset", "drag", "workspace"])
+def test_maximize_works_after_the_size_was_changed_another_way(gui, qapp, change) -> None:
+    """放大之後又用別的方式改了大小，就不再是「放大中」：下一次是放大，不是跳回很久以前的比例。"""
+    _show(gui, qapp)
+    docking = gui.window.docking
+    gui.ctx.run_command("view.toggle_canvas_max")
+    qapp.processEvents()
+    if change == "preset":
+        gui.ctx.run_command("view.layout_results")
+    elif change == "drag":
+        splitter, _ = docking._center_splitter()
+        total = sum(splitter.sizes())
+        _drag(splitter, [total * 2 // 5, total * 3 // 5])
+    else:
+        gui.window.workspaces.switch("builtin.analysis")
+    qapp.processEvents()
+    middle = docking.canvas_ratio()
+    assert middle < 0.6
+    gui.ctx.run_command("view.toggle_canvas_max")
+    qapp.processEvents()
+    assert docking.canvas_ratio() > 0.8
+    gui.ctx.run_command("view.toggle_canvas_max")  # 再按一次才是還原，回到剛剛的大小
+    qapp.processEvents()
+    assert docking.canvas_ratio() == pytest.approx(middle, abs=0.04)
+
+
+@pytest.mark.parametrize("change", ["drag", "workspace"])
+def test_expanding_the_code_works_after_the_size_was_changed_another_way(gui, qapp, change) -> None:
+    from PySide6.QtWidgets import QSplitter
+
+    _show(gui, qapp)
+    docking = gui.window.docking
+
+    def code_area():
+        area = docking.docks["code.view"].dockAreaWidget()
+        splitter = area.parentWidget()
+        while not isinstance(splitter, QSplitter):
+            splitter = splitter.parentWidget()
+        return area, splitter
+
+    before = code_area()[0].height()
+    assert docking.toggle_panel_maximized("code.view")
+    qapp.processEvents()
+    if change == "drag":
+        area, splitter = code_area()
+        total, index = sum(splitter.sizes()), splitter.indexOf(area)
+        small = [(total - before) // (splitter.count() - 1)] * splitter.count()
+        small[index] = before
+        _drag(splitter, small)
+    else:
+        gui.window.workspaces.switch("builtin.report")
+        gui.window.workspaces.switch("builtin.all")
+    qapp.processEvents()
+    middle = code_area()[0].height()
+    assert docking.toggle_panel_maximized("code.view")
+    qapp.processEvents()
+    assert code_area()[0].height() > middle * 1.3
+
+
+def test_maximizing_is_not_carried_into_another_workspace(gui, qapp) -> None:
+    """放大是暫時的：換工作區就還原，回來也不會卡在放大的樣子、按了「還原」又沒反應。"""
+    _show(gui, qapp)
+    docking, workspaces = gui.window.docking, gui.window.workspaces
+    workspaces.switch("builtin.all")
+    before, code = docking.canvas_ratio(), docking.docks["code.view"]
+    code_height = code.dockAreaWidget().height()
+    gui.ctx.run_command("view.toggle_canvas_max")
+    docking.toggle_panel_maximized("code.view")
+    qapp.processEvents()
+    assert docking.canvas_ratio() > before + 0.05
+    workspaces.switch("builtin.analysis")
+    qapp.processEvents()
+    workspaces.switch("builtin.all")
+    qapp.processEvents()
+    assert docking.canvas_ratio() == pytest.approx(before, abs=0.02)
+    assert abs(code.dockAreaWidget().height() - code_height) < 8
+
+
+def test_a_layout_that_starts_maximized_can_still_be_restored(gui, qapp) -> None:
+    """上次關閉時畫布是放大的：重開之後沒有「原本的比例」可以還原，就回到平均分配。"""
+    _show(gui, qapp)
+    docking = gui.window.docking
+    gui.ctx.run_command("view.toggle_canvas_max")
+    qapp.processEvents()
+    assert docking.restore_state(docking.save_state())
+    qapp.processEvents()
+    assert docking.canvas_ratio() > 0.85
+    gui.ctx.run_command("view.toggle_canvas_max")
+    qapp.processEvents()
+    assert docking.canvas_ratio() == pytest.approx(docking.CANVAS_RATIOS["balanced"], abs=0.04)
+
+
+def test_choosing_a_size_stops_a_running_glide(gui, qapp, qtbot) -> None:
+    """畫布正滑向放大時選了別的比例：以後面的為準，不會又被動畫拉走。"""
+    _show(gui, qapp)
+    docking = gui.window.docking
+    gui.ctx.settings.set("appearance.motion", "on")
+    gui.ctx.run_command("view.toggle_canvas_max")
+    assert any(glide.gliding() for glide in docking._glides.values())
+    docking.set_canvas_ratio(0.4)
+    qtbot.wait(700)
+    assert docking.canvas_ratio() == pytest.approx(0.4, abs=0.04)

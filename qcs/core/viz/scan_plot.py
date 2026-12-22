@@ -12,6 +12,7 @@ from qcs.core.sim.scan import ScanResult
 from qcs.core.viz.figures import mpl_rc
 
 METRICS = ("fidelity", "prob", "expval")  # 圖上可以選的三組曲線
+MARKERS = (None, "o", "s", "^")  # 顏色只有四種，第五條起用標記分開（最多 16 條機率曲線）
 
 
 def available_metrics(result: ScanResult) -> list[str]:
@@ -72,12 +73,19 @@ def scan_figure(
             states = sorted(
                 {k.split(":", 1)[1] for k in result.series if k.startswith(("p:", "p_ideal:"))}
             )
+            # 標記疏一點，曲線才看得清楚；各條錯開，重疊的線也看得到底下那條
+            gap = max(len(x) // 8, 1)
             for i, state in enumerate(states):
-                color = palette[i % len(palette)]
+                look = {
+                    "color": palette[i % len(palette)],
+                    "marker": MARKERS[i // len(palette) % len(MARKERS)],
+                    "markevery": (i % gap, gap),
+                    "markersize": 4,
+                }
                 if f"p_ideal:{state}" in result.series:
-                    ax.plot(x, result.series[f"p_ideal:{state}"], "--", color=color, alpha=0.85)
+                    ax.plot(x, result.series[f"p_ideal:{state}"], "--", alpha=0.85, **look)
                 if f"p:{state}" in result.series:
-                    ax.plot(x, result.series[f"p:{state}"], color=color, label=f"|{state}〉")
+                    ax.plot(x, result.series[f"p:{state}"], label=f"|{state}〉", **look)
                 elif f"p_ideal:{state}" in result.series:  # 沒有雜訊時圖例掛在理想的線上
                     ax.lines[-1].set_label(f"|{state}〉")
             ax.set_ylabel(labels.get("prob", ""))

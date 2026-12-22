@@ -168,7 +168,9 @@ class CircuitView(QGraphicsView):
 
     def wheelEvent(self, event) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            self.zoom_by(self.ZOOM_STEP if event.angleDelta().y() > 0 else 1 / self.ZOOM_STEP)
+            # 滑鼠一格是 120。觸控板雙指縮放會送來很多個小的，要照轉動的量算：
+            # 以前每個小事件都跳一整格，輕輕一捏就衝到最大或最小
+            self.zoom_by(self.ZOOM_STEP ** (event.angleDelta().y() / 120))
             event.accept()
             return
         super().wheelEvent(event)
@@ -433,6 +435,7 @@ class CircuitView(QGraphicsView):
                 QRect(),
                 1800,
             )
+            return  # 紅框和這句說明就夠了，不再跳一個要按掉的錯誤視窗
         try:
             if mime.hasFormat(MIME_GATE):
                 self.drop_gate(bytes(mime.data(MIME_GATE)).decode(), column, qubit)
@@ -479,7 +482,9 @@ class CircuitView(QGraphicsView):
         op_id = self.op_at(event.pos())
         if op_id is not None and op_id not in self.ctx.selection.ids:
             self.ctx.selection.set({op_id})
-        self.build_context_menu(op_id).exec(event.globalPos())
+        menu = self.build_context_menu(op_id)
+        menu.exec(event.globalPos())
+        menu.deleteLater()  # 父物件是畫布：不刪的話每按一次右鍵就多留一個
 
     def build_context_menu(self, op_id: int | None) -> QMenu:
         """op_id 是右鍵點到的閘（點在空白處是 None）。獨立成函式，測試才不必真的彈出選單。"""
@@ -577,17 +582,19 @@ class CircuitView(QGraphicsView):
         if hint := self.ctx.gate_hint(op.gate):
             lines.append(hint)
         n_controls = spec.control_count(len(op.qubits)) if spec is not None else 0
+        names = [model.qubit_label(q) for q in op.qubits]  # 和畫布左邊的標籤同一個寫法
         if n_controls:
-            controls = ", ".join(f"q{q}" for q in op.qubits[:n_controls])
-            targets = ", ".join(f"q{q}" for q in op.qubits[n_controls:])
+            controls = ", ".join(names[:n_controls])
+            targets = ", ".join(names[n_controls:])
             lines.append(self.ctx.tr("canvas.control", q=controls))
             lines.append(self.ctx.tr("canvas.target", q=targets))
         else:
-            lines.append(self.ctx.tr("canvas.qubits", qubits=", ".join(f"q{q}" for q in op.qubits)))
+            lines.append(self.ctx.tr("canvas.qubits", qubits=", ".join(names)))
         if op.gate == "measure":
-            lines.append(self.ctx.tr("canvas.classical", bit=op.clbits[0]))
+            lines.append(self.ctx.tr("canvas.classical", bit=model.clbit_label(op.clbits[0])))
         if op.condition is not None:
-            lines.append(self.ctx.tr("canvas.cond", bit=op.condition[0], value=op.condition[1]))
+            bit, value = op.condition
+            lines.append(self.ctx.tr("canvas.cond", bit=model.clbit_label(bit), value=value))
         if op.params:
             try:
                 values = model.param_values(op)

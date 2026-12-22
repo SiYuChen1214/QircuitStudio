@@ -22,6 +22,7 @@ from qcs.app.commands import Command
 from qcs.app.context import AppContext
 from qcs.app.search import best_score
 from qcs.core.messages import lmsg
+from qcs.gui.dialogs import release_when_closed
 from qcs.gui.motion import MotionDialog
 
 
@@ -203,6 +204,7 @@ class KeymapDialog(MotionDialog):
     def _ask_conflict(self, key: str, clash: list[Command]) -> str:
         names = lmsg("app.style.themes.05").join(self.ctx.command_title(c) for c in clash)
         box = QMessageBox(self)
+        release_when_closed(box)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle(self.ctx.tr("keymap.conflict.title"))
         box.setText(self.ctx.tr("keymap.conflict.body", shortcut=key, names=names))

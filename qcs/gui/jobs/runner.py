@@ -28,6 +28,7 @@ from qcs.core.sim.backends import (
     check_supported,
     resolve_backend,
 )
+from qcs.core.sim.service import MAX_FIDELITY_QUBITS, MAX_STATEVECTOR_QUBITS
 from qcs.core.sim.worker import WorkerProcess
 
 log = logging.getLogger(__name__)
@@ -128,7 +129,8 @@ class JobRunner(QObject):
         self._timer.setSingleShot(True)
         self._timer.setInterval(SV_DEBOUNCE_MS)
         self._timer.timeout.connect(self._start_state_job)
-        ctx.document.changed.connect(lambda _r: self.schedule_statevector())
+        self._document_revision = ctx.document.revision
+        ctx.document.changed.connect(self._on_document_changed)
         ctx.settings.changed.connect(
             lambda k: self.request_mitigation() if k == "sim.mitigate_readout" else None
         )
@@ -152,6 +154,12 @@ class JobRunner(QObject):
         self.worker = worker
 
     # ── 精確狀態向量（自動）────────────────────────────
+    def _on_document_changed(self, revision: int) -> None:
+        """存檔、改斷點也會送出 changed，但 revision 沒變：電路一樣，不必重算、面板也不必重畫。"""
+        if revision != self._document_revision:
+            self._document_revision = revision
+            self.schedule_statevector()
+
     def schedule_statevector(self) -> None:
         if not self._closed:
             self._timer.start()
@@ -216,7 +224,12 @@ class JobRunner(QObject):
         except BackendError as exc:
             self._notify("sim.backend.title", str(exc))
             return False
-        method = "density_matrix" if experiment.noise.enabled and n <= 10 else "statevector"
+        if experiment.noise.enabled and n <= MAX_FIDELITY_QUBITS:
+            method = "density_matrix"
+        elif n <= MAX_STATEVECTOR_QUBITS:
+            method = "statevector"  # 不管用哪個後端取樣，都會另外算精確狀態
+        else:
+            method = resolve_backend(experiment.backend).aer_method
         verdict = check_memory(n, method, available_memory())
         if verdict.level == "block":
             self._notify(

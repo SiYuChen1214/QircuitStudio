@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from qcs.app.context import AppContext
 from qcs.app.style.snippets import Kind, Snippet, SnippetError
 from qcs.core.messages import lmsg
+from qcs.gui.dialogs import release_when_closed
 from qcs.gui.metrics import SNIPPETS_DETAIL_MIN_HEIGHT
 from qcs.gui.motion import MotionDialog
 
@@ -246,6 +247,7 @@ class SnippetsDialog(MotionDialog):
             path = self.engine.create_snippet(raw_name, kind)
         except SnippetError as exc:
             box = QMessageBox(self)
+            release_when_closed(box)
             box.setIcon(QMessageBox.Icon.Warning)
             box.setWindowTitle(self.ctx.tr("snippets.new.failed"))
             box.setText(self.ctx.tr("snippets.new.failed"))

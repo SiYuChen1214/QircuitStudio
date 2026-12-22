@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from qcs.gui.metrics import HOLD_CONFIRM_BODY_MIN_WIDTH, HOLD_CONFIRM_MIN_HEIGHT, space
+from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets.anim import SpringValue, tokens_of
 
 HOLD_MS = 900
@@ -184,7 +185,7 @@ class HoldToConfirmButton(QPushButton):
         p.end()
 
 
-class HoldConfirmDialog(QDialog):
+class HoldConfirmDialog(MotionDialog):
     """說明＋長按按鈕＋取消。按住到滿就 accept()。"""
 
     def __init__(
@@ -201,6 +202,7 @@ class HoldConfirmDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.ctx = ctx
         self.setObjectName("HoldConfirmDialog")
         self.setWindowTitle(title)
         self.setModal(True)

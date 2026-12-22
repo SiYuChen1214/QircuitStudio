@@ -205,6 +205,47 @@ def test_a_stale_process_job_is_discarded_and_the_current_circuit_is_recomputed(
     )
 
 
+def test_the_process_fidelity_follows_the_noise_settings(gui, qtbot) -> None:
+    """電路沒變、只改雜訊：不能沿用上一次的通道，也不能等到重新執行才換。"""
+    run_noisy(gui, qtbot)
+    panel = panel_of(gui)
+    qtbot.waitUntil(lambda: "F_pro" in value(panel, "process_noisy"), timeout=60000)
+    before = value(panel, "process_noisy")
+    gui.ctx.settings.set("sim.p2", 0.2)
+    qtbot.waitUntil(
+        lambda: (
+            "F_pro" in value(panel, "process_noisy") and value(panel, "process_noisy") != before
+        ),
+        timeout=10000,
+    )
+    p1, p2 = 0.01, 0.2
+    expected = (1 - 0.75 * p1) * (1 - 15 * p2 / 16) + 3 * p1 * p2 / 64
+    shown = float(value(panel, "process_noisy").split("F_pro = ")[1].split("　")[0])
+    assert shown == pytest.approx(expected, abs=1e-6)
+
+
+def test_a_process_job_for_the_old_noise_is_discarded(gui, qtbot) -> None:
+    run_noisy(gui, qtbot)
+    panel = panel_of(gui)
+    qtbot.waitUntil(lambda: "F_pro" in value(panel, "process_noisy"), timeout=60000)
+    old_job = panel._job
+    gui.ctx.settings.set("sim.p2", 0.2)
+    old_job.done.emit(gui.ctx.document.revision, 0.123, 0.456, "")  # 舊雜訊的結果這時才到
+    assert "0.123" not in value(panel, "process_noisy")
+
+
+def test_refreshing_a_big_circuit_keeps_the_subsystem_boxes(gui, qtbot) -> None:
+    """勾選框最多十個。位元更多時不能每次重畫都整排拆掉重建。"""
+    for _ in range(10):  # 12 位元
+        gui.ctx.document.execute(AddQubit())
+    wait_state(gui, qtbot)
+    panel = panel_of(gui)
+    panel.refresh()
+    boxes = list(panel.subsystem_boxes)
+    panel.refresh()
+    assert len(boxes) == 10 and panel.subsystem_boxes == boxes
+
+
 def test_the_process_fidelity_explains_why_it_is_missing(gui, qtbot) -> None:
     bell(gui)
     gui.ctx.settings.set("sim.noise_enabled", False)

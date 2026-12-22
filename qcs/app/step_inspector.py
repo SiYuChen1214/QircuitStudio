@@ -378,15 +378,20 @@ class StepInspector:
         self.ctx.document.touch_extras()
         self.checks_changed.emit()
 
-    def _new_check_id(self) -> int:
-        if len(self.breakpoints) >= checks.MAX_ITEMS:
+    @staticmethod
+    def _require_room(items: list) -> None:
+        """斷點與斷言各有自己的上限：一份滿了不影響另一份。"""
+        if len(items) >= checks.MAX_ITEMS:
             raise ValueError(lmsg("core.inspector.checks.12", limit=checks.MAX_ITEMS))
+
+    def _new_check_id(self) -> int:
         self._next_check_id += 1
         return self._next_check_id - 1
 
     def add_condition(self, text: str, state: str = IDEAL) -> checks.Breakpoint:
         """新增條件式斷點；寫不通就丟 ValueError（白話訊息），清單不動。"""
         checks.parse_condition(text, self.ctx.document.model.num_qubits)
+        self._require_room(self.breakpoints)
         bp = checks.Breakpoint(
             self._new_check_id(), checks.KIND_CONDITION, text.strip(), None, state
         )
@@ -404,6 +409,7 @@ class StepInspector:
                 self.breakpoints.remove(bp)
                 self._touch_checks()
                 return False
+        self._require_room(self.breakpoints)
         self.breakpoints.append(
             checks.Breakpoint(self._new_check_id(), checks.KIND_GATE, "", op_id)
         )
@@ -439,8 +445,7 @@ class StepInspector:
         threshold: float = checks.DEFAULT_THRESHOLD, state: str = IDEAL,
     ) -> checks.Assertion:  # fmt: skip
         """新增斷言（在第 step 步檢查）。預期的態寫不通就丟 ValueError，清單不動。"""
-        if len(self.assertions) >= checks.MAX_ITEMS:
-            raise ValueError(lmsg("core.inspector.checks.12", limit=checks.MAX_ITEMS))
+        self._require_room(self.assertions)
         item = checks.Assertion(
             0, self.op_id_at(step), expected_kind, expected.strip(), threshold, state
         )

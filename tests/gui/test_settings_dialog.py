@@ -23,9 +23,8 @@ def dialog(gui, qtbot):
     gui.ctx.run_command("settings.open")
     dlg = gui.ctx.services["settings_dialog"]
     assert isinstance(dlg, SettingsDialog)
-    qtbot.addWidget(dlg)
-    yield dlg
-    dlg.reject()
+    qtbot.addWidget(dlg)  # 測試結束時由 qtbot 關閉（關掉就釋放，之後不能再碰它）
+    return dlg
 
 
 def test_the_command_opens_the_window_with_every_visible_basic_setting(gui, dialog) -> None:

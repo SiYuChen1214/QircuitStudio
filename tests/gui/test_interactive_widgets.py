@@ -70,6 +70,22 @@ def test_the_knob_slides_with_a_spring_when_motion_is_on(gui, qtbot) -> None:
     qtbot.waitUntil(lambda: switch.position() == 1.0, timeout=3000)
 
 
+def test_the_knob_follows_a_change_made_while_it_is_sliding(gui, qtbot) -> None:
+    """點了開關、圓鈕還在滑的時候，另一個地方（例如雜訊面板）把它關掉：圓鈕要跟著回到「關」，
+    不能停在「開」的樣子。面板同步數值時會擋住訊號，所以圓鈕收不到 toggled。"""
+    motion(gui, "on")
+    switch = InkSwitch("x", gui.ctx)
+    qtbot.addWidget(switch)
+    switch.show()
+    qtbot.mouseClick(switch, Qt.MouseButton.LeftButton)
+    assert switch.position() < 1.0
+    switch.blockSignals(True)
+    switch.setChecked(False)
+    switch.blockSignals(False)
+    qtbot.wait(700)
+    assert not switch.isChecked() and switch.position() == 0.0
+
+
 def test_the_switch_is_keyboard_operable(gui, qtbot) -> None:
     switch = InkSwitch("x", gui.ctx)
     qtbot.addWidget(switch)

@@ -1274,7 +1274,9 @@ class StepInspectorPanel(QWidget):
             anim = QVariantAnimation(self)
             anim.setStartValue(0.0)
             anim.setEndValue(1.0)
-            anim.setDuration(ANIM_MS)
+            # 播放得快就走得快：4× 每步只有 200 毫秒，走不完的話指針每一步都會跳一下
+            step = self.insp.interval_ms * 3 // 4 if self.insp.playing else ANIM_MS
+            anim.setDuration(min(ANIM_MS, step))
             anim.setEasingCurve(QEasingCurve.Type.InOutSine)
             anim.valueChanged.connect(lambda t: self.dial.set_progress(float(t)))
             self._phase_anim = anim

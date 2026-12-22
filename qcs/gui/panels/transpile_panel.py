@@ -623,11 +623,15 @@ class TranspilePanel(QWidget):
         )
         try:
             buffer = io.BytesIO()
-            fig.savefig(buffer, format="png", dpi=110, transparent=True, bbox_inches="tight")
+            # 照螢幕縮放畫足像素；不然 150%、200% 的螢幕上是把小圖放大，文字和線條會糊
+            scale = self.devicePixelRatioF()
+            dpi = 110 * scale
+            fig.savefig(buffer, format="png", dpi=dpi, transparent=True, bbox_inches="tight")
         finally:
             plt.close(fig)  # pyplot 不要留著它（不然每換一次圖就多一張，記憶體一直漲）
         pixmap = QPixmap()
         pixmap.loadFromData(buffer.getvalue(), "PNG")
+        pixmap.setDevicePixelRatio(scale)
         return pixmap
 
     # ── 匯出 ───────────────────────────────────────────

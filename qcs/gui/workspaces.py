@@ -39,6 +39,7 @@ from qcs.app.workspaces import (
 )
 from qcs.core.events import Signal
 from qcs.core.messages import lmsg
+from qcs.gui.dialogs import release_when_closed
 from qcs.gui.docking.host import DockingHost
 from qcs.gui.motion import MotionDialog, workspace_transition
 from qcs.gui.widgets import hold_confirm
@@ -261,6 +262,7 @@ class WorkspaceManager:
                 insp.set_step(max(0, min(step, insp.last_step)))
 
     def _switch(self, entry_id: str) -> bool:
+        self.docking.leave_maximized()
         self._remember_current(entry_id)
         workspace = next((b for b in BUILTINS if b.id == entry_id), None) or self._user(entry_id)
         if workspace is None:
@@ -447,6 +449,7 @@ class WorkspaceManager:
 
     def _confirm_overwrite(self, name: str) -> bool:
         box = QMessageBox(self.window)
+        release_when_closed(box)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle(self.ctx.tr("workspace.overwrite.title"))
         box.setText(self.ctx.tr("workspace.overwrite.body", name=name))

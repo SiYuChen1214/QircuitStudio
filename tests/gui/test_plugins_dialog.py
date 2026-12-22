@@ -39,10 +39,9 @@ def dialog(gui, paths, qtbot):
     gui.ctx.run_command("settings.plugins")
     dlg = gui.ctx.services["plugins_dialog"]
     assert isinstance(dlg, PluginsDialog)
-    qtbot.addWidget(dlg)
+    qtbot.addWidget(dlg)  # 測試結束時由 qtbot 關閉（關掉就釋放，之後不能再碰它）
     dlg.confirm_enable = lambda info: True  # 預設同意；要測「不同意」的測試自己換掉
     yield dlg
-    dlg.reject()
     for pid in (GATE_PLUGIN, "broken", "late", "clash"):
         GATES.unregister_owner(pid)
 

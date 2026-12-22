@@ -51,6 +51,7 @@ from qcs.app.spring import Spring1D
 from qcs.app.style.tokens import MOTION_SPRING
 from qcs.app.workspaces import ALL_PANELS
 from qcs.gui.corners import CANVAS_CORNER_GAP, DOCK_STROKE_INSET, inset_radius
+from qcs.gui.dialogs import release_when_closed
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1480,6 +1481,10 @@ class MotionDialog(QDialog):
 
     視窗不能縮放或模糊（那是作業系統的視窗），所以只用位置（Y 彈簧）與整體透明度。
     有 `ctx` 屬性的子類別才會動；沒有就維持原本直接顯示、直接關閉。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        release_when_closed(self)
 
     def _motion_profile(self) -> Profile | None:
         ctx = getattr(self, "ctx", None)

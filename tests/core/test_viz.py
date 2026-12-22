@@ -258,3 +258,21 @@ def test_tiny_probabilities_do_not_read_as_zero() -> None:
 
     assert _fmt_prob(0.0) == "0.000" and _fmt_prob(0.0002) == "<0.001"
     assert _fmt_prob(0.0123) == "0.012"
+
+
+def test_every_probability_curve_of_a_scan_looks_different() -> None:
+    """三、四個位元有 8、16 條機率曲線，主題只有四種曲線色：同色的線要用標記分開，圖例才對得起來。"""
+    from qcs.core.sim.scan import ScanAxis, ScanResult
+    from qcs.core.viz.scan_plot import scan_figure
+
+    x = np.linspace(0, 1, 21)
+    states = [format(i, "04b") for i in range(16)]
+    axis = ScanAxis("parameter", "theta", 0.0, 1.0, 21)
+    result = ScanResult(axis, x, "theta", 4)
+    result.series = {f"{kind}:{s}": x for kind in ("p", "p_ideal") for s in states}
+    figure = scan_figure(result, build_tokens("dark"), "prob")
+    noisy = [line for line in figure.axes[0].lines if line.get_linestyle() == "-"]
+    assert len(noisy) == 16
+    assert len({(line.get_color(), line.get_marker()) for line in noisy}) == 16
+    names = [text.get_text() for text in figure.axes[0].get_legend().get_texts()]
+    assert names == [f"|{s}〉" for s in states]

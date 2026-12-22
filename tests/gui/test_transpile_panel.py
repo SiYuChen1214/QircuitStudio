@@ -198,6 +198,20 @@ def test_text_and_figure_views(gui, qtbot) -> None:
     assert plt.get_fignums() == []  # 圖由面板管，不留在 pyplot 裡
 
 
+def test_the_figure_is_sharp_on_a_scaled_display(gui, qtbot, monkeypatch) -> None:
+    """螢幕縮放 200%：畫的像素要變兩倍、顯示大小不變，不是把低解析度的圖放大。"""
+    bell(gui)
+    panel = panel_of(gui)
+    settle(panel, qtbot)
+    circuit, _stats = panel._current()
+    normal = panel._mpl_pixmap(circuit)
+    monkeypatch.setattr(panel, "devicePixelRatioF", lambda: 2.0)
+    sharp = panel._mpl_pixmap(circuit)
+    assert sharp.devicePixelRatio() == 2.0
+    assert abs(sharp.deviceIndependentSize().width() - normal.width()) <= 2
+    assert abs(sharp.width() - 2 * normal.width()) <= 4
+
+
 def test_a_huge_circuit_is_not_drawn_as_a_figure(gui, qtbot) -> None:
     for _ in range(MPL_MAX_GATES + 5):
         gui.ctx.document.execute(AddOperation("h", (0,)))

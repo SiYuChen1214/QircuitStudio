@@ -745,7 +745,9 @@ class Ribbon(QWidget):
         menu = QMenu(button)
         mine = command_id in self.custom_ids
         action = menu.addAction(self.ctx.tr("ribbon.ctx.remove" if mine else "ribbon.ctx.add"))
-        if self._exec_menu(menu, button.mapToGlobal(pos)) is action:
+        chosen = self._exec_menu(menu, button.mapToGlobal(pos))
+        menu.deleteLater()
+        if chosen is action:
             ids = [c for c in self.custom_ids if c != command_id]
             self.ctx.settings.set("ribbon.custom", ids if mine else [*ids, command_id])
 

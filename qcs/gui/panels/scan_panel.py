@@ -39,6 +39,7 @@ from qcs.core.sim.scan import (
     ScanError,
     ScanRequest,
     ScanResult,
+    fixed_noise,
     noise_axis_names,
     run_scan,
     scan_rows,
@@ -124,6 +125,7 @@ class ScanPanel(QWidget):
         self._metric = "fidelity"
         self._result: ScanResult | None = None
         self._result_revision = -1
+        self._result_noise: tuple | None = None  # 算這份結果時固定住的雜訊
         self._job: ScanJob | None = None
         self._dirty = False
         self._range_unit = ""  # 目前範圍欄位用的單位（rad、deg、mixed）；變了就重填預設值
@@ -176,6 +178,7 @@ class ScanPanel(QWidget):
         left.addWidget(self.range_hint)
         self.pauli = QLineEdit()
         self.pauli.setObjectName("ScanPauli")
+        self._auto_pauli = ""  # 最近一次自動填的可觀測量，用來分辨使用者改過沒有
         self.pauli.setPlaceholderText(tr("scan.pauli.placeholder"))
         left.addWidget(QLabel(tr("scan.pauli")))
         left.addWidget(self.pauli)
@@ -304,10 +307,14 @@ class ScanPanel(QWidget):
             self.start.setText("0")
             self.stop.setText("0.1" if axis[1] == "readout" else "0.2")
             self.range_hint.setText(tr("scan.hint.noise"))
-        n = self.ctx.document.model.num_qubits
-        if not self.pauli.text().strip():
-            self.pauli.setText("Z" * n)
+        self._default_observable()
         self._sync_buttons()
+
+    def _default_observable(self) -> None:
+        """沒填過就用全部的 Z；位元數變了跟著換，但使用者自己寫的不動。"""
+        if self.pauli.text().strip() in ("", self._auto_pauli):
+            self._auto_pauli = "Z" * self.ctx.document.model.num_qubits
+            self.pauli.setText(self._auto_pauli)
 
     def _on_context_changed(self) -> None:
         self._rebuild_axes()
@@ -319,6 +326,8 @@ class ScanPanel(QWidget):
             and variable_unit(self.ctx.document.model, axis[1]) != self._range_unit
         ):
             self._axis_changed()
+        elif axis is not None:
+            self._default_observable()
         self._sync_stale()
 
     # ── 執行 ───────────────────────────────────────────
@@ -367,7 +376,8 @@ class ScanPanel(QWidget):
             return False
         job = ScanJob(request, self._get_worker())
         job.progressed.connect(lambda f, label: self.note.setText(tr("scan.progress", label=label)))
-        job.succeeded.connect(self._on_done)
+        noise = fixed_noise(request.noise, request.axis)
+        job.succeeded.connect(lambda result: self._on_done(result, noise))
         job.failed.connect(self._on_failed)
         job.was_cancelled.connect(lambda: self.note.setText(tr("scan.cancelled")))
         job.finished.connect(lambda j=job: self._on_finished(j))
@@ -400,11 +410,12 @@ class ScanPanel(QWidget):
             except (OSError, RuntimeError):
                 self._worker = None
 
-    def _on_done(self, result: ScanResult) -> None:
+    def _on_done(self, result: ScanResult, noise: tuple | None) -> None:
         if result.revision != self.ctx.document.revision:
             self.note.setText(self.ctx.tr("scan.discarded"))  # 算的時候電路改了：丟掉（鐵則 7）
             return
         self._result, self._result_revision = result, result.revision
+        self._result_noise = noise
         self.note.setText("\n".join(result.notes))
         metrics = available_metrics(result)
         if self._metric not in metrics and metrics:
@@ -426,7 +437,7 @@ class ScanPanel(QWidget):
 
     def _on_finished(self, job: ScanJob) -> None:
         _JOBS.discard(job)
-        self._sync_buttons()
+        self._sync_stale()  # 算的時候改了雜訊：這時才能換掉「計算中」的說明
 
     # ── 顯示 ───────────────────────────────────────────
     def _set_metric(self, metric: str) -> None:
@@ -448,13 +459,24 @@ class ScanPanel(QWidget):
             self._refresh()
 
     def is_stale(self) -> bool:
-        return self._result is not None and self._result_revision != self.ctx.document.revision
+        """電路或固定住的雜訊改了。shots、seed 不影響：掃描是精確值，不取樣。"""
+        if self._result is None:
+            return False
+        noise = experiment_from_settings(self.ctx.settings).noise
+        return (
+            self._result_revision != self.ctx.document.revision
+            or fixed_noise(noise, self._result.axis) != self._result_noise
+        )
 
     def _sync_stale(self, *, arrived: bool = False) -> None:
         stale = self.is_stale()
         set_stale_opacity(self._fade_target, stale, self.ctx, arrived=arrived)
-        if stale and not self.running:
-            self.note.setText(self.ctx.tr("scan.stale"))
+        if not self.running:
+            message = self.ctx.tr("scan.stale")
+            if stale:
+                self.note.setText(message)
+            elif self.note.text() == message:  # 改回原本的設定：結果又對得上了
+                self.note.setText("\n".join(self._result.notes) if self._result else "")
         self._sync_buttons()
 
     def _refresh(self) -> None:

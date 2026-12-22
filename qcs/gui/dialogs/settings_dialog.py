@@ -127,7 +127,7 @@ class SettingRow(QFrame):
         editor_layout.setSpacing(space(ctx, 1))
         self._build_editor(editor_layout)
         title.setBuddy(self.editor)
-        self.reset_button = QPushButton(ctx.tr("settings.reset"))
+        self.reset_button = QPushButton(ctx.tr("settings.reset"), self)
         self.reset_button.setObjectName("SettingReset")
         self.reset_button.setFlat(True)
         self.reset_button.setProperty("qcsRole", "secondary-action")

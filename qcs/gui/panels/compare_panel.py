@@ -428,6 +428,7 @@ class ComparePanel(QWidget):
 
     def _on_finished(self, job: CompareJob) -> None:
         _JOBS.discard(job)
+        self._sync_stale()  # 算的時候改了 shots 或基底：這時才能換掉「計算中」的說明
         self._sync_buttons()
 
     # ── 顯示 ───────────────────────────────────────────

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from qcs.app.edits import AddOperation, SetVariable
+from qcs.app.edits import AddOperation, AddQubit, SetVariable
 from qcs.core.model.experiment import NoiseRule
 from qcs.gui.panels import noise_panel
 from qcs.gui.panels.scan_panel import ScanPanel
@@ -143,6 +143,19 @@ def test_the_default_range_follows_how_the_gate_writes_theta(gui) -> None:
     assert "弧度" in panel.range_hint.text() and "度" in panel.range_hint.text()  # 兩種都有
 
 
+def test_the_default_observable_follows_the_number_of_qubits(gui) -> None:
+    """自動填的 ZZ 要跟著位元數變；不然加一個位元，按執行就只得到「長度不對」。"""
+    bell(gui)
+    ry(gui)
+    panel = panel_of(gui)
+    assert panel.pauli.text() == "ZZ"
+    gui.ctx.document.execute(AddQubit())
+    assert panel.pauli.text() == "ZZZ"
+    panel.pauli.setText("XXI")  # 使用者自己寫的不動
+    gui.ctx.document.execute(AddQubit())
+    assert panel.pauli.text() == "XXI"
+
+
 def test_bad_input_is_explained_on_the_panel(gui, qtbot) -> None:
     bell(gui)
     panel = panel_of(gui)
@@ -220,6 +233,33 @@ def test_a_result_goes_stale_when_the_circuit_changes(gui, qtbot) -> None:
     assert panel.is_stale() and "舊的結果" in panel.note.text()
 
 
+def test_a_result_goes_stale_when_the_noise_it_was_computed_with_changes(gui, qtbot) -> None:
+    bell(gui)
+    panel = panel_of(gui)
+    pick(panel, "noise", "p2")
+    run_and_wait(panel, qtbot)
+    settings = gui.ctx.settings
+    settings.set("sim.p2", 0.2)  # 正在掃的強度：曲線本來就涵蓋它
+    settings.set("sim.shots", 512)  # 掃描是精確值，不取樣
+    assert not panel.is_stale()
+    before = settings.get("sim.p1")
+    settings.set("sim.p1", 0.2)  # 固定住的強度：曲線是用舊的值算的
+    assert panel.is_stale() and "舊的結果" in panel.note.text()
+    settings.set("sim.p1", before)  # 改回來：結果又對得上，說明也要收掉
+    assert not panel.is_stale() and "舊的結果" not in panel.note.text()
+
+
+def test_changing_the_noise_while_scanning_marks_the_result_as_old(gui, qtbot) -> None:
+    bell(gui)
+    panel = panel_of(gui)
+    pick(panel, "noise", "p2")
+    assert panel.run()
+    gui.ctx.settings.set("sim.p1", 0.2)
+    qtbot.waitUntil(lambda: not panel.running and panel._result is not None, timeout=120000)
+    QApplication.processEvents()
+    assert panel.is_stale() and "舊的結果" in panel.note.text()
+
+
 def test_the_scan_runs_in_the_worker_process_and_can_be_cancelled(gui, qtbot, monkeypatch) -> None:
     monkeypatch.setattr(ScanPanel, "USE_PROCESS", True)
     bell(gui)
@@ -231,8 +271,10 @@ def test_the_scan_runs_in_the_worker_process_and_can_be_cancelled(gui, qtbot, mo
     assert panel.run()
     qtbot.waitUntil(lambda: panel.cancel_button.isVisibleTo(panel), timeout=5000)
     panel.cancel()
-    qtbot.waitUntil(lambda: not panel.running, timeout=30000)
-    assert panel.note.text() == gui.ctx.tr("scan.cancelled") and panel._result is None
+    # 執行緒結束時「已取消」的訊號可能還在佇列裡：等到說明換掉為止
+    cancelled = gui.ctx.tr("scan.cancelled")
+    qtbot.waitUntil(lambda: not panel.running and panel.note.text() == cancelled, timeout=30000)
+    assert panel._result is None
     panel.points.setValue(5)
     run_and_wait(panel, qtbot)  # 行程被結束後，下一次自動重開
     assert panel._result is not None

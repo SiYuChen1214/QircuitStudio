@@ -34,16 +34,19 @@ class SplitterGlide:
             if len(sizes) != len(current):
                 return
             if not animation_allowed(self._ctx) or current == list(sizes):
-                self._target = []  # 舊的動畫不能在 jump 時又被畫一次
-                self._spring.jump(1.0)
+                self.stop()
                 self._splitter.setSizes(list(sizes))
                 return
             self._start, self._target = current, list(sizes)  # 從現在畫面上的大小出發
             self._spring.jump(0.0)
             self._spring.retarget(1.0)
         except RuntimeError:  # 分割器已被刪除
-            self._target = []
-            self._spring.jump(1.0)
+            self.stop()
+
+    def stop(self) -> None:
+        """停在現在的大小。先清掉目標，jump 才不會又把舊的動畫畫一次。"""
+        self._target = []
+        self._spring.jump(1.0)
 
     def _apply(self, t: float) -> None:
         if not self._target:
@@ -55,6 +58,5 @@ class SplitterGlide:
             if t >= 0.999:
                 blend = list(self._target)
             self._splitter.setSizes(blend)
-        except RuntimeError:  # 先清掉目標，jump 才不會再進來一次（無窮遞迴）
-            self._target = []
-            self._spring.jump(1.0)
+        except RuntimeError:
+            self.stop()

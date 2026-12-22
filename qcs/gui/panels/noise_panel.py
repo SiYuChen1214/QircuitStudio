@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
-    QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
@@ -60,6 +59,7 @@ from qcs.core.noise.fake import (
 )
 from qcs.core.noise.profile_io import NoiseFormatError, rules_from_list, rules_to_list
 from qcs.gui.metrics import NOISE_QUICK_SLIDER_MIN_WIDTH
+from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets import hold_confirm
 from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.field_state import set_field_state, show_value
@@ -129,7 +129,7 @@ def rules_now(ctx: AppContext) -> tuple[NoiseRule, ...]:
 
 
 # ── 規則編輯視窗 ───────────────────────────────────────────────────────
-class RuleDialog(QDialog):
+class RuleDialog(MotionDialog):
     """新增或編輯一條雜訊規則。欄位依通道的參數表產生；不合法的內容用白話說明，不關視窗。"""
 
     def __init__(self, ctx: AppContext, rule: NoiseRule | None, parent: QWidget | None = None):
@@ -318,7 +318,7 @@ def summary_text(ctx: AppContext, s: BackendSummary) -> str:
     )
 
 
-class FakeBackendDialog(QDialog):
+class FakeBackendDialog(MotionDialog):
     """挑一個假後端（`qiskit_ibm_runtime.fake_provider`）。選到的名稱放在 `.chosen`。"""
 
     def __init__(self, ctx: AppContext, parent: QWidget | None = None) -> None:

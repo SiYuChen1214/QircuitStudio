@@ -67,8 +67,11 @@ class InkSwitch(QCheckBox):
 
     def setChecked(self, checked: bool) -> None:
         super().setChecked(checked)
-        if not self._pos.running:
-            self._pos.jump(1.0 if checked else 0.0)  # 程式設定的值（不是使用者點的）：不用動畫
+        goal = 1.0 if checked else 0.0
+        # 面板同步數值時會擋住訊號，收不到 toggled：圓鈕直接到位。正在滑向另一邊的也要改過來，
+        # 不然會停在和實際狀態相反的位置
+        if not self._pos.running or self._pos.target != goal:
+            self._pos.jump(goal)
 
     # ── 尺寸 ──
     def sizeHint(self) -> QSize:

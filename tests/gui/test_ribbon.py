@@ -180,6 +180,21 @@ def test_custom_commands_follow_the_setting_in_order(gui) -> None:
     assert tail[:2] == ["file.save", "edit.undo"] and "no.such.command" not in ids
 
 
+def test_editing_the_custom_list_keeps_buttons_of_a_plugin_that_is_off(gui) -> None:
+    """外掛只是暫時沒載入（例如安全模式）：編輯「我的功能」不能把它的按鈕從清單裡弄丟。"""
+    from qcs.gui.dialogs.ribbon_custom_dialog import RibbonCustomDialog
+
+    saved = ["view.command_palette", "some.plugin.command", "edit.undo"]
+    gui.ctx.settings.set("ribbon.custom", saved)
+    RibbonCustomDialog(gui.ctx).accept()  # 什麼都沒改就按確定
+    assert gui.ctx.settings.get("ribbon.custom") == saved
+    dialog = RibbonCustomDialog(gui.ctx)
+    dialog.chosen.setCurrentRow(0)
+    dialog.remove_selected()
+    dialog.accept()
+    assert gui.ctx.settings.get("ribbon.custom") == ["some.plugin.command", "edit.undo"]
+
+
 def test_customize_dialog_adds_reorders_and_saves(gui) -> None:
     from qcs.gui.dialogs.ribbon_custom_dialog import ID_ROLE, RibbonCustomDialog
 

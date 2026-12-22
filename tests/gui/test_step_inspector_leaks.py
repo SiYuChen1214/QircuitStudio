@@ -54,6 +54,26 @@ def test_animation_objects_do_not_pile_up(gui, qtbot) -> None:
     assert len(panel.findChildren(QVariantAnimation)) <= 2
 
 
+@pytest.mark.parametrize("speed", ["1", "2", "4"])
+def test_the_phase_dial_finishes_before_the_next_step_while_playing(gui, qtbot, speed) -> None:
+    """播放 4× 時每步只有 200 毫秒：指針的動畫要在下一步來之前走完，不然每一步都跳一下。"""
+    small_circuit(gui)
+    gui.ctx.settings.set("appearance.motion", "on")
+    gui.ctx.settings.set("inspect.speed", speed)
+    panel = ready_panel(gui, qtbot)
+    insp = panel.insp
+    panel.page_control.set_value("phase")
+    panel._page_changed("phase")
+    insp.set_step(2)
+    QApplication.processEvents()
+    panel.phase_table.selectRow(panel._phase_basis.index(0b11))  # |00⟩ 是量相位的基準，不會動
+    insp.set_playing(True)
+    insp.tick()  # 播放的下一格是 T 閘：|11⟩ 的相位轉 45°
+    qtbot.waitUntil(lambda: panel._phase_anim is not None, timeout=2000)
+    assert panel._phase_anim.duration() < insp.interval_ms
+    insp.set_playing(False)
+
+
 def test_stepping_many_times_does_not_leak_memory(gui, qtbot) -> None:
     small_circuit(gui)
     gui.ctx.settings.set("appearance.motion", "off")
