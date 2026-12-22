@@ -52,6 +52,15 @@ class SamplingBackend:
         """Aer 的模擬方法。各方法內建的閘不同，含雜訊時哪些閘要先換成矩陣閘由它決定。"""
         return str(dict(self.aer_options or ()).get("method", "automatic"))
 
+    def may_truncate(self, num_qubits: int) -> bool:
+        """MPS 的鍵維度上限可不可能丟掉東西：n 個位元切成兩半，Schmidt 係數最多 2^⌊n/2⌋ 個。"""
+        limit = dict(self.aer_options or ()).get("matrix_product_state_max_bond_dimension")
+        return (
+            self.aer_method == "matrix_product_state"
+            and limit is not None
+            and 2 ** (num_qubits // 2) > limit
+        )
+
 
 class BackendError(ValueError):
     """選的後端不能用在目前的實驗（雜訊、位元數…）。訊息是白話。"""
