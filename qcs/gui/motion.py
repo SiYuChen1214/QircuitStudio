@@ -1468,7 +1468,7 @@ class _RevealFilter(QObject):
 
 
 def install_content_reveal(dock, ctx: AppContext) -> None:
-    """頁籤（CDockWidget）的底層：所有面板都從 DockingHost._make_dock 建立，在那裡呼叫一次，
+    """頁籤（CDockWidget）的底層：所有面板都由 DockingHost._fill_dock 放進去，在那裡呼叫一次，
     每個頁籤（含外掛的面板）就都有「內容從後面慢慢出來」。"""
     widget = dock.widget()
     if widget is not None:

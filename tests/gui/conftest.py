@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import os
 import sys
 
@@ -44,9 +45,27 @@ def _reserve_offscreen_font_streams(system: str, qpa: str) -> None:
         pytest.fail("無法增加 Windows 離屏測試的 C 檔案串流上限")
 
 
+@pytest.fixture(scope="session", autouse=True)
+def load_qiskit_on_the_main_thread() -> None:
+    """和正式程式同一個預載順序。沒有這一步，第一個算狀態向量的 QThread 會成為 Qiskit 的載入者，
+    它結束後下一個 QThread 一用 Qiskit，整個測試行程就當掉（原因見 load_qiskit）。"""
+    from qcs.gui.startup import load_qiskit
+
+    load_qiskit()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def collect_garbage_on_the_gui_thread(qapp) -> None:
+    """和正式程式一樣。前一個測試留下的計時器與元件若在背景執行緒被回收，整個測試行程會當掉。"""
+    from qcs.gui import garbage
+
+    garbage.install(qapp)
+
+
 @pytest.fixture(autouse=True)
 def flush_widget_deletions() -> Iterator[None]:
     yield
+    gc.unfreeze()  # 走過正式啟動流程的測試會凍結當時的物件；這個行程還要開很多視窗，不能永久留下
     # pytest-qt 已對視窗呼叫 deleteLater。離屏測試沒有持續的事件迴圈，
     # 須送出延遲刪除事件，下一個測試套用樣式時才不會連舊視窗一起重畫。
     if QCoreApplication.instance() is not None:
@@ -112,8 +131,10 @@ def make_gui(
     # 離屏測試沒有人可以按對話框：預設「不儲存」直接關閉（要測提示的測試自己換掉它）
     window.files.prompt_unsaved = lambda: "discard"
     # 視窗被測試框架銷毀時，主題引擎也要收掉（尤其是片段資料夾的監看計時器），
-    # 否則它會在下一個測試期間才觸發，去更新已經不存在的面板
-    window.destroyed.connect(lambda *_: theme.shutdown())
+    # 否則它會在下一個測試期間才觸發，去更新已經不存在的面板。
+    # 引擎本身也要刪：它的訊號連線握著每個面板，面板又經由 ctx 握著引擎，繞成一圈，
+    # 垃圾回收看不到 C++ 那一段，整個視窗的 Python 物件會一直留到行程結束（一個行程要開四百多個）
+    window.destroyed.connect(lambda *_: (theme.shutdown(), theme.deleteLater()))
     qtbot.addWidget(window)
     window.show()
     return Gui(ctx, window, theme)

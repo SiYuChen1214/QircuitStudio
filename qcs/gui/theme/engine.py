@@ -44,6 +44,7 @@ from qcs.app.style.themes import (
 )
 from qcs.app.style.tokens import FIXED_PHASE0, GATE_HUES, NOTICE_TONES, Tokens, build_tokens
 from qcs.core.messages import lmsg
+from qcs.gui.app_events import listen_app_events
 from qcs.gui.motion import crossfade
 from qcs.gui.theme.fonts import (
     MONO_FONTS,
@@ -500,6 +501,18 @@ class RoundedPopupFilter(QObject):
     )
     # 數字框的滑過狀態：進來、離開，以及停用（停用時滑鼠還停在上面也要把箭頭收起來）
     _SPIN_HOVER = (QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.EnabledChange)
+    # 會用到的事件，其他的不會送進來。eventFilter 多看一種事件時，這裡也要加
+    KINDS = frozenset(
+        (
+            *INTERACTION_EVENTS,
+            *_TIP_DISMISS,
+            *_SPIN_HOVER,
+            QEvent.Type.ToolTip,
+            QEvent.Type.Polish,
+            QEvent.Type.Show,
+            QEvent.Type.DynamicPropertyChange,
+        )
+    )
 
     def apply_spin_margin(self, spin: QAbstractSpinBox) -> None:
         edit = spin.lineEdit()
@@ -616,13 +629,13 @@ class ThemeEngine(QObject):
             self._watcher = SnippetWatcher(
                 self.snippets_dir, lambda: [s.path for s in self.snippets], self.apply
             )
-        # 這是整個 QApplication 的選單行為，每個事件只需要經過一個篩選器。
+        # 這是整個 QApplication 的選單行為，換視窗、換主題都沿用同一個。
         popup_filter = app.findChild(
             RoundedPopupFilter, options=Qt.FindChildOption.FindDirectChildrenOnly
         )
         if popup_filter is None:
             popup_filter = RoundedPopupFilter(app)
-            app.installEventFilter(popup_filter)
+            listen_app_events(popup_filter, popup_filter.KINDS)
         popup_filter.interaction_ctx = ctx
         ctx.settings.committed.connect(self._on_setting_changed)
 

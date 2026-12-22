@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
@@ -280,8 +282,14 @@ def glyph_for_command(command_id: str) -> str:
 
 
 def _render(glyph: str, color: QColor) -> QPixmap:
+    return _drawn(glyph, color.name())
+
+
+@lru_cache(maxsize=384)  # 一個主題約三百張，每張 36 KB
+def _drawn(glyph: str, color: str) -> QPixmap:
+    """功能區有兩百多個圖示，換模式、換主題、開始與停止執行都要重新拿一次；同一張不重畫。"""
     body = GLYPHS.get(glyph, GLYPHS["dot"])
-    svg = (_HEAD + body + "</svg>").replace('"C"', f'"{color.name()}"')
+    svg = (_HEAD + body + "</svg>").replace('"C"', f'"{color}"')
     pix = QPixmap(SIZE * SCALE, SIZE * SCALE)
     pix.setDevicePixelRatio(SCALE)
     pix.fill(Qt.GlobalColor.transparent)

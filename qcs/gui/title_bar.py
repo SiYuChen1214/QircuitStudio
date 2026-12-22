@@ -12,6 +12,7 @@ from PySide6.QtCore import QEvent, QObject, Qt, QThread
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenuBar, QToolButton, QWidget
 
+from qcs.gui.app_events import listen_app_events
 from qcs.gui.metrics import control_height, space
 from qcs.gui.widgets.focus_ring import FocusRingToolButton
 
@@ -82,11 +83,13 @@ class TitleBar(QWidget):
 class EdgeResizer(QObject):
     """無邊框視窗的邊緣縮放：滑鼠靠近邊緣時換游標，按下就請系統開始縮放。"""
 
+    _KINDS = (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress)
+
     def __init__(self, window: QWidget) -> None:
         super().__init__(window)
         self._window = window
         self._cursor_set = False
-        QGuiApplication.instance().installEventFilter(self)
+        listen_app_events(self, self._KINDS)
 
     def _edges(self, p) -> Qt.Edge:
         w = self._window
@@ -123,7 +126,7 @@ class EdgeResizer(QObject):
         if not QThread.isMainThread():
             return False
         kind = event.type()
-        if kind not in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress):
+        if kind not in self._KINDS:
             return False
         if not isinstance(obj, QWidget) or obj.window() is not self._window:
             return False

@@ -1305,7 +1305,10 @@ class DockingHost:
 
     # ── 建立 ───────────────────────────────────────────
     def build_default_layout(self) -> None:
-        """依 PanelSpec 的 default_area 與 relative_to 建立所有面板（註冊順序＝建立順序）。"""
+        """依 PanelSpec 的 default_area 與 relative_to 建立所有面板（註冊順序＝建立順序）。
+
+        先把空的停靠元件排好，最後才放內容：樣式表生效時，每搬一次家整棵子樹就重新解析一次樣式，
+        裝滿內容才搬，1800 個元件總共要解析八千多次，占開主視窗的一半時間。"""
         self.areas = {}
         specs = list(self.ctx.panels)
         center_spec = next((s for s in specs if s.id == CENTER_PANEL_ID), None)
@@ -1326,6 +1329,10 @@ class DockingHost:
                 direction = _AREAS.get(spec.default_area, ads.RightDockWidgetArea)
                 area = self.manager.addDockWidget(direction, dock, target)
             self.areas[spec.id] = area
+        for spec in sorted(
+            specs, key=lambda s: s.id != CENTER_PANEL_ID
+        ):  # 畫布先建，其餘照註冊順序
+            self._fill_dock(spec)
         self.apply_default_sizes()
         self.tidy_title_bars()
         self._default_state = self.manager.saveState()  # 「重設版面」直接還原這份
@@ -1378,19 +1385,9 @@ class DockingHost:
         return None
 
     def _make_dock(self, spec: PanelSpec) -> ads.CDockWidget:
+        """空的停靠元件。排進版面之後再用 `_fill_dock` 放內容。"""
         dock = ads.CDockWidget(self.manager, self.ctx.panel_title(spec))
         dock.setObjectName(spec.id)  # QtAds 靠 objectName 還原版面，一定要穩定
-        try:
-            widget = spec.factory(self.ctx)
-        except Exception as exc:  # 一個面板建不起來，不能讓整個視窗（或外掛的啟用）跟著失敗
-            log.exception("面板 %s 建立失敗", spec.id)
-            widget = self._failed_panel(spec, exc)
-        dock.setWidget(widget)
-        install_content_reveal(dock, self.ctx)  # 每個頁籤的內容都從後面慢慢出來（motion.py）
-        # 面板自己想知道「被關掉」（不是被別的分頁蓋住）：被蓋住的面板關掉時不會收到 hideEvent
-        on_closed = getattr(widget, "on_dock_closed", None)
-        if callable(on_closed):
-            dock.closed.connect(lambda: on_closed())
         # 內容往內縮一圈，圓角面板的角才不會被方形的內容蓋住
         layout = dock.layout()
         if layout is not None:
@@ -1408,9 +1405,23 @@ class DockingHost:
             dock.tabWidget().installEventFilter(self._dbl_filter)
         if spec.id == "app.toolbar":  # 工具列不要分頁方框，只留下面的卡片
             dock.setFeature(ads.CDockWidget.NoTab, True)
-        self._make_transparent(dock)
         self.docks[spec.id] = dock
         return dock
+
+    def _fill_dock(self, spec: PanelSpec) -> None:
+        dock = self.docks[spec.id]
+        try:
+            widget = spec.factory(self.ctx)
+        except Exception as exc:  # 一個面板建不起來，不能讓整個視窗（或外掛的啟用）跟著失敗
+            log.exception("面板 %s 建立失敗", spec.id)
+            widget = self._failed_panel(spec, exc)
+        dock.setWidget(widget)
+        install_content_reveal(dock, self.ctx)  # 每個頁籤的內容都從後面慢慢出來（motion.py）
+        # 面板自己想知道「被關掉」（不是被別的分頁蓋住）：被蓋住的面板關掉時不會收到 hideEvent
+        on_closed = getattr(widget, "on_dock_closed", None)
+        if callable(on_closed):
+            dock.closed.connect(lambda: on_closed())
+        self._make_transparent(dock)
 
     def _failed_panel(self, spec: PanelSpec, exc: BaseException) -> QWidget:
         """面板的工廠函式出錯時，放這個說明頁當替身：白話說明，技術細節收在下面。"""
@@ -1576,6 +1587,7 @@ class DockingHost:
             self.docks.pop(spec.id, None)
             return False
         self.areas[spec.id] = area
+        self._fill_dock(spec)
         self.tidy_title_bars()
         return True
 

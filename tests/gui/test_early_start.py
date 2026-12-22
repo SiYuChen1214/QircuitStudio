@@ -416,6 +416,14 @@ def test_background_thread_cannot_own_qiskit_initialization() -> None:
         pool.submit(load_qiskit).result(timeout=5)
 
 
+def test_gui_tests_load_qiskit_like_the_real_app_does() -> None:
+    """單獨跑任何一個介面測試時，Qiskit 也要先由主執行緒載入。
+
+    否則第一個算狀態向量的 QThread 會變成載入者，它結束後下一個 QThread 一用 Qiskit 整個行程就當掉
+    （見 load_qiskit 的說明）。這種當掉只在「行程裡第一個用到 Qiskit 的是背景工作」時出現，時有時無。"""
+    assert "qiskit._accelerate" in sys.modules
+
+
 def test_native_qiskit_extension_first_load_belongs_to_main_thread() -> None:
     """冷啟動才測得出首次載入者。不要在已有 Qiskit 的 pytest 行程裡猜測。"""
     code = """

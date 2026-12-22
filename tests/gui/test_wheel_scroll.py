@@ -27,6 +27,7 @@ def _wheel(widget, delta: int) -> None:
 
 def test_wheel_over_unfocused_spinbox_scrolls_panel_instead_of_changing_value(gui, qapp) -> None:
     gui.window.resize(1200, 500)  # 矮視窗：實驗設定放不下，一定要捲動
+    gui.window.docking.docks["experiment.card"].raise_()  # 被別的分頁蓋住時不會排版，捲動範圍是舊的
     qapp.processEvents()
     panel = gui.window.docking.docks["experiment.card"].widget()
     gui.window.docking.manager.setSplitterSizes(
@@ -47,8 +48,9 @@ def test_scroll_fade_shows_only_when_more_content_is_below(gui, qapp) -> None:
     from PySide6.QtWidgets import QScrollArea
 
     gui.window.resize(1200, 500)
-    qapp.processEvents()
     docking = gui.window.docking
+    docking.docks["experiment.card"].raise_()
+    qapp.processEvents()
     docking.manager.setSplitterSizes(docking.docks["experiment.card"].dockAreaWidget(), [400, 80])
     qapp.processEvents()
     panel = docking.docks["experiment.card"].widget()
