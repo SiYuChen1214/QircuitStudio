@@ -31,6 +31,7 @@ DEFAULT_MPS_TRUNCATION_THRESHOLD = 1e-12
 
 # run_counts(電路, shots, seed, 雜訊模型或 None) → 原始計數
 RunCounts = Callable[[Any, int, int, Any], dict[str, int]]
+AerOptions = tuple[tuple[str, Any], ...]  # AerSimulator 的（參數名稱, 值）
 
 
 @dataclass(frozen=True)
@@ -42,10 +43,40 @@ class SamplingBackend:
     owner: str = "builtin"
     title_literal: str | None = None  # 外掛不想提供字串表時，直接給文字
     max_qubits: int | None = None  # 位元數上限（None＝不限）；超過就用白話拒絕
+    # 這個後端用的 AerSimulator 參數（不含 noise_model）。執行、含雜訊前的整理、產生的腳本與執行紀錄
+    # 都讀這一份，才不會各寫各的。None＝不是單純的 AerSimulator（外掛），腳本沒辦法獨立重現它的計數
+    aer_options: AerOptions | None = None
+
+    @property
+    def aer_method(self) -> str:
+        """Aer 的模擬方法。各方法內建的閘不同，含雜訊時哪些閘要先換成矩陣閘由它決定。"""
+        return str(dict(self.aer_options or ()).get("method", "automatic"))
 
 
 class BackendError(ValueError):
     """選的後端不能用在目前的實驗（雜訊、位元數…）。訊息是白話。"""
+
+
+def mps_options(
+    *,
+    max_bond_dimension: int | None = DEFAULT_MPS_MAX_BOND_DIMENSION,
+    truncation_threshold: float = DEFAULT_MPS_TRUNCATION_THRESHOLD,
+) -> AerOptions:
+    """矩陣乘積態（MPS）法的 AerSimulator 參數。"""
+    options: AerOptions = (
+        ("method", "matrix_product_state"),
+        ("matrix_product_state_truncation_threshold", truncation_threshold),
+    )
+    if max_bond_dimension is not None:
+        options += (("matrix_product_state_max_bond_dimension", max_bond_dimension),)
+    return options
+
+
+def _aer_simulator(options: AerOptions, noise_model: Any) -> Any:
+    from qiskit_aer import AerSimulator
+
+    noise = {} if noise_model is None else {"noise_model": noise_model}
+    return AerSimulator(**dict(options), **noise)
 
 
 def mps_simulator(
@@ -55,55 +86,37 @@ def mps_simulator(
     noise_model: Any = None,
 ) -> Any:
     """建立 Qiskit Aer 的矩陣乘積態（MPS）模擬器。"""
-    from qiskit_aer import AerSimulator
-
-    kwargs: dict[str, Any] = {
-        "method": "matrix_product_state",
-        "matrix_product_state_truncation_threshold": truncation_threshold,
-    }
-    if max_bond_dimension is not None:
-        kwargs["matrix_product_state_max_bond_dimension"] = max_bond_dimension
-    if noise_model is not None:
-        kwargs["noise_model"] = noise_model
-    return AerSimulator(**kwargs)
+    options = mps_options(
+        max_bond_dimension=max_bond_dimension, truncation_threshold=truncation_threshold
+    )
+    return _aer_simulator(options, noise_model)
 
 
-def _aer_counts(qc: Any, noise_model: Any, shots: int, seed: int) -> dict[str, int]:
-    from qiskit import transpile
-    from qiskit_aer import AerSimulator
+def _aer_backend(
+    backend_id: str, title_key: str, title: str, options: AerOptions
+) -> SamplingBackend:
+    """內建的 Aer 後端：`run_counts` 和對外公布的 `aer_options` 是同一份參數。"""
 
-    sim = AerSimulator(noise_model=noise_model) if noise_model is not None else AerSimulator()
-    compiled = transpile(qc, sim, optimization_level=0)
-    return sim.run(compiled, shots=shots, seed_simulator=seed).result().get_counts()
+    def run_counts(qc: Any, shots: int, seed: int, noise_model: Any) -> dict[str, int]:
+        from qiskit import transpile
 
+        sim = _aer_simulator(options, noise_model)
+        compiled = transpile(qc, sim, optimization_level=0)
+        return sim.run(compiled, shots=shots, seed_simulator=seed).result().get_counts()
 
-def _run_aer(qc: Any, shots: int, seed: int, noise_model: Any) -> dict[str, int]:
-    return _aer_counts(qc, noise_model, shots, seed)
-
-
-def _run_aer_mps(qc: Any, shots: int, seed: int, noise_model: Any) -> dict[str, int]:
-    from qiskit import transpile
-
-    sim = mps_simulator(noise_model=noise_model)
-    compiled = transpile(qc, sim, optimization_level=0)
-    return sim.run(compiled, shots=shots, seed_simulator=seed).result().get_counts()
+    return SamplingBackend(
+        backend_id,
+        title_key,
+        run_counts,
+        supports_noise=True,
+        title_literal=title,
+        aer_options=options,
+    )
 
 
 SAMPLING_BACKENDS: Registry[SamplingBackend] = Registry("kind.backend")
-SAMPLING_BACKENDS.register(
-    SamplingBackend(
-        DEFAULT_BACKEND, "backend.aer", _run_aer, supports_noise=True, title_literal="Aer"
-    )
-)
-SAMPLING_BACKENDS.register(
-    SamplingBackend(
-        MPS_BACKEND,
-        "backend.aer_mps",
-        _run_aer_mps,
-        supports_noise=True,
-        title_literal="Aer MPS",
-    )
-)
+SAMPLING_BACKENDS.register(_aer_backend(DEFAULT_BACKEND, "backend.aer", "Aer", ()))
+SAMPLING_BACKENDS.register(_aer_backend(MPS_BACKEND, "backend.aer_mps", "Aer MPS", mps_options()))
 
 
 def resolve_backend(backend_id: str) -> SamplingBackend:

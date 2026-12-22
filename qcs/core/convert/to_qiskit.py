@@ -105,7 +105,7 @@ def _needs_lowering(operation) -> bool:
 
 # Aer 沒有內建、轉譯時會被拆開的雙位元閘。拆開後雜訊會套好幾次（CH：1 次 p2＋6 次 p1；
 # iSWAP：2 次 p2），所以含雜訊時改成「帶標籤的矩陣閘」，Aer 依標籤只套一次 p2。
-# 計數用的狀態向量法缺 CH、iSWAP；保真度用的密度矩陣法另外還缺 CRX、CRY、CRZ。
+# 狀態向量法（預設的取樣後端）缺 CH、iSWAP；密度矩陣法（保真度）與 MPS 法另外還缺 CRX、CRY、CRZ。
 # 清單不寫死，而是向 Aer 問它的模擬方法支援哪些閘（見 aer_unsupported_gates），
 # 這樣外掛新增的閘（例如 DCX）也自動得到同樣的處理。
 
@@ -120,7 +120,8 @@ def _aer_supported(method: str) -> frozenset[str]:
 def aer_unsupported_gates(method: str = "automatic") -> tuple[str, ...]:
     """會套雜訊的 1、2 位元閘（內建與外掛的）裡，Aer 的這個模擬方法沒有內建的。
 
-    計數用 "automatic"（目前缺 CH、iSWAP）；保真度用 "density_matrix"（另外缺 CRX、CRY、CRZ）。
+    計數傳取樣後端的方法（SamplingBackend.aer_method），保真度傳 "density_matrix"。清單要和真正執行的
+    方法一致：傳錯時，沒換掉的閘會被轉譯拆開，雜訊跟著多套幾次。
     """
     from qcs.core.noise.build import noisy_gate_names
 
@@ -141,7 +142,7 @@ def lower_for_noise(qc: QuantumCircuit, replace: Collection[str] | None = None) 
 
     1. 3 個位元以上的閘拆成 1、2 位元閘：雜訊模型只掛在 1、2 位元閘上，不拆的話 CCX 之類的閘
        會「默默沒有雜訊」。
-    2. Aer 不支援的閘（replace；預設是計數用的，保真度傳 aer_unsupported_gates("density_matrix")）
+    2. Aer 不支援的閘（replace；預設是狀態向量法的，其他方法傳 aer_unsupported_gates(方法)）
        換成同一個矩陣、標籤是原名的矩陣閘，每個閘只套一次 p2。
     隔板、測量、控制流程（條件）本身不拆。只有 Aer 支援的 1、2 位元閘的電路（例如作業的 Bell
     電路）原封不動。

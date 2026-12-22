@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from qcs.core.convert.to_qiskit import aer_unsupported_gates
 from qcs.core.expr import to_python
@@ -17,6 +18,7 @@ from qcs.core.model.circuit import CircuitModel, Operation
 from qcs.core.model.experiment import Experiment
 from qcs.core.model.registers import DEFAULT_QNAME, is_default
 from qcs.core.noise.build import basis_gate_names, noisy_gate_names
+from qcs.core.sim.backends import SAMPLING_BACKENDS
 from qcs.core.sim.service import MAX_STATEVECTOR_QUBITS
 
 
@@ -117,7 +119,60 @@ def generate_qiskit_circuit_code(model: CircuitModel) -> str:
     return "\n".join([head, "", *_definition_lines(model), *_circuit_lines(model, "qc", "z")])
 
 
-def generate_qiskit_code(model: CircuitModel, experiment: Experiment) -> str:
+def one_line(text: object) -> str:
+    """把外掛或檔案帶進來的文字變成一行。這些文字會寫進腳本的註解，留著換行的話，
+    換行後面的字就變成可以執行的程式碼。"""
+    return " ".join("".join(c if c.isprintable() else " " for c in str(text)).split())
+
+
+def _gate_list(names: tuple[str, ...]) -> str:
+    return lmsg("app.style.themes.05").join(n.upper().replace("ISWAP", "iSWAP") for n in names)
+
+
+def _sampler_parts(backend_id: str, title: str | None) -> dict[str, Any]:
+    """模板裡和取樣後端有關的幾段，參數取自後端註冊時的 `aer_options`，和程式執行時是同一份。
+
+    預設的 Aer 維持最簡單的寫法。外掛的後端沒有 `aer_options`，沒辦法重現：腳本改用 Aer，
+    並在開頭和執行的最後說明，不讓人以為數字會和程式一樣。"""
+    backend = SAMPLING_BACKENDS.get(backend_id)  # 結果還在、外掛已停用時是 None
+    name = one_line(title or (backend.title_literal if backend is not None else None) or backend_id)
+    options = backend.aer_options if backend is not None else None
+    method = backend.aer_method if backend is not None else "automatic"
+    lacking, density = aer_unsupported_gates(method), aer_unsupported_gates("density_matrix")
+    parts = {
+        "backend_notice": "",
+        "backend_reminder": "",
+        "sampler_constants": "",
+        "simulator": "AerSimulator(noise_model=noise_model) if noise_model else AerSimulator()",
+        "aer_unsupported": lacking,
+        "density_unsupported": density,
+        "unsupported_note": lmsg("core.io.codegen.21", names=_gate_list(lacking))
+        if method == "automatic"
+        else lmsg(
+            "core.io.codegen.22",
+            method=method,
+            names=_gate_list(lacking),
+            density=_gate_list(density),
+        ),
+    }
+    if options is None:
+        notice = lmsg("core.io.codegen.19", backend=name)
+        parts["backend_notice"] = f"# {notice}\n"
+        parts["backend_reminder"] = f"print({notice!r})\n"
+    elif options:
+        rows = "".join(f"    {key!r}: {value!r},\n" for key, value in options)
+        head = lmsg("core.io.codegen.20", backend=name)
+        parts["sampler_constants"] = f"{head}\nSAMPLER = {{\n{rows}}}\n"
+        parts["simulator"] = "AerSimulator(noise_model=noise_model, **SAMPLER)"
+    return parts
+
+
+def generate_qiskit_code(
+    model: CircuitModel, experiment: Experiment, *, backend_title: str | None = None
+) -> str:
+    """能獨立執行的完整腳本：同樣的套件版本下，計數和程式用這份實驗設定跑出來的完全相同。
+
+    backend_title：取樣後端在介面上的名稱；沒給就用後端自己的名稱或代號。"""
     explicit = model.has_explicit_measure()
     reason = model.state_blocker()
     within_state_limit = model.num_qubits <= MAX_STATEVECTOR_QUBITS
@@ -169,11 +224,7 @@ def generate_qiskit_code(model: CircuitModel, experiment: Experiment) -> str:
         variable_lines=variable_lines,
         one_qubit_names=one,
         two_qubit_names=two,
-        aer_unsupported=aer_unsupported_gates("automatic"),
-        aer_unsupported_text=lmsg("app.style.themes.05").join(
-            n.upper().replace("ISWAP", "iSWAP") for n in aer_unsupported_gates("automatic")
-        ),
-        density_unsupported=aer_unsupported_gates("density_matrix"),
+        **_sampler_parts(experiment.backend, backend_title),
     )
 
 

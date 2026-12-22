@@ -341,10 +341,10 @@ def test_two_qubit_gates_get_no_noise_when_p2_is_zero(p1) -> None:
         assert result.fidelity == pytest.approx(1.0, abs=1e-12), gate
 
 
-@pytest.mark.parametrize("method", ["statevector", "density_matrix"])
+@pytest.mark.parametrize("method", ["statevector", "density_matrix", "matrix_product_state"])
 @pytest.mark.parametrize(("p1", "p2"), [(0.01, 0.05), (0.0, 0.05), (0.01, 0.0), (0.0, 0.0)])
 def test_every_gate_stays_one_instruction_after_transpiling(method, p1, p2) -> None:
-    """計數（狀態向量法）與保真度（密度矩陣法）實際送進 Aer 的電路：每個閘都還是一個指令。"""
+    """計數（狀態向量法、MPS 法）與保真度（密度矩陣法）實際送進 Aer 的電路：每個閘都還是一個指令。"""
     from qiskit import transpile
     from qiskit_aer import AerSimulator
 
@@ -352,7 +352,7 @@ def test_every_gate_stays_one_instruction_after_transpiling(method, p1, p2) -> N
     from qcs.core.convert.to_qiskit import aer_unsupported_gates
     from qcs.core.noise.build import build_noise_model
 
-    replace = aer_unsupported_gates("automatic" if method == "statevector" else "density_matrix")
+    replace = aer_unsupported_gates("automatic" if method == "statevector" else method)
     sim = AerSimulator(
         method=method, noise_model=build_noise_model(NoiseProfile(True, p1, p2, 0.03))
     )
@@ -367,7 +367,7 @@ def test_every_gate_stays_one_instruction_after_transpiling(method, p1, p2) -> N
         assert names == [expected], (gate, names)
 
 
-@pytest.mark.parametrize("method", ["automatic", "density_matrix"])
+@pytest.mark.parametrize("method", ["automatic", "density_matrix", "matrix_product_state"])
 def test_the_replaced_gates_are_exactly_those_aer_lacks(method) -> None:
     from qiskit_aer import AerSimulator
 
@@ -379,6 +379,6 @@ def test_the_replaced_gates_are_exactly_those_aer_lacks(method) -> None:
     one, two = noisy_gate_names()
     lacking = {name for name in one + two if name not in supported}
     assert set(aer_unsupported_gates(method)) == lacking
-    # 已知的：計數用的方法缺 CH、iSWAP；密度矩陣法另外缺三個受控旋轉
-    expected = {"ch", "iswap"} | ({"crx", "cry", "crz"} if method == "density_matrix" else set())
+    # 已知的：狀態向量法缺 CH、iSWAP；密度矩陣法與 MPS 法另外缺三個受控旋轉
+    expected = {"ch", "iswap"} | ({"crx", "cry", "crz"} if method != "automatic" else set())
     assert expected <= lacking

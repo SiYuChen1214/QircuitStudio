@@ -1,4 +1,4 @@
-"""階段 12：Qiskit Aer MPS 大系統模擬後端驗證與精度測試。"""
+"""階段 10（原階段 12）：Qiskit Aer MPS 大系統模擬後端驗證與精度測試。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ from qiskit import QuantumCircuit
 from qiskit.quantum_info import Pauli, Statevector
 
 from qcs.core.model.circuit import MAX_QUBITS as CANVAS_MAX_QUBITS
+from qcs.core.model.circuit import CircuitModel
+from qcs.core.model.experiment import Experiment, NoiseProfile
 from qcs.core.physics.hamiltonian import HamiltonianSpec, build_hamiltonian, local_terms
 from qcs.core.physics.mps import (
     MpsEvolutionResult,
@@ -19,6 +21,7 @@ from qcs.core.physics.mps import (
 )
 from qcs.core.physics.service import ModelRequest, calculate
 from qcs.core.sim.backends import MPS_BACKEND, SAMPLING_BACKENDS, check_supported
+from qcs.core.sim.service import SimRequest, run_simulation
 
 
 def _exact_trotter_observables(
@@ -78,6 +81,43 @@ def test_mps_backend_registered_and_samples_asymmetric_bitorder():
     qc.measure_all()
     counts = mps_sample_counts(qc, shots=64, seed=7)
     assert counts == {"0001": 64}
+
+
+@pytest.mark.parametrize("gate", ["crx", "cry", "crz", "ch", "iswap", "cp"])
+def test_mps_noise_hits_every_gate_exactly_once(gate: str) -> None:
+    """MPS 法沒有內建 CRX、CRY、CRZ：以前沿用狀態向量法的清單，轉譯把它們拆成好幾個閘，
+    雜訊跟著多套幾次。和密度矩陣的精確機率比（每個閘只套一次），p1、p2 都開大才看得出差別。"""
+    from qiskit import transpile
+    from qiskit_aer import AerSimulator
+
+    from qcs.core.convert import lower_for_noise, to_qiskit
+    from qcs.core.convert.to_qiskit import aer_unsupported_gates
+    from qcs.core.noise import build_noise_model
+
+    model = CircuitModel(num_qubits=2)
+    params = () if gate in ("ch", "iswap") else ("0.7",)
+    # 前後都放 H：相位上的差異（CRZ、CP）才會變成測得到的機率差
+    for name, qubits, values in (
+        ("h", (0,), ()),
+        ("h", (1,), ()),
+        (gate, (0, 1), params),
+        ("h", (1,), ()),
+    ):
+        model.operations.append(model.new_operation(name, qubits, values))
+    noise = NoiseProfile(True, 0.2, 0.2, 0.0)
+
+    qc = lower_for_noise(to_qiskit(model), aer_unsupported_gates("density_matrix"))
+    qc.save_density_matrix()
+    sim = AerSimulator(method="density_matrix", noise_model=build_noise_model(noise))
+    rho = sim.run(transpile(qc, sim, optimization_level=0)).result().data()["density_matrix"]
+    exact = np.real(np.diag(np.asarray(rho)))
+
+    shots = 40_000
+    experiment = Experiment(("Z",), shots, 42, noise, MPS_BACKEND)
+    counts = run_simulation(SimRequest(model.snapshot(), experiment)).bases["Z"].noisy_counts
+    for index, p in enumerate(exact):
+        sigma = float(np.sqrt(p * (1 - p) / shots))
+        assert counts.get(format(index, "02b"), 0) / shots == pytest.approx(p, abs=5 * sigma), index
 
 
 def test_mps_asymmetric_initial_state_bitorder():

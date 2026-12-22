@@ -18,6 +18,7 @@ from qcs.app.project import (
     project_display_name,
     save_project_to,
 )
+from qcs.app.run_record import script_file_text
 from qcs.core.exporters import EXPORTERS
 from qcs.core.io.latex import LatexError, to_latex
 from qcs.core.io.qasm import QasmError, to_qasm2, to_qasm3
@@ -202,6 +203,24 @@ class FileController:
             self.ctx.report_error("file.export_latex", exc)
             return
         self._notify("status.latex_exported", path=str(path))
+
+    def export_script(self) -> None:
+        """把完整的 Qiskit 腳本存成 .py，開頭附上執行紀錄。"""
+        stem = (self.ctx.project_path or Path(self.ctx.tr("file.untitled"))).stem
+        path = self.pick_save_path(
+            "file.dialog.export_script",
+            "file.filter.script",
+            f"{stem}_script.py",  # 專案叫 qiskit 時不能存成 qiskit.py，不然腳本會匯入到它自己
+            export=True,
+        )
+        if path is None:
+            return
+        try:
+            path.write_text(script_file_text(self.ctx), encoding="utf-8")
+        except (ValueError, OSError) as exc:
+            self.ctx.report_error("file.export_script", exc)
+            return
+        self._notify("status.script_exported", path=str(path))
 
     def export_format(self, format_id: str) -> Path | None:
         """外掛註冊的匯出格式：跳出存檔視窗、寫檔、顯示結果。格式的 `build` 丟的 ValueError

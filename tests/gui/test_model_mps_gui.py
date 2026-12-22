@@ -1,4 +1,4 @@
-"""模型面板階段 12 MPS 介面、邊界防護、提示與 CSV 匯出測試。"""
+"""模型面板階段 10（原階段 12）MPS 介面、邊界防護、提示與 CSV 匯出測試。"""
 
 from __future__ import annotations
 

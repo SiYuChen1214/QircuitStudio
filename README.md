@@ -48,7 +48,7 @@ Get-FileHash .\QircuitStudio-v1.0.2-Windows-x64.zip -Algorithm SHA256
 | 畫電路、檢查程式碼 | 拖放量子閘、建立自訂閘、讀寫 OpenQASM 2／3、檢視 Qiskit 程式碼 |
 | 看懂每一步 | 逐步檢視、狀態向量、布洛赫球、Q-sphere、保真度與糾纏指標 |
 | 比較實驗結果 | 雜訊模型、假後端、讀取錯誤緩解、參數掃描與轉譯檢視 |
-| 分享與重現 | 儲存 `.qcs` 專案、匯出圖片、LaTeX 與 CSV，搭配工作區與主題 |
+| 分享與重現 | 儲存 `.qcs` 專案、匯出圖片、LaTeX、CSV 與可獨立重跑的 Qiskit 腳本，搭配工作區與主題 |
 | 延伸到研究 | 哈密頓量、時間演化與 VQE 仍在驗證中。使用真機需另行設定 IBM Quantum 外掛 |
 
 <details>
