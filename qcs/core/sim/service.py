@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +29,8 @@ from qcs.core.sim.versions import runtime_versions
 if TYPE_CHECKING:
     from qiskit import QuantumCircuit
     from qiskit.quantum_info import Statevector
+
+    from qcs.core.sim.truncation import MpsFidelity
 
 MAX_FIDELITY_QUBITS = 10  # 密度矩陣 4ⁿ，超過就不算保真度
 MAX_STATEVECTOR_QUBITS = 22
@@ -84,6 +86,8 @@ class SimResult:
     # 執行紀錄用（qcs.core.io.run_record）：實際執行的實驗設定（開隨機種子時，種子只有這裡有）與套件版本
     experiment: Experiment | None = None
     versions: dict[str, str] = field(default_factory=dict)
+    # MPS 截斷後的估計保真度，由執行端另外檢查後填入。不會截斷、或檢查沒有完成時是 None
+    mps_fidelity: MpsFidelity | None = None
 
 
 def _exact_state(qc: QuantumCircuit) -> Statevector:
@@ -117,6 +121,20 @@ def state_unavailable_reason(circuit: dict[str, Any]) -> str | None:
     if model.num_qubits > MAX_STATEVECTOR_QUBITS:
         return "size"
     return model.state_blocker()
+
+
+def sampled_circuit(
+    model: CircuitModel, basis: str, replace: Collection[str] | None = None
+) -> QuantumCircuit:
+    """真正送去取樣的電路。replace：含雜訊時要先換成矩陣閘的閘；理想電路不用換，是 None。
+
+    截斷檢查（truncation.py）也從這裡拿電路，檢查的才會是實際取樣的那一個。
+    """
+    explicit = model.has_explicit_measure()  # 電路裡有測量元件：只測那些，不再自動測全部
+    qc = to_qiskit(model, basis=basis) if explicit else to_qiskit(model)
+    if replace is not None:
+        qc = lower_for_noise(qc, replace)
+    return qc if explicit else measured_circuit(qc, basis)
 
 
 def _counts(
@@ -171,20 +189,13 @@ def run_simulation(
         if progress is not None:
             progress(fraction, message)
 
-    explicit = model.has_explicit_measure()  # 電路裡有測量元件：只測那些，不再自動測全部
+    explicit = model.has_explicit_measure()
     result_bits = model.num_clbits if explicit else model.num_qubits
     reason = state_unavailable_reason(request.circuit)
     qc_state = to_qiskit(model, for_state=True) if reason is None else None
-    qc = qc_state if not model.uses_classical and qc_state is not None else to_qiskit(model)
     noise_model = build_noise_model(exp.noise)
     # 各模擬方法內建的閘不同（MPS 法另外缺 CRX、CRY、CRZ）：沒換成矩陣閘的會被轉譯拆開、雜訊多套幾次
     replace = aer_unsupported_gates(resolve_backend(exp.backend).aer_method)
-
-    def circuit_for(basis: str, lowered: bool) -> Any:
-        if explicit:
-            full = to_qiskit(model, basis=basis)
-            return lower_for_noise(full, replace) if lowered else full
-        return measured_circuit(lower_for_noise(qc, replace) if lowered else qc, basis)
 
     total = 1 + len(exp.bases) * (2 if noise_model is not None else 1) + (1 if noise_model else 0)
     done = 0
@@ -195,16 +206,15 @@ def run_simulation(
 
     bases: dict[str, BasisResult] = {}
     for basis in exp.bases:
-        mc = circuit_for(basis, False)
+        mc = sampled_circuit(model, basis)
         step(done / total, f"ideal.{basis}")
         ideal = _counts(mc, None, exp.shots, exp.seed, result_bits, exp.backend)
         done += 1
         noisy = None
         if noise_model is not None:
             step(done / total, f"noisy.{basis}")
-            noisy = _counts(
-                circuit_for(basis, True), noise_model, exp.shots, exp.seed, result_bits, exp.backend
-            )
+            mc = sampled_circuit(model, basis, replace)
+            noisy = _counts(mc, noise_model, exp.shots, exp.seed, result_bits, exp.backend)
             done += 1
         bases[basis] = BasisResult(
             basis=basis,

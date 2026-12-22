@@ -23,6 +23,7 @@ from qcs.core.sim.versions import runtime_versions
 if TYPE_CHECKING:
     from qcs.core.model.circuit import CircuitModel
     from qcs.core.sim.service import SimResult
+    from qcs.core.sim.truncation import MpsFidelity
 
 HASH_LENGTH = 12  # 指紋只用來比對是不是同一份設定，印前幾碼就夠
 _NOT_PIP = ("Qircuit Studio", "Python")
@@ -38,6 +39,7 @@ class RunRecord:
     depth: int
     finished_at: float | None = None  # None＝還沒執行
     config_hash: str = ""
+    mps_fidelity: MpsFidelity | None = None
 
     @classmethod
     def from_result(cls, result: SimResult) -> RunRecord | None:
@@ -51,6 +53,7 @@ class RunRecord:
             result.depth,
             result.finished_at,
             result.config_hash,
+            result.mps_fidelity,
         )
 
     @classmethod
@@ -68,6 +71,20 @@ def _backend_text(backend_id: str, title: str | None) -> str:
         return name
     options = ", ".join(f"{key}={value}" for key, value in backend.aer_options)
     return lmsg("core.io.run_record.14", backend=name, options=options)
+
+
+def _fidelity_rows(record: RunRecord) -> Rows:
+    """MPS 截斷後的估計保真度。該檢查而沒有做完也要說，不然看起來像沒有失真。"""
+    if record.mps_fidelity is not None:
+        text = record.mps_fidelity.describe()
+    else:
+        backend = SAMPLING_BACKENDS.get(record.experiment.backend)
+        if record.finished_at is None or backend is None:
+            return []
+        if not backend.may_truncate(record.num_qubits):
+            return []
+        text = lmsg("core.io.run_record.26")
+    return [(lmsg("core.io.run_record.25"), text)]
 
 
 def _rule_text(rule: NoiseRule) -> str:
@@ -118,6 +135,7 @@ def record_rows(record: RunRecord, *, backend_title: str | None = None) -> Rows:
             lmsg("core.io.run_record.06", n=record.num_qubits, depth=record.depth),
         ),
         (lmsg("core.io.run_record.07"), _backend_text(exp.backend, backend_title)),
+        *_fidelity_rows(record),
         ("shots", str(exp.shots)),
         ("seed", str(exp.seed)),
         (lmsg("core.io.run_record.15"), ", ".join(exp.bases)),
