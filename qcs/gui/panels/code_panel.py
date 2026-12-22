@@ -25,9 +25,9 @@ from PySide6.QtWidgets import (
 )
 
 from qcs.app.context import AppContext
-from qcs.app.experiment import experiment_from_settings
 from qcs.app.project import import_qasm_text
-from qcs.core.io.codegen import generate_qiskit_circuit_code, generate_qiskit_code
+from qcs.app.run_record import script_text
+from qcs.core.io.codegen import generate_qiskit_circuit_code
 from qcs.core.io.codegen import operation_lines as qiskit_operation_lines
 from qcs.core.io.qasm import QasmError, operation_lines, to_qasm2, to_qasm3
 from qcs.core.messages import lmsg
@@ -40,7 +40,7 @@ APPLY_DELAY_MS = 500  # 停止打字多久之後才解析
 
 
 def qiskit_code(ctx: AppContext) -> str:
-    return generate_qiskit_code(ctx.document.model, experiment_from_settings(ctx.settings))
+    return script_text(ctx)
 
 
 def qiskit_circuit_code(ctx: AppContext) -> str:
@@ -116,13 +116,18 @@ class CodePanel(QWidget):
         row = QHBoxLayout()
         self.copy_button = QPushButton(ctx.tr("code.copy"))
         self.copy_button.clicked.connect(self.copy_current)
-        self.tabs.currentChanged.connect(self._sync_copy_button)
+        self.tabs.currentChanged.connect(self._sync_buttons)
+        self.save_button = QPushButton(ctx.tr("code.save"))
+        self.save_button.setObjectName("CodeSave")
+        self.save_button.setToolTip(ctx.tr("code.save.tip"))
+        self.save_button.clicked.connect(lambda: ctx.run_command("file.export_script"))
         self.expand_button = QPushButton(ctx.tr("code.expand"))
         self.expand_button.setObjectName("CodeExpand")
         self.expand_button.setToolTip(ctx.tr("code.expand.tip"))
         self.expand_button.clicked.connect(lambda: ctx.run_command("view.toggle_code_max"))
         row.addStretch(1)
         row.addWidget(self.expand_button)
+        row.addWidget(self.save_button)
         row.addWidget(self.copy_button)
         layout.addLayout(row)
 
@@ -142,6 +147,8 @@ class CodePanel(QWidget):
         ctx.document.changed.connect(lambda _r: self._on_document_changed())
         ctx.settings.changed.connect(lambda k: self.refresh() if k.startswith("sim.") else None)
         ctx.qiskit_ready_changed.connect(self.refresh)
+        # 開著隨機種子時，每次執行的種子都不同：腳本要換成畫面上這筆結果真正用的那一個
+        ctx.results.sample_result_changed.connect(self._refresh_script)
         self.refresh()
 
     def _tokens(self) -> dict:
@@ -195,7 +202,7 @@ class CodePanel(QWidget):
     def refresh(self) -> None:
         self._set_text(self.qiskit_circuit_edit, qiskit_circuit_code(self.ctx))
         ready = self.ctx.qiskit_ready
-        self._sync_copy_button()
+        self._sync_buttons()
         for edit in (self.qasm_edit, self.qasm2_edit):
             edit.setReadOnly(not ready)  # Qiskit 還沒載入完，沒辦法解析，先不給編輯
         if not ready:
@@ -216,6 +223,18 @@ class CodePanel(QWidget):
             self._show_message(self.ctx.tr("code.qasm.hint"), error=False)
         self.highlight_selection()
 
+    def _refresh_script(self) -> None:
+        """有新結果時只更新完整腳本。使用者可能正在另一格打 QASM，其他編輯器一律不碰。"""
+        if not self.ctx.qiskit_ready:
+            return
+        edit = self.qiskit_edit
+        bars = (edit.verticalScrollBar(), edit.horizontalScrollBar())
+        positions = [bar.value() for bar in bars]
+        self._set_text(edit, qiskit_code(self.ctx))
+        self._highlight((edit,))
+        for bar, position in zip(bars, positions, strict=True):
+            bar.setValue(position)  # 只有種子那一行不同，正在看的地方不要跳回開頭
+
     # ── 選取的閘 ↔ 程式碼的那一行 ───────────────────────
     def _line_map(self, edit: QPlainTextEdit) -> dict[int, tuple[int, ...]] | None:
         """每個閘對應這份文字的哪幾行。QASM 一個閘一行；Qiskit 程式碼有條件的閘是兩行。"""
@@ -226,7 +245,12 @@ class CodePanel(QWidget):
         return None if mapping is None else {op_id: (line,) for op_id, line in mapping.items()}
 
     def highlight_selection(self) -> None:
-        """選中的閘，在兩份 QASM 裡把對應那一行標起來並捲到看得到的位置。"""
+        """選中的閘，在每一份程式碼裡把對應那一行標起來並捲到看得到的位置。"""
+        self._highlight(
+            (self.qasm_edit, self.qasm2_edit, self.qiskit_circuit_edit, self.qiskit_edit)
+        )
+
+    def _highlight(self, edits: tuple[QPlainTextEdit, ...]) -> None:
         theme = self.ctx.services.get("theme")
         color = (
             QColor(theme.tokens["color.accent-container"])
@@ -234,7 +258,7 @@ class CodePanel(QWidget):
             else QColor("#443366")
         )
         selected = self.ctx.selection.ids
-        for edit in (self.qasm_edit, self.qasm2_edit, self.qiskit_circuit_edit, self.qiskit_edit):
+        for edit in edits:
             extras = []
             mapping = self._line_map(edit) if selected else None
             first = None
@@ -318,10 +342,12 @@ class CodePanel(QWidget):
     def current_text(self) -> str:
         return self.tabs.currentWidget().toPlainText()  # type: ignore[union-attr]
 
-    def _sync_copy_button(self) -> None:
-        self.copy_button.setEnabled(
-            self.ctx.qiskit_ready or self.tabs.currentWidget() is self.qiskit_circuit_edit
-        )
+    def _sync_buttons(self, *_index: int) -> None:
+        current = self.tabs.currentWidget()
+        self.copy_button.setEnabled(self.ctx.qiskit_ready or current is self.qiskit_circuit_edit)
+        # 存的一定是完整腳本：看著 QASM 時擺出這顆按鈕，會以為存的是眼前那一份
+        self.save_button.setVisible(current is self.qiskit_edit)
+        self.save_button.setEnabled(self.ctx.qiskit_ready)
 
     def copy_current(self) -> None:
         if not self.copy_button.isEnabled():

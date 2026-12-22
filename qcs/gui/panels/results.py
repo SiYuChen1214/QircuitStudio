@@ -62,6 +62,7 @@ from qcs.gui.widgets.result_status import (
     status_row,
 )
 from qcs.gui.widgets.rounded_tip import hide_tip, show_tip
+from qcs.gui.widgets.run_record_view import RunRecordView
 from qcs.gui.widgets.step_banner import StepBanner
 from qcs.gui.widgets.view_glide import ViewGlide
 
@@ -261,7 +262,7 @@ class HistogramPanel(_ResultPanel):
         self._summary_text = ""
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        card = Card(object_name="HistogramCard")
+        card = self._card = Card(object_name="HistogramCard")
         outer.addWidget(card)
 
         controls = QHBoxLayout()
@@ -288,6 +289,10 @@ class HistogramPanel(_ResultPanel):
             box.toggled.connect(self._legend_toggled)
             controls.addWidget(box)
         controls.addStretch(1)
+        # 入門工作區沒有數值分頁，執行紀錄收在這裡：勾選才在圖的下方展開
+        self.record = RunRecordView(ctx, beginner_only=True)
+        self.record.refreshed.connect(self._fit_record)
+        controls.addWidget(self.record.toggle)
         # 第二層：摘要。放在控制列下面另起一行，控制列才不會擠到文字被截斷
         self.error_ratio = QLabel("")
         self.error_ratio.setObjectName("ErrorRatio")
@@ -310,10 +315,22 @@ class HistogramPanel(_ResultPanel):
         self.stack.addWidget(self.empty)
         self.stack.addWidget(self.figure)
         card.body.addWidget(host, 1)
+        card.body.addWidget(self.record)
         self._fade_target = host
         # 載入範本時，切到範本建議的基底（只是換顯示哪一頁，不動實驗設定）
         ctx.template_loaded.connect(self._on_template_loaded)
         self.refresh()
+
+    def _fit_record(self) -> None:
+        """展開執行紀錄時面板跟著長高，由外層捲動。圖的畫布沒有最小高度，不加高就會被紀錄擠扁。"""
+        extra = 0
+        if not self.record.isHidden():
+            extra = self.record.heightForWidth(self.width()) + self._card.body.spacing()
+        self.setMinimumHeight(self.MIN_HEIGHT + extra)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_record()  # 寬度變了，紀錄換行後的高度也會變
 
     def _on_template_loaded(self, _template_id: str, basis: str) -> None:
         if basis in ("Z", "X") and basis != self._basis:
@@ -355,6 +372,7 @@ class HistogramPanel(_ResultPanel):
             self.refresh()
 
     def refresh(self) -> None:
+        self.record.refresh()
         result = self.ctx.results.result
         if result is None:
             self.stack.setCurrentWidget(self.empty)
@@ -1093,6 +1111,10 @@ class NumbersPanel(_ResultPanel):
         footer.addWidget(copy)
         footer.addWidget(export)
         v.addLayout(footer)
+        # 放在按鈕列下面：1280×720 時面板不夠高，紀錄往下捲才看得到，原本的按鈕不會被推出去
+        self.record = RunRecordView(ctx)
+        v.addWidget(self.record.toggle)
+        v.addWidget(self.record)
         self.stack.addWidget(self.empty)
         self.stack.addWidget(content)
         self._content = content
@@ -1154,6 +1176,7 @@ class NumbersPanel(_ResultPanel):
         return out
 
     def refresh(self) -> None:
+        self.record.refresh()
         r = self.ctx.results.result
         if r is None:
             self.stack.setCurrentWidget(self.empty)

@@ -198,6 +198,17 @@ def info(env: Env) -> None:
     save(panel, "phase4-info.png")
 
 
+def run_record(env: Env) -> None:
+    """數值分頁下方的執行紀錄，以及程式碼面板的「另存 .py」。"""
+    env.ctx.run_command("ui.mode.research")
+    panel = float_panel(env, "results.numbers", (900, 620))
+    save(panel, "run-record.png")
+    code = float_panel(env, "code.view", (900, 560))
+    code.tabs.setCurrentWidget(code.qiskit_edit)
+    pump(env.app, 1.5)  # 等切換分頁的淡出結束，不然上一頁的字會殘留在圖裡
+    save(code, "code-script.png")
+
+
 def noise_panel_shot(env: Env) -> None:
     from qcs.core.model.experiment import NoiseRule
     from qcs.gui.panels import noise_panel
@@ -433,6 +444,7 @@ def step_optimize(env: Env) -> None:
 SHOTS: dict[str, Callable[[Env], None]] = {
     "advanced": advanced,
     "info": info,
+    "run_record": run_record,
     "noise": noise_panel_shot,
     "fake_backend": fake_backend,
     "mitigation": mitigation,

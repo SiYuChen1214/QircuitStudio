@@ -24,6 +24,7 @@ from qcs.core.model.circuit import CircuitModel
 from qcs.core.model.experiment import Experiment
 from qcs.core.noise import build_noise_model
 from qcs.core.sim.backends import DEFAULT_BACKEND, resolve_backend
+from qcs.core.sim.versions import runtime_versions
 
 if TYPE_CHECKING:
     from qiskit import QuantumCircuit
@@ -80,6 +81,9 @@ class SimResult:
     finished_at: float = 0.0  # 完成的時間（time.time()）
     backend: str = DEFAULT_BACKEND  # 取樣用的後端代號
     config_hash: str = ""  # 執行時「電路＋模擬設定」的雜湊，由執行端填入；和目前的雜湊不同就是過期
+    # 執行紀錄用（qcs.core.io.run_record）：實際執行的實驗設定（開隨機種子時，種子只有這裡有）與套件版本
+    experiment: Experiment | None = None
+    versions: dict[str, str] = field(default_factory=dict)
 
 
 def _exact_state(qc: QuantumCircuit) -> Statevector:
@@ -173,12 +177,14 @@ def run_simulation(
     qc_state = to_qiskit(model, for_state=True) if reason is None else None
     qc = qc_state if not model.uses_classical and qc_state is not None else to_qiskit(model)
     noise_model = build_noise_model(exp.noise)
+    # 各模擬方法內建的閘不同（MPS 法另外缺 CRX、CRY、CRZ）：沒換成矩陣閘的會被轉譯拆開、雜訊多套幾次
+    replace = aer_unsupported_gates(resolve_backend(exp.backend).aer_method)
 
     def circuit_for(basis: str, lowered: bool) -> Any:
         if explicit:
             full = to_qiskit(model, basis=basis)
-            return lower_for_noise(full) if lowered else full
-        return measured_circuit(lower_for_noise(qc) if lowered else qc, basis)
+            return lower_for_noise(full, replace) if lowered else full
+        return measured_circuit(lower_for_noise(qc, replace) if lowered else qc, basis)
 
     total = 1 + len(exp.bases) * (2 if noise_model is not None else 1) + (1 if noise_model else 0)
     done = 0
@@ -237,4 +243,6 @@ def run_simulation(
         depth=model.depth(),
         finished_at=time.time(),
         backend=exp.backend,
+        experiment=exp,
+        versions=runtime_versions(exp),
     )

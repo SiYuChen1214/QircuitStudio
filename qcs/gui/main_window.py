@@ -581,6 +581,7 @@ class MainWindow(QMainWindow):
         s["file_export_qasm3"] = lambda: self.files.export_qasm(3)
         s["file_export_qasm2"] = lambda: self.files.export_qasm(2)
         s["file_export_latex"] = self.files.export_latex
+        s["file_export_script"] = self.files.export_script
         s["export_format"] = self.files.export_format
         s["workspaces"] = self.workspaces
 

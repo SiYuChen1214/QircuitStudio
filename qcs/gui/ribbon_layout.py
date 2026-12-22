@@ -73,6 +73,7 @@ RIBBON_TABS: tuple[Tab, ...] = (
                             "file.export_qasm3",
                             "file.export_qasm2",
                             "file.export_latex",
+                            "file.export_script",
                             "export.figures",
                             "export.csv",
                             "transpile.export_csv",
@@ -221,7 +222,10 @@ RIBBON_TABS: tuple[Tab, ...] = (
                     *_large("export.figures", "export.csv"),
                 ),
             ),
-            Group("exports", _items("transpile.export_csv", "scan.export_csv", "numbers.copy")),
+            Group(
+                "exports",
+                _items("transpile.export_csv", "scan.export_csv", "numbers.copy", "record.copy"),
+            ),
         ),
     ),
     Tab(

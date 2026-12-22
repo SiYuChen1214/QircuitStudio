@@ -16,8 +16,10 @@ from qcs.app.commands import Command, CommandContext
 from qcs.app.panels import PanelSpec
 from qcs.app.paths import free_path
 from qcs.app.plugins import PluginAPI
+from qcs.app.run_record import result_rows
 from qcs.app.workspaces import REPORT_WORKSPACE
 from qcs.core.io.exports import numbers_rows, write_csv
+from qcs.core.io.run_record import record_text
 from qcs.gui.canvas.view import CircuitView
 from qcs.gui.corners import CANVAS_FRAME_MARGIN
 from qcs.gui.dialogs.export_dialog import ExportDialog
@@ -607,6 +609,14 @@ def register(api: PluginAPI) -> None:
             handler=_service(service), default_keys=keys, keywords=words,
         ))  # fmt: skip
     c.register(Command(
+        id="file.export_script", title_key="cmd.file.export_script", category="cat.file",
+        handler=_service("file_export_script"),
+        when=lambda ctx: ctx.app.qiskit_ready,  # 腳本要向 Aer 查支援的閘，Qiskit 載入完才產生得出來
+        keywords=(
+            "export", "save", "python", "script", "qiskit", "reproduce", "匯出", "另存", "腳本", "程式碼", "重現",
+        ),
+    ))  # fmt: skip
+    c.register(Command(
         id="file.quit", title_key="cmd.file.quit", category="cat.file",
         handler=_service("quit"), default_keys=("Ctrl+Q",),
         keywords=("quit", "exit", "結束", "離開", "關閉程式"),
@@ -806,6 +816,12 @@ def register(api: PluginAPI) -> None:
         handler=_copy_numbers,
         when=lambda ctx: ctx.app.results.result is not None,
         keywords=("copy", "numbers", "複製", "數值", "剪貼簿", "保真度"),
+    ))  # fmt: skip
+    c.register(Command(
+        id="record.copy", title_key="cmd.record.copy", category="cat.simulation",
+        handler=_copy(lambda app: record_text(result_rows(app))),
+        when=lambda ctx: (r := ctx.app.results.result) is not None and r.experiment is not None,
+        keywords=("copy", "record", "version", "seed", "reproduce", "複製", "執行紀錄", "版本", "種子", "重現"),
     ))  # fmt: skip
     for cid, fn, words in (
         ("noise.add_rule", "add_rule", ("rule", "add", "規則", "新增", "通道")),
