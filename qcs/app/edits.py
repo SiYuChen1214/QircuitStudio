@@ -20,7 +20,7 @@ from qcs.core.inspector.optimize import Hint, apply_hints
 from qcs.core.messages import lmsg
 from qcs.core.model import CircuitModel
 from qcs.core.model.circuit import MAX_QUBITS
-from qcs.core.model.layout import compute_columns
+from qcs.core.model.layout import compute_columns, needed_columns
 from qcs.core.model.registers import MAX_REGISTER_SIZE, validate_register_name
 from qcs.core.templates import TEMPLATES
 
@@ -393,13 +393,10 @@ class DeleteCustomGate(SnapshotEdit):
 
 def _normalize_columns(model: CircuitModel) -> None:
     """把「拿掉也不會改變排版」的欄位記憶拿掉，只留下真正刻意留空的。"""
-    target = compute_columns(model.operations)
-    for i, op in enumerate(model.operations):
-        if op.column == 0:
-            continue
-        model.operations[i] = replace(op, column=0)
-        if compute_columns(model.operations) != target:
-            model.operations[i] = op  # 拿掉會改變位置：這個記憶是必要的
+    model.operations = [
+        op if op.column == kept else replace(op, column=kept)
+        for op, kept in zip(model.operations, needed_columns(model.operations), strict=True)
+    ]
 
 
 class InsertColumn(SnapshotEdit):

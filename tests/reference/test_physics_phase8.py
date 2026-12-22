@@ -230,6 +230,37 @@ def test_invalid_model_load_is_atomic_and_recovery_restores_the_spec(ctx, paths)
     assert ctx.document.model.snapshot() == before
 
 
+def test_exact_dynamics_only_evolves_the_time_between_samples(monkeypatch):
+    """每個時間點都從 t = 0 重算的話，201 個點總共要走 100 倍的時間。"""
+    import scipy.sparse.linalg as sla
+
+    op = build_hamiltonian(HamiltonianSpec(qubits=4, J=0.8))
+    one = np.abs(1j * op.to_matrix()).sum(axis=0).max()
+    walked = []
+    real = sla.expm_multiply
+
+    def counted(matrix, state):
+        walked.append(abs(matrix).sum(axis=0).max() / one)
+        return real(matrix, state)
+
+    monkeypatch.setattr(sla, "expm_multiply", counted)
+    initial = Statevector.from_label("1000").data
+    states = list(evolution_states(op, initial, np.linspace(0, 5, 201)))
+    assert sum(walked) == pytest.approx(5.0)
+    np.testing.assert_allclose(states[-1], expm(-5j * op.to_matrix()) @ initial, atol=1e-12)
+
+
+def test_exact_dynamics_accepts_times_in_any_order():
+    op = build_hamiltonian(HamiltonianSpec(qubits=3, J=0.8))
+    initial = Statevector.from_label("100").data
+    times = [2.0, 0.0, 2.1, -1.5, -1.5, 0.1]
+    states = evolution_states(op, initial, times)
+    for t in times:
+        state = next(states)
+        np.testing.assert_allclose(state, expm(-1j * t * op.to_matrix()) @ initial, atol=1e-12)
+        state[:] = 0  # 拿到的人改了它，也不能影響下一個時間點
+
+
 @pytest.mark.parametrize("kind", ("scan", "entropy"))
 def test_service_bounds_sample_count_before_allocating(kind):
     from qcs.core.physics.service import ModelRequest, calculate

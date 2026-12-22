@@ -1143,6 +1143,13 @@ class NumbersPanel(_ResultPanel):
         """
         tr = self.ctx.tr
         out: dict[str, tuple[str, str]] = {}
+        exact_parity: dict[str, float] = {}
+        if r.statevector is not None:
+            exact_parity = {
+                basis: analytic_parity(r.statevector, basis)
+                for basis in ("Z", "X")
+                if basis in r.bases
+            }
         for key, basis in (("zz", "Z"), ("xx", "X"), ("odd", "Z")):
             br = r.bases.get(basis)
             if br is None:
@@ -1150,7 +1157,7 @@ class NumbersPanel(_ResultPanel):
             sampled = br.ideal_parity if key != "odd" else (1 - br.ideal_parity) / 2
             fmt = (lambda v: f"{v:.2%}") if key == "odd" else (lambda v: f"{v:+.3f}")
             if r.statevector is not None:
-                exact = analytic_parity(r.statevector, basis)
+                exact = exact_parity[basis]
                 exact = exact if key != "odd" else (1 - exact) / 2
                 out[key] = (
                     fmt(exact),

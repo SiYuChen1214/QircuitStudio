@@ -135,25 +135,59 @@ def append_pauli_rotation(
             qc.s(q)
 
 
-def append_trotter_step(
+def _commuting_run(terms: Sequence[tuple[str, tuple[int, ...], float]]) -> int:
+    """從頭開始有幾項彼此都對易。兩個 Pauli 字串在偶數個位置上「都不是 I 且不同」就對易。"""
+    group: list[tuple[int, int]] = []
+    any_x = any_z = 0
+    for count, (word, sites, _coeff) in enumerate(terms):
+        x = sum(1 << site for pauli, site in zip(word, sites, strict=True) if pauli != "Z")
+        z = sum(1 << site for pauli, site in zip(word, sites, strict=True) if pauli != "X")
+        overlaps = x & any_z or z & any_x  # 沒有就一定對易，不必逐項比
+        if overlaps and any(((x & b) ^ (z & a)).bit_count() % 2 for a, b in group):
+            return count
+        group.append((x, z))
+        any_x |= x
+        any_z |= z
+    return len(terms)
+
+
+def append_trotter_steps(
     qc: QuantumCircuit,
     terms: Sequence[tuple[str, tuple[int, ...], float]],
     dt: float,
+    steps: int,
     *,
     order: int = 2,
 ) -> None:
-    """施加一步一階 Lie–Trotter 或二階 Suzuki–Trotter 演化 exp(-i H dt)。"""
+    """施加 steps 步一階 Lie–Trotter 或二階 Suzuki–Trotter 演化，每步 exp(-i H dt)。
+
+    二階的一步是「正向半步＋反向半步」。頭尾是同一批彼此對易的項，所以上一步的尾和下一步的頭可以
+    合成整步，正中間的兩個半步也一樣。結果和逐項寫開完全相同，但兩位元閘少將近一半，
+    而 MPS 的時間幾乎都花在每個兩位元閘之後的 SVD。"""
+
+    def rotate(group, time: float) -> None:
+        for word, sites, coeff in group:
+            append_pauli_rotation(qc, word, sites, 2.0 * coeff * time)
+
     if dt == 0.0 or not terms:
         return
-    if order == 1:
-        for word, sites, coeff in terms:
-            append_pauli_rotation(qc, word, sites, 2.0 * coeff * dt)
+    first = _commuting_run(terms)
+    if first == len(terms):
+        rotate(terms, steps * dt)  # 全部對易：沒有 Trotter 誤差，一步就是精確的
         return
-    # 二階 Suzuki–Trotter：前向半步 + 反向半步
-    for word, sites, coeff in terms:
-        append_pauli_rotation(qc, word, sites, coeff * dt)
-    for word, sites, coeff in reversed(terms):
-        append_pauli_rotation(qc, word, sites, coeff * dt)
+    if order == 1:
+        for _ in range(steps):
+            rotate(terms, dt)
+        return
+    rest = terms[first:]
+    last = len(rest) - _commuting_run(rest[::-1])
+    head, middle, tail = terms[:first], rest[:last], rest[last:]
+    rotate(head, dt / 2)
+    for step in range(steps):
+        rotate(middle, dt / 2)
+        rotate(tail, dt)
+        rotate(middle[::-1], dt / 2)
+        rotate(head, dt if step < steps - 1 else dt / 2)
 
 
 def trotter_mps_circuit(
@@ -177,9 +211,7 @@ def trotter_mps_circuit(
     qc = QuantumCircuit(spec.qubits)
     _apply_initial(qc, checked_initial)
     if evolution_time != 0.0 and terms:
-        dt = evolution_time / steps
-        for _ in range(steps):
-            append_trotter_step(qc, terms, dt, order=order)
+        append_trotter_steps(qc, terms, evolution_time / steps, steps, order=order)
     return qc
 
 
@@ -313,9 +345,7 @@ def evolve_mps(
                 raise InterruptedError
             delta = float(target_t - prev_t)
             if delta > 0.0 and terms:
-                dt = delta / steps
-                for _ in range(steps):
-                    append_trotter_step(qc, terms, dt, order=options.trotter_order)
+                append_trotter_steps(qc, terms, delta / steps, steps, order=options.trotter_order)
             _save_snapshot(qc, s_idx, n, terms, Pauli)
             prev_t = float(target_t)
         data = sim.run(qc, shots=1).result().data(0)

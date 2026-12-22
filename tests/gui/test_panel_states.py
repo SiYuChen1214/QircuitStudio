@@ -286,3 +286,27 @@ def test_the_audit_really_looks_at_the_panels_and_catches_problems(gui) -> None:
     assert any("露出了技術文字" in p for p in found)
     planted.deleteLater()
     planted2.deleteLater()
+
+
+def test_the_numbers_panel_computes_each_exact_value_once(gui, qtbot, monkeypatch) -> None:
+    """⟨ZZ⟩ 與奇同位機率來自同一個期望值。位元多時這一步要掃過幾百萬個振幅，又在介面執行緒上。"""
+    from qcs.gui.panels import results
+
+    asked = []
+    real = results.analytic_parity
+    monkeypatch.setattr(
+        results, "analytic_parity", lambda state, basis: asked.append(basis) or real(state, basis)
+    )
+    gui.ctx.settings.set("sim.noise_enabled", False)
+    gui.ctx.document.execute(AddOperation("h", (0,)))
+    gui.ctx.document.execute(AddOperation("cx", (0, 1)))
+    assert gui.ctx.run_command("sim.run")
+    qtbot.waitUntil(
+        lambda: gui.ctx.results.result is not None and not gui.ctx.results.running, timeout=120000
+    )
+    raise_all_panels(gui)
+    panel = gui.window.docking.docks["results.numbers"].widget()
+    asked.clear()
+    panel.refresh()
+    assert sorted(asked) == ["X", "Z"]
+    assert panel.values["zz"].text() == "+1.000" and panel.values["odd"].text() == "0.00%"
