@@ -358,6 +358,7 @@
   "core.sim.truncation.01": "理想約 {ideal}",
   "core.sim.truncation.02": "理想約 {ideal}、含雜訊約 {noisy}",
   "core.sim.worker.01": "工作行程意外結束（可能是記憶體不足）",
+  "core.sim.worker.02": "工作行程算到一半當掉了（結束代碼 {code}）",
   "core.templates.library.01": "{name}要在 0～{v} 之間（{n} 個位元最多表示到 {v}）",
   "core.templates.library.02": "秘密字串",
   "core.templates.library.03": "秘密字串要在 1～{v} 之間（不能是 0）",
