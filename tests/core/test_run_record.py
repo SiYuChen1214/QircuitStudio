@@ -189,7 +189,7 @@ def mps_rows(
     *,
     qubits: int = 14,
     backend: str = MPS_BACKEND,
-    finished: float | None = 1.0,
+    finished: float | None = 1.8e9,  # 2027 年。1970 年初的時間在 Windows 換算不了，會丟 OSError
 ) -> dict[str, str]:
     record = RunRecord(Experiment(backend=backend), {}, qubits, 1, finished, mps_fidelity=fidelity)
     return dict(record_rows(record))
