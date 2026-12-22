@@ -12,10 +12,25 @@ MAX_VQE_QUBITS = 18
 MAX_VQE_DEPTH = 12
 
 
+def chain_pairs(qubits: int, periodic: bool) -> list[tuple[int, int]]:
+    """一維鏈上相鄰的位元對。兩個位元只有一條鍵，週期邊界不重複算。"""
+    pairs = [(q, q + 1) for q in range(qubits - 1)]
+    if periodic and qubits > 2:
+        pairs.append((qubits - 1, 0))
+    return pairs
+
+
 def make_ansatz(
-    kind: AnsatzKind, qubits: int = 4, depth: int = 2, *, periodic: bool = False
+    kind: AnsatzKind,
+    qubits: int = 4,
+    depth: int = 2,
+    *,
+    periodic: bool = False,
+    minus: bool = False,
 ) -> CircuitModel:
-    """產生開邊界或週期邊界的可編輯 HEA／橫場 Ising HVA。"""
+    """產生開邊界或週期邊界的可編輯 HEA／橫場 Ising HVA。
+
+    minus：HVA 從 |−…−⟩ 而不是 |+…+⟩ 出發。橫場反向（h < 0）時，它才是橫場項的基態。"""
     if (
         type(qubits) is not int
         or type(depth) is not int
@@ -26,9 +41,7 @@ def make_ansatz(
     if kind not in ("hea", "hva"):
         raise ValueError(lmsg("vqe.error.ansatz", kind=kind))
     model = CircuitModel(num_qubits=qubits)
-    pairs = [(q, q + 1) for q in range(qubits - 1)]
-    if periodic and qubits > 2:
-        pairs.append((qubits - 1, 0))
+    pairs = chain_pairs(qubits, periodic)
 
     def gate(name: str, *bits: int, angle: str | None = None) -> None:
         model.operations.append(model.new_operation(name, bits, (angle,) if angle else None))
@@ -43,6 +56,8 @@ def make_ansatz(
                 gate("cz", a, b)
     else:
         for q in range(qubits):
+            if minus:
+                gate("x", q)
             gate("h", q)
         for layer in range(depth):
             if pairs:

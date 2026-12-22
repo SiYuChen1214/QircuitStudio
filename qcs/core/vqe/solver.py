@@ -1,4 +1,9 @@
-"""以無抽樣期望值與多起點最佳化求變分基態。"""
+"""以無抽樣期望值與多起點最佳化求變分基態。
+
+L-BFGS-B 用解析梯度（`energy.py` 的伴隨法），一次評估就同時得到能量和整組梯度；
+COBYLA 不用梯度，每次評估只算能量。
+
+HVA 的第一個起點照絕熱演化排角度（`_annealing_start`），其餘起點由種子隨機產生。"""
 
 from __future__ import annotations
 
@@ -7,11 +12,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from qcs.core.convert import to_qiskit
 from qcs.core.messages import lmsg
-from qcs.core.vqe.ansatz import MAX_VQE_QUBITS, AnsatzKind, make_ansatz
+from qcs.core.vqe.ansatz import MAX_VQE_QUBITS, AnsatzKind, chain_pairs, make_ansatz
 
 if TYPE_CHECKING:
+    import numpy as np
     from qiskit.quantum_info import SparsePauliOp
 
     from qcs.core.physics.hamiltonian import HamiltonianSpec
@@ -56,16 +61,58 @@ class VqeResult:
     energy_difference: float | None = None  # 有符號 ΔE，不能從捨入後的絕對能量重算。
 
 
+# HVA 第一個起點每層的演化時間（以橫場、耦合中較大的為能量單位）。0.2～0.8 都找得到同樣低的能量，
+# 1.0 開始會掉進別的極小值（n = 2～8、1～5 層、h/J = 0.2～5 共 54 組實測）。
+ANNEALING_STEP = 0.6
+
+
+def _ising_part(operator: SparsePauliOp, pairs: list[tuple[int, int]]) -> tuple[float, float]:
+    """哈密頓量裡和 HVA 同形的部分：X 項與相鄰 ZZ 項的平均係數，以最大的係數為單位。"""
+    import numpy as np
+
+    coeffs = operator.coeffs.real / (np.max(np.abs(operator.coeffs.real)) or 1.0)
+    found: dict[tuple, float] = {}
+    for x, z, coeff in zip(operator.paulis.x, operator.paulis.z, coeffs, strict=True):
+        key = tuple(np.flatnonzero(x)), tuple(np.flatnonzero(z))
+        found[key] = found.get(key, 0.0) + float(coeff)
+    n = operator.num_qubits
+    field = math.fsum(found.get(((q,), ()), 0.0) for q in range(n)) / n
+    coupling = math.fsum(found.get(((), tuple(sorted(pair))), 0.0) for pair in pairs)
+    return field, coupling / max(1, len(pairs))
+
+
+def _annealing_start(
+    names: tuple[str, ...], depth: int, field: float, coupling: float
+) -> np.ndarray | None:
+    """HVA 的起點：橫場慢慢關掉、耦合慢慢打開，切成 depth 段。
+
+    起始態就是橫場項的基態，照絕熱定理慢慢過渡會停在整個哈密頓量的基態附近，最佳化只要再修一點。
+    隨機起點在同樣的額度下常卡在高一倍的局部極小。沒有橫場或沒有耦合時梯度剛好是零，不能用。"""
+    import numpy as np
+
+    if not field or not coupling:
+        return None
+    largest = max(abs(field), abs(coupling))
+    angles = {}
+    for layer in range(depth):
+        done = (layer + 0.5) / depth
+        angles[f"gamma_{layer}"] = 2 * ANNEALING_STEP * coupling / largest * done
+        angles[f"beta_{layer}"] = 2 * ANNEALING_STEP * field / largest * (1 - done)
+    return np.array([angles[name] for name in names])
+
+
 def run_vqe(
     request: VqeRequest,
     *,
     progress: Callable[[float, str], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
 ) -> VqeResult:
-    """以 Statevector 算期望值；每次呼叫目標函數都計入上限。"""
+    """以態向量算期望值；每次呼叫目標函數都計入上限。"""
     import numpy as np
-    from qiskit.quantum_info import SparsePauliOp, Statevector
+    from qiskit.quantum_info import SparsePauliOp
     from scipy.optimize import minimize
+
+    from qcs.core.vqe.energy import AnsatzEnergy, parameter_names
 
     def check_cancel() -> None:
         if cancelled is not None and cancelled():
@@ -98,11 +145,20 @@ def run_vqe(
     ):
         raise ValueError(lmsg("vqe.error.budget", starts=MAX_RESTARTS, count=MAX_EVALUATIONS))
 
-    model = make_ansatz(request.kind, operator.num_qubits, request.depth, periodic=request.periodic)
-    circuit = to_qiskit(model, for_state=True, symbolic=True)
-    params = tuple(circuit.parameters)
-    # 常數項不影響最佳參數。若連它一起微分，1e8*I + Z 的數值梯度
-    # 會被捨入成零；純量算符也不能因態的微小範數誤差而低於基態。
+    field, coupling = _ising_part(operator, chain_pairs(operator.num_qubits, request.periodic))
+    model = make_ansatz(
+        request.kind,
+        operator.num_qubits,
+        request.depth,
+        periodic=request.periodic,
+        minus=field > 0,
+    )
+    names = parameter_names(model)
+    first = (
+        _annealing_start(names, request.depth, field, coupling) if request.kind == "hva" else None
+    )
+    # 常數項不影響最佳參數。若連它一起算，1e8*I + Z 的能量變化會被捨入掉；
+    # 純量算符也不能因態的微小範數誤差而低於基態。
     active = np.any(operator.paulis.x | operator.paulis.z, axis=1)
     try:
         offset = math.fsum(float(c) for c in operator.coeffs.real[~active])
@@ -111,6 +167,8 @@ def run_vqe(
     varying = operator[active] if np.any(active) else None
     # 最佳化器的絕對容差不應隨物理能量單位而變；輸出與收斂圖仍保留原單位。
     scale = (float(np.max(np.abs(varying.coeffs.real))) or 1.0) if varying is not None else 1.0
+    target = AnsatzEnergy(model, varying) if varying is not None else None
+    uses_gradient = request.method == "L-BFGS-B"
     rng = np.random.default_rng(request.seed)
     best_energy = best_varying = math.inf
     best_params = None
@@ -120,7 +178,7 @@ def run_vqe(
     # 每次回報最佳值，避免大量通訊拖慢背景程序。
     tick = max(1, total // 100)
 
-    for _ in range(request.starts):
+    for start in range(request.starts):
         used = 0
 
         def objective(values):
@@ -129,10 +187,12 @@ def run_vqe(
             if used >= request.evaluations_per_start:
                 raise _BudgetExhausted
             used += 1
-            energy = 0.0
-            if varying is not None:
-                bound = circuit.assign_parameters(dict(zip(params, values, strict=True)))
-                energy = float(Statevector.from_instruction(bound).expectation_value(varying).real)
+            energy, gradient = 0.0, np.zeros(len(names))
+            if target is not None:
+                if uses_gradient:
+                    energy, gradient = target.energy_and_gradient(values)
+                else:
+                    energy = target.energy(values)
             value = offset + energy
             if not math.isfinite(value):
                 raise ValueError(lmsg("vqe.error.energy"))
@@ -142,16 +202,21 @@ def run_vqe(
             history.append(best_energy)
             if progress is not None and (len(history) == 1 or len(history) % tick == 0):
                 progress(min(0.95, 0.95 * len(history) / total), f"{len(history)},{best_energy!r}")
-            return energy / scale
+            return (energy / scale, gradient / scale) if uses_gradient else energy / scale
 
-        initial = rng.uniform(-math.pi, math.pi, len(params))
+        if start == 0 and first is not None:
+            initial = first
+        else:
+            initial = rng.uniform(-math.pi, math.pi, len(names))
         options = (
             {"maxfun": request.evaluations_per_start, "ftol": 1e-12, "gtol": 1e-8}
-            if request.method == "L-BFGS-B"
+            if uses_gradient
             else {"maxiter": request.evaluations_per_start, "tol": 1e-8}
         )
         try:
-            outcome = minimize(objective, initial, method=request.method, options=options)
+            outcome = minimize(
+                objective, initial, method=request.method, jac=uses_gradient, options=options
+            )
             converged += int(outcome.success)
         except _BudgetExhausted:
             pass
@@ -191,7 +256,7 @@ def run_vqe(
         exact,
         None if error is None else abs(error),
         relative,
-        tuple((p.name, float(v)) for p, v in zip(params, best_params, strict=True)),
+        tuple((name, float(v)) for name, v in zip(names, best_params, strict=True)),
         tuple(history),
         len(history),
         converged,
