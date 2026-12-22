@@ -48,7 +48,7 @@ Linux/macOS 上可試用 `QT_QPA_PLATFORM=offscreen python -m pytest -m gui -q`�
 - 新功能要附測試；和計算有關的，要有「本程式 vs Qiskit 原生」的對照。
 - 介面文字加進 `qcs/app/i18n/zh_TW.json` **和** `en.json`（鍵一樣）。
 - `qcs/core` 與 `qcs/app` 不可以 import Qt。
-- commit 訊息格式：`<類型>(<範圍>): <摘要>`（feat／fix／docs／test／refactor／chore）。
+- commit 標題直接寫繁體中文摘要，不加類型或範圍前綴（例如「加入 Bell 範本與作業雜訊設定」）。內文說明改動與原因。
 
 ## 授權
 
@@ -102,7 +102,7 @@ CI uses pytest-xdist across two GUI shards. Start with affected files locally an
 - Add tests for new features. For changes involving calculations, compare the results with native Qiskit.
 - Add UI strings to both `qcs/app/i18n/zh_TW.json` and `en.json` using the same keys.
 - Keep Qt imports out of `qcs/core` and `qcs/app`.
-- Use `<type>(<scope>): <summary>` for commit messages (feat, fix, docs, test, refactor, chore).
+- Write the commit title as a plain summary in Traditional Chinese, with no type or scope prefix. Explain the change and the reason in the body.
 
 ### License
 
