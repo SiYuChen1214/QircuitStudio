@@ -29,29 +29,26 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 - 註解和 docstring 用**繁體中文**，說明「為什麼」，不要重複程式碼本身已經說了的事。
 - 量子位元順序分兩層（`qcs/core/bitorder.py`）：
   - **內部**（模擬、計數、狀態向量、讀取錯誤修正、IBM 結果、外掛的取樣後端）依照 Qiskit 慣例（little-endian）：計數字串 `"q1q0"` 的最右邊是 q0。
-  - **介面**（圖表、表格、ket、Pauli 字串、斷點、斷言、匯出的 CSV）一律是最左邊是 q0（`|q0 q1 …⟩`）。只在顯示與讀取使用者輸入的地方用 `bitorder` 轉換，不要把介面順序存進內部資料。
+  - **介面**（圖表、表格、ket、Pauli 字串、斷點、斷言、匯出的 CSV）一律將 q0 放在最左邊（`|q0 q1 …⟩`）。只在顯示與讀取使用者輸入的地方用 `bitorder` 轉換，不要把介面順序存進內部資料。
   - 介面上顯示位元字串的地方，都要標明順序。
 - 錯誤訊息透過 `app.errors.explain()` 轉成白話（標題、原因、解法、技術細節收起）。
 
 ## 測試
 
-- 詳見 [下方的測試策略](#測試策略)。新功能一律附測試。和計算有關的功能，必須有「本程式 vs Qiskit 原生」的參考比對。
-- 計數比對：同電路、同 seed、同轉譯設定時，要求**完全相等**。
-- 介面測試用 pytest-qt，在無視窗模式（offscreen）執行；只測行為，不做像素比對。
+新功能要附測試，修正缺陷要盡量附能重現原問題的回歸案例。計算相關功能須與 Qiskit 原生結果比對，方法與適用條件見[測試策略](#測試策略)。介面自動測試以 pytest-qt 驗證行為，實際畫面另行驗收。
 
 ## Git
 
-- 主要分支：`main`。每個階段完成時 commit，訊息格式如下：
+- 主要分支為 `main`。修改前檢查分支、工作目錄與相關差異。保留其他人的未提交變更，僅暫存此次授權範圍內的內容。
+- 已獲提交授權時，提交前說明範圍並檢查暫存差異。標題直接寫繁體中文摘要，不加類型或範圍前綴。內文說明改動與原因，舊紀錄不重寫。
 
-  ```
-  <類型>(<範圍>): <繁體中文摘要>
+```text
+加入 Bell 範本與作業雜訊設定
 
-  <細節：做了什麼、為什麼>
-  ```
+讓使用者能用相同的電路和雜訊參數重現驗收結果。
+```
 
-  類型：`feat`（新功能）、`fix`（修正）、`docs`（文件）、`test`（測試）、`refactor`（重構）、`chore`（雜項）。
-  範例：`feat(core): 加入 Bell 範本與雜訊設定`
-- 不要 commit：`.venv/`、`output/`、`__pycache__/`、`build/`、`dist/`、任何 token。
+- 不提交 `.venv/`、`data/`、`output/`、`__pycache__/`、`build/`、`dist/`、私人設定、權杖或本機的 `CLAUDE.md`。推送和發佈需另有相應授權。
 
 ## 文件維護
 
@@ -67,7 +64,6 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 
 ## 測試策略
 
-> 狀態：規劃稿 v0.1（2026-11-19）。
 > 核心原則：**本程式的每一個數字，都要能和「直接用 Qiskit 寫」的結果對上。** 我們不自己寫模擬器，所以測試的重點在檢查「轉換和膠水」沒有出錯。
 
 ---
@@ -76,50 +72,49 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 
 | 層 | 資料夾 | 測什麼 | 需要 Qt？ | 速度 |
 | --- | --- | --- | --- | --- |
-| 單元測試 | `tests/core/`、`tests/app/` | 資料模型、算式解析、欄位排版、序列化、設定、命令、調色盤 | 否 | 快（全部 < 10 秒） |
+| 單元測試 | `tests/core/`、`tests/app/` | 資料模型、算式解析、欄位排版、序列化、設定、命令、調色盤 | 否 | 快 |
 | **參考比對** | `tests/reference/` | 本程式 vs Qiskit 原生：狀態向量、Operator、計數、雜訊 | 否 | 中 |
 | **驗收測試** | `tests/acceptance/` | 作業的 Bell 數值標準（ROADMAP 階段 1） | 否 | 中 |
-| 性質測試 | `tests/reference/test_roundtrip_*.py` | 用 hypothesis 隨機產生電路，檢查轉換往返 | 否 | 中～慢 |
+| 性質測試 | `tests/core/test_qasm_and_project.py`、`tests/app/test_edits.py` 等 | 用 hypothesis 隨機產生電路，檢查轉換往返 | 否 | 中～慢 |
 | 架構測試 | `tests/test_architecture.py` | core 和 app 不 import Qt；註冊表的一致性 | 否 | 快 |
 | 介面測試 | `tests/gui/` | pytest-qt，無視窗模式：拖放、命令面板、Undo、主題切換、工作區還原 | 是 | 中 |
 
-#### pytest 標記（marker）
+#### 環境與常用指令
 
-```toml
-# pyproject.toml
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-markers = [
-  "reference: 和 Qiskit 原生結果比對",
-  "acceptance: 作業驗收標準",
-  "slow: 執行較久的測試",
-  "gui: 需要 Qt 的測試",
-]
+在專案根目錄用 PowerShell 執行。採用 Python 3.12，執行與開發相依套件合併在 `requirements.txt`。僅在首次建置或套件需要同步時安裝。已存在的虛擬環境不需重建。
+
+```powershell
+if (-not (Test-Path -LiteralPath '.\.venv\Scripts\python.exe')) { py -3.12 -m venv .venv }
+$python = '.\.venv\Scripts\python.exe'
+& $python -m pip install -r requirements.txt
 ```
 
-#### 常用指令
+下表沿用上面的 `$python`。測試標記見 [pyproject.toml](../pyproject.toml)，慢測試與分片設定見 [tests/conftest.py](../tests/conftest.py)。在專用測試終端設定離屏環境，避免影響正常啟動的視窗。
 
-請先啟用 Python 3.12 的虛擬環境。
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+$env:QT_QPA_FONTDIR = 'C:/Windows/Fonts'
+$env:PYTHONIOENCODING = 'utf-8'
+```
 
 | 用途 | 指令 |
 | --- | --- |
-| 快速測試（不含 GUI） | `python -m pytest -m "not slow and not gui" -q` |
-| 入門模式與升級 | `python -m pytest -q tests/gui/test_ui_mode.py tests/gui/test_first_run.py tests/gui/test_gate_guidance.py tests/gui/test_beginner_results.py` |
-| 日常 GUI 測試（需 Qt） | `python -m pytest -m "gui and not slow" -q --durations=15` |
-| GUI 測試含記憶體長測 | `python -m pytest -m gui -q` |
-| 全部測試 | `python -m pytest` |
-| 只跑作業驗收 | `pytest -m acceptance -v` |
-| 只跑上次失敗的 | `pytest --lf` |
+| 格式檢查（不改檔） | `& $python -m ruff format --check .` |
+| 靜態檢查 | `& $python -m ruff check .` |
+| 快速測試 | `& $python -m pytest -m "not slow and not gui" -q` |
+| 入門模式與升級 | `& $python -m pytest -q tests/gui/test_ui_mode.py tests/gui/test_first_run.py tests/gui/test_gate_guidance.py tests/gui/test_beginner_results.py` |
+| GUI 常規測試 | `& $python -m pytest -m "gui and not slow" -q --durations=15` |
+| GUI 測試（含記憶體長測） | `& $python -m pytest -m gui -q` |
+| 參考比對與作業驗收 | `& $python -m pytest -m "reference or acceptance" -q` |
+| 完整測試（包含慢測試） | `& $python -m pytest` |
+| 上次失敗項目 | `& $python -m pytest --lf --lfnf=none` |
+| 打包後冒煙測試 | `& $python -m pytest -m packaged -v` |
+
+手動啟動請在未設定離屏的終端執行 `.\.venv\Scripts\python.exe main.py`，或使用 `tools\啟動.bat`。
 
 #### Windows 離屏測試的字型
 
-在 PowerShell 跑介面或整套測試前，先用與 CI 相同的設定。
-
-```powershell
-$env:QT_QPA_PLATFORM = "offscreen"
-$env:QT_QPA_FONTDIR = "C:/Windows/Fonts"
-```
-
+在 PowerShell 跑介面或整套測試前，請先套用上方的離屏與字型設定，與 CI 相同。
 Qt 的 offscreen 外掛透過 FreeType 載入字型。長時間測試累積許多字型後，可能用完 Windows C 執行階段預設的 512 條檔案串流；此時後備字型載入失敗，pytest-qt 會保留每一筆警告。「逐步檢視」反覆量表格欄寬時，這些記錄也會計入記憶體成長。
 
 `tests/gui/conftest.py` 僅在 Windows 的 offscreen 測試行程內把串流容量調至至少 2048。這不改系統設定、正式程式或 Windows 原生畫面測試，也不關閉警告擷取。記憶體測試仍逐項檢查 8 MiB、1,500 個物件、圖表座標軸和時間軸快取上限。
@@ -136,50 +131,20 @@ Qt 的 offscreen 外掛透過 FreeType 載入字型。長時間測試累積許�
 | 密度矩陣 | `np.allclose(ρ_ours, ρ_ref, atol=1e-10)` | 1e-10 |
 | **計數**（同 seed） | **完全相等**。同一個電路、同一個 seed、同樣的轉譯設定，Aer 必須給出同樣的計數 | 0 |
 | 取樣 vs 解析理論值 | 機率差的絕對值 | ±0.02（作業規定）|
-| 保真度（作業） | `round(F, 4) == 0.9578` | 定值 |
+| 保真度（作業） | 依驗收測試使用十進位 `ROUND_HALF_UP`，四位小數為 0.9578 | 定值 |
 
-**為什麼計數可以要求完全相等**：只要轉換正確，本程式送進 Aer 的電路就會和「手寫的 Qiskit 電路」一模一樣，加上 seed 也相同，取樣結果就該一字不差。只要有任何一個計數不同，就代表轉換多了、少了或換了某個閘，所以這是最嚴格、也最能抓錯的檢查。
+**計數完全相等的條件**
 
-> 注意：參考電路必須用和本程式相同的 `transpile(..., optimization_level=0)`。否則 Qiskit 的最佳化可能改變閘的組成，計數就會不同，但那不是本程式的錯。
+固定本機 Aer 版本、模擬方法、電路與測量順序、雜訊模型、shots、種子和轉譯設定。在這些條件一致的原生比對中要求計數完全相同。參考電路同樣使用 `optimization_level=0`。有差異時檢查上述條件、電路轉換和位元順序。真機取樣和不同隨機條件的實驗依統計容差驗證。
 
----
+### 3. 可執行的參考案例
 
-### 3. 參考比對的寫法（範例）
+- [原生比對](../tests/reference/test_vs_native_qiskit.py) 的 `test_bell_counts_match_native_qiskit_exactly` 手寫 Bell 電路與雜訊模型，分別對照 Z、X 基底的理想與含雜訊計數。避免兩邊共用待驗證的轉換函式。
+- [位元順序](../tests/core/test_bitorder.py) 驗證內部索引、顯示標籤和輸入的轉換。只看對稱 Bell 態可能漏掉順序錯誤。
+- [作業驗收](../tests/acceptance/test_bell_homework.py) 另驗證解析值、取樣誤差與四捨五入。
 
-```python
-# tests/reference/test_bell_reference.py（示意）
-import numpy as np
-import pytest
-from qiskit import QuantumCircuit, transpile
-from qiskit.quantum_info import Statevector
-from qiskit_aer import AerSimulator
-
-from qcs.core.templates import bell
-from qcs.core.convert import to_qiskit
-from qcs.core.sim import run_counts
-from qcs.core.noise import homework_profile, build
-
-@pytest.mark.reference
-@pytest.mark.parametrize("basis", ["Z", "X"])
-@pytest.mark.parametrize("noisy", [False, True])
-def test_bell_counts_match_native_qiskit(basis, noisy):
-    model, exp = bell.phi_plus(), bell.default_experiment(basis=basis)
-    profile = homework_profile() if noisy else None
-
-    # 本程式
-    ours = run_counts(model, exp, profile)
-
-    # Qiskit 原生，手寫同一個電路
-    ref = QuantumCircuit(2)
-    ref.h(0); ref.cx(0, 1)
-    if basis == "X":
-        ref.h([0, 1])
-    ref.measure_all()
-    sim = AerSimulator(noise_model=build(profile, model) if noisy else None)
-    native = sim.run(transpile(ref, sim, optimization_level=0),
-                     shots=4096, seed_simulator=42).result().get_counts()
-
-    assert ours == native               # 完全相同
+```powershell
+& $python -m pytest tests/reference/test_vs_native_qiskit.py tests/core/test_bitorder.py tests/acceptance/test_bell_homework.py -q
 ```
 
 ---
@@ -190,19 +155,19 @@ def test_bell_counts_match_native_qiskit(basis, noisy):
 
 | 測試 | 內容 | 期望 |
 | --- | --- | --- |
-| 四種 Bell 態的狀態向量 | |Φ⁺⟩、|Φ⁻⟩、|Ψ⁺⟩、|Ψ⁻⟩ 範本 vs 手寫 Qiskit | 狀態向量相等（1e-10） |
+| 四種 Bell 態的狀態向量 | \|Φ⁺⟩、\|Φ⁻⟩、\|Ψ⁺⟩、\|Ψ⁻⟩ 範本 vs 手寫 Qiskit | 狀態向量相等（1e-10） |
 | 理想計數 | Z、X 兩種基底 | 和原生 Qiskit 完全相同；\|Φ⁺⟩ 只出現 00、11 |
 | 含雜訊計數 | 作業雜訊，Z、X 兩種基底 | 和原生 Qiskit 完全相同 |
 | **作業驗收** | 見下表 | 見下表 |
 | 程式碼產生器 | 執行程式碼分頁產生的 Python | 印出的計數和本程式相同 |
 
-**作業驗收**（`tests/acceptance/test_homework_bell.py`，標記 `acceptance`）：
+**作業驗收**（`tests/acceptance/test_bell_homework.py`，標記 `acceptance`）：
 
 條件：p₁ = 0.01、p₂ = 0.05、e = 0.03、4096 shots、seed = 42。X 基底的 H 也套用雜訊。狀態向量和保真度取測量前、換基底前的狀態。
 
 | 量 | 期望值 | 容許誤差 | 理論依據 |
 | --- | --- | --- | --- |
-| 狀態向量 | [0.7071, 0, 0, 0.7071] | 1e-10 | H、CNOT |
+| 狀態向量 | [1, 0, 0, 1] / √2 | 1e-10 | H、CNOT |
 | 理想 P(00)、P(11)（Z、X 基底） | 0.5 | ±0.02 | |
 | 理想 P(01)、P(10) | 0 | 必須完全沒出現 | |
 | 雜訊 Z 基底 P(00) = P(11) | 0.45985 | ±0.02 | 密度矩陣解析解 |
@@ -242,15 +207,9 @@ def test_bell_counts_match_native_qiskit(basis, noisy):
 
 ---
 
-### 5. 性質測試（hypothesis）
+### 5. 性質測試（Hypothesis）
 
-```python
-@given(random_circuit_models(max_qubits=4, max_ops=20))
-def test_model_qiskit_roundtrip(model):
-    qc = to_qiskit(model, measure=False)
-    back = from_qiskit(qc)
-    assert Operator(to_qiskit(back, measure=False)).equiv(Operator(qc))
-```
+參考 [QASM 與專案檔測試](../tests/core/test_qasm_and_project.py) 和 [編輯操作測試](../tests/app/test_edits.py)。下表列出設計測試時可檢查的性質。涉及 Operator 等價的案例限於可表示為么正算符的電路。
 
 | 性質 | 內容 |
 | --- | --- |
@@ -269,7 +228,7 @@ def test_model_qiskit_roundtrip(model):
   - 靜態檢查：用 `ast` 掃描 `qcs/core/**` 和 `qcs/app/**`，不能出現 `PySide6`、`shiboken6`、`PySide6QtAds`。
   - 動態檢查：在子行程裡 `import qcs.core, qcs.app`，確認 `sys.modules` 裡沒有任何 Qt 模組。
 - **命令完整性**：選單和工具列上的每個項目，都對應到命令註冊表裡的 ID（第 3 階段）。
-- **i18n 完整性**：所有 `title_key` 和 `doc_key` 在 zh_TW 都有字串；第 6 階段加上 en。
+- **i18n 完整性**：所有 `title_key` 和 `doc_key` 在 zh_TW 與 en 都有字串，兩邊的鍵與參數一致。
 - **閘註冊表**：每個 GateSpec 都能建出電路、產生程式碼、匯出 QASM（不支援 QASM 的閘要明確標示）。
 - **外掛隔離**：載入一個故意在 `register()` 拋出例外的外掛，主程式照常啟動，該外掛顯示「載入失敗」。
 - **調色盤對比度**：隨機 50 個強調色 × 淺深兩種模式，所有「文字／背景」組合的 WCAG 對比度 ≥ 4.5。
@@ -296,22 +255,27 @@ def test_model_qiskit_roundtrip(model):
 
 ### 8. 什麼時候跑
 
-| 時機 | 跑什麼 |
-| --- | --- |
-| 開發中，每次改完一小段 | `python -m pytest -m "not slow and not gui" -q` |
-| 每次 commit 前 | `python -m pytest`（全部） |
-| 每個階段完成時 | `python -m pytest` 全部通過＋手動驗收清單（ROADMAP）＋截圖 |
-| 升級 Qiskit、Aer、PySide6、QtAds 之後 | `python -m pytest` 全部，特別看 `reference` 與 `gui` 有沒有失敗 |
+依照變更風險選擇測試，涉及多個範圍時合併驗證。作業驗收標準須持續維持，不能為了讓測試通過而刪減案例或放寬容差。
 
-**驗收測試從第 1 階段開始，之後每個階段都必須一直維持通過。**
+| 變更或時機 | 驗證內容 |
+| --- | --- |
+| 文件、註解 | 檢查相對連結、指令、檔名和相關文件測試 |
+| 小型修正 | 重現案例、相關單元測試與回歸測試 |
+| UI、主題、工作區 | 相關 GUI 行為測試與實際畫面驗收，記錄視窗尺寸、主題及模式 |
+| 核心運算、轉譯、位元順序 | 單元測試、原生參考比對、Bell 驗收及必要的非對稱電路 |
+| 效能、記憶體 | 同環境、同輸入的前後量測，註明樣本、單位、波動及功能回歸結果 |
+| 大型重構、階段交付、關鍵相依套件升級或發佈 | Ruff、完整 pytest 與相關手動驗收。大型重構或發佈另驗證打包產物，階段交付依路線圖示範 |
+| 程式碼提交前 | 核對暫存差異，跑 Ruff 及完整 pytest。純文件提交依文件列驗證 |
+
+**結果紀錄**　分開列出通過、失敗、跳過、未執行及中斷的項目。沒有打包產物時冒煙測試可能跳過，此時不得宣稱已驗證打包版。CI 的兩個分片合計僅涵蓋 `not slow`，不可等同完整測試。
 
 #### 全套測試要跑多久
 
-測試數量隨參數化與外掛變動，可用 `python -m pytest --collect-only -q` 查目前清單。要比較改動前後的耗時，兩次都固定 Python 版本、檔案清單、字型與行程數，記下測試數和 `--durations=40` 的輸出。單檔速度不能直接推算整條 CI。
+測試數量與執行時間以當次實測為準。數量隨參數化與外掛變動，可用 `& $python -m pytest --collect-only -q` 查目前清單。要比較改動前後的耗時，兩次都固定 Python 版本、檔案清單、字型與行程數，記下測試數和 `--durations=40` 的輸出。單檔速度不能直接推算整條 CI。
 
 - **同一台機器上一次只跑一組全套測試。** 同時跑好幾組，每組都會慢好幾倍，還會吃掉 Windows 的「提交記憶體」上限（RAM 加分頁檔；每個 Qiskit＋Qt 的行程都要預訂不少），嚴重時整個工作階段會當掉。
-- 平行跑（pytest-xdist）：**CI 有啟用**（`-n auto`，CI 機器是全新的虛擬機，沒有本機的提交記憶體問題），GUI 測試用 `--shard 1/2`、`--shard 2/2` 分給兩台機器同時跑（`tests/conftest.py`，依測試名稱的雜湊分，兩份合起來正好是全部），不含 GUI 的測試只在第 1 台跑。**本機預設不平行**；要用就加 `-n 2` 之類，先看「提交記憶體」還剩多少。平行時每個行程用自己的暫存資料夾（`tests/conftest.py`）。
-- 要找出現在最慢的測試：`pytest --durations=40`。
+- 平行跑（pytest-xdist）：**CI 有啟用**（`-n auto`，由 CI 執行環境決定行程數），GUI 測試用 `--shard 1/2`、`--shard 2/2` 分給兩台機器同時跑（`tests/conftest.py`，依測試名稱的雜湊分，兩份合計涵蓋非慢速 GUI 測試），不含 GUI 的測試只在第 1 台跑。**本機預設不平行**；要用就加 `-n 2` 之類，先看「提交記憶體」還剩多少。平行時每個行程用自己的暫存資料夾（`tests/conftest.py`）。
+- 要找出現在最慢的測試：`& $python -m pytest --durations=40`。
 
 #### 選擇 GUI 測試環境
 
@@ -324,16 +288,16 @@ def test_model_qiskit_roundtrip(model):
 
 正式啟動、離屏工具和打包版自測都用 `qcs.gui.early.prepare_application()`。先顯示啟動畫面，再由主執行緒第一次載入 Qiskit 與 `qiskit._accelerate`，之後才並行載入 Aer 與介面。Qiskit 2.6.2 在 Windows 若由短命的執行緒先載入，該執行緒退出後，後續模擬可能發生 `0xC0000005`。相關背景見 [mimalloc 的上游修正](https://github.com/microsoft/mimalloc/commit/b92c116b67d0)。
 
-修改啟動順序或套件版本後，跑 `python -m pytest tests/gui/test_early_start.py tests/app/test_smoke.py`。其中一項會在全新的行程追蹤原生模組第一次載入的位置，避免已經載入的模組讓錯誤通過。不能只靠固定輪數判斷有沒有重現。
+修改啟動順序或套件版本後，跑 `& $python -m pytest tests/gui/test_early_start.py tests/app/test_smoke.py`。其中一項會在全新的行程追蹤原生模組第一次載入的位置，避免已經載入的模組讓錯誤通過。不能只靠固定輪數判斷有沒有重現。
 
 #### 長時間穩定性與操作示範
 
-以下命令從專案根目錄執行。壓力測試預設跑 4 小時，每分鐘開始一輪，使用暫存設定與本機模擬。輸出檔必須尚未存在，可先用 `--minutes 2 --interval 5` 試跑。
+以下命令從專案根目錄執行，沿用上面的 `$python`。壓力測試預設跑 4 小時，每分鐘開始一輪，使用暫存設定與本機模擬。輸出檔必須尚未存在，可先用 `--minutes 2 --interval 5` 試跑。
 
 ```powershell
-python -m tools.stress_gui --minutes 240 --interval 60 --output gui-stress.csv
-python tools/screenshot_docs.py beginner
-python -m tools.record_bell
+& $python -m tools.stress_gui --minutes 240 --interval 60 --output gui-stress.csv
+& $python tools/screenshot_docs.py beginner
+& $python -m tools.record_bell
 ```
 
 每輪會切換主題與工作區、編輯並復原 Bell 電路、模擬、逐步播放、掃描雙位元雜訊與執行單位元 Z 的 VQE。測試核對復原副本、Bell 振幅與相對相位、取樣總數、掃描保真度與基態能量。發生例外或逾時就停止，保留先前的 CSV。
