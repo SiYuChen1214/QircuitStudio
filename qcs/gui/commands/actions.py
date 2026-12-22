@@ -35,6 +35,7 @@ class CommandActions:
         ctx.keymap.changed.connect(self.rebuild)
         ctx.document.changed.connect(lambda _rev: self.refresh_enabled())
         ctx.selection.changed.connect(self.refresh_enabled)
+        ctx.qiskit_ready_changed.connect(self.refresh_enabled)
         self.rebuild()
 
     def rebuild(self) -> None:

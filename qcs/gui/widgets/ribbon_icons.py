@@ -189,6 +189,10 @@ GLYPHS: dict[str, str] = {
     "trotter_circuit": '<path d="M2 7h3m6 0h11M2 17h11m6 0h3M16 7v7"/><rect x="5" y="4" width="6" height="6" rx="1"/><rect x="13" y="14" width="6" height="6" rx="1"/><circle cx="16" cy="7" r="1.3" fill="C"/>',
     "model_csv": '<path d="M10 18H3V4h14v5M3 9h14M3 14h7M8 4v14M16 12v9m-4-4 4 4 4-4"/>',
     "model_cancel": '<circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1" fill="C"/>',
+    # 另存腳本：折角的文件，裡面是命令列提示符號
+    "script": '<path d="M13 3H6v18h12V8zM13 3v5h5"/><path d="M8.5 12l2.5 2.5L8.5 17M12.5 17h3"/>',
+    # 執行紀錄：下緣撕開的收據
+    "record": '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8h5M9.5 12h5"/>',
     "dot": '<rect x="5" y="5" width="14" height="14" rx="3"/>',
 }
 
@@ -196,11 +200,13 @@ _BY_COMMAND: dict[str, str] = {
     "file.new": "new", "file.open": "open", "file.open_recent": "recent", "file.save": "save",
     "file.save_as": "save_as", "file.import_qasm": "import", "file.export_qasm3": "qasm3",
     "file.export_qasm2": "qasm2", "file.export_latex": "latex", "file.quit": "power",
+    "file.export_script": "script",
     "export.figures": "image", "export.csv": "table", "transpile.export_csv": "table_transpile",
     "scan.export_csv": "table_scan", "app.restart": "restart",
     "edit.undo": "undo", "edit.redo": "redo", "circuit.paste": "paste", "circuit.cut": "cut",
     "circuit.copy": "copy", "circuit.duplicate": "duplicate", "circuit.select_all": "select_all",
     "code.copy_qiskit": "code", "code.copy_qasm": "qasm", "numbers.copy": "list",
+    "record.copy": "record",
     "sim.run": "play", "sim.cancel": "stop",
     "template.browse": "library",
     "template.save_current": "bookmark",

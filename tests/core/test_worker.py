@@ -53,4 +53,6 @@ def test_simulation_in_process_matches_in_thread_exactly() -> None:
         assert remote.bases[basis].ideal_counts == local.bases[basis].ideal_counts
         assert remote.bases[basis].noisy_counts == local.bases[basis].noisy_counts
     assert remote.fidelity == pytest.approx(local.fidelity, abs=1e-12)
+    # 執行紀錄的內容也要跟著結果回來；掉了的話，畫面上的紀錄會無聲無息地消失
+    assert remote.experiment == request.experiment and remote.versions == local.versions != {}
     assert seen

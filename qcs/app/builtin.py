@@ -174,6 +174,12 @@ def _register_settings(api: PluginAPI) -> None:
         tags=("beginner", "amplitude", "complex", "statevector", "入門", "振幅", "複數", "態向量"),
     ))  # fmt: skip
     s.register(SettingSpec(
+        id="ui.beginner_record", type="bool", default=False,
+        title_key="setting.ui.beginner_record", description_key="setting.ui.beginner_record.desc",
+        section=SECTION_GENERAL, advanced=True,
+        tags=("beginner", "record", "version", "seed", "reproduce", "入門", "執行紀錄", "版本", "種子", "重現"),
+    ))  # fmt: skip
+    s.register(SettingSpec(
         id="ui.beginner_matrices", type="bool", default=False,
         title_key="setting.ui.beginner_matrices", description_key="setting.ui.beginner_matrices.desc",
         section=SECTION_GENERAL, advanced=True,
@@ -316,6 +322,12 @@ def _register_commands(api: PluginAPI) -> None:
         handler=_toggle_setting("ui.beginner_amplitudes"), in_menu=False,
         when=lambda ctx: ctx.app.settings.get("ui.mode") == "beginner",
         keywords=("statevector", "amplitude", "complex", "振幅", "複數", "入門"),
+    ))  # fmt: skip
+    c.register(Command(
+        id="view.toggle_run_record", title_key="cmd.view.toggle_run_record", category="cat.view",
+        handler=_toggle_setting("ui.beginner_record"), in_menu=False,
+        when=lambda ctx: ctx.app.settings.get("ui.mode") == "beginner",
+        keywords=("record", "version", "seed", "執行紀錄", "版本", "種子", "入門"),
     ))  # fmt: skip
     c.register(Command(
         id="view.toggle_gate_matrices", title_key="cmd.view.toggle_gate_matrices", category="cat.view",
