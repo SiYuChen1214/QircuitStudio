@@ -11,7 +11,9 @@ import sys
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton
+from shiboken6 import isValid
 
 from qcs.app import secrets
 from qcs.app.edits import AddOperation
@@ -550,3 +552,169 @@ def test_the_real_device_confirmation_is_a_hold_and_keeps_the_qpu_warning(
     panel.demo.setChecked(True)
     seen.clear()
     assert panel.confirm_submit() is True and seen == []  # 示範模式不需要確認
+
+
+# ── 排隊中的工作：網路不穩、某一筆失效時也要能繼續更新 ─────────────────────
+def _queue_job(gui, panel, qtbot, monkeypatch) -> None:
+    bell(gui)
+    panel.load_backends()
+    wait_idle(panel, qtbot)
+    pick_backend(panel, "ibm_calm")
+    monkeypatch.setattr(panel, "confirm_submit", lambda: True)
+    panel.submit()
+    wait_idle(panel, qtbot)
+
+
+def test_polling_goes_on_after_a_failed_update(real_mode, qtbot, monkeypatch) -> None:
+    """真機排隊可能要幾小時，途中網路斷一下很正常：下次還要再問，不能從此不更新。"""
+    from ibm_quantum.client import IBMError
+
+    gui, panel, calls = real_mode
+    _queue_job(gui, panel, qtbot, monkeypatch)
+    client = ScriptedClient(calls)
+
+    def offline(_job_id):
+        raise IBMError("network is down")
+
+    client.status = offline
+    _use(panel, client)
+    panel._timer.stop()  # 時間到了，計時器（單次）已經停下
+    panel._poll()
+    wait_idle(panel, qtbot)
+    assert "network is down" in panel.note.text()
+    assert panel._timer.isActive()
+
+
+def test_polling_goes_on_when_the_panel_was_busy(real_mode, qtbot, monkeypatch) -> None:
+    gui, panel, _calls = real_mode
+    _queue_job(gui, panel, qtbot, monkeypatch)
+    panel._timer.stop()
+    panel._busy = 1  # 時間到的時候剛好在載入後端清單
+    panel._poll()
+    panel._busy = 0
+    assert panel._timer.isActive()
+
+
+def test_one_lost_job_does_not_block_the_others(real_mode, qtbot) -> None:
+    """換了帳號、或伺服器上已經沒有的工作：問不到它，其他工作仍要更新。"""
+    from ibm_quantum.client import JobState
+    from ibm_quantum.store import JobRecord
+
+    _gui, panel, calls = real_mode
+    module = sys.modules[type(panel).__module__]  # 錯誤的類別要用外掛自己載入的那一份
+    for job_id in ("lost", "good"):
+        panel.store.add(JobRecord(job_id, "ibm_calm", 1000, 1, 0.0))
+    client = ScriptedClient(calls)
+
+    def status(job_id):
+        if job_id == "lost":
+            raise module.IBMError("job not found")
+        return JobState("DONE")
+
+    client.status = status
+    _use(panel, client)
+    panel.refresh()
+    wait_idle(panel, qtbot)
+    assert panel.store.get("good").status == "DONE" and panel.store.get("good").counts
+    assert panel.store.get("lost").status == "QUEUED"
+    assert "job not found" in panel.note.text()  # 還是要說出哪裡有問題
+
+
+def test_a_damaged_job_history_is_explained(gui, paths, monkeypatch) -> None:
+    """紀錄檔壞了會改名備份、從空白開始：要告訴使用者，不然看起來像紀錄自己不見了。"""
+    monkeypatch.setitem(sys.modules, "keyring", FakeKeyring())
+    (paths.data / "ibm_jobs.json").write_text("{壞掉了", encoding="utf-8")
+    shutil.copytree(ROOT / "plugins" / "ibm_quantum", paths.builtin_plugins_dir / "ibm_quantum")
+    gui.ctx.plugins.discover()
+    assert gui.ctx.plugins.enable(PLUGIN).status == "enabled"
+    panel = panel_of(gui)
+    assert "ibm_jobs.broken-" in panel.note.text()
+    assert panel.note.property("qcsRole") == "warning"
+    gui.ctx.plugins.disable(PLUGIN)
+
+
+def test_backends_of_the_other_mode_are_not_listed(real_mode, qtbot) -> None:
+    """載入到一半切到示範模式：真機的清單晚到了也不能放進來。"""
+    from ibm_quantum.client import BackendInfo
+
+    _gui, panel, calls = real_mode
+    _use(panel, _FailingClient(calls, backends=[BackendInfo("ibm_calm", 156, 2)], delay=0.3))
+    panel.load_backends()
+    panel.demo.setChecked(True)
+    wait_idle(panel, qtbot)
+    assert panel.backend.count() == 0
+
+
+def test_a_job_without_a_result_does_not_show_the_chart_of_another_job(real_mode, qtbot) -> None:
+    from ibm_quantum.store import JobRecord
+
+    gui, panel, _calls = real_mode
+    bell(gui)
+    snapshot = gui.ctx.document.model.snapshot()
+    done = JobRecord("done", "ibm_calm", 100, 1, 0.0, "DONE", circuit=snapshot)
+    done.counts = {"00": 50, "11": 50}
+    panel.store.add(done)
+    panel.store.add(JobRecord("waiting", "ibm_calm", 100, 1, 1.0, circuit=snapshot))
+    panel._fill_table(select="done")
+    qtbot.waitUntil(lambda: panel.figure.figure is not None and not panel.busy, timeout=60000)
+    assert panel.figure.isVisible()
+    panel._fill_table(select="waiting")
+    assert not panel.figure.isVisible()
+    panel._fill_table(select="done")  # 選回來：圖還在
+    qtbot.waitUntil(panel.figure.isVisible, timeout=60000)
+
+
+def test_turning_the_plugin_off_while_it_is_loading_is_quiet(ibm_gui, qtbot) -> None:
+    """載入到一半停用外掛：面板已經沒有了，晚到的結果直接丟掉，不能跳出錯誤視窗。"""
+    gui, _keyring = ibm_gui
+    panel = panel_of(gui)
+    module = sys.modules[type(panel).__module__]
+    _use(panel, _FailingClient([], backends=[], delay=0.4))
+    panel.load_backends()
+    gui.ctx.plugins.disable(PLUGIN)
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not isValid(panel)
+    qtbot.waitUntil(lambda: not module._TASKS, timeout=10000)  # 沒接住的例外由 pytest-qt 回報
+
+
+def test_updating_the_status_does_not_redraw_the_same_comparison(real_mode, qtbot) -> None:
+    """每次輪詢都重算、重畫同一張圖的話，圖會一直閃。"""
+    from ibm_quantum.store import JobRecord
+
+    gui, panel, _calls = real_mode
+    bell(gui)
+    done = JobRecord("done", "ibm_calm", 100, 1, 0.0, "DONE")
+    done.circuit = gui.ctx.document.model.snapshot()
+    done.counts = {"00": 50, "11": 50}
+    panel.store.add(done)
+    panel.store.add(JobRecord("waiting", "ibm_calm", 100, 1, 1.0))
+    panel._fill_table(select="done")
+    qtbot.waitUntil(lambda: panel.figure.figure is not None and not panel.busy, timeout=60000)
+    figure = panel.figure.figure
+    assert panel.refresh()
+    wait_idle(panel, qtbot)
+    assert panel.store.get("waiting").status == "RUNNING"
+    assert panel.figure.figure is figure
+    gui.theme.changed.emit(gui.theme.tokens)  # 換主題：顏色變了，這時才要重畫
+    assert panel.figure.figure is not figure
+
+
+def test_a_circuit_too_big_to_simulate_still_shows_the_hardware_result(
+    real_mode, qtbot, monkeypatch
+) -> None:
+    """真機可以跑 30 個位元，這台電腦的記憶體不一定夠算理想模擬：只顯示真機的結果，不要硬算。"""
+    from ibm_quantum.store import JobRecord
+
+    _gui, panel, _calls = real_mode
+    module = sys.modules[type(panel).__module__]
+    ran: list[str] = []
+    monkeypatch.setattr(module.compare, "available_memory", lambda: 1024)
+    monkeypatch.setattr(module.compare, "run_simulation", lambda *_a: ran.append("simulated"))
+    big = JobRecord("big", "ibm_calm", 100, 1, 0.0, "DONE")
+    big.circuit = {"num_qubits": 30, "operations": [], "next_id": 1, "variables": {}}
+    big.counts = {"0" * 30: 100}
+    panel.store.add(big)
+    panel.show_noise.setChecked(True)
+    panel._fill_table(select="big")
+    qtbot.waitUntil(panel.figure.isVisible, timeout=60000)
+    assert ran == [] and "30" in panel.result_note.text()
