@@ -13,7 +13,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from qcs.app.settings import write_json
@@ -145,7 +145,8 @@ class UserWorkspace:
 
 def slugify(name: str) -> str:
     slug = _BAD_CHARS.sub("", name).strip().strip(".")
-    if not slug or slug.lower() in ("last", "con", "nul", "prn", "aux"):
+    # CON、COM1 這類裝置名稱在 Windows 上不管副檔名都不是檔案：寫得進去，但檔案不會出現
+    if not slug or slug.lower() == "last" or PureWindowsPath(f"{slug}.json").is_reserved():
         raise ValueError(lmsg("app.workspaces.01"))
     return slug[:60]
 

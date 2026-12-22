@@ -289,6 +289,48 @@ def test_qasm3_roundtrip_keeps_measure_reset_barrier_and_condition() -> None:
     assert simulate(back).bases["Z"].ideal_counts == simulate(model).bases["Z"].ideal_counts
 
 
+def test_qasm3_roundtrip_keeps_a_conditional_reset() -> None:
+    model = build(2, [("h", (0,)), ("x", (1,)), ("measure", (0,)),
+                      ("reset", (1,), {"condition": (0, 1)}), ("measure", (1,))])  # fmt: skip
+    back = from_qasm(to_qasm3(model)).model
+    sig = [(o.gate, o.qubits, o.clbits, o.condition) for o in back.operations]
+    assert sig == [(o.gate, o.qubits, o.clbits, o.condition) for o in model.operations]
+
+
+@pytest.mark.parametrize("kind", ["composite", "matrix"])
+def test_qasm3_export_of_a_conditional_custom_gate_can_be_read_back(kind) -> None:
+    """自訂閘匯出時會拆成基本閘；放在條件裡也要拆，不然自己匯出的檔案自己讀不回來。"""
+    model = build(3, [("h", (0,)), ("measure", (0,))])
+    if kind == "composite":
+        ops = [
+            {"gate": "h", "qubits": [0], "params": []},
+            {"gate": "cx", "qubits": [0, 1], "params": []},
+        ]
+        model.definitions["mine"] = {"kind": "composite", "num_qubits": 2, "operations": ops}
+    else:
+        bell = Operator.from_circuit(_bell_circuit()).data
+        rows = [[[z.real, z.imag] for z in row] for row in bell]
+        model.definitions["mine"] = {"kind": "matrix", "num_qubits": 2, "matrix": rows}
+    model.operations.append(model.new_operation("custom:mine", (1, 2), None, condition=(0, 1)))
+    model.operations += [model.new_operation("measure", (q,), None, clbits=(q,)) for q in (1, 2)]
+
+    back = from_qasm(to_qasm3(model)).model
+
+    assert all(o.condition == (0, 1) for o in back.operations[2:-2])
+    # 000 有 1/2（條件不成立），100 與 111 各 1/4（介面順序；內部字串是反過來的）
+    counts = simulate(back, shots=4000).bases["Z"].ideal_counts
+    assert set(counts) == {"000", "001", "111"}
+    assert counts["000"] == pytest.approx(2000, abs=250)
+    assert counts["001"] == pytest.approx(1000, abs=200)
+
+
+def _bell_circuit() -> QuantumCircuit:
+    qc = QuantumCircuit(2)
+    qc.h(0)
+    qc.cx(0, 1)
+    return qc
+
+
 def test_qasm2_roundtrip_works_without_conditions() -> None:
     model = build(2, [("h", (0,)), ("cx", (0, 1)), ("barrier", (0, 1)), ("measure", (0,)),
                       ("measure", (1,)), ("reset", (0,))])  # fmt: skip
@@ -322,6 +364,18 @@ def test_mcx_with_many_controls_roundtrips_through_qasm3() -> None:
     assert [o.gate for o in back.operations] == ["mcx"]
     assert len(back.operations[0].qubits) == 6
     assert np.allclose(Operator(to_qiskit(back)).data, Operator(to_qiskit(model)).data)
+
+
+@pytest.mark.parametrize("export", [to_qasm2, to_qasm3])
+def test_mcx_gates_of_different_sizes_can_be_read_back(export) -> None:
+    """QASM 的 gate 名稱不分位元數：大小不同的 mcx 要各有名稱，否則第二個會變成讀不回來的 mcx_0。"""
+    model = build(6, [("c3x", (0, 1, 2, 3)), ("mcx", (0, 1, 2, 3, 4)), ("mcx", (5, 4, 3, 2, 1, 0))])
+    text = export(model)
+    back = from_qasm(text).model
+    assert [(o.gate, o.qubits) for o in back.operations] == [
+        (o.gate, o.qubits) for o in model.operations
+    ]
+    assert text == export(model)  # 名稱不能帶記憶體位址，同一個電路每次匯出都一樣
 
 
 # ── 產生的程式碼：可以獨立執行，數字和程式內完全相同 ──

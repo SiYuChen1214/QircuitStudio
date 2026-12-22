@@ -62,7 +62,7 @@ from qcs.core.noise.profile_io import NoiseFormatError, rules_from_list, rules_t
 from qcs.gui.metrics import NOISE_QUICK_SLIDER_MIN_WIDTH
 from qcs.gui.widgets import hold_confirm
 from qcs.gui.widgets.cards import Card
-from qcs.gui.widgets.field_state import set_field_state
+from qcs.gui.widgets.field_state import set_field_state, show_value
 from qcs.gui.widgets.flow_layout import FlowLayout
 from qcs.gui.widgets.inline_notice import InlineNotice
 from qcs.gui.widgets.notch_slider import NotchSlider
@@ -563,13 +563,6 @@ def _symbol_markup(text: str) -> str:
     return "".join(out)
 
 
-def _show_spin(spin: QDoubleSpinBox, value: float) -> None:
-    """拖動滑桿中：只換數字框顯示的值，不觸發它的 valueChanged（那會寫進設定）。"""
-    spin.blockSignals(True)
-    spin.setValue(round(value, 6))
-    spin.blockSignals(False)
-
-
 def _fit_probability_slider(slider: NotchSlider, value: float) -> None:
     """機率的滑桿：一般的雜訊很小，範圍 0～0.2、每 0.01 一格；值超過 0.2 就放大到 0～1、每 0.1 一格。"""
     if value <= 0.2 + 1e-9:
@@ -685,7 +678,7 @@ class NoisePanel(QWidget):
             slider.setMinimumWidth(NOISE_QUICK_SLIDER_MIN_WIDTH)
             _fit_probability_slider(slider, spin.value())
             # 拖動中只更新旁邊的數字；放開才寫進設定（設定一改，結果就算過期、介面重畫）
-            slider.previewed.connect(lambda v, sp=spin: _show_spin(sp, v))
+            slider.previewed.connect(lambda v, sp=spin: show_value(sp, v))
             slider.committed.connect(lambda v, k=key: ctx.settings.set(f"sim.{k}", round(v, 6)))
             slider.setAccessibleName(tr(label))
             self.quick_sliders[key] = slider
@@ -870,9 +863,7 @@ class NoisePanel(QWidget):
         # 模擬。欄位變灰、標上 inactive（螢幕閱讀器念得到原因），上面的說明改成醒目的說明框
         reason = tr("noise.quick.inactive", name=name) if using_backend else ""
         for key, spin in self.quick_spins.items():
-            spin.blockSignals(True)
-            spin.setValue(float(s.get(f"sim.{key}")))
-            spin.blockSignals(False)
+            show_value(spin, float(s.get(f"sim.{key}")))
             spin.setEnabled(not using_backend)
             set_field_state(spin, "inactive" if using_backend else None, reason)
             slider = self.quick_sliders[key]

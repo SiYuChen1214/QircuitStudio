@@ -345,3 +345,11 @@ def test_chart_frame_is_a_hairline_in_standard_themes_and_text_colored_in_high_c
     for mode in ("dark", "light"):
         t = build_tokens(mode, contrast="high")
         assert t["color.frame"] == t["color.text"], mode
+
+
+def test_a_theme_saved_by_notepad_with_a_byte_order_mark_opens(tmp_path) -> None:
+    from qcs.app.style.themes import read_theme_file
+
+    path = tmp_path / "mine.json"
+    path.write_text(json.dumps({"base": "dark", "title": "我的主題"}), encoding="utf-8-sig")
+    assert read_theme_file(path).title == "我的主題"

@@ -163,6 +163,7 @@
   "core.convert.from_qiskit.09": "These instructions are not supported yet: {listed}",
   "core.convert.from_qiskit.10": "The circuit uses the parameters {listed}, but the QASM has no values for them, so they were set to {IMPORTED_VARIABLE_DEFAULT:g} for now (existing parameters with the same name keep their values); set them in Gate properties",
   "core.convert.from_qiskit.11": "The circuit has a global phase, which was ignored on import; it does not affect measurement results",
+  "core.convert.from_qiskit.12": "This QASM defines its own “{name}”, which differs from the built-in gate of the same name. Rename it, or write it out with basic gates",
   "core.convert.to_qiskit.01": "There is no such gate: {gate}",
   "core.convert.to_qiskit.02": "Unsupported measurement basis: {basis}",
   "core.expr.01": "In LaTeX, \\frac and \\sqrt must be followed by {…}, for example \\frac{\\pi}{4}",

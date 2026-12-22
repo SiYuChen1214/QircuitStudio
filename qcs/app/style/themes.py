@@ -244,7 +244,7 @@ def read_theme_file(path: Path) -> ThemeSpec:
     if is_theme_redirect(path.parent) or is_theme_redirect(path):
         raise ThemeError(lmsg("app.style.themes.redirect", name=path.name))
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))  # 記事本存的檔可能帶 BOM
     except OSError as exc:
         raise ThemeError(lmsg("app.noise_profiles.02", exc=exc)) from exc
     except ValueError as exc:

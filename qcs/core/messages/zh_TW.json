@@ -163,6 +163,7 @@
   "core.convert.from_qiskit.09": "目前還不支援這些指令：{listed}",
   "core.convert.from_qiskit.10": "電路用到參數 {listed}，QASM 沒有它們的數值，已先設為 {IMPORTED_VARIABLE_DEFAULT:g}（已經存在的同名參數維持原值）；請在「閘屬性」裡設定",
   "core.convert.from_qiskit.11": "電路有全域相位（global phase），匯入時已忽略；它不影響測量結果",
+  "core.convert.from_qiskit.12": "這份 QASM 自己定義了「{name}」，內容和內建的同名閘不同。請把它改成別的名稱，或直接寫成基本閘",
   "core.convert.to_qiskit.01": "沒有這個閘：{gate}",
   "core.convert.to_qiskit.02": "不支援的測量基底：{basis}",
   "core.expr.01": "LaTeX 的 \\frac、\\sqrt 後面要接 {…}，例如 \\frac{\\pi}{4}",

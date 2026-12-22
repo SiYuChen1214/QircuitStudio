@@ -227,6 +227,37 @@ def test_pretty_display_is_compact() -> None:
     assert pretty("sqrt(2)") == "sqrt(2)"
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("2π/3", 2 * math.pi / 3),
+        ("-3pi/4", -3 * math.pi / 4),
+        ("0.5π", math.pi / 2),
+        ("1e-3π", 1e-3 * math.pi),
+        ("2theta", 1.0),
+        ("2(theta+1)", 3.0),
+        ("(1+1)π", 2 * math.pi),
+        ("2sqrt(4)", 4.0),
+    ],
+)
+def test_the_multiplication_sign_can_be_omitted_without_latex(text, expected) -> None:
+    """閘上面顯示的就是「2π/3」；照著打進輸入框也要讀得懂。"""
+    assert evaluate(text, {"theta": 0.5}) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("text", ["2*pi/3", "-3*pi/4", "2*theta1", "theta1*phi", "2*(theta1+pi)"])
+def test_the_text_shown_on_a_gate_can_be_typed_back(text) -> None:
+    from qcs.core.expr import pretty
+
+    values = {"theta1": 0.7, "phi": 0.3}
+    assert evaluate(pretty(text), values) == pytest.approx(evaluate(text, values))
+
+
+@pytest.mark.parametrize("text", ["theta1a*2", r"\frac{theta1a}{0.5}"])
+def test_a_digit_inside_a_name_does_not_split_the_name(text) -> None:
+    assert evaluate(text, {"theta1a": 3.0}) == pytest.approx(6.0)
+
+
 def test_latex_param_generates_plain_python_in_code_and_matches_circuit() -> None:
     model = CircuitModel(num_qubits=1)
     model.operations.append(model.new_operation("rx", (0,), (r"\frac{\pi}{4}",)))

@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from typing import Literal
 
-from PySide6.QtWidgets import QAbstractSpinBox, QWidget
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtWidgets import QAbstractSpinBox, QDoubleSpinBox, QSpinBox, QWidget
 
 FieldState = Literal["invalid", "inactive"]
 STATE_PROPERTY = "qcsState"
@@ -62,6 +63,19 @@ def set_field_state(widget: QWidget, state: FieldState | None, reason: str = "")
         widget.setAccessibleDescription(reason)
     widget.setProperty(STATE_PROPERTY, state)
     repolish(widget)
+
+
+def show_value(spin: QSpinBox | QDoubleSpinBox, value: float) -> None:
+    """把設定的值顯示在數字框，不觸發 valueChanged。
+
+    值一樣就不碰。使用者每打一個字，設定就跟著改、再通知欄位更新；這時重寫文字會補零、加上千分位的
+    逗號，游標卻留在原來的位置，下一個字就插錯地方（shots 打 12345 變成 12354，p₂ 打不出 0.015）。
+    """
+    if isinstance(spin, QDoubleSpinBox):
+        value = round(value, spin.decimals())
+    if spin.value() != value:
+        with QSignalBlocker(spin):
+            spin.setValue(value)
 
 
 def set_spin_hover(spin: QAbstractSpinBox, hovered: bool) -> None:

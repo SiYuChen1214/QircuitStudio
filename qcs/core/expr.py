@@ -71,6 +71,12 @@ GREEK = {
     "omega": "omega",
 }
 _SPACING = frozenset(",;:! ")
+# 省略的乘號：數字或右括號後面直接接名稱或左括號，例如 2π/3、2(theta+pi)、(1+1)π。
+# 數字前面不能是名稱的一部分（theta1a 是一個名稱，不是 theta1 乘 a）；
+# 科學記號 1e-3、2E5 的 e 是數字的一部分，不能當成「乘上變數 e」（實測 1e-3\pi 會噴錯）。
+_OMITTED_TIMES = re.compile(
+    r"((?<![\w.])(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\))(?![eE][+-]?\d)\s*(?=[^\W\d]|\()"
+)
 
 
 class ExprError(ValueError):
@@ -124,8 +130,8 @@ def _latex_to_plain(text: str) -> str:
                 a, i = _group(text, i)
                 out.append(_latex_to_plain(a))  # \mathrm{i} → i
             elif cmd in CONSTANTS or cmd in FUNCTIONS or cmd in GREEK:
-                if out and out[-1][-1:].isalpha():
-                    out.append("*")  # i\pi → i*pi（否則會變成名稱 ipi）
+                if out and re.search(r"\w$", out[-1]):
+                    out.append("*")  # i\pi → i*pi（否則會變成名稱 ipi）；2\pi、theta_1\pi 也一樣
                 out.append(GREEK.get(cmd, cmd))
             else:
                 raise ExprError(lmsg("core.expr.04", cmd=cmd))
@@ -158,9 +164,7 @@ def _normalize(text: str) -> str:
     text = text.strip()
     if _is_latex(text):
         text = _latex_to_plain(text)
-        # LaTeX 習慣省略乘號：2\pi → 2*pi、\frac{1}{2}\pi → (1/2)*pi
-        # 科學記號 1e-3、2E5 的 e 是數字的一部分，不能當成「乘上變數 e」（實測 1e-3\pi 會噴錯）
-        text = re.sub(r"(?<=[0-9)])(?![eE][+-]?\d)\s*(?=[A-Za-z(])", "*", text)
+    text = _OMITTED_TIMES.sub(r"\1*", text)
     return text.replace("π", "pi").replace("^", "**").replace("×", "*").replace("÷", "/")
 
 
@@ -174,7 +178,8 @@ def pretty(text: str) -> str:
     plain = re.sub(r"\btau\b", "τ", plain)
     plain = re.sub(r"\(\(([^()]+)\)/\(([^()]+)\)\)", r"\1/\2", plain)  # ((a)/(b)) → a/b
     plain = re.sub(r"(?<![A-Za-z])\(([\w.πτ]+)\)", r"\1", plain)  # (π) → π（函式的括號保留）
-    return re.sub(r"(\d)\*(?=[πτA-Za-z])", r"\1", plain)  # 2*π → 2π
+    # 2*π → 2π；數字是名稱的一部分時不能省（theta1*phi 省了會變成另一個名稱 theta1phi）
+    return re.sub(r"(?<![\w.])(\d+\.?\d*)\*(?=[πτA-Za-z])", r"\1", plain)
 
 
 # ── 解析與計算 ────────────────────────────────────────
@@ -315,6 +320,27 @@ def evaluate(text: str, variables: Mapping[str, float] | None = None) -> float:
     if not math.isfinite(value):
         raise ExprError(lmsg("core.expr.11"))
     return value
+
+
+def check_syntax(text: str) -> None:
+    """只檢查寫法是不是白名單裡的語法，不代入數值；不合就丟 ExprError。
+
+    具名參數的值這時還不知道，不能隨便代一個數字進去試：代 0 會把 90/theta 說成「不能除以 0」。"""
+
+    def ok(node: ast.expr) -> bool:
+        if isinstance(node, ast.Constant):
+            return isinstance(node.value, int | float) and not isinstance(node.value, bool)
+        if isinstance(node, ast.UnaryOp):
+            return isinstance(node.op, ast.USub | ast.UAdd) and ok(node.operand)
+        if isinstance(node, ast.BinOp):
+            return type(node.op) in _BINARY and ok(node.left) and ok(node.right)
+        if isinstance(node, ast.Call):
+            known = isinstance(node.func, ast.Name) and node.func.id in FUNCTIONS
+            return known and len(node.args) == 1 and not node.keywords and ok(node.args[0])
+        return isinstance(node, ast.Name)
+
+    if not ok(_parse(text)):
+        raise ExprError(lmsg("core.expr.13"))
 
 
 def _has_variable(node: ast.expr) -> bool:

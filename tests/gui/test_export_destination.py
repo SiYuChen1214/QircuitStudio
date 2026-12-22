@@ -67,3 +67,14 @@ def test_the_last_folder_is_not_written_into_exported_profiles(gui, tmp_path) ->
     gui.ctx.remember_export_folder(folder)
     assert "export.last_folder" not in gui.ctx.settings.export_values()
     assert gui.ctx.settings.get("export.last_folder") == str(folder)
+
+
+@pytest.mark.parametrize("fmt", ["png", "svg", "pdf"])
+def test_an_unwritable_circuit_file_is_reported(gui, tmp_path, fmt) -> None:
+    """檔案寫不進去（例如 PDF 正被別的程式開著）要說出來，不能沒寫成還說「已匯出」。"""
+    from qcs.gui.export import ExportOptions, export_figures
+
+    (tmp_path / f"circuit_own.{fmt}").mkdir()  # 同名的資料夾：一定打不開
+    options = ExportOptions(("circuit_own",), fmt=fmt, dpi=72, folder=tmp_path, overwrite=True)
+    with pytest.raises(OSError, match="circuit_own"):
+        export_figures(gui.ctx, options)

@@ -160,6 +160,34 @@ def test_unsupported_gate_is_reported_by_name_not_silently_dropped() -> None:
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        'OPENQASM 2.0;\ninclude "qelib1.inc";\ngate iswap a,b { h a; }\n'
+        "qreg q[2];\niswap q[0],q[1];\n",
+        'OPENQASM 2.0;\ninclude "qelib1.inc";\ngate ryy(t) a,b { rx(t) a; }\n'
+        "qreg q[2];\nryy(0.3) q[0],q[1];\n",
+        'OPENQASM 3.0;\ninclude "stdgates.inc";\ngate iswap a,b { h a; }\n'
+        "qubit[2] q;\niswap q[0],q[1];\n",
+        'OPENQASM 3.0;\ninclude "stdgates.inc";\ninput float amount;\n'
+        "gate ryy(w) a,b { rx(w) a; }\nqubit[2] q;\nryy(amount) q[0],q[1];\n",
+    ],
+)
+def test_a_gate_defined_in_the_file_is_not_swapped_for_a_builtin_with_the_same_name(text) -> None:
+    """同名不同內容：照名稱換成內建的閘，電路的物理會默默變掉。"""
+    with pytest.raises(QasmError, match="自己定義"):
+        from_qasm(text)
+
+
+def test_a_file_definition_equal_to_the_builtin_gate_is_accepted() -> None:
+    text = (
+        'OPENQASM 2.0;\ninclude "qelib1.inc";\n'
+        "gate iswap a,b { s a; s b; h a; cx a,b; cx b,a; h b; }\n"
+        "qreg q[2];\niswap q[0],q[1];\n"
+    )
+    assert [o.gate for o in from_qasm(text).model.operations] == ["iswap"]
+
+
+@pytest.mark.parametrize(
     ("text", "message"),
     [
         ("h q[0];", "檔頭"),
@@ -362,3 +390,16 @@ def test_bad_variable_does_not_replace_previous_value(value):
     with pytest.raises(ValueError):
         model.set_variable("theta", value)
     assert model.variables["theta"] == 0.25
+
+
+def test_files_starting_with_a_byte_order_mark_still_open(tmp_path) -> None:
+    """記事本（「具有 BOM 的 UTF-8」）和舊版 PowerShell 存的檔案，開頭有一個看不見的 U+FEFF。
+    以前匯入 QASM 會說「找不到檔頭」，但檔頭明明就在第一行。"""
+    model = CircuitModel(2)
+    model.operations.append(model.new_operation("h", (0,)))
+    qasm = "\ufeff" + to_qasm3(model)
+    assert [op.gate for op in from_qasm(qasm).model.operations] == ["h"]
+    path = tmp_path / "bom.qcs"
+    save_project(path, Project(model, Experiment()), "0")
+    path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8-sig")
+    assert [op.gate for op in load_project(path).model.operations] == ["h"]

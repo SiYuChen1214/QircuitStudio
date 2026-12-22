@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from qcs.app.edits import AddOperation
+from qcs.app.edits import AddOperation, SetVariable
 from qcs.app.project import (
     ensure_extension,
     import_qasm_text,
@@ -13,7 +13,7 @@ from qcs.app.project import (
     save_project_to,
 )
 from qcs.core.io.migrations import FormatError
-from qcs.core.io.qasm import QasmError
+from qcs.core.io.qasm import QasmError, to_qasm3
 
 BELL_QASM = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q;\nh q[0];\ncx q[0], q[1];\n'
 
@@ -138,3 +138,27 @@ def test_failed_experiment_load_preserves_unsaved_document(ctx, tmp_path, key, v
     assert ctx.document.dirty and ctx.document.can_undo and ctx.project_path == saved
     assert ctx.settings.get("sim.run_both_bases") and ctx.settings.get("sim.basis") == "Z"
     assert ctx.settings.get("sim.shots") == 4096
+
+
+@pytest.mark.parametrize("name", ["t", "h", "angle"])
+def test_editing_qasm3_keeps_parameters_whose_name_qasm_reserves(ctx, name) -> None:
+    """t、h 在 QASM 3 是閘的名稱，匯出時會寫成 t_0。改一行文字之後，參數不能變成 t_0、數值也不能歸零。"""
+    doc = ctx.document
+    doc.execute(SetVariable(name, 0.7))
+    doc.execute(AddOperation("rx", (0,), params=(f"{name}/2",)))
+    text = to_qasm3(doc.model)
+    assert f"{name}_0" in text
+
+    warnings = import_qasm_text(ctx, text + "x q[1];\n")
+
+    assert doc.model.variables == {name: 0.7}
+    assert gate_names(ctx) == ["rx", "x"]
+    assert doc.model.param_values(doc.model.operations[0]) == [pytest.approx(0.35)]
+    assert not any(f"{name}_0" in w for w in warnings)
+
+
+def test_a_new_parameter_that_only_looks_renamed_keeps_its_name(ctx) -> None:
+    text = BELL_QASM.replace("qubit[2] q;", "input float[64] w_0;\nqubit[2] q;") + "rx(w_0) q[0];\n"
+    ctx.document.execute(SetVariable("w", 0.7))  # w 不是保留字，和檔案裡的 w_0 沒有關係
+    import_qasm_text(ctx, text)
+    assert "w_0" in ctx.document.model.variables

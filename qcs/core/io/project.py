@@ -156,7 +156,7 @@ def save_project(path: Path, project: Project, app_version: str = "") -> None:
 
 def load_project(path: Path) -> Project:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))  # 記事本存的檔可能帶 BOM
     except OSError as exc:
         raise FormatError(lmsg("core.io.project.02", exc=exc.strerror or exc)) from exc
     except ValueError as exc:

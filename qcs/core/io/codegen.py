@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import builtins
 import re
 from typing import Any
 
@@ -21,10 +22,72 @@ from qcs.core.noise.build import basis_gate_names, noisy_gate_names
 from qcs.core.sim.backends import SAMPLING_BACKENDS
 from qcs.core.sim.service import MAX_STATEVECTOR_QUBITS
 
+# 腳本自己定義、或會用到的名稱。tests/core/test_model_and_codegen.py 會拿實際產生的腳本比對有沒有漏。
+_SCRIPT_NAMES = frozenset(dir(builtins)) | {
+    "AerSimulator",
+    "ClassicalRegister",
+    "DensityMatrix",
+    "NoiseModel",
+    "QuantumCircuit",
+    "QuantumRegister",
+    "ReadoutError",
+    "SAMPLER",
+    "Statevector",
+    "UnitaryGate",
+    "circuits",
+    "compiled",
+    "dm_circuit",
+    "dm_sim",
+    "entry",
+    "ideal",
+    "json",
+    "lower",
+    "marginal_counts",
+    "mc",
+    "measured",
+    "noisy",
+    "np",
+    "parity",
+    "qc_state",
+    "qc_x",
+    "run_counts",
+    "state_fidelity",
+    "transpile",
+}
+# 名稱跟著電路或雜訊設定變的：自訂閘（gate_、body_）、假後端（FakeManilaV2）、雜訊函式（…_error）
+_SCRIPT_NAME_SHAPES = re.compile(r"(?:gate|body)_|Fake|\w+_error$")
+
 
 def _template() -> str:
     """產生的程式碼的樣板（含註解與 print 的文字，依介面語言；用 str.format 代入）。"""
     return lmsg("core.io.codegen.template")
+
+
+def _renamed_parameters(model: CircuitModel) -> dict[str, str]:
+    """在腳本裡要換名稱的具名參數 → 換成的名稱。
+
+    參數叫 np 或 sum 時，`np = 0.5` 會把腳本要用的東西蓋掉，跑到一半才壞，所以寫成 param_np。"""
+    renamed: dict[str, str] = {}
+    for name in model.variables:
+        if name in _SCRIPT_NAMES or _SCRIPT_NAME_SHAPES.match(name):
+            new = f"param_{name}"
+            while new in model.variables:
+                new += "_"
+            renamed[name] = new
+    return renamed
+
+
+def _parameter_code(text: str, model: CircuitModel) -> str:
+    renamed = _renamed_parameters(model)
+    return re.sub(r"(?<![\w.])[^\W\d]\w*", lambda m: renamed.get(m[0], m[0]), to_python(text))
+
+
+def _variable_lines(model: CircuitModel) -> str:
+    renamed = _renamed_parameters(model)
+    return "".join(
+        lmsg("core.io.codegen.10", name=renamed.get(name, name), value=value)
+        for name, value in model.variables.items()
+    )
 
 
 def _gate_line(op: Operation, model: CircuitModel, var: str = "qc") -> str:
@@ -41,7 +104,7 @@ def _gate_line(op: Operation, model: CircuitModel, var: str = "qc") -> str:
     elif op.gate == "measure":
         line = f"qc.measure({qubits[0]}, {op.clbits[0]})"
     else:
-        line = spec.code_line([to_python(p) for p in op.params], qubits)
+        line = spec.code_line([_parameter_code(p, model) for p in op.params], qubits)
     return var + line[2:]  # 程式碼一律以 "qc." 開頭，換成要用的變數名稱
 
 
@@ -113,10 +176,11 @@ def _circuit_lines(model: CircuitModel, var: str, mode: str) -> list[str]:
 
 
 def generate_qiskit_circuit_code(model: CircuitModel) -> str:
-    """只有「建立電路」的簡短程式碼（匯入＋自訂閘定義＋電路），方便快速核對自己放的閘。
+    """只有「建立電路」的簡短程式碼（匯入＋參數＋自訂閘定義＋電路），方便快速核對自己放的閘。
     不含模擬、雜訊與分析；要能直接執行的完整腳本用 generate_qiskit_code。"""
     head = "from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister  # noqa: F401"
-    return "\n".join([head, "", *_definition_lines(model), *_circuit_lines(model, "qc", "z")])
+    circuit = "\n".join([*_definition_lines(model), *_circuit_lines(model, "qc", "z")])
+    return f"{head}\n\n{_variable_lines(model)}{circuit}"
 
 
 def one_line(text: object) -> str:
@@ -203,10 +267,6 @@ def generate_qiskit_code(
         state_block = lmsg("core.io.codegen.08")
     else:
         state_block = lmsg("core.io.codegen.09", state_circuit=state_circuit)
-    variable_lines = "".join(
-        lmsg("core.io.codegen.10", name=name, value=value)
-        for name, value in model.variables.items()
-    )
     one, two = noisy_gate_names()
     noise = experiment.noise
     return _template().format(
@@ -221,7 +281,7 @@ def generate_qiskit_code(
         noisy_expr=noisy_expr,
         state_circuit=state_circuit,
         result_bits=model.num_clbits if explicit else model.num_qubits,
-        variable_lines=variable_lines,
+        variable_lines=_variable_lines(model),
         one_qubit_names=one,
         two_qubit_names=two,
         **_sampler_parts(experiment.backend, backend_title),
