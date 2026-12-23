@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qcircuitstudio"
-version = "1.0.2"
+version = "1.0.3"
 description = "Windows 桌面量子電路編輯與模擬程式"
 requires-python = ">=3.12"
 # 執行需要的套件：和 requirements.txt 上半部一致（tests/test_environment.py 仍以 requirements.txt 為準）
