@@ -177,17 +177,18 @@ def test_a_plugin_backend_never_runs_in_the_worker_process_even_for_big_circuits
     # 對照：Aer 同樣的條件會用工作行程
     gui.ctx.settings.set("sim.backend", DEFAULT_BACKEND)
     from qcs.gui.jobs.runner import SimJob
+    from tests.gui.conftest import FakeWorker
 
     seen: list = []
     original = SimJob.__init__
 
-    def spy(self, request, worker):
+    def spy(self, request, worker, checker):
         seen.append(worker)
-        original(self, request, None)  # 測試不真的開行程，只看有沒有被要求用
+        original(self, request, None, checker)  # 測試不真的開行程，只看有沒有被要求用
 
     SimJob.__init__ = spy
     try:
-        gui.window.runner.worker = object()  # 不為 None 就表示「想用行程」
+        gui.window.runner.worker = FakeWorker()  # 不為 None 就表示「想用行程」
         gui.window.runner.run_experiment()
         qtbot.waitUntil(lambda: not gui.ctx.results.running, timeout=120000)
     finally:

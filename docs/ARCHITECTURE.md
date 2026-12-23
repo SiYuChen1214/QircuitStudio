@@ -395,7 +395,7 @@ class NoiseProfile:
   - 校正：跑兩個電路（全部位元 |0…0⟩、全部位元 |1…1⟩），各量測 shots 次，每個位元得到 2×2 矩陣 A_q[量到的][實際]；各位元獨立，整體 A = A_{n−1} ⊗ … ⊗ A_0（小端序，向量索引就是計數字串的二進位數）。
   - 校正電路用「只有讀取錯誤」的雜訊模型：自訂雜訊取快速設定的 e 與讀取錯誤規則，假後端取 `basic_device_readout_errors`（見 `fake_readout_model`）。模擬可以把讀取錯誤和閘的誤差分開，所以校正出來的是純讀取錯誤；真機的校正電路用的 X 閘本身也有誤差，會混進去（階段 7 處理）。
   - 還原：量到的機率 p_meas = A·p_true，用非負最小平方法（`scipy.optimize.nnls`）解 min‖A·x − p_meas‖、x ≥ 0，再除以總和。直接反矩陣在取樣雜訊下可能出現負機率，`quasi_negative` 記下被 NNLS 擋掉的負機率總量。最多 10 個位元（2ⁿ×2ⁿ 矩陣）；電路有測量元件時不做（需要知道哪個位元寫進哪個古典位元）。
-  - 不改 `SimResult`：緩解是結果的後處理，由 `gui/jobs/runner.py` 的 `MitigationJob` 在背景算，結果放在 `ResultsStore.mitigation`（帶 `result_stamp`＝對應結果的 `finished_at`，對不上就不顯示）。設定 `sim.mitigate_readout` 開關不改變模擬、也不算進 `config_hash`；開了之後直方圖多一組「緩解後」、數值卡片多一行。
+  - 不改 `SimResult`：緩解是結果的後處理，由 `gui/jobs/runner.py` 的 `MitigationJob` 在背景算，結果放在 `ResultsStore.mitigation`（帶 `result_stamp`＝對應結果的 `finished_at`，對不上就不顯示）。算得久的改在自己的工作行程算（見 [5.5](#55-背景執行與取消)）。設定 `sim.mitigate_readout` 開關不改變模擬、也不算進 `config_hash`；開了之後直方圖多一組「緩解後」、數值卡片多一行。
 - **比較模式**（`core/sim/compare.py`，5c）：同一個電路，在「理想」與最多 3 種雜訊設定（目前設定、雜訊設定檔、假後端）下各跑一次完整的 `run_simulation`（同樣的 shots、seed、基底），所以每一列和「單獨用那個設定執行」的結果完全相同（測試確認）。「比較」面板在背景執行緒算，結果帶 revision；電路改了就丟棄、shots／seed／基底改了就標示過期。最多 3 種是因為圖表的系列色只有 4 種（含理想）。
 - **參數掃描**（`core/sim/scan.py`，5d）：掃一個電路參數（角度）或一個雜訊強度（p₁、p₂、讀取錯誤 e、某條規則的某個參數），畫出保真度、機率、Pauli 期望值的曲線。
   - 全部是**精確值**（沒有取樣雜訊）：理想用精確狀態向量，含雜訊用密度矩陣法（和 `run_simulation` 算保真度同一條路，最多 10 個位元）。所以曲線可以和解析式比到 1e-10。
@@ -407,7 +407,7 @@ class NoiseProfile:
   - 電路參數沿用使用者的 `sweep.states`（每個點重新求值整個電路，非線性算式與其他固定參數都正確）；GPU 與 WSL 的路徑仍在 `sweep.py` 的命令列工具裡，面板用 CPU。雜訊強度的掃描，理想的態只算一次，當成參考線。
   - **讀取錯誤**不改變量子態，所以保真度不含它；機率與 Pauli 期望值含它：機率 = A·p（A 是各位元 2×2 矩陣的張量積），Pauli σ → βσ + αI（β = 1 − p01 − p10、α = p10 − p01；σ 在量測前被轉到 Z 基底，讀取錯誤作用在 Z 上，轉回來形式不變）。這和「數值」面板用計數算的 ⟨ZZ⟩ 是同一個量，只是沒有取樣雜訊（作業雜訊：精確值 0.8394，計數 0.840）。假後端的讀取錯誤取自它的校正資料。
   - 「掃描」面板在工作行程裡算（`run_scan` 也回報進度；取消＝結束行程）；結果帶 revision，電路改了就丟棄。起點、終點可以寫算式（`pi/2`、`2*pi`），角度跟著「角度單位」設定；CSV 用 utf-8-sig（Excel 直接開得起來），角度單位選「度」時第一欄也是度。
-- **工作行程與記憶體**（5d 後補）：「比較」「掃描」面板與大電路／假後端的執行都用常駐的 `WorkerProcess`（`spawn`）。注意 Windows 的**提交上限**（實體記憶體＋分頁檔）而不是實體記憶體：OpenBLAS 每個執行緒預訂約 0.17 GB，預設每核心一個，載入 Qiskit 的行程就預訂約 3 GB。所以工作行程的 `OPENBLAS_NUM_THREADS = 1`、主程式 4（`main.py`）、測試 2；面板被銷毀時要結束自己的行程（`destroyed` 訊號）；測試預設不開行程。新增會開行程的功能時，要在測試裡避免「每個測試開一個、沒人關」。
+- **工作行程與記憶體**（5d 後補）：「比較」「掃描」面板，以及會讓介面停住的執行與讀取錯誤緩解（見 [5.5](#55-背景執行與取消)），都用常駐的 `WorkerProcess`（`spawn`）。行程一開好就先算一次 Bell 態，把 Qiskit 第一次轉譯才載入的一千多個模組載完，使用者的第一次執行就不必等；代價是閒置時就佔約 0.18 GB（Linux 實測；不先載完是 0.10 GB，跑過一次一樣會到 0.18 GB）。注意 Windows 的**提交上限**（實體記憶體＋分頁檔）而不是實體記憶體：OpenBLAS 每個執行緒預訂約 0.17 GB，預設每核心一個，載入 Qiskit 的行程就預訂約 3 GB。所以工作行程的 `OPENBLAS_NUM_THREADS = 1`、主程式 4（`main.py`）、測試 2；面板被銷毀時要結束自己的行程（`destroyed` 訊號）；測試預設不開行程。新增會開行程的功能時，要在測試裡避免「每個測試開一個、沒人關」。
 - **測試用的 Bell 雜訊參考設定**（正式版已移除「作業預設」命令；只在 `tests/preset.py` 與驗收測試使用）：
   - 單位元閘去極化 p₁ = 0.01
   - CNOT 去極化 p₂ = 0.05
@@ -415,17 +415,35 @@ class NoiseProfile:
 
 ### 5.5 背景執行與取消
 
-⚖ **D2**：見第 12 節。推薦的設計：
+⚖ **D2**：見第 12 節。
 
 ```
-GUI 主執行緒 ── JobRunner(QObject) ──┬── 小工作（估算 < 0.2 秒）：QThreadPool 執行緒
-                                     └── 大工作：常駐的工作行程（warm worker process）
-                                             ├─ 事先 import 好 qiskit 與 qiskit_aer
-                                             ├─ 透過 multiprocessing.Queue 收送請求、進度、結果
-                                             └─ 按「取消」→ 直接終止這個行程，再補一個新的常駐行程
+GUI 主執行緒 ── JobRunner(QObject) ─┬─ SimJob(QThread) ────────┬── 很快就算完：就在這個執行緒裡算
+                                    └─ MitigationJob(QThread) ─┴── 其他：各自交給常駐的工作行程（WorkerProcess）
+                                                               ├─ 事先載入 qiskit 與 qiskit_aer
+                                                               ├─ 透過 multiprocessing.Queue 收送請求、進度、結果
+                                                               └─ 按「取消」→ 直接終止這個行程，再補一個新的常駐行程
 ```
 
-為什麼要用行程：Aer 開始計算後，**同一個行程裡沒有辦法中途停止**。用執行緒只能在「步驟之間」取消；要讓「取消」按鈕真正立刻生效，必須把計算放在另一個行程裡，才能直接終止它。
+為什麼要用行程：
+- Aer 開始計算後，**同一個行程裡沒有辦法中途停止**。用執行緒只能在「步驟之間」取消；要讓「取消」按鈕真正立刻生效，必須把計算放在另一個行程裡，才能直接終止它。
+- Aer 從開始算到結束都**握著 Python 的全域鎖（GIL）**。放在執行緒裡算，介面一樣會停住：12 個位元、90 個閘、開雜訊，4 核心實測停 3.3 秒，改到工作行程後最長 0.02 秒。
+- 有些由多組 Bell 態排列成的電路，會讓 Aer 的 MPS 當掉或永遠算不完。在工作行程裡，主程式不受影響。
+
+怎麼分（`core/sim/dispatch.py`，不依賴 Qt）：
+- `takes_long`：估計**最久的那一次 Aer 呼叫**要更新幾個振幅，超過約 0.1 秒就送去工作行程。看單次而不是總時間，因為兩次呼叫之間介面與「取消」都有反應。MPS 的時間看糾纏多強、估不準，假後端要用 Python 建 1～4 秒的雜訊模型，這兩種一律送去。
+- 位元數達到設定 `sim.process_over_qubits`（預設 18）時，不看估計，一律用工作行程。
+- `worker_can_run`：用到外掛的閘或取樣後端時只能留在執行緒（見「行程邊界」）。這種電路算得久時，介面仍然會停住。
+- `mitigation_takes_long`：讀取錯誤緩解也看最久的那一次呼叫。兩個校正電路是同一次 Aer 呼叫，時間看取樣次數和位元數。還原分布用 SciPy 的 `nnls`，**它計算時同樣一直握著 GIL**，時間只看位元數：9 個位元最多約 0.07 秒，10 個要 0.15～0.5 秒，所以 10 個位元不管取樣幾次都送去。緩解不執行原本的電路，用到外掛的閘時也能送。上面的 `sim.process_over_qubits` 只管模擬。
+- 係數是 4 核心 Linux 的實測值，寧可高估：多送一個小電路，只多花幾十毫秒。改動 `run_simulation` 或 `mitigate_result` 的計算步驟時要一起檢查。
+
+模擬（`worker`）、檢查 MPS 截斷（`checker`）、緩解（`mitigator`）各用一個行程，因為它們可能同時進行：取樣和檢查本來就一起跑，緩解還在算時使用者也可能又按了執行。**一個 `WorkerProcess` 一次只能做一件工作**，`run_blocking` 會丟掉別的工作的訊息，共用的話其中一邊會永遠等不到結果。同一種工作不會同時有兩件：新的結果出來時，上一筆的緩解還沒算完，就等它算完再算新的。
+
+「取消」只管模擬和它的檢查。緩解不擋下一次執行，過期的結果會丟棄，所以沒有取消；關閉視窗時直接結束它的行程，不等它算完。
+
+行程什麼時候開：電路編輯停下來、或 `sim.*` 設定改變後，下一次執行用得到才預先開好；緩解用的還要打開 `sim.mitigate_readout` 才開。作業大小的電路用不到，不會多開行程。開不了行程時退回執行緒：結果一樣，但是介面會停住，取消和關閉視窗要等目前那一次呼叫算完。
+
+錯誤說明：工作行程把原本的例外一起送回來（`WorkerError.original`），`explain()` 依它分類，說明和在主程式裡出錯時一樣。行程自己結束時沒有例外，依結束代碼分辨是當掉還是可能記憶體不足。
 
 ---
 
@@ -655,9 +673,9 @@ def register(api: PluginAPI) -> None:
 - 匯出：`core/exporters.py` 的 `EXPORTERS`（`ExportFormat(id, title_key, extension, build)`）。`PluginAPI.exporters` 註冊時順便替它加命令 `export.format.<id>`（owner 也是外掛，停用時一起移除）；命令的處理函式在 app 層、不碰 Qt，透過 gui 層提供的服務 `export_format`（`FileController.export_format`：先呼叫 `build`、轉不了就先說明，再跳存檔視窗、寫 UTF-8、通知）。
 - 取樣後端：`core/sim/backends.py` 的 `SAMPLING_BACKENDS`（內建 `aer` 與 `aer_mps`）。合約：收到已加好測量的 Qiskit 電路，回傳原始計數；位元順序、`marginal_counts`、空格由 `service._counts` 統一處理；轉譯用 `optimization_level=0`（鐵則 9）。`Experiment.backend` 帶代號進 `run_simulation`；不存進專案檔（那是這台電腦裝了哪些外掛的事）；`sim.backend` 在 `_SIM_KEYS` 裡，換後端會讓結果過期。
 - `SamplingBackend.aer_options` 是這個後端建立 `AerSimulator` 時用的參數，實際取樣、含雜訊時要換成矩陣閘的清單（`aer_method`）、「Qiskit 完整腳本」與執行紀錄都讀這一份，不各自維護。`None` 代表不是用 `AerSimulator` 跑的（外掛的預設值），腳本無法重現，改用 Aer 並說明原因。
-- MPS 截斷檢查：`SamplingBackend.may_truncate(n)` 比較公布的鍵維度上限和 2^⌊n/2⌋，判斷會不會截斷。會的話，`SimJob` 在執行緒取樣的同時，在工作行程執行 `core/sim/truncation.py` 的 `estimate_mps_fidelity`，兩者都完成才交出結果（`SimResult.mps_fidelity`）。檢查用的電路和取樣用的都來自 `service.sampled_circuit`。截斷量取自 Aer 的 `mps_log_data`：這份記錄整個行程共用而且沒有上鎖，同一行程有別的 MPS 模擬在跑就會當掉，所以不能在主行程檢查。檢查失敗或取消時計數照樣有效，`mps_fidelity` 是 `None`。
+- MPS 截斷檢查：`SamplingBackend.may_truncate(n)` 比較公布的鍵維度上限和 2^⌊n/2⌋，判斷會不會截斷。會的話，`SimJob` 在工作行程取樣的同時，用另一個工作行程執行 `core/sim/truncation.py` 的 `estimate_mps_fidelity`，兩者都完成才交出結果（`SimResult.mps_fidelity`）。檢查用的電路和取樣用的都來自 `service.sampled_circuit`。截斷量取自 Aer 的 `mps_log_data`：這份記錄整個行程共用而且沒有上鎖，同一行程有別的 MPS 模擬在跑就會當掉，所以檢查和取樣各用一個行程。檢查失敗或取消時計數照樣有效，`mps_fidelity` 是 `None`。
 - 執行紀錄：`run_simulation` 把實際用的 `Experiment` 與套件版本（`core/sim/versions.py`）放進 `SimResult.experiment`、`SimResult.versions`。`core/io/run_record.py` 只把它們排成文字；`app/run_record.py` 決定腳本用哪一份設定：結果仍有效就用那次執行的（含隨機抽到的種子），過期或還沒執行才用目前的設定。紀錄不存進專案檔，所以沒有動 `format_version`。
-- **行程邊界**：外掛模組用合成名稱載入、在 spawn 出來的工作行程裡不存在，所以：選了外掛後端時，`runner` 一律用執行緒；`run_comparison` 固定把後端換成 `aer`；工作行程裡用到不認得的後端代號會得到白話的 `BackendError`。後端不支援雜訊、位元超過上限，由 `check_supported` 在工作開始前拒絕（不要等到工作裡才爆）。
+- **行程邊界**：外掛模組用合成名稱載入、在 spawn 出來的工作行程裡不存在，所以：選了外掛後端、或電路用到外掛的閘時，`runner` 一律用執行緒；`run_comparison` 固定把後端換成 `aer`；工作行程裡用到不認得的後端代號會得到白話的 `BackendError`。後端不支援雜訊、位元超過上限，由 `check_supported` 在工作開始前拒絕（不要等到工作裡才爆）。
 - `effective_backend_id`：設定存的後端現在不能用（外掛停用）就當作 `aer`，設定的值不動，重新啟用後自動回來。
 - 外掛字串雙語：`Catalog.add(strings, language=None)`；指定語言的只在那個語言時使用，優先於沒指定的。
 
@@ -904,7 +922,7 @@ QircuitStudio/
 │  │  ├─ gates/                  #   registry.py、standard.py、custom.py、matrix.py
 │  │  ├─ expr.py                 #   安全算式解析
 │  │  ├─ convert/                #   to_qiskit.py、from_qiskit.py
-│  │  ├─ sim/                    #   backends.py、service.py、truncation.py、versions.py、worker.py、device.py、scan.py、sweep.py、compare.py、channel.py、transpile_view.py
+│  │  ├─ sim/                    #   backends.py、service.py、dispatch.py、truncation.py、versions.py、worker.py、device.py、scan.py、sweep.py、compare.py、channel.py、transpile_view.py
 │  │  ├─ analysis/               #   basic.py、bloch.py、info.py、pauli_expr.py、reference.py
 │  │  ├─ inspector/              #   timeline.py（逐步時間軸）、metrics.py、branching.py、entanglement.py、checks.py、optimize.py
 │  │  ├─ physics/                #   hamiltonian.py、exact.py、evolution.py（量子模型）
