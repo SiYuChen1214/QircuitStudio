@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QAction,
@@ -16,6 +18,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QTransform,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -83,6 +86,7 @@ class CircuitView(QGraphicsView):
         self.setAcceptDrops(True)
         self.setRenderHint(self.renderHints().Antialiasing)
         self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)  # 見 _hold_still
         self.setFrameShape(QGraphicsView.Shape.NoFrame)
         # 底色自己畫成圓角（drawBackground）。視窗元件的底不能先填滿，否則四個角會是方的
         self.viewport().setAutoFillBackground(False)
@@ -95,7 +99,11 @@ class CircuitView(QGraphicsView):
         self._band = QRubberBand(QRubberBand.Shape.Rectangle, self.viewport())  # 框選
         self._band_origin: QPoint | None = None
         self._band_base: set[int] = set()
-        self._zoom = 1.0
+        self._zoom = self._zoom_goal = 1.0  # 畫面上現在的倍率、要去的倍率
+        # 走的是倍率的對數：從 40% 放大和從 200% 放大，看起來一樣快
+        self._zoom_glide = SpringValue(ctx, 0.0, response=0.16, parent=self)
+        self._zoom_glide.changed.connect(self._show_zoom)
+        self._zoom_hold = (QPointF(), QPointF())  # 縮放時不動的點：在畫面上、在場景裡的位置
         self._step_marker: int | None = None  # 逐步檢視的游標所在的欄
         self._step_partial = False
         ctx.services["canvas_view"] = self  # 縮放命令用
@@ -134,7 +142,10 @@ class CircuitView(QGraphicsView):
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:
         super().scrollContentsBy(dx, dy)
-        if dx and hasattr(self, "scene_"):
+        if not hasattr(self, "animator"):
+            return  # 還在建立
+        self.animator.land()
+        if dx:
             self._fit_wire_end()
 
     def drawBackground(self, painter: QPainter, rect) -> None:
@@ -155,22 +166,57 @@ class CircuitView(QGraphicsView):
 
     @property
     def zoom(self) -> float:
+        """畫面上現在的倍率（用命令縮放的途中會連續變化）。"""
         return self._zoom
 
-    def set_zoom(self, value: float) -> None:
-        self._zoom = min(self.ZOOM_MAX, max(self.ZOOM_MIN, value))
-        self.resetTransform()
-        self.scale(self._zoom, self._zoom)
-        self._fit_wires()
+    def set_zoom(self, value: float, at: QPointF | None = None) -> None:
+        """馬上換成這個倍率。滾輪和觸控板用：畫面要跟著手走，不能慢半拍。at＝滑鼠在畫面上的位置。"""
+        self._zoom_goal = min(self.ZOOM_MAX, max(self.ZOOM_MIN, value))
+        self._hold_still(at)
+        self._zoom_glide.jump(math.log(self._zoom_goal))
 
-    def zoom_by(self, factor: float) -> None:
-        self.set_zoom(self._zoom * factor)
+    def zoom_by(self, factor: float, at: QPointF | None = None) -> None:
+        self.set_zoom(self._zoom * factor, at)
+
+    def _hold_still(self, at: QPointF | None) -> None:
+        """決定縮放時哪一點不動：滑鼠指著的地方；用命令時是畫面中央。
+
+        還沒往右（往下）捲的話就用左緣（上緣）。電路靠左上放，以中央為準放大，
+        位元名稱和第一個閘會跑出畫面。"""
+        if at is None:
+            across, down = self.horizontalScrollBar(), self.verticalScrollBar()
+            area = self.viewport().rect()
+            at = QPointF(
+                area.width() / 2 if across.value() > across.minimum() else 0.0,
+                area.height() / 2 if down.value() > down.minimum() else 0.0,
+            )
+        to_scene, _ok = self.viewportTransform().inverted()
+        self._zoom_hold = (at, to_scene.map(at))
+
+    def glide_zoom(self, factor: float | None) -> None:
+        """命令用：平順地放大或縮小 factor 倍，None＝恢復 100%。
+
+        倍數從「要去的倍率」算起，連按三下就是三格，不會因為前一次還沒走完而少放大。"""
+        value = 1.0 if factor is None else self._zoom_goal * factor
+        self._zoom_goal = min(self.ZOOM_MAX, max(self.ZOOM_MIN, value))
+        self._hold_still(None)
+        self._zoom_glide.retarget(math.log(self._zoom_goal))
+
+    def _show_zoom(self, log_zoom: float) -> None:
+        arrived = log_zoom == self._zoom_glide.target
+        self._zoom = self._zoom_goal if arrived else math.exp(log_zoom)
+        self.animator.land()
+        self.setTransform(QTransform.fromScale(self._zoom, self._zoom))
+        self._fit_wires()
+        at, scene = self._zoom_hold
+        self.horizontalScrollBar().setValue(round(scene.x() * self._zoom - at.x()))
+        self.verticalScrollBar().setValue(round(scene.y() * self._zoom - at.y()))
 
     def wheelEvent(self, event) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             # 滑鼠一格是 120。觸控板雙指縮放會送來很多個小的，要照轉動的量算：
             # 以前每個小事件都跳一整格，輕輕一捏就衝到最大或最小
-            self.zoom_by(self.ZOOM_STEP ** (event.angleDelta().y() / 120))
+            self.zoom_by(self.ZOOM_STEP ** (event.angleDelta().y() / 120), event.position())
             event.accept()
             return
         super().wheelEvent(event)

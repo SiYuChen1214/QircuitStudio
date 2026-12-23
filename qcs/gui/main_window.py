@@ -558,7 +558,7 @@ class MainWindow(QMainWindow):
         s["reset_layout"] = self.workspaces.reset_to_default
         s["show_panel"] = self.docking.show_panel
         s["set_layout_preset"] = lambda key: self.docking.set_canvas_ratio(
-            self.docking.CANVAS_RATIOS[key]
+            self.docking.CANVAS_RATIOS[key], animate=True
         )
         s["toggle_canvas_max"] = self.docking.toggle_canvas_maximized
         s["toggle_code_max"] = lambda: self.docking.toggle_panel_maximized("code.view")

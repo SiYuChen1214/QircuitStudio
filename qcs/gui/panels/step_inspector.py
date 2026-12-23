@@ -22,14 +22,12 @@ from typing import Any
 
 import numpy as np
 from PySide6.QtCore import (
-    QEasingCurve,
     QEvent,
     QPoint,
     QRect,
     QSize,
     Qt,
     QTimer,
-    QVariantAnimation,
 )
 from PySide6.QtGui import QAction, QBrush, QColor, QKeyEvent
 from PySide6.QtWidgets import (
@@ -51,7 +49,7 @@ from shiboken6 import isValid
 from qcs.app.angles import format_phase
 from qcs.app.builtin import BLOCH_TOGGLES
 from qcs.app.context import AppContext
-from qcs.app.spring import OMEGA, ArrowSpring
+from qcs.app.spring import OMEGA, AngleSpring, ArrowSpring
 from qcs.app.step_inspector import (
     EMPTY,
     ERROR,
@@ -122,7 +120,6 @@ from qcs.gui.widgets.view_glide import ViewGlide
 NA = "N/A"
 PHASE_HIGHLIGHT = 1e-6  # 相位差超過這個值才標示（浮點誤差不算）
 MAX_PHASE_ROWS = 32
-ANIM_MS = 520  # 柔和一點：太短會有「彈」過去的生硬感
 INITIAL_BLOCH_VIEW = (30.0, 40.0)
 PAGES = ("metrics", "prob", "phase", "entangle", "checks", "optimize")
 PARTITION_LIST_MAX = 4  # A、B 的位元超過這麼多個就縮寫成「q0…q7（8 個）」
@@ -278,6 +275,7 @@ class StepInspectorPanel(QWidget):
         self._view = INITIAL_BLOCH_VIEW
         self._roll = 0.0
         self._springs: list[ArrowSpring] = []
+        self._needle: AngleSpring | None = None  # 相位轉盤的指針；和箭頭走同一種彈簧
         self._area: QWidget | None = None
         self._curve_host: QWidget | None = None
         self._spring_clock = 0.0
@@ -286,7 +284,6 @@ class StepInspectorPanel(QWidget):
         self._spring_timer.timeout.connect(self._spring_tick)
         self._phase_row = 0  # 相位轉盤正在看哪一列（基底態的索引）
         self._phase_basis: list[int] = []
-        self._phase_anim: QVariantAnimation | None = None
         # 目前的曲線圖是哪份資料（CurveData 本身）、哪種量畫的；主題改了就清掉
         self._curve_fig_key: tuple | None = None
 
@@ -980,7 +977,13 @@ class StepInspectorPanel(QWidget):
         self._springs = springs
         self.figure.canvas.draw_idle()  # 這一步的文字也換了：整張重畫
         self._apply_springs()
-        if all(spring.settled for spring in springs):
+        self._sync_spring_timer()
+
+    def _sync_spring_timer(self) -> None:
+        """箭頭或指針有一個還沒到位就要跑；都停了才關掉。"""
+        needle = self._needle
+        moving = not all(spring.settled for spring in self._springs)
+        if not moving and (needle is None or needle.settled):
             self._spring_timer.stop()
         elif not self._spring_timer.isActive():
             self._spring_clock = time.perf_counter()
@@ -1019,23 +1022,22 @@ class StepInspectorPanel(QWidget):
         omega = OMEGA
         if self.insp.playing:  # 播放得快就走得快，下一步來之前才追得上
             omega *= min(max(800.0 / max(self.insp.interval_ms, 1), 1.0), 3.0)
-        for spring in self._springs:
-            spring.step(dt, omega)
-        self._apply_springs()
-        if all(spring.settled for spring in self._springs):
-            self._spring_timer.stop()
+        if not all(spring.settled for spring in self._springs):  # 箭頭都停了就不重畫球，圖很重
+            for spring in self._springs:
+                spring.step(dt, omega)
+            self._apply_springs()
+        if self._needle is not None and not self._needle.settled:
+            self._needle.step(dt, omega)
+            self.dial.set_needle(self._needle.angle)
+        self._sync_spring_timer()
 
     def _stop_springs(self) -> None:
         self._spring_timer.stop()
         for spring in self._springs:
             spring.snap()
-
-    @staticmethod
-    def _discard(anim: QVariantAnimation | None) -> None:
-        """停掉並刪除動畫物件（它們以面板為父物件，不刪的話每按一步就多一個，永遠不會釋放）。"""
-        if anim is not None and isValid(anim):
-            anim.stop()
-            anim.deleteLater()
+        if self._needle is not None:
+            self._needle.snap()
+            self.dial.set_needle(self._needle.angle)
 
     # 結果分頁 ---------------------------------------------------
     def _render_page(self, page: str) -> None:
@@ -1330,6 +1332,7 @@ class StepInspectorPanel(QWidget):
         pair = self.insp.pair()
         if pair is None or not self._phase_basis or self._phase_row >= len(self._phase_basis):
             self.dial.set_phases(None, None)
+            self._aim_needle(None, None, animate=False)
             return
         i = self._phase_basis[self._phase_row]
 
@@ -1355,21 +1358,21 @@ class StepInspectorPanel(QWidget):
         else:
             before, after = phase_of(pair.left), phase_of(pair.right)
         self.dial.set_phases(before, after)
-        self._discard(self._phase_anim)
-        self._phase_anim = None
-        if animate and before is not None and after is not None and abs(after - before) > 1e-6:
-            anim = QVariantAnimation(self)
-            anim.setStartValue(0.0)
-            anim.setEndValue(1.0)
-            # 播放得快就走得快：4× 每步只有 200 毫秒，走不完的話指針每一步都會跳一下
-            step = self.insp.interval_ms * 3 // 4 if self.insp.playing else ANIM_MS
-            anim.setDuration(min(ANIM_MS, step))
-            anim.setEasingCurve(QEasingCurve.Type.InOutSine)
-            anim.valueChanged.connect(lambda t: self.dial.set_progress(float(t)))
-            self._phase_anim = anim
-            anim.finished.connect(anim.deleteLater)
-            self.dial.set_progress(0.0)
-            anim.start()
+        self._aim_needle(before, after, animate=animate)
+
+    def _aim_needle(self, before: float | None, after: float | None, *, animate: bool) -> None:
+        """指針轉到 after。和布洛赫箭頭同一種彈簧、同一個計時器：兩邊同時起步、同時到位，
+        連按下一步時也一樣從現在的角度與速度接著轉。"""
+        if after is None:  # 相位沒有定義：不畫指針，下次出現時重新開始
+            self._needle = None
+            return
+        if self._needle is None:
+            self._needle = AngleSpring(after if before is None else before)
+        self._needle.retarget(after)
+        if not animate:
+            self._needle.snap()
+        self.dial.set_needle(self._needle.angle)
+        self._sync_spring_timer()
 
     # 糾纏 ---------------------------------------------------
     def _on_document_for_hints(self, _revision: int) -> None:

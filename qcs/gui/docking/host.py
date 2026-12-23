@@ -788,7 +788,8 @@ class TabScrollSnap(QObject):
         self._moving_bar = None
         self._animation = QVariantAnimation(self)
         self._animation.setDuration(215)
-        self._animation.setEasingCurve(QEasingCurve.Type.InOutSine)
+        # 先快後慢：按下分頁的當下就看得到它動了，接近終點才慢下來
+        self._animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._animation.valueChanged.connect(self._step)
         self._animation.finished.connect(self._stop)
         self._pressed = False
@@ -1764,7 +1765,7 @@ class DockingHost:
     ) -> bool:
         """設定中央欄「電路畫布 / 結果」的上下比例（畫布占 fraction）。
         auto=True 是程式自己調的；其他情況視為使用者的選擇，之後不再自動改。
-        animate=True：用彈簧滑過去（畫布最大化／還原）。"""
+        animate=True：用彈簧滑過去（使用者按的：畫布最大化／還原、三種版面比例）。"""
         splitter, index = self._center_splitter()
         if splitter is None or splitter.count() != 2:
             return False

@@ -150,6 +150,21 @@ def test_a_layout_that_starts_maximized_can_still_be_restored(gui, qapp) -> None
     assert docking.canvas_ratio() == pytest.approx(docking.CANVAS_RATIOS["balanced"], abs=0.04)
 
 
+@pytest.mark.parametrize("key", ["circuit", "balanced", "results"])
+def test_layout_presets_slide_like_maximizing_does(gui, qapp, qtbot, key) -> None:
+    """三種版面比例和「畫布最大化」用同一種滑動，不是一下子換成新的大小。"""
+    _show(gui, qapp)
+    docking = gui.window.docking
+    docking.set_canvas_ratio(0.4)
+    gui.ctx.settings.set("appearance.motion", "on")
+    assert gui.ctx.run_command(f"view.layout_{key}")
+    assert docking.canvas_ratio() == pytest.approx(0.4, abs=0.02)  # 剛按下去：還在原本的大小
+    glides = docking._glides.values()
+    assert any(glide.gliding() for glide in glides)
+    qtbot.waitUntil(lambda: not any(glide.gliding() for glide in glides), timeout=4000)
+    assert docking.canvas_ratio() == pytest.approx(docking.CANVAS_RATIOS[key], abs=0.04)
+
+
 def test_choosing_a_size_stops_a_running_glide(gui, qapp, qtbot) -> None:
     """畫布正滑向放大時選了別的比例：以後面的為準，不會又被動畫拉走。"""
     _show(gui, qapp)

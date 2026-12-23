@@ -43,8 +43,8 @@ def test_the_tip_uses_the_names_of_custom_registers(gui) -> None:
     assert "條件：syn[1] ＝ 1 才執行" in _tip(gui)
 
 
-def _ctrl_wheel(view, dx: int, dy: int) -> None:
-    pos = QPointF(view.viewport().rect().center())
+def _ctrl_wheel(view, dx: int, dy: int, pos: QPointF | None = None) -> None:
+    pos = pos or QPointF(view.viewport().rect().center())
     event = QWheelEvent(
         pos,
         QPointF(view.viewport().mapToGlobal(pos.toPoint())),
@@ -71,6 +71,53 @@ def test_ctrl_wheel_zooms_by_how_far_the_wheel_turned(gui) -> None:
     assert view.zoom == pytest.approx(1.2)
     _ctrl_wheel(view, 120, 0)
     assert view.zoom == pytest.approx(1.2)
+
+
+def _long_circuit(gui, qapp):
+    """一條夠長、左右都能捲的電路。"""
+    gui.window.show()
+    for _ in range(40):
+        gui.ctx.document.execute(AddOperation("h", (0,)))
+    qapp.processEvents()
+    view = gui.ctx.services["canvas_view"]
+    bar = view.horizontalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    assert bar.value() > 0
+    return view
+
+
+@pytest.mark.parametrize("how", ["command", "wheel"])
+def test_zooming_a_small_circuit_keeps_its_wire_names_in_view(gui, qapp, how) -> None:
+    """以前以畫面正中央為準放大，靠左上的小電路放大兩格，位元名稱和第一個閘就跑出畫面。"""
+    gui.window.show()
+    gui.ctx.run_command("template.load.bell.phi_plus")
+    qapp.processEvents()
+    view = gui.ctx.services["canvas_view"]
+    for _ in range(4):
+        if how == "command":
+            gui.ctx.run_command("view.zoom_in")
+        else:
+            _ctrl_wheel(view, 0, 120, QPointF(1, 1))
+        assert view.horizontalScrollBar().value() == view.verticalScrollBar().value() == 0
+
+
+def test_zoom_commands_keep_the_middle_of_a_scrolled_circuit(gui, qapp) -> None:
+    view = _long_circuit(gui, qapp)
+    middle = QPointF(view.viewport().rect().center())
+    before = view.mapToScene(middle.toPoint()).x()
+    for command in ("view.zoom_in", "view.zoom_in", "view.zoom_out"):
+        gui.ctx.run_command(command)
+        assert view.mapToScene(middle.toPoint()).x() == pytest.approx(before, abs=1.5)
+
+
+def test_the_wheel_zooms_around_the_pointer(gui, qapp) -> None:
+    """滑鼠指著的閘放大之後還在滑鼠底下。"""
+    view = _long_circuit(gui, qapp)
+    at = QPointF(view.viewport().width() * 0.2, 60)
+    before = view.mapToScene(at.toPoint()).x()
+    for turn in (120, 120, -120, 40):
+        _ctrl_wheel(view, 0, turn, at)
+        assert view.mapToScene(at.toPoint()).x() == pytest.approx(before, abs=1.5)
 
 
 def test_a_refused_drop_explains_itself_once(gui, monkeypatch) -> None:

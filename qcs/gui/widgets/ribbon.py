@@ -33,8 +33,9 @@ from PySide6.QtWidgets import (
 )
 
 from qcs.app.context import AppContext
+from qcs.app.spring import Spring1D
 from qcs.gui.metrics import RIBBON_ICON_BUTTON_MIN_WIDTH, RIBBON_LARGE_BUTTON_MIN_WIDTH, space
-from qcs.gui.motion import crossfade, enter, switch
+from qcs.gui.motion import Ticker, crossfade, enter, switch
 from qcs.gui.ribbon_layout import (
     HELP_MENU,
     SETTINGS_MENU,
@@ -44,6 +45,7 @@ from qcs.gui.ribbon_layout import (
     Tab,
     resolved_tabs,
 )
+from qcs.gui.widgets.anim import animation_allowed
 from qcs.gui.widgets.focus_ring import FocusRingToolButton
 from qcs.gui.widgets.ribbon_icons import PanelIconMenu, glyph_for_command
 
@@ -149,10 +151,18 @@ def _command_windows(
 
 
 class _HScroll(QScrollArea):
-    """只在需要時顯示左右箭頭，依照實際群組寬度分屏，不把按鈕或標題切成兩半。"""
+    """只在需要時顯示左右箭頭，依照實際群組寬度分屏，不把按鈕或標題切成兩半。
+
+    翻頁（箭頭、滾輪、方向鍵）是滑過去；換分頁、改視窗大小則立刻到位。"""
+
+    SLIDE_RESPONSE = 0.22  # 臨界阻尼，約 0.2 秒看起來就停了
 
     def __init__(self, ctx: AppContext, glyph_for: Callable[[str], object]) -> None:
         super().__init__()
+        self._ctx = ctx
+        # 內容左緣的位置，和左右兩側的留白。三個一起滑：每一屏的寬度不同，留白也跟著變
+        self._slide = [Spring1D(0.0, response=self.SLIDE_RESPONSE, eps=0.4) for _ in range(3)]
+        self._ticker = Ticker(self, self._tick)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._page: QWidget | None = None
         self._windows: list[tuple[int, int]] = []
@@ -188,7 +198,8 @@ class _HScroll(QScrollArea):
             self._page = page
             self._index = 0
             self._wheel = 0
-            self.horizontalScrollBar().setValue(0)
+            _at, left, right = (round(spring.target) for spring in self._slide)
+            self._glide((left, left, right), animate=False)  # 新的一頁從最左邊開始
             self._refresh.start()
 
     def event(self, event) -> bool:
@@ -272,13 +283,35 @@ class _HScroll(QScrollArea):
                         break
         self._position()
 
-    def _position(self) -> None:
+    def _glide(self, goal: tuple[int, int, int], *, animate: bool) -> None:
+        """內容左緣、左右留白滑到 goal（動態不是「開」就直接到位）。"""
+        for spring, value in zip(self._slide, goal, strict=True):
+            spring.retarget(value)
+        if animate and animation_allowed(self._ctx):
+            self._ticker.start()
+            return
+        self._ticker.stop()
+        for spring in self._slide:
+            spring.snap()
+        self._show_slide()
+
+    def _show_slide(self) -> None:
+        at, left, right = (round(spring.value) for spring in self._slide)
+        self.setViewportMargins(left, 0, right, 0)
+        self.horizontalScrollBar().setValue(left - at)
+
+    def _tick(self, dt: float) -> bool:
+        for spring in self._slide:
+            spring.step(dt)
+        self._show_slide()
+        return not all(spring.settled for spring in self._slide)
+
+    def _position(self, *, animate: bool = False) -> None:
         back, ahead = self.previous_button, self.next_button
         if not self._windows:
             back.hide()
             ahead.hide()
-            self.setViewportMargins(0, 0, 0, 0)
-            self.horizontalScrollBar().setValue(0)
+            self._glide((0, 0, 0), animate=False)
             return
         left, right = self._windows[self._index]
         side = self._pad + back.width()
@@ -290,8 +323,10 @@ class _HScroll(QScrollArea):
         can_back = self._index > 0
         can_advance = self._index + 1 < len(self._windows)
         gap = self.width() - (right - left)
-        self.setViewportMargins(gap // 2, 0, gap - gap // 2, 0)
-        self.horizontalScrollBar().setValue(left)
+        goal = (gap // 2 - left, gap // 2, gap - gap // 2)
+        # 滑動途中也會重新量版面；目的地沒變就讓它繼續滑
+        if not (self._ticker.running and goal == tuple(s.target for s in self._slide)):
+            self._glide(goal, animate=animate)
         self._keep_focus(left, right, can_back, can_advance)
         back.setEnabled(can_back)
         ahead.setEnabled(can_advance)
@@ -325,7 +360,7 @@ class _HScroll(QScrollArea):
         if not 0 <= self._index + step < len(self._windows):
             return
         self._index += step
-        self._position()
+        self._position(animate=True)
 
     def keyPressEvent(self, event) -> None:
         if self._windows:

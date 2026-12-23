@@ -99,6 +99,28 @@ def test_switching_basis_in_chart_does_not_rerun(ran) -> None:
     assert ctx.results.result is result_before and not ctx.results.running and runs == []
 
 
+def test_the_running_mark_spins_smoothly_and_the_text_stays_put(ran) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    ran.ctx.settings.set("appearance.motion", "on")
+    ran.window.show()
+    bar = panel(ran, "results.histogram").status_bar
+    QApplication.processEvents()
+    assert bar.state == "valid" and not bar.spinner.isVisible() and not bar.spinner.animating()
+    text_at = bar.text.x()
+
+    ran.ctx.results.set_running(True)
+    QApplication.processEvents()
+    assert bar.state == "running" and not bar.icon.isVisible()
+    assert bar.spinner.isVisible() and bar.spinner.animating()
+    assert bar.spinner._timer.interval() <= 34  # 一秒三十格；以前一秒十格，看起來一頓一頓
+    assert bar.text.x() == text_at  # 記號換了，後面的字不能左右跳
+
+    ran.ctx.results.set_running(False)
+    QApplication.processEvents()
+    assert bar.icon.isVisible() and not bar.spinner.isVisible() and not bar.spinner.animating()
+
+
 # (e) X 基底測量：H 只加在模擬用的電路複本上，使用者的電路與 QASM 不會多出 H
 def test_x_basis_measurement_does_not_modify_user_circuit_or_qasm(gui, qtbot) -> None:
     canvas(gui).drop_gate("x", 0, 0)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -26,8 +27,8 @@ from qcs.gui.widgets import rounded_tip
 pytestmark = pytest.mark.gui
 
 
-def ready_panel(gui, qtbot):
-    for gate, qs in [("h", (0,)), ("cx", (0, 1))]:
+def ready_panel(gui, qtbot, gates=(("h", (0,)), ("cx", (0, 1)))):
+    for gate, qs in gates:
         gui.ctx.document.execute(AddOperation(gate, qs))
     dock = gui.window.docking.docks["results.steps"]
     dock.toggleView(True)
@@ -95,6 +96,65 @@ def test_stepping_again_mid_animation_continues_from_where_the_arrow_is(gui, qtb
     want = insp.pair().right.bloch[0]
     assert panel._springs[1].vector == pytest.approx(want, abs=1e-6)
     assert not panel._spring_timer.isActive()  # 停下來之後計時器也停了
+
+
+def _phase_page(gui, qtbot, mode: str = "on"):
+    """H 之後連放三個 T，停在第一個 T 之後（相位 45°）。
+
+    看 q0 = 1 那一列：它的相對相位就是布洛赫向量的方位角，每過一個 T 兩邊都轉 45°。
+    （不能從 H 那一步開始：H 之前這個基底態的振幅是 0，相位沒有定義。）"""
+    gui.ctx.settings.set("appearance.motion", mode)
+    panel = ready_panel(gui, qtbot, [("h", (0,)), *[("t", (0,))] * 3])
+    panel.page_control.set_value("phase")
+    panel._page_changed("phase")
+    panel.insp.set_step(2)
+    panel.phase_table.selectRow(panel._phase_basis.index(1))
+    qtbot.waitUntil(lambda: not panel._spring_timer.isActive(), timeout=5000)
+    assert panel.dial.shown_after() == pytest.approx(math.radians(45))
+    return panel
+
+
+def test_the_phase_needle_turns_in_step_with_the_bloch_arrow(gui, qtbot) -> None:
+    """同一個變化畫在兩個地方：要同時起步、同時到位，每一格都對得起來。"""
+    panel = _phase_page(gui, qtbot)
+    panel.insp.set_step(3)
+    seen = []
+    for _ in range(6):
+        qtbot.wait(30)
+        x, y, _z = panel._springs[1].vector
+        arrow, needle = math.degrees(math.atan2(y, x)), math.degrees(panel.dial.shown_after())
+        assert needle == pytest.approx(arrow, abs=0.05)
+        seen.append(needle)
+    assert any(48 < angle < 87 for angle in seen)  # 真的有看到轉到一半的樣子
+    qtbot.waitUntil(lambda: not panel._spring_timer.isActive(), timeout=5000)
+    assert panel.dial.shown_after() == pytest.approx(math.radians(90))
+
+
+def test_stepping_again_carries_on_from_the_needles_angle(gui, qtbot) -> None:
+    panel = _phase_page(gui, qtbot)
+    panel.insp.set_step(3)
+    qtbot.wait(100)
+    halfway = panel.dial.shown_after()
+    assert math.radians(46) < halfway < math.radians(89)
+    panel.insp.set_step(4)  # 還沒轉完就按下一步：從現在的角度接著轉，不跳到 90° 再出發
+    assert panel.dial.shown_after() == pytest.approx(halfway, abs=1e-9)
+    qtbot.waitUntil(lambda: not panel._spring_timer.isActive(), timeout=5000)
+    assert panel.dial.shown_after() == pytest.approx(math.radians(135))
+
+
+def test_the_needle_waits_at_the_end_when_the_panel_is_hidden(gui, qtbot) -> None:
+    panel = _phase_page(gui, qtbot)
+    panel.insp.set_step(3)
+    gui.window.docking.docks["results.steps"].toggleView(False)
+    assert not panel._spring_timer.isActive()
+    assert panel.dial.shown_after() == pytest.approx(math.radians(90))
+
+
+def test_the_phase_needle_jumps_when_motion_is_off(gui, qtbot) -> None:
+    panel = _phase_page(gui, qtbot, "off")
+    panel.insp.set_step(3)
+    assert panel.dial.shown_after() == pytest.approx(math.radians(90))
+    assert not panel._spring_timer.isActive()
 
 
 def test_no_animation_when_motion_is_off(gui, qtbot) -> None:

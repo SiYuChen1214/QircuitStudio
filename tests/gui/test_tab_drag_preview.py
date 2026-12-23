@@ -6,6 +6,8 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
+from qcs.gui.docking.tab_drag import TabDragPreview
+
 
 def _pump():
     for _ in range(5):
@@ -68,6 +70,52 @@ def test_tabs_slide_and_drop_in_both_directions(gui, qtbot, source_index, target
     assert [dock for dock in area.dockWidgets() if dock in docks] == wanted
     assert source.parentWidget() is parent
     assert area.currentDockWidget() is docks[source_index]
+
+
+def _by_hand(area, monkeypatch):
+    """讓位的動畫改由測試一格一格推進：機器再忙，每一格的時間也一樣。"""
+    preview = area.findChild(TabDragPreview)
+    monkeypatch.setattr(preview._ticker, "start", lambda: None)
+    return preview
+
+
+@pytest.mark.gui
+def test_neighbors_take_about_a_quarter_second_to_make_room(gui, monkeypatch):
+    area, _docks, tabs = _fixtures(gui)
+    source, target = tabs[:2]
+    preview = _by_hand(area, monkeypatch)
+    home = target.x()
+    start = source.mapToGlobal(source.rect().center())
+    _drag(source, start, target.mapToGlobal(target.rect().center()))
+    travelled, frame = [], 1 / 120
+    for _ in range(120):
+        preview._tick(frame)
+        travelled.append(home - target.x())
+    assert travelled[-1] == source.width()  # 最後一定停在準確的位置
+    arrive = next(i for i, x in enumerate(travelled, 1) if x >= 0.99 * source.width()) * frame
+    assert 0.2 <= arrive <= 0.3, arrive
+    assert max(travelled) == source.width()  # 沒有彈過頭
+
+
+@pytest.mark.gui
+def test_turning_back_carries_on_from_the_neighbors_speed(gui, monkeypatch):
+    """拖到一半折返：隔壁分頁從現在的位置和速度接著走，不會一瞬間反向。"""
+    area, _docks, tabs = _fixtures(gui)
+    source, target = tabs[:2]
+    preview = _by_hand(area, monkeypatch)
+    home = target.x()
+    start = source.mapToGlobal(source.rect().center())
+    _drag(source, start, target.mapToGlobal(target.rect().center()))
+    for _ in range(8):
+        preview._tick(1 / 120)
+    halfway = target.x()
+    assert halfway < home
+    _event(source, QEvent.Type.MouseMove, start)
+    preview._tick(1 / 120)
+    assert target.x() < halfway  # 還帶著原本的速度
+    for _ in range(120):
+        preview._tick(1 / 120)
+    assert target.x() == home
 
 
 @pytest.mark.gui

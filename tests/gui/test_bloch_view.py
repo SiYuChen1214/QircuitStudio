@@ -562,6 +562,21 @@ def test_hovering_shows_the_card_and_leaving_hides_it(gui) -> None:
     assert not tip.isVisible()
 
 
+def test_the_card_fades_in_instead_of_popping_up(gui, qtbot) -> None:
+    panel = bloch_panel(gui, PLUS_ZERO)
+    gui.ctx.settings.set("appearance.motion", "on")
+    hover(panel, 1)
+    tip = panel.tip
+    assert tip.isVisible() and tip.graphicsEffect() is not None  # 正在淡入
+    qtbot.waitUntil(lambda: tip.graphicsEffect() is None, timeout=2000)  # 靜止就不留效果
+    hover(panel, 0)
+    hover(panel, None)  # 淡入到一半就移走
+    assert not tip.isVisible() and tip.graphicsEffect() is None
+    gui.ctx.settings.set("appearance.motion", "off")
+    hover(panel, 1)
+    assert tip.isVisible() and tip.graphicsEffect() is None  # 關：直接出現
+
+
 def test_card_only_appears_after_hovering_for_a_moment(gui) -> None:
     from qcs.gui.panels.results import BLOCH_TIP_DELAY_MS
 

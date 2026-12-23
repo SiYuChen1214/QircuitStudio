@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+import pytest
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from qcs.gui.motion import (
@@ -30,6 +31,11 @@ def make_stack(gui, mode: str):
 
 def ghosts(host: QWidget) -> list:
     return host.findChildren(_Ghost)
+
+
+def profile_on(gui):
+    gui.ctx.settings.set("appearance.motion", "on")
+    return profile(gui.ctx)
 
 
 def test_off_switches_without_any_motion(gui) -> None:
@@ -222,8 +228,8 @@ def test_shrinking_direction_goes_first_then_the_growing_one(gui) -> None:
     assert d["w"] > 0.0 and d["x"] > 0.0  # 變大的方向晚一點
 
 
-def test_the_two_phases_are_clearly_separated(gui) -> None:
-    """先上下縮短、整段走完，才開始往右拉長；兩段之間有明顯的先後。"""
+def test_the_second_phase_starts_when_the_first_is_well_on_its_way(gui) -> None:
+    """先上下縮短，走到六成就開始往右拉長：看得出先後，但不會停下來等。"""
     from PySide6.QtCore import QRect
 
     from qcs.gui.motion import PHASE_GAP, WORKSPACE_SLOWDOWN
@@ -234,15 +240,158 @@ def test_the_two_phases_are_clearly_separated(gui) -> None:
     sprite.start(prof, QRect(20, 50, 900, 150))
     resp = prof.response * WORKSPACE_SLOWDOWN
     d = sprite._delays
-    assert d["w"] == d["x"] == resp * PHASE_GAP  # 第二階段等第一階段走完約 95%
-    # 第一階段的彈簧真的已經快走完：模擬到第二階段開始的那一刻
-    elapsed = 0.0
-    while elapsed < d["w"]:
-        sprite.step(1 / 120, elapsed)
-        elapsed += 1 / 120
+    assert d["w"] == d["x"] == resp * PHASE_GAP
+    # 真的一格一格推進到第二階段開始的那一刻
+    elapsed, dt = 0.0, d["w"] / 100
+    for _ in range(100):
+        elapsed += dt
+        sprite.step(dt, elapsed)
     s = sprite._springs
-    assert abs(s["h"].value - 150) < 0.1 * (300 - 150)  # 高度已經縮到 95% 以上
-    assert s["w"].value == 400.0  # 寬度還沒開始動
+    done = (300 - s["h"].value) / (300 - 150)
+    assert 0.55 <= done <= 0.65, done
+    assert s["w"].value == pytest.approx(400.0)  # 寬度還沒開始動
+
+
+def _seconds_until(sprite, reached) -> float:
+    """把一張圖一格一格推進，回傳第幾秒達到條件。"""
+    elapsed, dt = 0.0, 1 / 240
+    while not reached():
+        elapsed += dt
+        sprite.step(dt, elapsed)
+        assert elapsed < 3
+    return elapsed
+
+
+def test_overlapping_phases_give_each_one_more_time_in_the_same_total(gui) -> None:
+    """三段重疊之後，每一段的動作放慢，整個切換的時間不變長。"""
+    from dataclasses import replace
+
+    from PySide6.QtCore import QRect
+
+    from qcs.gui.motion import WORKSPACE_PHASES
+
+    gui.ctx.settings.set("appearance.motion", "on")
+    prof = profile(gui.ctx)
+    prof = replace(prof, response=prof.response / WORKSPACE_PHASES)  # 和真正切換時一樣
+    old, new = QRect(100, 50, 400, 300), QRect(100, 50, 900, 150)
+
+    frame = ghost_of(gui, old)
+    frame.start(prof, new)
+    first = _seconds_until(frame, lambda: abs(frame._springs["h"].value - 150) < 1.5)
+    assert 0.38 <= first <= 0.48, first
+
+    content = _Sprite(gui.window.grab().copy(QRect(0, 0, 900, 150)), new, "new")
+    content.start_morph_in(prof, old, new)
+    total = _seconds_until(content, lambda: content.opacity >= 0.99)
+    assert 0.6 <= total <= 0.75, total
+
+
+def test_the_old_content_is_gone_before_the_new_content_shows(gui) -> None:
+    """變形的面板：新舊內容的位置不同，同時看得到的話像兩份疊在一起。"""
+    from PySide6.QtCore import QRect
+
+    gui.ctx.settings.set("appearance.motion", "on")
+    prof = profile(gui.ctx)
+    old, new = QRect(100, 50, 400, 300), QRect(20, 50, 900, 400)
+    frame = ghost_of(gui, old)
+    frame.start(prof, new, vacating=True)
+    frame.fade_body(frame.pixmap, QRect(6, 30, 388, 264))
+    content = _Sprite(gui.window.grab().copy(QRect(0, 0, 900, 400)), new, "new")
+    content.start_morph_in(prof, old, new, vacating=True)
+    starts = content._delays["opacity"]
+    elapsed, dt = 0.0, starts / 100
+    for _ in range(100):
+        elapsed += dt
+        frame.step(dt, elapsed)
+    assert frame._springs["body"].value < 0.05
+
+
+def test_a_retreating_frame_covers_the_panel_that_appears_in_its_place(gui) -> None:
+    """新面板開始出現時，讓位的面板還沒完全退開：要像從它下面露出來，不能疊在它上面。"""
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QColor, QImage, QPixmap
+
+    def sheet(size, color):
+        pm = QPixmap(size)
+        pm.fill(QColor(color))
+        return pm
+
+    prof = profile_on(gui)
+    bounds = gui.window.rect()
+    top, bottom = QRect(0, 0, 200, 200), QRect(0, 100, 200, 100)
+    leaving = _Sprite(sheet(bottom.size(), "gray"), bottom, "old")
+    leaving.start(prof, bottom, exit_to=bottom.translated(0, 400))
+    frame = _Sprite(sheet(top.size(), "blue"), top, "old")
+    frame.start(prof, QRect(0, 0, 200, 100))
+    appearing = _Sprite(sheet(bottom.size(), "red"), bottom, "new")
+    appearing.start_appear(prof, bottom, 0.0, 0.0)
+    appearing.opacity = 1.0
+    background = QPixmap(bounds.size())
+    background.fill(QColor("black"))
+    layer = _TransitionLayer(gui.window, background)
+    layer.sprites += [leaving, frame, appearing]  # 加入的順序不影響上下
+    layer.show()
+    out = QImage(bounds.size(), QImage.Format.Format_RGB32)
+    layer.render(out)
+    assert out.pixelColor(100, 150) == QColor("blue")  # 外框還在這裡：看不到底下的新面板
+    frame.rect = QRect(0, 0, 200, 100)
+    layer.render(out)
+    assert out.pixelColor(100, 150) == QColor("red")  # 退開了，而且蓋住正在離開的舊面板
+    layer.finish()
+
+
+@pytest.mark.parametrize("frame_size", [(300, 200), (160, 120)], ids=["shrinking", "growing"])
+def test_only_one_border_shows_while_the_frame_is_still_moving(gui, frame_size) -> None:
+    """外框還沒到位時，內容自己的邊線先不畫，也不蓋住外框的邊線，不然會看到兩條。"""
+    from PySide6.QtCore import QPoint, QRect
+    from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+
+    def card(size, border, inside):
+        pm = QPixmap(size)
+        pm.fill(QColor(border))
+        painter = QPainter(pm)
+        painter.fillRect(pm.rect().adjusted(2, 2, -2, -2), QColor(inside))
+        painter.end()
+        return pm
+
+    final = QRect(20, 20, 220, 160)
+    moving = QRect(QPoint(20, 20), QSize(*frame_size))
+    frame = _Sprite(card(moving.size(), "blue", "white"), moving, "old")
+    content = _Sprite(card(final.size(), "red", "green"), final, "new")
+    content.opacity = 1.0
+    layer = _TransitionLayer(gui.window, gui.window.grab())
+    layer.tab_frames[content] = frame, 20
+
+    def painted() -> QImage:
+        out = QImage(400, 300, QImage.Format.Format_RGB32)
+        out.fill(QColor("black"))
+        painter = QPainter(out)
+        for sprite in (frame, content):
+            painter.save()
+            if sprite is content:
+                layer._paint_content(painter, sprite)
+            else:
+                sprite.paint(painter)
+            painter.restore()
+        painter.end()
+        return out
+
+    def count(image, color) -> int:
+        return sum(
+            image.pixelColor(x, y) == QColor(color)
+            for x in range(image.width())
+            for y in range(image.height())
+        )
+
+    image = painted()
+    assert count(image, "green") > 5000  # 內容看得到
+    assert count(image, "red") == 0  # 內容自己的邊線不出現
+    assert image.pixelColor(moving.right(), 100) == QColor("blue")  # 外框的邊線沒被蓋掉
+    assert image.pixelColor(100, moving.bottom()) == QColor("blue")
+
+    frame.rect = QRect(final)  # 到位了：換成完整的新內容
+    assert count(painted(), "red") > 0
+    layer.finish()
 
 
 def test_workspace_motion_is_longer_than_a_normal_switch(gui) -> None:

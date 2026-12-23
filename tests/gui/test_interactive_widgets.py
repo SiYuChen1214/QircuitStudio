@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import pytest
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
@@ -277,6 +279,28 @@ def test_the_busy_wave_ticks_evenly(qtbot) -> None:
     busy = BusyIndicator()
     qtbot.addWidget(busy)
     assert busy._timer.timerType() == Qt.TimerType.PreciseTimer
+
+
+def test_the_busy_ring_turns_a_little_at_a_time(gui, qtbot, monkeypatch) -> None:
+    """一圈約一秒，每格只轉十幾度：看起來是連續的，不是一格一格跳。"""
+    from qcs.gui.widgets import busy as busy_module
+
+    motion(gui, "on")
+    ring = BusyIndicator(gui.ctx, style="ring")
+    qtbot.addWidget(ring)
+    assert ring.width() == ring.height()
+    ring.show()
+    ring.set_active(True)
+    now = busy_module.time.monotonic()
+    monkeypatch.setattr(busy_module.time, "monotonic", lambda: now)
+    images, turned = [], []
+    for _ in range(12):
+        images.append(ring.grab().toImage())
+        turned.append(ring.turn())
+        now += ring._timer.interval() / 1000
+    steps = [(b - a) % 1 for a, b in pairwise(turned)]
+    assert all(0.02 < step < 0.05 for step in steps), steps  # 7°～18°
+    assert all(a != b for a, b in pairwise(images))  # 每一格真的畫得不一樣
 
 
 class _SixtyHertzClock:

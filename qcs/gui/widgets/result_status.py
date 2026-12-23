@@ -3,19 +3,19 @@
 三種狀態（狀態判斷在 AppContext.result_state()，依「電路＋模擬設定」的雜湊，不依修改次數）：
 - 有效：綠色勾勾；
 - 過期：橘色警告＋「重新執行」按鈕（過期時圖表另外降低透明度）；
-- 執行中：轉圈動畫。
+- 執行中：轉圈的環。
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QWidget
 
 from qcs.app.context import AppContext
 from qcs.gui.metrics import space
 from qcs.gui.widgets.anim import SpringValue, animation_allowed
+from qcs.gui.widgets.busy import BusyIndicator
 
-SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 STALE_OPACITY = (
     0.6  # 要明顯看得出是舊的，但座標、刻度、數值、圖例還讀得到；右上角另有「上次執行結果」標籤
 )
@@ -118,6 +118,10 @@ class ResultStatusBar(QWidget):
         row.setSpacing(space(self.ctx, 2))
         self.icon = QLabel("")
         self.icon.setObjectName("ResultStatusIcon")
+        self.icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.spinner = BusyIndicator(ctx, style="ring")  # 執行中：取代記號，位置一樣
+        self.icon.setFixedWidth(self.spinner.width())  # 一樣寬，切換時後面的字不會左右跳
+        self.spinner.hide()
         self.text = QLabel("")
         self.text.setObjectName("ResultStatusText")
         self.text.setWordWrap(True)
@@ -125,12 +129,9 @@ class ResultStatusBar(QWidget):
         self.rerun.setObjectName("ResultRerunButton")
         self.rerun.clicked.connect(lambda: ctx.run_command("sim.run"))
         row.addWidget(self.icon)
+        row.addWidget(self.spinner)
         row.addWidget(self.text, 1)
         row.addWidget(self.rerun)
-        self._tick = 0
-        self._timer = QTimer(self)
-        self._timer.setInterval(100)
-        self._timer.timeout.connect(self._spin)
         # 取樣完成也會通知 run_state_changed。只切換顯示的量子態不會改變取樣狀態。
         ctx.results.run_state_changed.connect(self.update_state)
         ctx.document.changed.connect(lambda _r: self.update_state())
@@ -142,28 +143,23 @@ class ResultStatusBar(QWidget):
     def update_state(self) -> None:
         self.state = self.ctx.result_state()
         tr = self.ctx.tr
+        running = self.state == "running"
+        self.icon.setVisible(not running)
+        self.spinner.setVisible(running)
+        self.spinner.set_active(running)
         if self.state == "none":
-            self._timer.stop()
             self.hide()
             return
         if self.parentWidget() is not None:  # 還沒放進版面就 show 會變成獨立視窗
             self.show()
-        role = {"valid": "success", "stale": "warning", "running": "muted"}[self.state]
-        self.icon.setProperty("qcsRole", role)
-        self.icon.style().unpolish(self.icon)
-        self.icon.style().polish(self.icon)
         self.text.setText(tr(f"results.state.{self.state}"))
         self.rerun.setVisible(self.state == "stale")
-        if self.state == "running":
-            self._spin()
-            self._timer.start()
-        else:
-            self._timer.stop()
-            self.icon.setText("✓" if self.state == "valid" else "⚠")
-
-    def _spin(self) -> None:
-        self._tick = (self._tick + 1) % len(SPINNER)
-        self.icon.setText(SPINNER[self._tick])
+        if running:
+            return
+        self.icon.setText("✓" if self.state == "valid" else "⚠")
+        self.icon.setProperty("qcsRole", "success" if self.state == "valid" else "warning")
+        self.icon.style().unpolish(self.icon)
+        self.icon.style().polish(self.icon)
 
 
 def status_row(status: QWidget, banner: QWidget) -> QHBoxLayout:

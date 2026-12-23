@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint
-from PySide6.QtWidgets import QApplication
+import pytest
+from PySide6.QtCore import QPoint, QRect
+from PySide6.QtGui import QColor, QImage, QPixmap
+from PySide6.QtWidgets import QApplication, QWidget
 
 from qcs.app.edits import AddOperation
+from qcs.gui import motion
 from qcs.gui.canvas import animation
 
 
@@ -102,6 +105,100 @@ def test_flying_gate_has_no_wire_lines_on_its_sides(gui) -> None:
     assert image.pixelColor(image.width() // 2, middle).alpha() > 0
     assert image.pixelColor(1, middle).alpha() == 0
     assert image.pixelColor(image.width() - 2, middle).alpha() == 0
+
+
+def _launch(gui, view, offset: QPoint) -> dict:
+    """加一個閘，讓它從落點旁邊 offset 的地方飛過來；時間由測試推進。"""
+    animator = view.animator
+    gui.ctx.document.execute(AddOperation("h", (0,)))
+    animator.ticker.stop()
+    (op_id,) = animator.anims
+    rect = view.scene_.op_items[op_id][0].sceneBoundingRect()
+    spot = view.viewport().mapToGlobal(view.mapFromScene(rect.center()))
+    assert animator._start_flight(op_id, spot + offset, motion.profile(gui.ctx))
+    return animator.flight
+
+
+@pytest.mark.parametrize(
+    ("distance", "seconds"), [(100, 0.33), (450, 0.40), (900, 0.475), (2500, 0.475)]
+)
+def test_a_longer_flight_takes_a_little_longer(gui, distance, seconds) -> None:
+    """近的 0.3 秒、遠的 0.45 秒左右：以前遠近都用同一段時間，遠的太快、近的太慢。"""
+    view = view_of(gui, "on")
+    flight = _launch(gui, view, QPoint(distance, 0))
+    elapsed, dt = 0.0, 1 / 480
+    while abs(flight["x"].value - flight["x"].target) > 0.01 * distance:
+        view.animator._tick(dt)
+        elapsed += dt
+        assert elapsed < 2
+    assert elapsed == pytest.approx(seconds, abs=0.03)
+
+
+def test_a_flying_gate_can_sit_between_two_pixels(qapp) -> None:
+    """快到落點時很慢：只能停在整數像素上的話，會一格一格地抖。"""
+    host = QWidget()
+    host.resize(60, 40)
+    gate = QPixmap(10, 10)
+    gate.fill(QColor("red"))
+    tile = animation._FlightTile(host, gate)
+    tile.show()
+
+    def row() -> list[int]:
+        image = QImage(host.size(), QImage.Format.Format_RGB32)
+        image.fill(QColor("black"))
+        host.render(image, QPoint(), QRect(), QWidget.RenderFlag.DrawChildren)
+        return [image.pixelColor(x, 15).red() for x in range(18, 33)]
+
+    tile.place(20.0, 10.0)
+    assert row() == [0] * 2 + [255] * 10 + [0] * 3  # 整數位置：原圖，一點都不糊
+    tile.place(20.5, 10.0)
+    between = row()
+    assert 100 < between[2] < 155 and 100 < between[12] < 155  # 兩端各占半格
+    assert min(between[3:12]) > 250
+
+
+@pytest.mark.parametrize("how", ["zoom", "scroll"])
+def test_moving_the_canvas_puts_a_flying_gate_down_at_once(gui, how) -> None:
+    """落點是起飛時量的。畫布縮放或捲動之後再飛過去，會停在錯的位置，然後真正的閘在別處冒出來。"""
+    view = view_of(gui, "off")
+    for _ in range(40):
+        gui.ctx.document.execute(AddOperation("x", (1,)))
+    view = view_of(gui, "on")
+    animator = view.animator
+    flight = _launch(gui, view, QPoint(300, 0))
+    assert animator.flight is flight and flight["tile"].isVisible()
+    if how == "zoom":
+        view.set_zoom(1.3)
+    else:
+        view.horizontalScrollBar().setValue(20)
+    assert animator.flight is None and not flight["tile"].isVisible()
+    assert all(item.opacity() == 1.0 for item in view.scene_.op_items[flight["op"]])
+
+
+def test_the_flying_gate_lands_exactly_where_the_real_one_takes_over(gui, qtbot) -> None:
+    view = view_of(gui, "on")
+    qtbot.waitUntil(lambda: not motion._transition_active(gui.window), timeout=4000)
+    view.set_zoom(1.15)  # 落點不在整數座標上
+    flight = _launch(gui, view, QPoint(-300, 90))
+    window, tile = view.window(), flight["tile"]
+    while not (abs(flight["x"].value - flight["x"].target) < 0.3 and flight["x"].velocity < 5):
+        view.animator._tick(1 / 120)
+    flight["x"].snap()
+    flight["y"].snap()
+    tile.place(flight["x"].value, flight["y"].value)
+    area = tile.geometry()
+    before = window.grab(area).toImage()
+    view.animator._tick(0.0)
+    assert view.animator.flight is None
+    QApplication.processEvents()
+    after = window.grab(area).toImage()
+    worst = max(
+        abs(before.pixelColor(x, y).getRgb()[c] - after.pixelColor(x, y).getRgb()[c])
+        for x in range(before.width())
+        for y in range(before.height())
+        for c in range(3)
+    )
+    assert worst <= 24, worst  # 只有邊緣反鋸齒的些微差別，看不出換手
 
 
 def test_a_new_edit_midway_continues_from_the_current_position(gui) -> None:
