@@ -1,4 +1,4 @@
-"""哪些取樣後端、多少位元時，MPS 可能要丟掉 Schmidt 係數（需要檢查有沒有失真）。"""
+"""取樣後端公布的 MPS 鍵維度上限，以及多少位元時可能要丟掉 Schmidt 係數（需要檢查有沒有失真）。"""
 
 from __future__ import annotations
 
@@ -34,3 +34,18 @@ def test_default_aer_never_truncates() -> None:
 def test_plugin_backend_is_judged_by_the_options_it_publishes(options, expected) -> None:
     backend = SamplingBackend("x", "x", lambda *_a: {}, owner="plugin", aer_options=options)
     assert [n for n in range(1, 9) if backend.may_truncate(n)] == expected
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        (mps_options(max_bond_dimension=4), 4),
+        (mps_options(max_bond_dimension=None), None),
+        # 不是 MPS 的方法用不到這個參數
+        ((("method", "statevector"), ("matrix_product_state_max_bond_dimension", 4)), None),
+        (None, None),
+    ],
+)
+def test_bond_limit_is_read_from_the_published_mps_options(options, expected) -> None:
+    backend = SamplingBackend("x", "x", lambda *_a: {}, owner="plugin", aer_options=options)
+    assert backend.max_bond_dimension == expected

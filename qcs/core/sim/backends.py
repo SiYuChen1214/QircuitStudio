@@ -43,8 +43,9 @@ class SamplingBackend:
     owner: str = "builtin"
     title_literal: str | None = None  # 外掛不想提供字串表時，直接給文字
     max_qubits: int | None = None  # 位元數上限（None＝不限）；超過就用白話拒絕
-    # 這個後端用的 AerSimulator 參數（不含 noise_model）。執行、含雜訊前的整理、產生的腳本與執行紀錄
-    # 都讀這一份，才不會各寫各的。None＝不是單純的 AerSimulator（外掛），腳本沒辦法獨立重現它的計數
+    # 這個後端用的 AerSimulator 參數（不含 noise_model）。執行、含雜訊前的整理、記憶體估算、產生的腳本
+    # 與執行紀錄都讀這一份，才不會各寫各的。None＝不是單純的 AerSimulator（外掛），腳本沒辦法獨立重現
+    # 它的計數
     aer_options: AerOptions | None = None
 
     @property
@@ -52,14 +53,17 @@ class SamplingBackend:
         """Aer 的模擬方法。各方法內建的閘不同，含雜訊時哪些閘要先換成矩陣閘由它決定。"""
         return str(dict(self.aer_options or ()).get("method", "automatic"))
 
+    @property
+    def max_bond_dimension(self) -> int | None:
+        """MPS 的鍵維度上限。不是 MPS，或沒有公布上限，就是 None。"""
+        if self.aer_method != "matrix_product_state":
+            return None
+        return dict(self.aer_options or ()).get("matrix_product_state_max_bond_dimension")
+
     def may_truncate(self, num_qubits: int) -> bool:
         """MPS 的鍵維度上限可不可能丟掉東西：n 個位元切成兩半，Schmidt 係數最多 2^⌊n/2⌋ 個。"""
-        limit = dict(self.aer_options or ()).get("matrix_product_state_max_bond_dimension")
-        return (
-            self.aer_method == "matrix_product_state"
-            and limit is not None
-            and 2 ** (num_qubits // 2) > limit
-        )
+        limit = self.max_bond_dimension
+        return limit is not None and 2 ** (num_qubits // 2) > limit
 
 
 class BackendError(ValueError):

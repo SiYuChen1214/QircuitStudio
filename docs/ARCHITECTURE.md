@@ -106,7 +106,7 @@
 | `core.viz` | 圖表的繪製函式（matplotlib Figure，不依賴 Qt） | 否 |
 | `core.physics` | 量子模型：自旋鏈／Pauli 哈密頓量、精確光譜與時間演化（Trotter 電路） | 否 |
 | `core.vqe` | 變分電路（ansatz）與 VQE 求解 | 否 |
-| `core.resources` | 記憶體需求估算：狀態向量 2ⁿ、密度矩陣 4ⁿ | 否 |
+| `core.resources` | 記憶體需求估算：狀態向量 2ⁿ、密度矩陣 4ⁿ、MPS 看鍵維度上限 | 否 |
 | `core.events` | 極簡的事件（Signal）類別，讓 core 和 app 能發通知，又不依賴 Qt | 否 |
 | `app.document` | `Document`：持有模型、Undo/Redo 堆疊、存檔狀態、revision | 否 |
 | `app.commands` | 命令註冊表（ID、標題、分類、預設快捷鍵、處理函式、啟用條件） | 否 |
@@ -345,19 +345,42 @@ class SimBackend(Protocol):
 
 ### 5.3 記憶體估算
 
-`core.resources.estimate(n, method)`：
+`core.resources.estimate_bytes(n, method, bond_dimension=None)` 用每個複數 16 bytes 算出量子態的大小，再乘 2 當作 Aer 計算時的暫存空間：
 
-- 狀態向量：16 × 2ⁿ bytes
-- 密度矩陣：16 × 4ⁿ bytes
-- unitary：16 × 4ⁿ bytes
-- MPS 與 stabilizer：給出「通常很小」的提示
+| 方法 | 估算（bytes） |
+| --- | --- |
+| 狀態向量 | 2 × 16 × 2ⁿ |
+| 密度矩陣、unitary | 2 × 16 × 4ⁿ |
+| MPS，鍵維度上限 χ | 2 × 16 × 2χ² × n ×（邏輯處理器數＋1），但不超過狀態向量的估算 |
 
-執行前和 `psutil.virtual_memory().available` 比較：
+MPS 每個位元的張量最多 2χ² 個複數。Aer 的每個執行緒各用一份 MPS（含雜訊時各跑一條軌跡，沒有雜訊時各自取樣），同時進行的截斷檢查另外用一份。χ 很大或沒有上限時，最壞情況比狀態向量還大，這時照狀態向量估，才不會比只看 2ⁿ 更嚴格。
+
+`JobRunner.run_experiment` 在執行前挑最耗記憶體的一步來估，由上往下取第一個符合的條件：
+
+| 條件 | 估算方法 | 原因 |
+| --- | --- | --- |
+| 雜訊開啟，n ≤ 10 | 密度矩陣 | 保真度用密度矩陣計算，和取樣後端無關 |
+| n ≤ 22 | 狀態向量 | 精確狀態向量也和取樣後端無關 |
+| 取樣後端公布 MPS 方法與鍵維度上限（`SamplingBackend.max_bond_dimension`） | MPS | 只剩取樣。內建 Aer MPS 的上限是 64 |
+| 其他：預設 Aer、沒有公布參數或上限的外掛 | 狀態向量 | 沒有更準的依據，保守估算 |
+
+`check_memory` 再和 `psutil.virtual_memory().available` 比較：
 
 | 估算值占可用記憶體 | 處理方式 |
 | --- | --- |
-| > 50% | 黃色警告，可以繼續 |
-| > 90% | 紅色對話框，預設「取消」，並建議換成 MPS 或 stabilizer |
+| > 40% | 先詢問要不要繼續 |
+| > 100% | 擋下來，建議減少位元數 |
+
+**MPS 係數的依據**　30 位元的隨機電路（18 層，鍵維度撐滿 64）加上雜訊，量整個執行的記憶體：取樣與截斷檢查兩個行程的 RSS 峰值，各減去開始前的值再相加。每個設定跑 3 次。環境是 Linux、4 核心、16 GB、qiskit-aer 0.18.4，執行緒數用 `OMP_NUM_THREADS` 指定。Windows 還沒有量過。
+
+| 執行緒 | 1 | 2 | 4 | 8 | 16 | 32 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 實測（MB） | 17～20 | 24～25 | 36～39 | 58～59 | 105～106 | 197～198 |
+| 估算（MB） | 15 | 23 | 38 | 68 | 128 | 248 |
+
+上限 128、4 個執行緒（20 層）實測 106 MB，估算 150 MB。執行緒少的時候估算會低幾 MB，因為電路物件等和鍵維度無關的用量沒有算進去。另外也沒有算工作行程本身（約 170 MB）和 shots 很多時的計數（100 萬次約 0.3～0.7 GB），預設 Aer 的估算同樣沒有算這些。
+
+**已知限制**　Aer 執行時另有自己的記憶體檢查，而且不看鍵維度上限：RXX、RYY、RZX 與多位元矩陣閘每套用一次，它就假設鍵維度可能加倍。這些閘層數多的大電路通過了上面的檢查，仍會被 Aer 拒絕並顯示「記憶體不足」。在 16 GB 的電腦上，30 位元的 RXX 5 層可以、7 層失敗，模型面板的 `cluster` 模型 30 位元、8 步也會失敗。
 
 ### 5.4 雜訊
 
@@ -654,7 +677,7 @@ def register(api: PluginAPI) -> None:
 **匯出格式與取樣後端（階段 6c）**：
 - 匯出：`core/exporters.py` 的 `EXPORTERS`（`ExportFormat(id, title_key, extension, build)`）。`PluginAPI.exporters` 註冊時順便替它加命令 `export.format.<id>`（owner 也是外掛，停用時一起移除）；命令的處理函式在 app 層、不碰 Qt，透過 gui 層提供的服務 `export_format`（`FileController.export_format`：先呼叫 `build`、轉不了就先說明，再跳存檔視窗、寫 UTF-8、通知）。
 - 取樣後端：`core/sim/backends.py` 的 `SAMPLING_BACKENDS`（內建 `aer` 與 `aer_mps`）。合約：收到已加好測量的 Qiskit 電路，回傳原始計數；位元順序、`marginal_counts`、空格由 `service._counts` 統一處理；轉譯用 `optimization_level=0`（鐵則 9）。`Experiment.backend` 帶代號進 `run_simulation`；不存進專案檔（那是這台電腦裝了哪些外掛的事）；`sim.backend` 在 `_SIM_KEYS` 裡，換後端會讓結果過期。
-- `SamplingBackend.aer_options` 是這個後端建立 `AerSimulator` 時用的參數，實際取樣、含雜訊時要換成矩陣閘的清單（`aer_method`）、「Qiskit 完整腳本」與執行紀錄都讀這一份，不各自維護。`None` 代表不是用 `AerSimulator` 跑的（外掛的預設值），腳本無法重現，改用 Aer 並說明原因。
+- `SamplingBackend.aer_options` 是這個後端建立 `AerSimulator` 時用的參數，實際取樣、含雜訊時要換成矩陣閘的清單（`aer_method`）、執行前的記憶體估算（`max_bond_dimension`，見 5.3）、「Qiskit 完整腳本」與執行紀錄都讀這一份，不各自維護。`None` 代表不是用 `AerSimulator` 跑的（外掛的預設值），腳本無法重現，改用 Aer 並說明原因。
 - MPS 截斷檢查：`SamplingBackend.may_truncate(n)` 比較公布的鍵維度上限和 2^⌊n/2⌋，判斷會不會截斷。會的話，`SimJob` 在執行緒取樣的同時，在工作行程執行 `core/sim/truncation.py` 的 `estimate_mps_fidelity`，兩者都完成才交出結果（`SimResult.mps_fidelity`）。檢查用的電路和取樣用的都來自 `service.sampled_circuit`。截斷量取自 Aer 的 `mps_log_data`：這份記錄整個行程共用而且沒有上鎖，同一行程有別的 MPS 模擬在跑就會當掉，所以不能在主行程檢查。檢查失敗或取消時計數照樣有效，`mps_fidelity` 是 `None`。
 - 執行紀錄：`run_simulation` 把實際用的 `Experiment` 與套件版本（`core/sim/versions.py`）放進 `SimResult.experiment`、`SimResult.versions`。`core/io/run_record.py` 只把它們排成文字；`app/run_record.py` 決定腳本用哪一份設定：結果仍有效就用那次執行的（含隨機抽到的種子），過期或還沒執行才用目前的設定。紀錄不存進專案檔，所以沒有動 `format_version`。
 - **行程邊界**：外掛模組用合成名稱載入、在 spawn 出來的工作行程裡不存在，所以：選了外掛後端時，`runner` 一律用執行緒；`run_comparison` 固定把後端換成 `aer`；工作行程裡用到不認得的後端代號會得到白話的 `BackendError`。後端不支援雜訊、位元超過上限，由 `check_supported` 在工作開始前拒絕（不要等到工作裡才爆）。
