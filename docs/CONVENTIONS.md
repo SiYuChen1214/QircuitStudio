@@ -38,7 +38,7 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 - 要監聽整個程式的事件時，用 `qcs.gui.app_events.listen_app_events` 登記，不要自己裝到 `QApplication`。每多一個 Python 過濾器，每個 Qt 事件都要多進一次 Python。
 - 對話框繼承 `qcs.gui.motion.MotionDialog`，訊息視窗用 `release_when_closed`，臨時選單用完呼叫 `deleteLater()`。有父物件的視窗關掉後不會自己釋放，之後每次換主題都要替它重新套樣式。
 - 表格一律用 `qcs.gui.widgets.data_table.DataTable`，不直接用 `QTableWidget`（有測試檢查）。字型、對齊、欄寬、列高與鍵盤操作的規則都在那裡，各面板只填內容。數字欄填鍵盤上的 `-`，由繪製器換成等寬的 −。
-- 循環垃圾只在介面執行緒回收（`qcs/gui/garbage.py`）。背景執行緒刪到 Qt 物件會讓程式當掉，所以不要自己呼叫 `gc.enable()`。
+- 循環垃圾只在介面執行緒回收（`qcs/gui/garbage.py`）。背景執行緒刪到 Qt 物件會讓程式當掉，所以不要自己呼叫 `gc.enable()`。完整回收會停幾十毫秒，等介面閒下來才做，動畫裡也不要自己呼叫 `gc.collect()`。
 
 ## 測試
 

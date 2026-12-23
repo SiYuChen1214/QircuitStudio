@@ -13,9 +13,13 @@ import sys
 import threading
 import weakref
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication
+
+from qcs.gui import garbage
 
 pytestmark = pytest.mark.gui
 
@@ -97,6 +101,90 @@ worker.join()
     )
     assert done.returncode == 0, (done.returncode, done.stderr[-2000:])
     assert "another thread" not in done.stderr
+
+
+# ── 什麼時候回收 ───────────────────────────────────────
+class Session:
+    """假的時鐘與回收器。pass_time(秒, load, new)：這段時間介面用了幾成 CPU、每次檢查前多了幾個物件。"""
+
+    def __init__(self, monkeypatch) -> None:
+        self.cpu, self.new, self.log = 0.0, 0, []
+        fake_gc = SimpleNamespace(
+            disable=lambda: None,
+            get_threshold=lambda: (700, 10, 10),
+            get_count=lambda: (self.new, 0, 0),
+            collect=lambda generation=2: self.log.append("full" if generation == 2 else "young"),
+            freeze=lambda: self.log.append("freeze"),
+            unfreeze=lambda: self.log.append("unfreeze"),
+        )
+        monkeypatch.setattr(garbage, "gc", fake_gc)
+        monkeypatch.setattr(garbage, "time", SimpleNamespace(thread_time=lambda: self.cpu))
+        self.owner = QObject()
+        self.collector = garbage.GuiGarbageCollector(self.owner)
+
+    def pass_time(self, seconds: float, *, load: float, new: int = 0) -> list[str]:
+        """回傳這段時間做了哪些事。"""
+        step = self.collector.INTERVAL_MS / 1000
+        before = len(self.log)
+        for _ in range(round(seconds / step)):
+            self.cpu, self.new = self.cpu + step * load, new
+            self.collector.check()
+        return self.log[before:]
+
+    def animate(self, seconds: float) -> list[str]:
+        return self.pass_time(seconds, load=0.6, new=5000)
+
+    def rest(self, seconds: float) -> list[str]:
+        return self.pass_time(seconds, load=0.01)
+
+
+@pytest.fixture
+def session(qapp, monkeypatch) -> Session:
+    return Session(monkeypatch)
+
+
+def test_a_full_collection_waits_for_the_end_of_an_animation(session) -> None:
+    """完整回收要停幾十毫秒：動畫播到一半做，畫面就會頓一下。"""
+    assert set(session.animate(8)) == {"young"}  # 忙的時候照樣清年輕的
+    assert session.rest(1) == ["full"]
+    assert session.rest(1) == []  # 沒有新東西就不用再做
+
+
+def test_memory_stays_bounded_when_the_interface_is_never_quiet(session) -> None:
+    """一直播放或連續操作時，等不到空檔也要做，否則舊圖表占的記憶體會一直累積。"""
+    assert 25 <= session.animate(300).count("full") <= 35
+
+
+def test_permanent_objects_are_only_examined_while_the_user_reads(session) -> None:
+    """重新整理凍結的物件要停一兩百毫秒：只在停下來看結果時做，兩個動作之間的停頓不算。"""
+    for _ in range(60):
+        session.animate(2)
+        session.rest(1)
+    assert "unfreeze" not in session.log
+    assert session.rest(10) == ["unfreeze", "full", "freeze"]
+    session.animate(2)
+    assert "unfreeze" not in session.rest(10)  # 剛做過，不用每次停下來都做
+    assert session.rest(60).count("unfreeze") == 1
+
+
+def test_background_work_is_not_mistaken_for_a_quiet_moment(session) -> None:
+    """背景執行緒一直配置物件、介面只剩忙碌轉圈：太常回收的話，轉圈會一頓一頓的，計算也變慢。"""
+    done = session.pass_time(60, load=0.05, new=5000)
+    assert "unfreeze" not in done
+    assert 1 <= done.count("full") <= 15
+
+
+def test_objects_that_were_frozen_can_still_be_released(qapp) -> None:
+    """凍結的物件後來沒有人用了（換掉的舊圖表），下一次整理要收得掉，不然就是漏記憶體。"""
+    collector = garbage.install(qapp)
+    node = Node()
+    alive = weakref.ref(node)
+    collector.settle()
+    del node
+    gc.collect()
+    assert alive() is not None  # 還凍結著
+    collector.settle()
+    assert alive() is None
 
 
 def test_startup_leaves_permanent_objects_out_of_later_collections(

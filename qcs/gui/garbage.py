@@ -1,16 +1,21 @@
-"""循環垃圾只在介面執行緒回收，而且不讓一次完整回收卡住畫面太久。
+"""循環垃圾只在介面執行緒回收，而且盡量不讓人看到停頓。
 
 Python 的循環垃圾回收沒有自己的執行緒，由「剛好碰到配置門檻」的那條執行緒順手做。模擬在背景執行緒配置
 大量小物件，實測約三分之二的回收落在背景；這時只要有計時器、動畫或元件等著回收，Qt 物件就在錯的執行緒
-被刪除，整個行程當掉（Windows 是 0xC0000005）。所以關掉自動回收，改由介面執行緒的計時器用同樣的門檻做。
+被刪除，整個行程當掉（Windows 是 0xC0000005）。所以關掉自動回收，改由介面執行緒的計時器做。
 
-另一個好處是可以選時間：啟動時載入的二十幾萬個物件會一直用到程式結束，每次完整回收都走訪它們要停
-一百多毫秒，動畫會頓一下。啟動完成後把它們凍結，之後只看新的物件。
+另一個好處是可以選時間。完整回收的時間大多花在走訪「還活著」的物件：套件、主視窗和面板有三十幾萬個，
+走一遍要停一兩百毫秒，動畫會頓一下。所以把長期存在的物件凍結（不再走訪），分三種情況：
+
+- 忙的時候每 0.2 秒清一小批年輕的，一次幾毫秒。
+- 動畫播完的空檔，檢查上次凍結之後的物件（換掉的舊圖表），約 30 毫秒。
+- 停下來看結果時才重新整理：凍結的也檢查一次，再連同之後才載入的套件一起凍結。
 """
 
 from __future__ import annotations
 
 import gc
+import time
 
 from PySide6.QtCore import QObject, QTimer
 
@@ -18,11 +23,20 @@ from PySide6.QtCore import QObject, QTimer
 class GuiGarbageCollector(QObject):
     """用 `install()` 裝，一個行程只有一個。"""
 
-    INTERVAL_MS = 1000
+    INTERVAL_MS = 200
+    IDLE_LOAD = 0.1  # 介面執行緒用不到一成的 CPU：沒有動畫，也沒有人在操作
+    PAUSE_CHECKS = 2  # 安靜約 0.4 秒：動畫播完了
+    BUSY_CHECKS = 50  # 一直沒有空檔（連續播放）：約 10 秒就不等了，不讓舊圖表占的記憶體一直累積
+    READING_CHECKS = 15  # 安靜約 3 秒：停下來看結果了
+    SETTLE_CHECKS = 150  # 有新東西之後約 30 秒才重新整理，不用每次停下來都做
 
     def __init__(self, app: QObject) -> None:
         super().__init__(app)
-        self._limits = gc.get_threshold()
+        self._limit = gc.get_threshold()[0]
+        self._cpu = time.thread_time()
+        self._quiet = 0  # 連續幾次檢查都閒著，也沒有新物件
+        self._waited = 0  # 從第一批還沒收的新物件算起，過了幾次檢查；0＝沒有東西要收
+        self._unsettled = 0  # 同上，從上次整理之後的第一批算起
         gc.disable()
         self._timer = QTimer(self)
         self._timer.setInterval(self.INTERVAL_MS)
@@ -30,17 +44,34 @@ class GuiGarbageCollector(QObject):
         self._timer.start()
 
     def check(self) -> None:
-        """和自動回收相同的規則：新物件夠多才做，年輕的做幾次之後才往老的做。"""
-        young, middle, old = gc.get_count()
-        if young > self._limits[0]:
-            gc.collect(2 if old > self._limits[2] else 1 if middle > self._limits[1] else 0)
+        cpu = time.thread_time()
+        busy = (cpu - self._cpu) * 1000 > self.INTERVAL_MS * self.IDLE_LOAD
+        self._cpu = cpu
+        grown = gc.get_count()[0] > self._limit  # 門檻和自動回收相同
+        if grown:
+            gc.collect(0)
+        self._quiet = 0 if busy or grown else self._quiet + 1
+        if grown or self._waited:
+            self._waited += 1
+        if grown or self._unsettled:
+            self._unsettled += 1
+        if self._unsettled >= self.SETTLE_CHECKS and self._quiet >= self.READING_CHECKS:
+            self.settle()
+        elif self._waited and (
+            self._quiet >= self.PAUSE_CHECKS or self._waited >= self.BUSY_CHECKS
+        ):
+            gc.collect()
+            self._waited = 0
 
     def settle(self) -> None:
-        """啟動完成：清一次垃圾，剩下的（模組、主視窗、面板）之後都不再走訪。
+        """清一次垃圾，剩下的（模組、主視窗、面板）凍結。啟動完成時也呼叫一次。
 
-        凍結的物件照樣會在沒有人用時釋放，只是不再檢查循環。會反覆建立的東西都在這之後才出現。"""
+        凍結的物件照樣會在沒有人用時釋放，只是不再檢查循環。後來才變成循環垃圾的（換掉的舊圖表）
+        會留到下一次整理，所以每次都先解凍。"""
+        gc.unfreeze()
         gc.collect()
         gc.freeze()
+        self._waited = self._unsettled = 0
 
 
 def install(app: QObject) -> GuiGarbageCollector:
