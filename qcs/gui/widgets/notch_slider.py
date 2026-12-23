@@ -164,7 +164,10 @@ class NotchSlider(AppleSlider):
         super().mouseReleaseEvent(event)
 
     def focusOutEvent(self, event) -> None:
-        self._dragging = False
+        """拖到一半失去焦點（按了 Alt+Tab）：等於在這裡放開，畫面上的數值才會和實際的一致。"""
+        if self._dragging:
+            self._dragging = False
+            self.committed.emit(self.value_float())
         super().focusOutEvent(event)
 
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint
 from PySide6.QtGui import QContextMenuEvent
-from PySide6.QtWidgets import QApplication, QDialog, QMenu, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QPushButton
 
 from qcs.app.edits import AddOperation
 from qcs.gui.panels import noise_panel
@@ -58,6 +58,7 @@ def test_closed_dialogs_are_released(gui) -> None:
         "error": lambda: ctx.report_error("file.open", OSError("壞掉的檔案")),
         "rule": lambda: noise_panel.add_rule(ctx, window),
         "fake backend": lambda: noise_panel.pick_fake_backend(ctx, window),
+        "simulation refused": lambda: window.runner._notify("memory.title", "記憶體不夠"),
     }
     for name, show in openers.items():
         show()
@@ -65,6 +66,19 @@ def test_closed_dialogs_are_released(gui) -> None:
         if left := _close_and_flush(window):
             kept[name] = left
     assert kept == {}
+
+
+def test_the_memory_warning_stays_in_front_of_the_main_window(gui, monkeypatch) -> None:
+    """沒有指定主視窗的訊息，在主視窗上點一下就被蓋到後面，看起來像按了執行卻沒有反應。"""
+    parents = []
+
+    def answer(parent, *_args):
+        parents.append(parent)
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+    assert gui.window.runner._confirm("memory.title", "很大的模擬")
+    assert parents == [gui.window]
 
 
 def test_closing_the_settings_leaves_no_stray_buttons(gui) -> None:

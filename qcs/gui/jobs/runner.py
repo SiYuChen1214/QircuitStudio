@@ -33,6 +33,7 @@ from qcs.core.sim.backends import (
 )
 from qcs.core.sim.service import MAX_FIDELITY_QUBITS, MAX_STATEVECTOR_QUBITS
 from qcs.core.sim.worker import WorkerProcess
+from qcs.gui.dialogs import release_when_closed
 
 if TYPE_CHECKING:
     from qcs.core.sim import SimResult
@@ -426,13 +427,20 @@ class JobRunner(QObject):
         self.ctx.results.set_message("status.run_cancelled")
 
     # ── 對話框（可在測試中替換）────────────────────────
+    # 訊息要指定主視窗：沒有的話，在主視窗上點一下就把它蓋到後面，看起來像按了執行卻沒有反應
     def _notify(self, title_key: str, text: str) -> None:
-        box = QMessageBox(QMessageBox.Icon.Warning, self.ctx.tr(title_key), text)
+        box = QMessageBox(
+            QMessageBox.Icon.Warning,
+            self.ctx.tr(title_key),
+            text,
+            parent=self.ctx.services.get("window"),
+        )
+        release_when_closed(box)
         box.open()
-        self._box = box
 
     def _confirm(self, title_key: str, text: str) -> bool:
-        reply = QMessageBox.question(None, self.ctx.tr(title_key), text)
+        window = self.ctx.services.get("window")
+        reply = QMessageBox.question(window, self.ctx.tr(title_key), text)
         return reply == QMessageBox.StandardButton.Yes
 
     # ── 結束 ───────────────────────────────────────────
