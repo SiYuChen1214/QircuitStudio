@@ -1,7 +1,8 @@
-"""一次模擬要放在哪裡算：很快就算完的留在執行緒，其他放到工作行程（D2）。
+"""模擬與讀取錯誤緩解要放在哪裡算：很快就算完的留在執行緒，其他放到工作行程（D2）。
 
-Aer 從開始算到結束都握著 Python 的全域鎖（GIL）。放在執行緒裡算，介面一樣會停住，按「取消」也要等
-它算完；所以留在執行緒的必須夠快。估計寧可高估：多送一個小電路到工作行程，只多花幾十毫秒。
+Aer 從開始算到結束都握著 Python 的全域鎖（GIL），緩解用的 SciPy nnls 也一樣。放在執行緒裡算，介面
+一樣會停住，按「取消」也要等它算完；所以留在執行緒的必須夠快。估計寧可高估：多送一個小電路到工作
+行程，只多花幾十毫秒。
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 from qcs.core.gates.custom import custom_name, is_custom
+from qcs.core.mitigation import MAX_MITIGATION_QUBITS
 from qcs.core.model.circuit import CircuitModel
 from qcs.core.model.experiment import Experiment
 from qcs.core.noise.fake import fake_backend_name
@@ -20,6 +22,7 @@ QUICK_CALL = 3e7  # 約 0.1 秒
 RERUN_COST = 5000  # 每次取樣都重跑電路時，重跑一次的固定成本
 RERUN_GATE_COST = 200  # 同上，每個閘另外的固定成本
 SHOT_COST = 80  # 每次取樣、每個位元：抽樣、讀取錯誤、整理計數
+CALIBRATION_COST = 250  # 緩解的兩個校正電路合計：每次取樣、每個位元
 
 _IN_WORKER = ("builtin", "document")  # 內建的閘，以及隨電路一起送過去的自訂閘
 
@@ -75,3 +78,16 @@ def worker_can_run(model: CircuitModel, experiment: Experiment) -> bool:
     parts = [resolve_backend(experiment.backend)]
     parts += [model.spec(gate) for gate, _qubits in _used_gates(model)]
     return all(part is not None and part.owner in _IN_WORKER for part in parts)
+
+
+def mitigation_takes_long(model: CircuitModel, experiment: Experiment) -> bool:
+    """讀取錯誤緩解在執行緒裡算會不會讓介面停住。做不了緩解的，馬上就有答案。"""
+    qubits = model.num_qubits
+    if not experiment.noise.enabled or model.has_explicit_measure():
+        return False
+    if qubits > MAX_MITIGATION_QUBITS:
+        return False
+    # 兩個校正電路是同一次呼叫。多算的 1 個位元，是每次取樣的固定成本
+    calibration = CALIBRATION_COST * experiment.shots * (qubits + 1)
+    solve = 8**qubits / 6  # nnls 解 2ⁿ × 2ⁿ 的矩陣，最多 2ⁿ 輪：9 個位元 0.07 秒，10 個 0.5 秒
+    return max(calibration, solve) > QUICK_CALL

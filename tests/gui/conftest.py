@@ -99,14 +99,21 @@ def jobs(ctx, qapp) -> Iterator[JobRunner]:
 
 
 class FakeWorker:
-    """代替工作行程，不真的開行程：記下收到的工作。模擬就地算完；檢查截斷時依 `answer` 回答。"""
+    """代替工作行程，不真的開行程：記下收到的工作。模擬與緩解就地算完；檢查截斷時依 `answer` 回答。"""
 
     @staticmethod
     def answer(_cancelled) -> MpsFidelity:
         return MpsFidelity(0.5, None)
 
+    @staticmethod
+    def mitigate(_cancelled, *args) -> object:
+        from qcs.gui.jobs import runner
+
+        return runner.mitigate_result(*args)
+
     def __init__(self) -> None:
         self.alive = False
+        self.busy = False
         self.starts = 0
         self.calls: list[tuple[str, tuple]] = []
 
@@ -122,13 +129,20 @@ class FakeWorker:
 
         self.start()
         self.calls.append((path, args))
+        # 真的行程會把別的工作的訊息丟掉：兩件同時做，其中一邊會永遠等不到結果
+        assert not self.busy, "一個行程一次只能做一件工作"
+        self.busy = True
         try:
             if path.endswith(":run_simulation"):
                 return runner.run_simulation(*args, progress=progress, cancelled=cancelled)
+            if path.endswith(":mitigate_result"):
+                return self.mitigate(cancelled, *args)
             return self.answer(cancelled)
         except SimCancelled:
             self.stop()  # 和真的一樣：取消就是結束行程
             raise
+        finally:
+            self.busy = False
 
 
 @pytest.fixture
@@ -136,8 +150,9 @@ def fake(monkeypatch) -> type[FakeWorker]:
     from qcs.gui.jobs import runner
 
     monkeypatch.setattr(runner, "WorkerProcess", FakeWorker)
-    # 測試會換掉 answer，結束後要還原
+    # 測試會換掉 answer 與 mitigate，結束後要還原
     monkeypatch.setattr(FakeWorker, "answer", staticmethod(FakeWorker.answer))
+    monkeypatch.setattr(FakeWorker, "mitigate", staticmethod(FakeWorker.mitigate))
     return FakeWorker
 
 

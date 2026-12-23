@@ -4,6 +4,7 @@
 - 取樣＋雜訊：按「執行」才算（D4）。很快就算完的用執行緒（取消在階段之間生效），其他用常駐工作行程
   （取消＝結束行程，立即生效，D2）。Aer 計算時會鎖住整個行程，所以怎麼分很重要，見 qcs.core.sim.dispatch。
 - 用 MPS 取樣而且可能截斷時，同時在另一個工作行程估計保真度，兩件事都做完才交出結果。
+- 讀取錯誤緩解：打開時，有新結果就自動算。算得久的放到自己的工作行程，下一次執行才不必等它。
 - 結果都帶 revision，到達時若已過期就丟棄。
 """
 
@@ -19,15 +20,17 @@ from PySide6.QtCore import QObject, QThread, QTimer, Signal
 from PySide6.QtWidgets import QMessageBox
 
 from qcs.app.context import AppContext
+from qcs.app.errors import explain
 from qcs.app.experiment import experiment_from_settings
 from qcs.core.mitigation import MitigationError, mitigate_result
 from qcs.core.resources import available_memory, check_memory, format_bytes
 from qcs.core.sim import SimCancelled, SimRequest, compute_statevector, run_simulation
 from qcs.core.sim.backends import BackendError, check_supported, resolve_backend
-from qcs.core.sim.dispatch import takes_long, worker_can_run
-from qcs.core.sim.worker import WorkerProcess
+from qcs.core.sim.dispatch import mitigation_takes_long, takes_long, worker_can_run
+from qcs.core.sim.worker import WorkerError, WorkerProcess
 
 if TYPE_CHECKING:
+    from qcs.core.mitigation import MitigationOutcome
     from qcs.core.model.experiment import Experiment
     from qcs.core.sim import SimResult
     from qcs.core.sim.truncation import MpsFidelity
@@ -35,6 +38,17 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SV_DEBOUNCE_MS = 120
+
+
+def _started(worker: WorkerProcess | None) -> WorkerProcess | None:
+    """先確定行程開得起來。開不起來就改在執行緒算、不檢查截斷，不要讓執行失敗。"""
+    if worker is not None:
+        try:
+            worker.start()
+        except (OSError, RuntimeError) as exc:
+            log.warning("無法啟動工作行程，這次不用它：%s", exc)
+            return None
+    return worker
 
 
 class SimJob(QThread):
@@ -59,7 +73,7 @@ class SimJob(QThread):
 
     def run(self) -> None:
         try:
-            worker, checker = self._started(self.worker), self._started(self.checker)
+            worker, checker = _started(self.worker), _started(self.checker)
             if checker is None:
                 result = self._simulate(worker)
             else:
@@ -69,17 +83,6 @@ class SimJob(QThread):
             self.was_cancelled.emit()
         except Exception as exc:
             self.failed.emit(exc)
-
-    @staticmethod
-    def _started(worker: WorkerProcess | None) -> WorkerProcess | None:
-        """先確定行程開得起來。開不起來就改在執行緒模擬、不檢查截斷，不要讓執行失敗。"""
-        if worker is not None:
-            try:
-                worker.start()
-            except (OSError, RuntimeError) as exc:
-                log.warning("無法啟動工作行程，這次不用它：%s", exc)
-                return None
-        return worker
 
     def _simulate(self, worker: WorkerProcess | None) -> SimResult:
         if worker is None:
@@ -131,15 +134,40 @@ class MitigationJob(QThread):
     done = Signal(object)  # MitigationOutcome
     failed = Signal(object)  # MitigationError 或其他例外
 
-    def __init__(self, circuit: dict[str, Any], experiment: Any, result: Any) -> None:
+    def __init__(
+        self,
+        circuit: dict[str, Any],
+        experiment: Any,
+        result: Any,
+        worker: WorkerProcess | None = None,
+    ) -> None:
+        """worker：在這個工作行程裡算；None 就在執行緒裡算。"""
         super().__init__()
         self.circuit, self.experiment, self.result = circuit, experiment, result
+        self.worker = worker
+        self._cancel = False
+
+    def cancel(self) -> None:
+        self._cancel = True
 
     def run(self) -> None:
         try:
-            self.done.emit(mitigate_result(self.circuit, self.experiment, self.result))
+            self.done.emit(self._mitigate(_started(self.worker)))
+        except SimCancelled:
+            pass  # 只有關閉視窗時才會取消，不必通知
         except Exception as exc:
             self.failed.emit(exc)
+
+    def _mitigate(self, worker: WorkerProcess | None) -> MitigationOutcome:
+        if worker is None:
+            return mitigate_result(self.circuit, self.experiment, self.result)
+        # 緩解只看計數。密度矩陣在 10 個位元時有 16 MB，不必送過去
+        counts = replace(self.result, statevector=None, density_matrix=None)
+        return worker.run_blocking(
+            "qcs.core.mitigation.service:mitigate_result",
+            (self.circuit, self.experiment, counts),
+            cancelled=lambda: self._cancel,
+        )
 
 
 class StateJob(QThread):
@@ -167,12 +195,16 @@ class JobRunner(QObject):
         self.job: SimJob | None = None
         self.worker: WorkerProcess | None = None  # 模擬用
         self.checker: WorkerProcess | None = None  # 檢查 MPS 截斷用，和模擬同時進行
+        self.mitigator: WorkerProcess | None = None  # 緩解讀取錯誤用，可能和下一次模擬同時進行
         self._state_job: StateJob | None = None
         self._state_pending = False
         self._mitigation_job: MitigationJob | None = None
         self._last_run: tuple[dict[str, Any], Any] | None = (
             None  # （電路快照, 實驗）：緩解要用同一份
         )
+        # 緩解要用的行程，和 _pending_run、_last_run 成對。在執行緒裡很快就算完的是 None
+        self._pending_mitigator: WorkerProcess | None = None
+        self._last_mitigator: WorkerProcess | None = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(SV_DEBOUNCE_MS)
@@ -187,19 +219,27 @@ class JobRunner(QObject):
     # ── 工作行程 ───────────────────────────────────────
     def _processes(
         self, experiment: Experiment
-    ) -> tuple[WorkerProcess | None, WorkerProcess | None]:
-        """目前的電路做這個實驗要用的行程：（模擬, 檢查 MPS 截斷），不需要的是 None。
+    ) -> tuple[WorkerProcess | None, WorkerProcess | None, WorkerProcess | None]:
+        """目前的電路做這個實驗要用的行程：（模擬, 檢查 MPS 截斷, 緩解讀取錯誤），不需要的是 None。
 
-        檢查讀的是 Aer 整個行程共用的記錄，同一個行程正在取樣就會當掉，所以各用一個行程。"""
+        三件事可能同時進行，而一個行程一次只能做一件，所以各用一個。檢查還有另一個理由：它讀的是
+        Aer 整個行程共用的記錄，同一個行程正在取樣就會當掉。"""
         model = self.ctx.document.model
         over = model.num_qubits >= self.ctx.settings.get("sim.process_over_qubits")
         away = (over or takes_long(model, experiment)) and worker_can_run(model, experiment)
         check = resolve_backend(experiment.backend).may_truncate(model.num_qubits)
+        mitigate = mitigation_takes_long(model, experiment)
         if away and self.worker is None:
             self.worker = WorkerProcess()
         if check and self.checker is None:
             self.checker = WorkerProcess()
-        return self.worker if away else None, self.checker if check else None
+        if mitigate and self.mitigator is None:
+            self.mitigator = WorkerProcess()
+        return (
+            self.worker if away else None,
+            self.checker if check else None,
+            self.mitigator if mitigate else None,
+        )
 
     def _prestart_for_setting(self, key: str) -> None:
         if key.startswith("sim."):  # 套用實驗會連續改好幾項：等全部改完再看，不要替中間狀態開行程
@@ -209,7 +249,11 @@ class JobRunner(QObject):
         """先把下次執行要用的行程開好（開行程要 1～3 秒），按 F5 時就不必等。"""
         if self._closed or self.ctx.results.running:
             return  # 使用中的行程只能由那次執行來管，它可能正好因為取消而要結束
-        for process in self._processes(experiment_from_settings(self.ctx.settings)):
+        settings = self.ctx.settings
+        worker, checker, mitigator = self._processes(experiment_from_settings(settings))
+        if self._mitigation_job is not None or not settings.get("sim.mitigate_readout"):
+            mitigator = None  # 同樣只能由那次緩解來管；沒打開緩解就用不到
+        for process in (worker, checker, mitigator):
             if process is None:
                 continue
             try:
@@ -297,7 +341,8 @@ class JobRunner(QObject):
         self._job_hash = ctx.current_config_hash()  # 執行當下的「電路＋設定」，結果回來時記在結果上
         request = SimRequest(ctx.document.model.snapshot(), experiment, ctx.document.revision)
         self._pending_run = (request.circuit, experiment)
-        job = SimJob(request, *self._processes(experiment))
+        worker, checker, self._pending_mitigator = self._processes(experiment)
+        job = SimJob(request, worker, checker)
         job.progressed.connect(self._on_progress)
         job.succeeded.connect(self._on_success)
         job.failed.connect(self._on_failure)
@@ -329,6 +374,7 @@ class JobRunner(QObject):
         result.config_hash = getattr(self, "_job_hash", "")
         if self.ctx.results.accept_result(result, self.ctx.document.revision):
             self._last_run = getattr(self, "_pending_run", None)
+            self._last_mitigator = self._pending_mitigator
             self.request_mitigation()
             self.ctx.results.set_message(None)
             notify = self.ctx.services.get("notify_status")
@@ -356,9 +402,11 @@ class JobRunner(QObject):
         if results.current_mitigation() is not None:
             return
         if self._mitigation_job is not None:
+            if not results.mitigation_running:  # 關掉又打開：上次那一份還在算
+                results.set_mitigation(None, None, running=True)
             return  # 算完會再檢查一次（結果可能又換了）
         circuit, experiment = self._last_run
-        job = MitigationJob(circuit, experiment, result)
+        job = MitigationJob(circuit, experiment, result, self._last_mitigator)
         job.done.connect(lambda outcome, j=job: self._on_mitigation_done(j, outcome))
         job.failed.connect(lambda exc, j=job: self._on_mitigation_failed(j, exc))
         job.finished.connect(self._on_mitigation_finished)
@@ -395,11 +443,14 @@ class JobRunner(QObject):
         if not self._mitigation_still_valid(job):
             self.ctx.results.set_mitigation(None)
             return
-        if isinstance(exc, MitigationError):
-            self.ctx.results.set_mitigation(None, (exc.code or "other", str(exc)))
-        else:
-            log.warning("讀取錯誤緩解失敗：%s", exc, exc_info=exc)
-            self.ctx.results.set_mitigation(None, ("other", f"{type(exc).__name__}: {exc}"))
+        cause = getattr(exc, "original", None) or exc  # 在工作行程裡出錯時，說明和在執行緒裡一樣
+        if isinstance(cause, MitigationError):
+            self.ctx.results.set_mitigation(None, (cause.code or "other", str(cause)))
+            return
+        log.warning("讀取錯誤緩解失敗：%s", explain(exc).detail)
+        # 行程自己結束的訊息本來就是寫給人看的，不必加上例外的名稱
+        text = str(cause) if isinstance(cause, WorkerError) else f"{type(cause).__name__}: {cause}"
+        self.ctx.results.set_mitigation(None, ("other", text))
 
     def _on_failure(self, exc: Exception) -> None:
         if self._closed:
@@ -439,7 +490,8 @@ class JobRunner(QObject):
         if self._state_job is not None and self._state_job.isRunning():
             self._state_job.wait(10000)
         if self._mitigation_job is not None and self._mitigation_job.isRunning():
+            self._mitigation_job.cancel()
             self._mitigation_job.wait(10000)
-        for process in (self.worker, self.checker):
+        for process in (self.worker, self.checker, self.mitigator):
             if process is not None:
                 process.stop()
