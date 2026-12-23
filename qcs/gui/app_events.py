@@ -10,7 +10,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QThread
 
@@ -43,12 +44,26 @@ class _AppEvents(QObject):
         return any(listener.eventFilter(obj, event) for listener in listeners)
 
 
+def _hub(app: QCoreApplication) -> _AppEvents | None:
+    return app.findChild(_AppEvents, options=Qt.FindChildOption.FindDirectChildrenOnly)
+
+
 def listen_app_events(listener: QObject, kinds: Iterable[QEvent.Type]) -> None:
     """讓 listener.eventFilter 收到整個程式裡這幾種事件，直到 listener 銷毀。"""
     app = QCoreApplication.instance()
     if app is None:
         raise RuntimeError("還沒有 QApplication，不能監聽全域事件")
-    hub = app.findChild(_AppEvents, options=Qt.FindChildOption.FindDirectChildrenOnly)
-    if hub is None:
-        hub = _AppEvents(app)
-    hub.add(listener, kinds)
+    (_hub(app) or _AppEvents(app)).add(listener, kinds)
+
+
+@contextmanager
+def app_events_paused(app: QCoreApplication) -> Iterator[None]:
+    """這段期間不轉送全域事件。給「整個介面換樣式表」用：一次六萬多個事件，沒有一個是監聽者要處理的。"""
+    hub = _hub(app)
+    if hub is not None:
+        app.removeEventFilter(hub)
+    try:
+        yield
+    finally:
+        if hub is not None:
+            app.installEventFilter(hub)

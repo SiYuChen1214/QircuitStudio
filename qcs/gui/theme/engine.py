@@ -44,7 +44,7 @@ from qcs.app.style.themes import (
 )
 from qcs.app.style.tokens import FIXED_PHASE0, GATE_HUES, NOTICE_TONES, Tokens, build_tokens
 from qcs.core.messages import lmsg
-from qcs.gui.app_events import listen_app_events
+from qcs.gui.app_events import app_events_paused, listen_app_events
 from qcs.gui.motion import crossfade
 from qcs.gui.theme.fonts import (
     MONO_FONTS,
@@ -68,6 +68,8 @@ from qcs.gui.widgets.rounded_rows import install as install_rounded_rows
 from qcs.gui.widgets.rounded_tip import hide_tip, show_tip, tip_visible
 
 log = logging.getLogger(__name__)
+
+_RESTYLE_NOTICES = (QEvent.Type.ApplicationFontChange, QEvent.Type.ApplicationPaletteChange)
 
 TEMPLATE_PATH = Path(__file__).parent / "base.qss.tpl"
 
@@ -616,6 +618,7 @@ class ThemeEngine(QObject):
         self._watcher: SnippetWatcher | None = None
         self._closed = False
         self._applied: tuple[str, Tokens] | None = None  # 上一次真的套用到介面的（樣式表, 權杖）
+        self.applying = False  # 樣式表換到一半：這時從畫面取樣的顏色不能用
         ctx.services["theme"] = self
         ctx.services["safe_mode"] = safe_mode
         ctx.services["system_theme_mode"] = system_mode()
@@ -870,6 +873,8 @@ class ThemeEngine(QObject):
         # 整個介面換樣式：舊畫面淡出，深淺色之間不會亮度驟變（動態設定為「關」時直接換）
         windows = [w for w in self._app.topLevelWidgets() if isinstance(w, QMainWindow)]
         with contextlib.ExitStack() as fade:
+            self.applying = True
+            fade.callback(setattr, self, "applying", False)
             for window in windows:
                 fade.enter_context(crossfade(window, self._ctx, response=0.20))
             # 先取完過場快照，再暫停重繪。離開時只恢復本次停用的視窗，
@@ -902,23 +907,17 @@ class ThemeEngine(QObject):
             font.setStyleStrategy(
                 QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.PreferQuality
             )
-            # 清空 QSS 可以加快純配色切換，但是會重設子元件的字型。
-            # 字型族、大小或字距有變更時，讓 Qt 原地替換 QSS 並保留繼承。
-            old_font = self._app.font()
-            same_font = (
-                old_font.families() == font.families()
-                and old_font.pixelSize() == font.pixelSize()
-                and old_font.letterSpacing() == font.letterSpacing()
-                and old_font.letterSpacingType() == font.letterSpacingType()
-            )
             self._app.setFont(font)
             self._app.setPalette(build_palette(tokens))
-            if replacing and same_font:
-                self._app.setStyleSheet("")
-            self._app.setStyleSheet(self.stylesheet)
-            if replacing and same_font:
-                for name in ("QStatusBar", "QTableView", "QHeaderView"):
-                    self._app.setFont(font, name)
+            with app_events_paused(self._app):
+                if replacing:
+                    # 先卸下舊的再套新的：Qt 原地替換時，每個元件會隨著每一層父元件各重套一次，要將近兩秒。
+                    self._app.setStyleSheet("")
+                    # 換字型和配色的通知是投遞到各視窗的，平常要等下一輪事件迴圈。等新樣式套上才送達的話，
+                    # Qt 會把整個介面再重套一輪，還會弄丟「套樣式前的字型」，下次換主題就有元件停在舊字型
+                    for kind in _RESTYLE_NOTICES:
+                        QCoreApplication.sendPostedEvents(None, kind)
+                self._app.setStyleSheet(self.stylesheet)
             self._refresh_widgets()
             # 片段熱更新也會改變列高；選單開著時不會再收到 Show。
             for popup in self._app.topLevelWidgets():

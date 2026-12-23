@@ -39,7 +39,7 @@ def test_windows_share_one_application_event_filter(qapp, qtbot, paths, monkeypa
     monkeypatch.setattr(qapp, "installEventFilter", spy)
     make_gui(qapp, qtbot, paths)
     make_gui(qapp, qtbot, paths)
-    assert len(installed) <= 1
+    assert len(set(installed)) <= 1  # 換樣式時會先卸下、再裝回同一個
 
 
 class _StyleChanges(QObject):

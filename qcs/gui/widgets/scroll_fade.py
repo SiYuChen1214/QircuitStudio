@@ -73,6 +73,9 @@ class ScrollFade(QWidget):
         area.viewport().installEventFilter(
             watcher
         )  # 內容區自己的大小變了（捲軸出現／消失）也要跟著
+        theme = self._theme()
+        if theme is not None:
+            theme.changed.connect(self.sync)
         self.sync()
 
     def _bar(self):
@@ -116,6 +119,8 @@ class ScrollFade(QWidget):
     def _resample(self) -> None:
         """取樣框底部邊緣的實際底色。大小或主題變了才重取（取樣要把整個視窗畫一次，不能每次捲動都做）。"""
         theme = self._theme()
+        if getattr(theme, "applying", False):
+            return  # 樣式換到一半，取到的是還沒上好的底色；換完會收到 changed 再取
         key = (self.area.size().toTuple(), hash(getattr(theme, "stylesheet", "")))
         if key == self._sample_key:
             return

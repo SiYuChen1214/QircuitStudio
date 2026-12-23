@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QRect, QSize
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QScrollArea
 
 from qcs.gui.widgets.scroll_fade import DOCK_SCROLL_AREA, FADE_HEIGHT, ScrollFade
@@ -51,30 +52,43 @@ def test_the_fade_covers_only_the_text_area_not_the_frame_or_rounded_corners(gui
     assert fade.height() <= FADE_HEIGHT and fade.bottom() == view.bottom()
 
 
-def test_the_fade_color_is_the_color_the_editor_really_shows(gui) -> None:
-    """編輯框的底色是半透明的玻璃色，每個主題都不一樣：淡出的顏色要和實際畫出來的一樣，
-    不然框底會多出一條不同顏色的帶子。取樣框下緣（下內距，沒有文字）一個點，和淡出隱藏時同一點的實際顏色比。"""
-    edit = panel_of(gui, "code.view").qasm_edit
-    fill(edit, 400)
-    fade = edit.fade
-    sampled = fade.fade_color()
+def colour_below_the_text(edit) -> QColor:
+    """編輯框下內距（沒有文字）實際畫出來的顏色。"""
     view = edit.viewport().geometry()
     band_top = view.bottom() + 1
     band = edit.height() - band_top
     assert band >= 3, "這個測試要有下內距可以取樣"
     window = edit.window()
     point = edit.mapTo(window, QPoint(view.center().x(), band_top + band // 2))
-    fade.hide()
+    edit.fade.hide()
     try:
-        actual = window.grab(QRect(point, QSize(1, 1))).toImage().pixelColor(0, 0)
+        return window.grab(QRect(point, QSize(1, 1))).toImage().pixelColor(0, 0)
     finally:
-        fade.show()
-    for got, want in zip(
-        (sampled.red(), sampled.green(), sampled.blue()),
-        (actual.red(), actual.green(), actual.blue()),
-        strict=True,
-    ):
-        assert abs(got - want) <= 4, (sampled.name(), actual.name())
+        edit.fade.show()
+
+
+def close_to(got: QColor, want: QColor) -> bool:
+    return all(abs(a - b) <= 4 for a, b in zip(got.getRgb()[:3], want.getRgb()[:3], strict=True))
+
+
+def test_the_fade_color_is_the_color_the_editor_really_shows(gui) -> None:
+    """編輯框的底色是半透明的玻璃色，每個主題都不一樣：淡出的顏色要和實際畫出來的一樣，
+    不然框底會多出一條不同顏色的帶子。取樣框下緣（下內距，沒有文字）一個點，和淡出隱藏時同一點的實際顏色比。"""
+    edit = panel_of(gui, "code.view").qasm_edit
+    fill(edit, 400)
+    sampled, actual = edit.fade.fade_color(), colour_below_the_text(edit)
+    assert close_to(sampled, actual), (sampled.name(), actual.name())
+
+
+def test_the_fade_color_follows_every_theme(gui) -> None:
+    # 取樣發生在樣式換到一半時，淡出會停在上一個主題的底色
+    edit = panel_of(gui, "code.view").qasm_edit
+    fill(edit, 400)
+    for theme in ("studio-dark", "emerald-dark", "clay-light", "studio-light"):
+        gui.ctx.settings.set("appearance.theme", theme)
+        QApplication.processEvents()
+        sampled, actual = edit.fade.fade_color(), colour_below_the_text(edit)
+        assert close_to(sampled, actual), (theme, sampled.name(), actual.name())
 
 
 def test_every_panel_scroll_area_with_too_much_content_gets_a_fade(gui) -> None:

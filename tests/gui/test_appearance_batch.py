@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 
 import pytest
+from PySide6.QtCore import QEvent, QObject
+from PySide6.QtWidgets import QWidget
 
+from qcs.gui.app_events import listen_app_events
 from qcs.gui.theme.changes import commit_appearance
 
 pytestmark = pytest.mark.gui
@@ -159,3 +162,66 @@ def test_real_settings_replace_failure_leaves_no_partial_settings(themed, tmp_pa
     ctx.settings.path = original_path
     commit_appearance(ctx, {"appearance.theme": "clay-dark"}, set())
     assert engine.tokens["mode"] == "dark"
+
+
+class _Restyles(QObject):
+    """數一個元件被重新套了幾次樣式。"""
+
+    def __init__(self, widget) -> None:
+        super().__init__()
+        self.count = 0
+        widget.installEventFilter(self)
+
+    def eventFilter(self, _obj, event) -> bool:
+        self.count += event.type() == QEvent.Type.StyleChange
+        return False
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("appearance.theme", "studio-dark"),  # 只換顏色
+        ("appearance.theme", "emerald-dark"),  # 連字型一起換
+        ("appearance.font_size", 16),
+    ],
+)
+def test_a_deep_widget_is_restyled_only_twice_per_switch(gui, qapp, key, value):
+    # Qt 原地替換樣式表時，每個元件會隨著每一層父元件各重套一次；整個介面要停將近兩秒
+    table = gui.window.docking.docks["results.statevector"].widget().table
+    qapp.processEvents()
+    watch = _Restyles(table.viewport())
+    gui.ctx.settings.set(key, value)
+    qapp.processEvents()  # 換配色的通知是延後送達的，那時也不能再重套一輪
+    assert watch.count == 2  # 卸下舊的、套上新的
+
+
+def test_fonts_follow_every_theme_in_a_row(gui, qapp):
+    settings, window = gui.ctx.settings, gui.window
+    for theme in ("paper", "studio-dark", "emerald-dark", "clay-light", "studio-light"):
+        settings.set("appearance.theme", theme)
+        qapp.processEvents()
+        spacing = qapp.font().letterSpacing()
+        stale = [w for w in window.findChildren(QWidget) if w.font().letterSpacing() != spacing]
+        assert not stale, theme
+
+
+def test_restyling_everything_does_not_wake_the_global_listeners(gui, qapp):
+    # 換一次樣式表有六萬多個事件，逐一轉給 Python 就要多等 0.15 秒，而且沒有一個是監聽者要處理的
+    table = gui.window.docking.docks["results.statevector"].widget().table
+
+    class Listener(QObject):
+        def __init__(self) -> None:
+            super().__init__()
+            self.seen = []
+
+        def eventFilter(self, obj, event) -> bool:
+            if obj is table:
+                self.seen.append(event.type())
+            return False
+
+    listener = Listener()
+    listen_app_events(listener, (QEvent.Type.StyleChange, QEvent.Type.EnabledChange))
+    gui.ctx.settings.set("appearance.theme", "studio-dark")
+    assert listener.seen == []
+    table.setEnabled(False)  # 換完之後照常收得到
+    assert listener.seen == [QEvent.Type.EnabledChange]
