@@ -1,0 +1,6 @@
+id = "com.qcircuitstudio.window-test"
+name = "視窗測試記錄器 / Window test recorder"
+version = "0.1.0"
+api_version = "1"
+description = "測試用：記下程式做到哪裡，給 tools/window_test/drive.py 對時間。 / For testing: records progress for tools/window_test/drive.py."
+gui = true

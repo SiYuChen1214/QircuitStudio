@@ -1,0 +1,108 @@
+{
+  "format_version": 8,
+  "app": "Qircuit Studio",
+  "app_version": "",
+  "circuit": {
+    "num_qubits": 10,
+    "operations": [
+      {
+        "id": 1,
+        "gate": "h",
+        "qubits": [
+          0
+        ]
+      },
+      {
+        "id": 2,
+        "gate": "cx",
+        "qubits": [
+          0,
+          1
+        ]
+      },
+      {
+        "id": 3,
+        "gate": "cx",
+        "qubits": [
+          1,
+          2
+        ]
+      },
+      {
+        "id": 4,
+        "gate": "cx",
+        "qubits": [
+          2,
+          3
+        ]
+      },
+      {
+        "id": 5,
+        "gate": "cx",
+        "qubits": [
+          3,
+          4
+        ]
+      },
+      {
+        "id": 6,
+        "gate": "cx",
+        "qubits": [
+          4,
+          5
+        ]
+      },
+      {
+        "id": 7,
+        "gate": "cx",
+        "qubits": [
+          5,
+          6
+        ]
+      },
+      {
+        "id": 8,
+        "gate": "cx",
+        "qubits": [
+          6,
+          7
+        ]
+      },
+      {
+        "id": 9,
+        "gate": "cx",
+        "qubits": [
+          7,
+          8
+        ]
+      },
+      {
+        "id": 10,
+        "gate": "cx",
+        "qubits": [
+          8,
+          9
+        ]
+      }
+    ],
+    "next_id": 11,
+    "variables": {}
+  },
+  "experiment": {
+    "bases": [
+      "Z",
+      "X"
+    ],
+    "shots": 1000000,
+    "seed": 42,
+    "noise": {
+      "enabled": true,
+      "p1": 0.01,
+      "p2": 0.05,
+      "readout": 0.03,
+      "rules": [],
+      "name": "",
+      "source": null
+    }
+  }
+}
