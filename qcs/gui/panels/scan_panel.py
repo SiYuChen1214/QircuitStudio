@@ -47,13 +47,14 @@ from qcs.core.sim.scan import (
 )
 from qcs.core.sim.worker import WorkerProcess
 from qcs.core.viz.scan_plot import available_metrics, scan_figure
-from qcs.gui.metrics import SCAN_NOTE_MAX_WIDTH
+from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, SCAN_NOTE_MAX_WIDTH
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.result_status import set_stale_opacity
+from qcs.gui.widgets.visible_height import VisibleHeight
 
 _JOBS: set[QThread] = set()
 _WORKERS: set[WorkerProcess] = set()
@@ -224,6 +225,7 @@ class ScanPanel(QWidget):
         self.figure = FigureView()
         self.stack.addWidget(self.empty)
         self.stack.addWidget(self.figure)
+        VisibleHeight(self, host, (self.empty, self.figure), RESULTS_FIGURE_MIN_HEIGHT)
         right.addWidget(host, 1)
         self._fade_target = host
 

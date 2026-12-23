@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation, AddQubit
+from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT
 from qcs.gui.panels.advanced_figures import KINDS
 from tests.preset import apply_bell_noise_preset
 
@@ -120,6 +123,22 @@ def test_the_noisy_density_matrix_can_be_chosen_and_is_visibly_noisier(gui, qtbo
     # 去極化讓非單位的 Pauli 期望值變小：最大的是 ⟨ZZ⟩ = 0.95（作業的 1 − p₂），⟨XX⟩ = 0.9405
     assert 0.94 < np.abs(noisy[1:]).max() < 0.96
     assert noisy[0] == pytest.approx(1.0, abs=1e-9)  # ⟨II⟩ = 1
+
+
+@pytest.mark.parametrize("kind", ["qsphere", "city", "hinton", "paulivec", "unitary"])
+def test_every_drawing_keeps_a_readable_height_in_a_short_panel(gui, qtbot, kind) -> None:
+    """壓到 90 px 時，刻度與標籤就把整張圖用完了，matplotlib 連排版都套不上。"""
+    gui.window.resize(1280, 720)
+    bell(gui)
+    wait_state(gui, qtbot)
+    panel = panel_of(gui)
+    docking = gui.window.docking
+    docking.set_canvas_ratio(docking.CANVAS_RATIOS["circuit"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        panel.set_kind(kind)
+        QApplication.processEvents()
+    assert panel.figure.height() == RESULTS_FIGURE_MIN_HEIGHT
 
 
 def test_choosing_noisy_without_a_result_falls_back_to_ideal_and_says_why(gui, qtbot) -> None:

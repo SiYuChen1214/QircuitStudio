@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation, AddQubit, SetVariable
 from qcs.core.model.experiment import NoiseRule
+from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT
 from qcs.gui.panels import noise_panel
 from qcs.gui.panels.scan_panel import ScanPanel
 
@@ -279,3 +280,40 @@ def test_the_scan_runs_in_the_worker_process_and_can_be_cancelled(gui, qtbot, mo
     run_and_wait(panel, qtbot)  # 行程被結束後，下一次自動重開
     assert panel._result is not None
     panel._worker.stop()
+
+
+# ── 圖要看得到橫軸 ─────────────────────────────────────
+def scanned(gui, qtbot, window, ratio):
+    gui.window.resize(*window)
+    docking = gui.window.docking
+    docking.set_canvas_ratio(docking.CANVAS_RATIOS[ratio])
+    bell(gui)
+    ry(gui)
+    panel = panel_of(gui)
+    qtbot.wait(30)
+    empty = bottom_in(panel, panel.empty.body_label)
+    pick(panel, "parameter", "theta")
+    panel.points.setValue(5)
+    run_and_wait(panel, qtbot)
+    qtbot.wait(30)
+    assert panel.figure.isVisible()
+    return panel, empty
+
+
+def bottom_in(panel, widget) -> int:
+    return widget.mapTo(panel, widget.rect().bottomLeft()).y() + 1
+
+
+@pytest.mark.parametrize("window", [(1280, 720), (1280, 1100)])
+def test_the_curve_ends_inside_the_visible_part(gui, qtbot, window) -> None:
+    """面板多高由左邊那一長排選項決定。圖跟著變高的話只看得到上半部，橫軸在畫面外；
+    還沒掃描時，說明文字也在畫面外。"""
+    panel, empty = scanned(gui, qtbot, window, "results")
+    area = panel.parentWidget().height()
+    assert bottom_in(panel, panel.figure) <= area
+    assert empty <= area
+
+
+def test_the_curve_keeps_a_readable_height_when_there_is_little_room(gui, qtbot) -> None:
+    panel, _empty = scanned(gui, qtbot, (1280, 720), "circuit")
+    assert panel.figure.height() == RESULTS_FIGURE_MIN_HEIGHT

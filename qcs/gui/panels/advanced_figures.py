@@ -166,7 +166,7 @@ class AdvancedFiguresPanel(_ResultPanel):
         except AnalysisError as exc:
             self._show_message(str(exc), "results.adv.cannot_draw")
             return
-        self.figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT if kind == "unitary" else 0)
+        self.figure.setMinimumHeight(0 if kind == "ket" else RESULTS_FIGURE_MIN_HEIGHT)
         self.figure.set_figure(fig)
         if kind == "unitary" and self.figure.canvas is not None:
             self.figure.canvas.mpl_connect("motion_notify_event", self._on_matrix_hover)
