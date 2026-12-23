@@ -63,13 +63,37 @@ jobs:
           Get-Content "release_assets\SHA256SUMS.txt"
 
       - name: Generate release notes from whats_new.json
-        shell: pwsh
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         run: |
-          $tag = "${{ steps.meta.outputs.tag }}"
-          python -c "import json, pathlib, sys; tag = sys.argv[1]; ver = tag.lstrip('v'); notes = json.loads(pathlib.Path('qcs/app/whats_new.json').read_text(encoding='utf-8')); item = next((n for n in notes if n['version'] == ver), notes[0]); zh = item['zh_TW']; lines = [f'Windows x64 可攜版。請下載 \`QircuitStudio-{tag}-Windows-x64.zip\`，完整解壓縮後執行 \`QircuitStudio.exe\`。可使用 \`SHA256SUMS.txt\` 驗證檔案。沿用原始 MIT 授權。', '', '## 更新內容', '']; (lines.extend(['**新增**'] + [f'- {x}' for x in zh.get('new', [])] + ['']) if zh.get('new') else None); (lines.extend(['**修正**'] + [f'- {x}' for x in zh.get('fixed', [])] + ['']) if zh.get('fixed') else None); lines.append('完整的修改紀錄見 [CHANGELOG](https://github.com/SiYuChen1214/QircuitStudio/blob/main/CHANGELOG.md)。'); pathlib.Path('release_assets/RELEASE_NOTES.md').write_text('
-'.join(lines) + '
-', encoding='utf-8')" $tag
-          Get-Content "release_assets\RELEASE_NOTES.md"
+          python - <<'EOF'
+          import json, os, pathlib
+
+          tag = os.environ["RELEASE_TAG"]
+          ver = tag.lstrip("v")
+          notes = json.loads(pathlib.Path("qcs/app/whats_new.json").read_text(encoding="utf-8"))
+          item = next((n for n in notes if n["version"] == ver), notes[0])
+          zh = item["zh_TW"]
+          lines = [
+              f"Windows x64 可攜版。請下載 `QircuitStudio-{tag}-Windows-x64.zip`，完整解壓縮後執行 `QircuitStudio.exe`。可使用 `SHA256SUMS.txt` 驗證檔案。沿用原始 MIT 授權。",
+              "",
+              "## 更新內容",
+              "",
+          ]
+          if zh.get("new"):
+              lines.append("**新增**")
+              lines.extend(f"- {x}" for x in zh["new"])
+              lines.append("")
+          if zh.get("fixed"):
+              lines.append("**修正**")
+              lines.extend(f"- {x}" for x in zh["fixed"])
+              lines.append("")
+          lines.append("完整的修改紀錄見 [CHANGELOG](https://github.com/SiYuChen1214/QircuitStudio/blob/main/CHANGELOG.md)。")
+          out = pathlib.Path("release_assets/RELEASE_NOTES.md")
+          out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print(out.read_text(encoding="utf-8"))
+          EOF
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
