@@ -2,7 +2,7 @@
 
 [下載公開版](https://github.com/SiYuChen1214/QircuitStudio/releases/latest) · [使用說明](使用說明.md) · [變更紀錄](../CHANGELOG.md) · [歷史里程碑](ROADMAP-archive.md) · [研究規格](ROADMAP-research.md)
 
-**更新於 2026-12-22**　公開的 Windows x64 打包版為 **v1.0.2**（2026-12-19 發佈，已有「入門｜完整」切換與各模式分開記憶的功能區）。首次啟動選擇、入門模式的機率呈現、閘用途說明、Windows 模擬閃退修正、MPS 後端與可重現性紀錄是 v1.0.2 之後加入的，尚未發佈。以下的勾選代表該項已有實作或驗證紀錄，實際下載內容以 [Releases](https://github.com/SiYuChen1214/QircuitStudio/releases) 為準。
+**更新於 2026-12-23**　公開的 Windows x64 打包版為 **v1.0.3**（2026-12-23 發佈，包含首次啟動選擇、入門模式機率呈現、閘用途說明、Windows 模擬閃退修正、更新內容頁、Aer MPS 後端、可重現性執行紀錄與另存 Qiskit 腳本）。以下的勾選代表該項已有實作或驗證紀錄，實際下載內容以 [Releases](https://github.com/SiYuChen1214/QircuitStudio/releases) 為準。
 
 階段已於 2026-12-22 依執行順序重新編號，新舊對照見[階段編號對照](#階段編號對照)。
 
