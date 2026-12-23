@@ -512,6 +512,8 @@ class PanelSpec:
 
 - 每個面板都是一個 QtAds 的 `CDockWidget`。它可以分割、拖曳、停靠到任何邊，也可以浮動成獨立視窗、和其他面板疊成分頁，或自動隱藏到側邊欄。
 - 面板可以把自己的狀態存進工作區，例如直方圖目前顯示「計數」還是「機率」。介面是 `save_state() -> dict` 和 `restore_state(dict)`。
+- 開窗時先把所有空的停靠元件排進版面，再放內容（`docking/host.py` 的 `_make_dock`、`_fill_dock`）。先放內容的話，每次分割都要替整個面板重新套樣式。
+- 圖表畫布（`widgets/mpl_view.py`）的動畫用 `draw_moving()`：第一格完整重畫並留下底圖，之後只畫會動的部分。其他改變照常用 `draw_idle()`，底圖會跟著作廢。
 - **空白狀態**：每個面板都要提供 `EmptyState(圖示, 標題, 說明, 動作按鈕)`，例如畫布顯示「拖一個閘到這裡開始」。
 
 ### 7.2 工作區配置（Workspace）
@@ -649,7 +651,7 @@ def register(api: PluginAPI) -> None:
   - `basic_sampler`：用 Qiskit 的 BasicSimulator 取樣（`api.backends`）
 - 安全性：⚖ **D7**。
 
-**目前實作的範圍（API 版本 1）**：`api.commands`、`api.settings`、`api.gates`（core 層的 `GATES`，外掛註冊的閘和內建的閘用同一套 `GateSpec`）、`api.gui.panels`、`api.add_strings`（可指定語言）、`api.language`、`api.exporters`（階段 6c，見下）、`api.backends`（階段 6c，只換取樣，見下）。其餘擴充點（範本、完整的模擬後端、分析、雜訊通道、樣式、閘的畫法）尚未提供，見《外掛開發指南》最後一節。
+**目前實作的範圍（API 版本 1）**：`api.commands`、`api.settings`、`api.gates`（core 層的 `GATES`，外掛註冊的閘和內建的閘用同一套 `GateSpec`）、`api.gui.panels`、`api.add_strings`（可指定語言）、`api.language`、`api.exporters`（階段 6c，見下）、`api.backends`（階段 6c，只換取樣，見下）。其餘擴充點（範本、完整的模擬後端、分析、雜訊通道、樣式、閘的畫法）尚未提供，見《擴充指南》最後一節。
 
 **匯出格式與取樣後端（階段 6c）**：
 - 匯出：`core/exporters.py` 的 `EXPORTERS`（`ExportFormat(id, title_key, extension, build)`）。`PluginAPI.exporters` 註冊時順便替它加命令 `export.format.<id>`（owner 也是外掛，停用時一起移除）；命令的處理函式在 app 層、不碰 Qt，透過 gui 層提供的服務 `export_format`（`FileController.export_format`：先呼叫 `build`、轉不了就先說明，再跳存檔視窗、寫 UTF-8、通知）。
@@ -709,6 +711,7 @@ tokens = 主題檔（themes/*.json）→ 套上使用者調整（強調色、字
    └─→ matplotlib：由權杖產生 rcParams（背景、文字、格線、類別色），所有圖表套用
 ```
 
+- **換樣式的順序**（`gui/theme/engine.py`）：設字型、設配色、清空樣式表、把兩種通知送完、套新樣式表。原地替換時，每個元件會隨每一層父元件各重套一次；先清空就固定兩次，停頓減半。通知若在新樣式套上後才送達，Qt 會再重套一輪，並弄丟套樣式前的字型。
 - 使用者片段資料夾由 `QFileSystemWatcher` 監看。**存檔後 300 ms 內自動重新套用。**
 - 片段可以個別開關，和 Obsidian 的 CSS snippets 一樣。
 - 片段有語法錯誤時，Qt 不會報錯，只會讓樣式無效。所以片段管理頁提供「停用全部片段」的安全按鈕，啟動時也可以按住 Shift 進入「安全模式」，不載入片段和外掛。
@@ -726,7 +729,7 @@ tokens = 主題檔（themes/*.json）→ 套上使用者調整（強調色、字
 
 ### 8.4 樣式選擇器約定（selector contract）
 
-為了讓片段能覆寫任何元件，所有元件都設定穩定的 `objectName` 和動態屬性。這份清單會寫進 `docs/樣式片段指南.md`，並視為公開 API（改名要寫進 CHANGELOG）。
+為了讓片段能覆寫任何元件，所有元件都設定穩定的 `objectName` 和動態屬性。這份清單寫在[擴充指南](擴充指南.md#選擇器)，並視為公開 API（改名要寫進 CHANGELOG）。
 
 ```css
 /* 範例：把所有卡片圓角改大、閘清單背景改色 */
@@ -907,8 +910,8 @@ QircuitStudio/
 │  │  ├─ sim/                    #   backends.py、service.py、truncation.py、versions.py、worker.py、device.py、scan.py、sweep.py、compare.py、channel.py、transpile_view.py
 │  │  ├─ analysis/               #   basic.py、bloch.py、info.py、pauli_expr.py、reference.py
 │  │  ├─ inspector/              #   timeline.py（逐步時間軸）、metrics.py、branching.py、entanglement.py、checks.py、optimize.py
-│  │  ├─ physics/                #   hamiltonian.py、exact.py、evolution.py（量子模型）
-│  │  ├─ vqe/                    #   ansatz.py、solver.py
+│  │  ├─ physics/                #   hamiltonian.py、exact.py、evolution.py、mps.py（量子模型）
+│  │  ├─ vqe/                    #   ansatz.py、energy.py（能量與解析梯度）、solver.py
 │  │  ├─ noise/                  #   build.py、channels.py、fake.py、plan.py、profile_io.py
 │  │  ├─ mitigation/             #   readout.py、service.py
 │  │  ├─ io/                     #   project.py、migrations.py、qasm.py、codegen.py、run_record.py、exports.py、latex.py
@@ -929,6 +932,7 @@ QircuitStudio/
 │  └─ gui/                       # PySide6 + QtAds
 │     ├─ app.py、early.py、main_window.py、motion.py、splash.py、title_bar.py
 │     ├─ ribbon_layout.py、autosave.py、restart.py、workspaces.py、single_instance.py
+│     ├─ app_events.py（全域事件）、garbage.py（循環垃圾回收）
 │     ├─ docking/                #   host.py、splitter_glide.py（QtAds 包裝）
 │     ├─ canvas/                 #   scene.py、view.py、animation.py、snap_glide.py
 │     ├─ commands/               #   actions.py、palette.py
@@ -940,12 +944,12 @@ QircuitStudio/
 │     ├─ dialogs/                #   settings、appearance、keymap、snippets、plugins、profile、export、
 │     │                          #   template、matrix_gate、assign_qubits、ribbon_custom
 │     ├─ widgets/                #   ribbon、apple_slider、switch、hold_confirm、progress_ring、copy_feedback、
+│     │                          #   notch_slider、odometer、hue_orbit、step_track、scroll_fade、
+│     │                          #   view_glide、mpl_view、cards、controls 等
 │     └─ assets/                 #   qircuit.ico、qircuit.png（應用程式圖示；已進 git）
-│                                #   notch_slider、odometer、hue_orbit、step_track、scroll_fade、
-│                                #   view_glide、mpl_view、cards、controls 等
 ├─ plugins/                      # examples/（hello、gate_and_panel、quirk_export、basic_sampler）與 ibm_quantum/
 ├─ tests/                        # core、app、reference（和 Qiskit 原生比對）、acceptance（作業驗收）、gui（pytest-qt，offscreen），以及根目錄的架構／環境／打包測試
-├─ docs/                         # 使用說明.md、外掛開發指南.md、樣式片段指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、ROADMAP.md、THIRD_PARTY_NOTICES.md
+├─ docs/                         # 使用說明.md、擴充指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、ROADMAP.md、THIRD_PARTY_NOTICES.md
 ├─ tools/                        # build_exe.py、qircuit.spec、make_themes.py、make_icon.py、screenshot.py、screenshot_docs.py、bench_info_report.py、啟動.bat、建立捷徑.bat、建立捷徑_打包版.bat
 ├─ .github/                      # CI（workflows/）、Issue 與 PR 樣板、CONTRIBUTING、SECURITY、CODE_OF_CONDUCT
 ├─ main.py、pyproject.toml、requirements.txt

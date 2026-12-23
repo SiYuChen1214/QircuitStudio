@@ -77,7 +77,7 @@ python -m venv .venv
 ```
 
 - **參與開發**　[安裝、測試與打包](.github/CONTRIBUTING.md) · [專案慣例](docs/CONVENTIONS.md) · [架構](docs/ARCHITECTURE.md) · [路線圖](docs/ROADMAP.md)
-- **擴充介面**　[外掛開發指南](docs/外掛開發指南.md) · [樣式片段指南](docs/樣式片段指南.md)
+- **擴充**　[擴充指南](docs/擴充指南.md)（樣式片段與外掛）
 - **回報問題**　[錯誤與建議](https://github.com/SiYuChen1214/QircuitStudio/issues/new/choose) · [安全性通報](.github/SECURITY.md) · [行為準則](.github/CODE_OF_CONDUCT.md)
 
 本專案使用 Claude Code 與 Codex 輔助開發，透過程式碼審查、自動化測試和 Ruff 檢查變更。
@@ -96,4 +96,4 @@ Qircuit Studio is a bilingual Windows desktop app for learning and experimenting
 
 The screenshots show the unreleased source build after v1.0.2. Beginner and Full modes share the same circuit and project format. The latest packaged release is [v1.0.2](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.2).
 
-[Build and test with Python 3.12](.github/CONTRIBUTING.md#english) · [User guide (繁體中文)](docs/使用說明.md) · [Roadmap (繁體中文)](docs/ROADMAP.md) · [Report an issue](https://github.com/SiYuChen1214/QircuitStudio/issues/new/choose) · [MIT license](LICENSE)
+[Build and test with Python 3.12](.github/CONTRIBUTING.md) · [User guide (繁體中文)](docs/使用說明.md) · [Roadmap (繁體中文)](docs/ROADMAP.md) · [Report an issue](https://github.com/SiYuChen1214/QircuitStudio/issues/new/choose) · [MIT license](LICENSE)

@@ -29,7 +29,7 @@
   "setting.style.snippets_enabled": "Enabled style snippets",
   "setting.style.snippets_enabled.desc": "A list of file names. Snippets newly placed in the folder are off by default; turn them on in the Style snippets manager.",
   "snippets.title": "Style snippets",
-  "snippets.intro": "Put .qss (style) or .tokens.json (token) files in the snippets folder and switch them on or off here. They are applied within 1 second of saving, no restart needed. For how to write them, see the Style Snippets Guide in the docs folder.",
+  "snippets.intro": "Put .qss (style) or .tokens.json (token) files in the snippets folder and switch them on or off here. They are applied within 1 second of saving, no restart needed. For how to write them, see the Extension Guide in the docs folder.",
   "snippets.safe_banner": "Safe mode: no snippets were loaded this time. Reopen the program (without holding Shift) to apply them.",
   "snippets.col.on": "On",
   "snippets.col.name": "Name",

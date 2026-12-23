@@ -33,6 +33,12 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
   - 介面上顯示位元字串的地方，都要標明順序。
 - 錯誤訊息透過 `app.errors.explain()` 轉成白話（標題、原因、解法、技術細節收起）。
 
+### 介面程式
+
+- 要監聽整個程式的事件時，用 `qcs.gui.app_events.listen_app_events` 登記，不要自己裝到 `QApplication`。每多一個 Python 過濾器，每個 Qt 事件都要多進一次 Python。
+- 對話框繼承 `qcs.gui.motion.MotionDialog`，訊息視窗用 `release_when_closed`，臨時選單用完呼叫 `deleteLater()`。有父物件的視窗關掉後不會自己釋放，之後每次換主題都要替它重新套樣式。
+- 循環垃圾只在介面執行緒回收（`qcs/gui/garbage.py`）。背景執行緒刪到 Qt 物件會讓程式當掉，所以不要自己呼叫 `gc.enable()`。
+
 ## 測試
 
 新功能要附測試，修正缺陷要盡量附能重現原問題的回歸案例。計算相關功能須與 Qiskit 原生結果比對，方法與適用條件見[測試策略](#測試策略)。介面自動測試以 pytest-qt 驗證行為，實際畫面另行驗收。
@@ -58,7 +64,7 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 | `CHANGELOG.md` | 每次 commit 都加一筆（依日期，分「新增」「修改」「修正」） |
 | `docs/使用說明.md` | 每個面向使用者的功能：怎麼用＋截圖位置 |
 | `docs/ARCHITECTURE.md` | 架構或資料格式有變動時 |
-| `docs/樣式片段指南.md`、`docs/外掛開發指南.md` | 選擇器約定或外掛 API 有變動時 |
+| `docs/擴充指南.md` | 樣式選擇器、設計權杖或外掛 API 有變動時 |
 
 ---
 
@@ -282,11 +288,14 @@ Qt 的 offscreen 外掛透過 FreeType 載入字型。長時間測試累積許�
 - 純設定、搜尋和命令邏輯先用 `ctx`。只需要真實字型、樣式、對話框或單一元件時用 `themed`，以 `qtbot.addWidget` 登記自建視窗。避免讓單一元件測試為每個主題重建整個主視窗。
 - 跨面板、快捷鍵、儲存版面、切換模式與模擬流程用 `gui`。需要驗證升級時，用相同的暫存資料目錄重開。分別檢查畫面、儲存資料及結果的版本。
 - 主題相容性逐個參數化，讓 pytest-xdist 可以分配工作，找出是哪個主題失敗。保留完整的主題集合，字型不支援時只標示受影響的個案。
+- `qtbot.addWidget` 登記的對話框在測試結束時已經刪除，fixture 收尾不要再呼叫它的方法。
 - 取樣和精確態可依任何順序完成。兩者都需要時，等 `ctx.result_state() == "valid"` 且 `ctx.results.statevector_revision == ctx.document.revision`。只有畫面的第一個欄位正確仍可能漏掉事件處理的例外，測試可用 `caplog` 檢查。
 
 #### 冷啟動與原生模組
 
 正式啟動、離屏工具和打包版自測都用 `qcs.gui.early.prepare_application()`。先顯示啟動畫面，再由主執行緒第一次載入 Qiskit 與 `qiskit._accelerate`，之後才並行載入 Aer 與介面。Qiskit 2.6.2 在 Windows 若由短命的執行緒先載入，該執行緒退出後，後續模擬可能發生 `0xC0000005`。相關背景見 [mimalloc 的上游修正](https://github.com/microsoft/mimalloc/commit/b92c116b67d0)。
+
+GUI 測試也由主執行緒先載入 Qiskit（`tests/gui/conftest.py`），並只在介面執行緒回收循環垃圾，和正式程式相同。
 
 修改啟動順序或套件版本後，跑 `& $python -m pytest tests/gui/test_early_start.py tests/app/test_smoke.py`。其中一項會在全新的行程追蹤原生模組第一次載入的位置，避免已經載入的模組讓錯誤通過。不能只靠固定輪數判斷有沒有重現。
 

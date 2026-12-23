@@ -138,7 +138,7 @@ def test_plugin_backend_script_runs_on_aer_and_says_why(plugin_backend, tmp_path
 
 
 def test_plugin_built_on_aer_can_publish_its_options(tmp_path: Path) -> None:
-    """《外掛開發指南》的用法：後端其實是 AerSimulator 時公布參數，腳本就用同一組、計數相同。"""
+    """《擴充指南》的用法：後端其實是 AerSimulator 時公布參數，腳本就用同一組、計數相同。"""
     options = (("method", "density_matrix"),)
 
     def run_counts(qc, shots, seed, noise_model):

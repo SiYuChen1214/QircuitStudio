@@ -29,7 +29,7 @@
   "setting.style.snippets_enabled": "已開啟的樣式片段",
   "setting.style.snippets_enabled.desc": "檔名清單。新放進資料夾的片段預設是關的，在「樣式片段」管理頁開啟。",
   "snippets.title": "樣式片段",
-  "snippets.intro": "把 .qss（樣式）或 .tokens.json（權杖）檔放進片段資料夾，在這裡開關。存檔後 1 秒內套用，不用重新啟動。寫法見《樣式片段指南》（docs\\樣式片段指南.md）。",
+  "snippets.intro": "把 .qss（樣式）或 .tokens.json（權杖）檔放進片段資料夾，在這裡開關。存檔後 1 秒內套用，不用重新啟動。寫法見《擴充指南》（docs\\擴充指南.md）。",
   "snippets.safe_banner": "安全模式：這次啟動沒有載入任何片段。重新開啟程式（不要按住 Shift）才會套用。",
   "snippets.col.on": "啟用",
   "snippets.col.name": "名稱",
