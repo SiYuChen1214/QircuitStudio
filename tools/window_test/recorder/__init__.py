@@ -13,7 +13,7 @@ import time
 from PySide6.QtCore import QPoint, QTimer
 from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
 
-SIZE, CORNER = (1280, 720), (150, 100)
+SIZE = (1280, 720)
 _alive = []
 
 
@@ -79,8 +79,13 @@ class Recorder:
         if window is None or not window.isVisible():
             return
         self.timer.stop()
-        window.resize(*SIZE)
-        window.move(*CORNER)
+        # 放在螢幕中央，螢幕比較小（或縮放比例高）就縮小，拖曳時才不會跑到螢幕外
+        room = window.screen().availableGeometry()
+        window.resize(min(SIZE[0], room.width() - 40), min(SIZE[1], room.height() - 40))
+        window.move(
+            room.x() + (room.width() - window.width()) // 2,
+            room.y() + (room.height() - window.height()) // 2,
+        )
         dock = window.docking.docks["noise.editor"]
         dock.toggleView(True)
         dock.raise_()

@@ -229,7 +229,7 @@ class X11:
 
 # ── 被測的程式 ───────────────────────────────────────────
 class App:
-    def __init__(self, folder: Path, out: Path) -> None:
+    def __init__(self, folder: Path, out: Path, scale: str | None = None) -> None:
         self.folder, self.out = folder, out
         self.screen = Windows() if sys.platform == "win32" else X11()
         self.log = out / "events.jsonl"
@@ -237,6 +237,7 @@ class App:
         self._read = 0
         self.pings: list[tuple[float, float]] = []  # （送出, 收到回覆）
         self.hangs: list[float] = []  # Windows 判定「沒有回應」的時間點
+        self.cpu: dict[int, list[tuple[float, float]]] = {}  # 行程 → （時間, 用掉的 CPU 秒數）
         self.notes: list[str] = []
         self.numbers: dict[str, object] = {}
         self.stopping = threading.Event()
@@ -246,12 +247,15 @@ class App:
             k: v for k, v in os.environ.items() if k not in ("QT_QPA_PLATFORM", "QT_SCALE_FACTOR")
         }
         env["QCS_WINDOW_TEST_LOG"] = str(self.log)
+        if scale:
+            env["QT_SCALE_FACTOR"] = scale
         self.started = now()
         self.process = subprocess.Popen([str(c) for c in command], cwd=folder, env=env)
 
     def say(self, text: str) -> None:
-        print(f"[{now() - self.started:6.2f}] {text}", flush=True)
-        self.notes.append(text)
+        line = f"[{now() - self.started:6.2f}] {text}"
+        print(line, flush=True)
+        self.notes.append(line)
 
     # ── 事件 ───────────────────────────────────────────
     def refresh(self) -> None:
@@ -306,7 +310,20 @@ class App:
                     self.hangs.append(now())
                 time.sleep(0.1)
 
-        for target in (ping, hang):
+        def load() -> None:
+            family, looked = [self.main], 0.0
+            while not self.stopping.is_set():
+                if now() - looked > 2:  # 找子行程要列出整台電腦的行程，不能太常做
+                    family, looked = [self.main, *self.helpers()], now()
+                for p in family:
+                    try:
+                        used = sum(p.cpu_times()[:2])
+                    except psutil.Error:
+                        continue
+                    self.cpu.setdefault(p.pid, []).append((now(), used))
+                time.sleep(0.25)
+
+        for target in (ping, hang, load):
             threading.Thread(target=target, daemon=True).start()
 
     def longest_pause(self, start: float, end: float) -> float | None:
@@ -315,6 +332,30 @@ class App:
             (max(a, start), min(b, end)) for a, b in list(self.pings) if b > start and a < end
         ]
         return max((b - a for a, b in during), default=None)
+
+    def busy(self, start: float, end: float) -> str:
+        """這段時間裡，主程式和各工作行程平均用了幾個核心。"""
+        parts = []
+        for pid, samples in self.cpu.items():
+            inside = [(t, used) for t, used in samples if start <= t <= end]
+            if len(inside) > 1:
+                cores = (inside[-1][1] - inside[0][1]) / (inside[-1][0] - inside[0][0])
+                parts.append(f"{'主程式' if pid == self.pid else '工作行程'} {cores:.2f}")
+        return "、".join(parts)
+
+    def longest_pauses(self, count: int = 8) -> list[str]:
+        """最長的幾次停頓，以及那時剛發生什麼事。"""
+        rows = []
+        longest = sorted(list(self.pings), key=lambda p: p[0] - p[1])[:count]
+        for sent, got in sorted(longest):
+            near = [e for e in self.events if e["event"] != "window" and e["t"] <= got]
+            what = ""
+            if near:
+                e = near[-1]
+                state = {k: v for k, v in e.items() if k in ("running", "done", "ops", "dirty")}
+                what = f"，{got - e['t']:.2f} 秒前是 {e['event']} {state}"
+            rows.append(f"第 {sent - self.started:.2f} 秒停 {got - sent:.3f} 秒{what}")
+        return rows
 
     # ── 操作 ───────────────────────────────────────────
     def attach(self) -> None:
@@ -327,7 +368,7 @@ class App:
         time.sleep(0.3)
         left, top, right, bottom = self.screen.rect(self.handle)
         width, height = self.screen.size()
-        if left < 0 or top < 0 or right + 100 > width or bottom + 100 > height:
+        if left < 0 or top < 0 or right > width or bottom > height:
             raise RuntimeError(
                 f"螢幕 {width}×{height} 放不下測試視窗（{left}, {top}）到（{right}, {bottom}）"
             )
@@ -395,7 +436,11 @@ class App:
     def helpers(self) -> list[psutil.Process]:
         """程式自己開的工作行程。"""
         found = []
-        for p in self.main.children(recursive=True):
+        try:
+            family = self.main.children(recursive=True)
+        except psutil.Error:  # 程式已經結束
+            return []
+        for p in family:
             try:
                 line = " ".join(p.cmdline())
             except psutil.Error:
@@ -539,14 +584,14 @@ def scenario(app: App, project: Path) -> None:
     t = app.press("f5")
     run = app.wait("run", t, running=True)
     n["f5"] = run["t"] - t
-    app.drag("取樣中", (6, 2), steps=10)
+    app.drag("取樣中", (3, 1))
     result = app.wait("run", run["t"], running=False)
     begun = app.wait("mitigation", run["t"], running=True)
     n["sampling"] = {"took": result["t"] - run["t"], "pause": app.longest_pause(t, result["t"])}
     app.say(f"取樣 {result['t'] - run['t']:.2f} 秒，視窗最久停 {seconds(n['sampling']['pause'])}")
     time.sleep(0.4)
     app.shot("2-calibrating")
-    app.drag("校正中", (-8, 3), steps=20)
+    app.drag("校正中", (-3, -1))  # 拖回原位
     app.shot("3-calibrating-moved")
     t = app.click("gate")
     edited = app.wait("document", t, ops=11)
@@ -585,6 +630,12 @@ def scenario(app: App, project: Path) -> None:
         f"校正 {stop - begun['t']:.2f} 秒，視窗最久停 {seconds(n['calibrating']['pause'])}；"
         f"第二次的結果與緩解都完成，全程最久停 {seconds(n['calibrating']['pause.until.done'])}"
     )
+    alone = app.wait("mitigation", second["t"], running=True)
+    app.say(
+        f"第二次的校正 {done['t'] - alone['t']:.2f} 秒（沒有別的計算同時進行），"
+        f"各用了幾個核心：{app.busy(alone['t'], done['t'])}"
+    )
+    n["calibrating.alone"] = done["t"] - alone["t"]
     time.sleep(0.8)
     app.shot("5-second-done")
     app.memory("算完後")
@@ -664,11 +715,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--scale", help="再放大幾倍，例如 1.25（平常不用給，跟著系統）")
     args = parser.parse_args()
     folder, out = args.app.resolve(), args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     project = prepare(folder)
-    app = App(folder, out)
+    app = App(folder, out, args.scale)
     app.say(app.screen.describe())
     code = 0
     try:
@@ -681,6 +733,9 @@ def main() -> int:
     finally:
         app.kill()
         app.numbers["hung.samples"] = len(app.hangs)
+        app.numbers["longest.pauses"] = pauses = app.longest_pauses()
+        for line in pauses:
+            app.say(line)
         report = {"notes": app.notes, "numbers": app.numbers}
         text = json.dumps(report, ensure_ascii=False, indent=2)
         (out / "report.json").write_text(text, encoding="utf-8")
