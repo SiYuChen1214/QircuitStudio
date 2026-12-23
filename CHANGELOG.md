@@ -293,6 +293,16 @@
 - 匯出 SVG、PDF 時檔案寫不進去（例如 PDF 正被別的程式開著）會顯示錯誤，以前看起來像成功了。
 - 雜訊設定與工作區的名稱若是 Windows 保留的裝置名稱（`COM1`、`LPT9` 等）會改用別的檔名，以前存了卻找不到檔案。
 
+## 2026-12-23（v1.0.3）
+
+### 新增
+
+- 新增 GitHub Actions Windows x64 自動打包與發佈工作流程（`.github/workflows/release.yml`）：推送 `v*` 標籤或手動觸發時，於 `windows-latest` 執行 `tools/build_exe.py --smoke` 與打包冒煙測試，產出 `QircuitStudio-<tag>-Windows-x64.zip` 與 `SHA256SUMS.txt` 並自動上傳至 GitHub Release。
+
+### 修改
+
+- 將應用程式版本（`qcs/__init__.py`、`pyproject.toml`）、程式內「更新內容」（`qcs/app/whats_new.json`）與文件版本說明（`README.md`、`docs/ROADMAP.md`、`docs/使用說明.md`）同步更新為 **1.0.3**，收錄 v1.0.2 之後的首次啟動選擇、更新內容頁、Windows 模擬閃退修正、Aer MPS 後端與可重現性紀錄。
+
 ## 2026-12-22（Aer MPS 取樣失真提示，未發佈）
 
 ### 新增
