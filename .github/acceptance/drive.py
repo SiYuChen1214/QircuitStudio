@@ -1,6 +1,6 @@
 """暫時的驗收腳本：在真的 Windows 桌面上用鍵盤滑鼠操作 Qircuit Studio，從外面量視窗有沒有回應。
 
-用法：python drive.py 輸出資料夾 程式資料夾 專案檔 啟動指令…
+用法：python drive.py 輸出資料夾 程式資料夾 要做的項目（逗號分隔） 啟動指令…
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
@@ -41,6 +42,7 @@ user32.GetWindowTextW.argtypes = user32.GetClassNameW.argtypes = [
 ]  # fmt: skip
 ENUM = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 WM_NULL, WM_CLOSE = 0x0000, 0x0010
+user32.SystemParametersInfoW(0x0025, 1, None, 2)  # 拖動時顯示視窗內容：伺服器版 Windows 預設關閉
 T0 = time.perf_counter()
 
 
@@ -62,6 +64,12 @@ def rect_of(hwnd: int) -> tuple[int, int, int, int]:
     r = wintypes.RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(r))
     return r.left, r.top, r.right, r.bottom
+
+
+def slide(x: int, y: int) -> None:
+    """送出真的滑鼠移動。pyautogui 只改游標的座標，拖動視窗時不一定算數。"""
+    width, height = pyautogui.size()
+    user32.mouse_event(0x8001, x * 65535 // (width - 1), y * 65535 // (height - 1), 0, 0)
 
 
 def wait(done: Callable[[], object], limit: float, every: float = 0.02) -> float | None:
@@ -90,8 +98,11 @@ class Probe(threading.Thread):
             time.sleep(0.01)
 
     def longest(self, begin: float, end: float) -> float:
-        """這段時間裡最長的一次。還沒回來的那一次也要算。"""
+        """這段時間裡最長的一次。"""
         return max((d for s, d in list(self.log) if s + d >= begin and s <= end), default=0.0)
+
+    def answered_since(self, moment: float) -> bool:
+        return bool(self.log) and self.log[-1][0] + self.log[-1][1] > moment
 
 
 class App:
@@ -147,24 +158,31 @@ class App:
                 kids[f"工作行程 {p.pid}"] = of(p)
         return {"主程式": of(self.main), **kids}
 
+    def cpu(self, processes: list[psutil.Process] | None = None) -> float:
+        """用掉的處理器時間（秒），預設是主程式加上所有工作行程。"""
+        total = 0.0
+        for p in processes or [self.main, *self.children()]:
+            with contextlib.suppress(psutil.Error):
+                t = p.cpu_times()
+                total += t.user + t.system
+        return total
+
     def rest(self, limit: float = 60) -> None:
         """等到整個程式閒下來。"""
-
-        def busy() -> float:
-            total = 0.0
-            for p in [self.main, *self.children()]:
-                with contextlib.suppress(psutil.Error):
-                    t = p.cpu_times()
-                    total += t.user + t.system
-            return total
-
-        quiet, before, end = 0, busy(), now() + limit
+        quiet, before, end = 0, self.cpu(), now() + limit
         while quiet < 4 and now() < end:
             time.sleep(0.5)
-            after = busy()
+            after = self.cpu()
             quiet, before = (quiet + 1 if after - before < 0.15 else 0), after
 
+    def loaded(self) -> bool:
+        """正在大量計算：半秒內用掉 0.75 秒以上的處理器時間。"""
+        before = self.cpu()
+        time.sleep(0.5)
+        return self.cpu() - before > 0.75
+
     def shot(self, name: str) -> None:
+        time.sleep(0.1)
         ImageGrab.grab(bbox=rect_of(self.hwnd)).save(self.out / f"{name}.png")
         say("截圖", name)
 
@@ -196,19 +214,23 @@ class App:
         """按住標題列拖動，看視窗跟不跟得上滑鼠。"""
         x, y = self.place(*handle)
         left, top, _right, _bottom = rect_of(self.hwnd)
-        pyautogui.moveTo(x, y)
-        time.sleep(0.05)
+        slide(x, y)
+        time.sleep(0.1)
         pyautogui.mouseDown()
+        time.sleep(0.1)
         behind, steps = [], 40
         for k in range(1, steps + 1):
-            pyautogui.moveTo(x + dx * k // steps, y + dy * k // steps)
+            slide(x + dx * k // steps, y + dy * k // steps)
             time.sleep(seconds / steps)
             behind.append(abs(rect_of(self.hwnd)[0] - left - dx * k // steps))
-        pyautogui.mouseUp()
         moved = rect_of(self.hwnd)
+        pyautogui.mouseUp()
+        time.sleep(0.4)
+        later = rect_of(self.hwnd)
         return {
             "滑鼠移動": [dx, dy],
-            "放開時視窗移動": [moved[0] - left, moved[1] - top],
+            "放開前視窗移動": [moved[0] - left, moved[1] - top],
+            "放開後視窗移動": [later[0] - left, later[1] - top],
             "途中最多落後（像素）": max(behind[5:]),
         }
 
@@ -241,38 +263,75 @@ def open_file(app: App, path: Path) -> None:
     pyautogui.write(str(path), interval=0.01)
     app.shot("0-open-dialog")
     pyautogui.press("enter")
-    time.sleep(1)
+    entered = time.time()
+    # 電路大的話，程式會先開好工作行程：從開始到它閒下來（Qiskit 載完）花多久
+    if wait(app.children, 5) is not None:
+        kid = app.children()[0]
+        used, last = 0.0, time.time()
+        while time.time() - last < 1.5 and time.time() - entered < 40:
+            time.sleep(0.05)
+            if (cpu := app.cpu([kid])) > used:
+                used, last = cpu, time.time()
+        app.data["工作行程開好花的時間（秒）"] = round(last - kid.create_time(), 1)
     app.rest()
 
 
-def try_it(app: App) -> None:
-    data = app.data
-    named = app.locate()
-    (app.out / "controls.json").write_text(
-        json.dumps(named, ensure_ascii=False, indent=1), encoding="utf-8"
-    )
-    cancel = center(named["取消計算"])
-    corner = (cancel[0] - 28, cancel[1] + 14)  # 避開按鈕上的圖示與文字，只看底色
-    tabs = {name: center(named[name], lambda b: b[1] > 300) for name in ("數值", "機率直方圖")}
+class Panel:
+    """要操作的元件，以及「正在執行」怎麼看：取消鈕的底色和閒置時不一樣。"""
+
+    def __init__(self, app: App) -> None:
+        named = app.locate()
+        (app.out / "controls.json").write_text(
+            json.dumps(named, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        self.app = app
+        self.cancel = center(named["取消計算"])
+        self.corner = (self.cancel[0] - 28, self.cancel[1] + 14)  # 避開圖示與文字，只看底色
+        self.tabs = {
+            name: center(named[name], lambda b: b[1] > 300) for name in ("數值", "機率直方圖")
+        }
+        self.idle = app.color(self.corner)
+        say("取消鈕", self.cancel, "閒置底色", self.idle, "分頁", self.tabs)
+        self.probe = Probe(app.hwnd)
+        self.probe.start()
+
+    def running(self) -> bool:
+        color = self.app.color(self.corner)
+        return sum(abs(a - b) for a, b in zip(color, self.idle, strict=True)) > 60
+
+    def run(self) -> float:
+        """按 F5，等到真的開始算；回傳按下的時刻。"""
+        say("最前面的視窗是不是它", user32.GetForegroundWindow() == self.app.hwnd)
+        begin = now()
+        pyautogui.press("f5")
+        started = wait(lambda: self.running() or self.app.loaded(), 10)
+        say("按下 F5 後多久開始算", started, "底色", self.app.color(self.corner))
+        return begin
+
+    def finish(self) -> bool:
+        """等到算完；回傳 Windows 有沒有判定過「沒有回應」。"""
+        hung = threading.Event()
+
+        def finished() -> bool:
+            if user32.IsHungAppWindow(self.app.hwnd):
+                hung.set()
+            return not self.running() and self.probe.answered_since(now() - 0.2)
+
+        say("算完", wait(finished, 180, 0.05))
+        return hung.is_set()
+
+
+def respond(app: App) -> None:
+    """取樣時視窗要有回應，按取消要立刻停。"""
+    data, panel = app.data, Panel(app)
+    probe, running, cancel, tabs = panel.probe, panel.running, panel.cancel, panel.tabs
     handle = (560, 17)
-    say("取消鈕", cancel, "分頁", tabs)
     data["記憶體（開檔後閒置）"] = app.memory()
-
-    probe = Probe(app.hwnd)
-    probe.start()
     data["閒置時拖動"] = [app.drag(handle, 240, 90), app.drag(handle, -240, -90)]
-    idle = app.color(corner)
-
-    def running() -> bool:
-        return sum(abs(a - b) for a, b in zip(app.color(corner), idle, strict=True)) > 60
 
     # 第一次：算到一半拖動視窗、切分頁，再按取消
-    begin = now()
-    pyautogui.press("f5")
-    shown = wait(running, 20)
-    say("按下 F5 後多久顯示執行中", shown, "底色", idle, "→", app.color(corner))
-    first = {"按下 F5 到顯示執行中（秒）": shown and round(shown, 2)}
-    first["拖動"] = [app.drag(handle, 240, 90)]
+    begin = panel.run()
+    first = {"拖動": [app.drag(handle, 240, 90)]}
     app.shot("2-running-moved")
     first["拖動"].append(app.drag(handle, -240, -90))
     first["Windows 判定沒有回應"] = bool(user32.IsHungAppWindow(app.hwnd))
@@ -281,12 +340,12 @@ def try_it(app: App) -> None:
     app.shot("3-running-numbers-tab")
     app.click(tabs["機率直方圖"])
     time.sleep(0.5)
-    first["按取消時還在算"] = running()
+    first["按取消時還在算"] = running() or app.loaded()
     first["工作行程數"] = len(app.children())
     pressed = now()
     app.click(cancel)
     pyautogui.moveTo(*app.place(560, 700))
-    stopped = wait(lambda: not running(), 90)
+    stopped = wait(lambda: probe.answered_since(pressed) and not running(), 90)
     first["按取消到恢復（秒）"] = stopped and round(stopped, 2)
     say("取消花了", stopped)
     app.shot("4-cancelled")
@@ -296,42 +355,74 @@ def try_it(app: App) -> None:
     app.rest()
 
     # 第二次：讓它算完
-    begin = now()
-    pyautogui.press("f5")
-    wait(running, 20)
-    hung = threading.Event()
-
-    def finished() -> bool:
-        if user32.IsHungAppWindow(app.hwnd):
-            hung.set()
-        return not running()
-
-    took = wait(finished, 180, 0.05)
-    say("算完", took)
+    begin = panel.run()
+    hung = panel.finish()
     second = {"算完花的時間（秒）": round(now() - begin, 1)}
     time.sleep(1.5)
     second["視窗最長沒有回應（秒）"] = round(probe.longest(begin, now()), 2)
-    second["Windows 判定沒有回應"] = hung.is_set()
+    second["Windows 判定沒有回應"] = hung
     app.shot("5-finished")
     data["第二次執行（算完）"] = second
     data["記憶體（算完後）"] = app.memory()
     probe.stopped = True
 
 
-def main() -> None:
-    out, program, sample = (Path(a).resolve() for a in sys.argv[1:4])
+def mitigate(app: App) -> None:
+    """打開讀取錯誤緩解：執行完接著算校正，兩段期間視窗都要有回應。"""
+    panel = Panel(app)
+    begin = panel.run()
+    hung = panel.finish()
+    sampled = now()
+    app.rest(90)  # 校正算完，整個程式才會閒下來
+    hung |= bool(user32.IsHungAppWindow(app.hwnd))
+    app.data["取樣（秒）"] = round(sampled - begin, 1)
+    app.data["視窗最長沒有回應：取樣時（秒）"] = round(panel.probe.longest(begin, sampled), 2)
+    app.data["視窗最長沒有回應：算校正時（秒）"] = round(panel.probe.longest(sampled, now()), 2)
+    app.data["Windows 判定沒有回應"] = hung
+    app.shot("5-finished")
+    app.data["記憶體（算完後）"] = app.memory()
+    panel.probe.stopped = True
+
+
+def mps(app: App) -> None:
+    """取樣後端是 Aer MPS、電路會失真：兩個分頁和入門模式都要看得到提示。"""
+    panel = Panel(app)
+    begin = panel.run()
+    panel.finish()
+    time.sleep(1.5)
+    app.data["算完花的時間（秒）"] = round(now() - begin, 1)
+    app.data["視窗最長沒有回應（秒）"] = round(panel.probe.longest(begin, now()), 2)
+    panel.probe.stopped = True
+    app.shot("5-histogram")
+    app.click(panel.tabs["數值"])
+    time.sleep(1)
+    app.shot("6-numbers")
+    app.click(center(app.locate()["入門"]))
+    time.sleep(2)
+    app.shot("7-beginner")
+
+
+ITEMS = {
+    "respond": (respond, {}),
+    "mitigate": (mitigate, {"sim.mitigate_readout": True}),
+    "mps": (mps, {"sim.backend": "aer_mps"}),
+}
+
+
+def operate(name: str, out: Path, program: Path, command: list[str]) -> None:
+    say(f"======== {name}")
     out.mkdir(parents=True, exist_ok=True)
-    plain = Path("C:/qcs-check/respond.qcs")  # 路徑只用英文，才能直接用鍵盤輸入
+    plain = Path(f"C:/qcs-check/{name}.qcs")  # 路徑只用英文，才能直接用鍵盤輸入
     plain.parent.mkdir(exist_ok=True)
-    shutil.copy(sample, plain)
+    shutil.copy(Path(__file__).with_name(f"{name}.qcs"), plain)
+    act, extra = ITEMS[name]
     settings = {"ui.language": "zh_TW", "ui.mode": "research", "window.start_filled": False}
+    settings |= extra
     (program / "data").mkdir(exist_ok=True)
     (program / "data" / "settings.json").write_text(
         json.dumps({"format_version": 1, "values": settings}), encoding="utf-8"
     )
-    say("螢幕", pyautogui.size(), "核心數", psutil.cpu_count())
-    ImageGrab.grab().save(out / "desktop.png")
-    app = App(out, sys.argv[4:], program)
+    app = App(out, command, program)
     try:
         user32.MoveWindow(app.hwnd, 60, 40, 1280, 720, True)
         time.sleep(1)
@@ -339,13 +430,26 @@ def main() -> None:
         app.shot("0-started")
         open_file(app, plain)
         app.shot("1-opened")
-        try_it(app)
+        act(app)
     finally:
         ImageGrab.grab().save(out / "last.png")
         app.close()
         text = json.dumps(app.data, ensure_ascii=False, indent=1)
         (out / "result.json").write_text(text, encoding="utf-8")
         print(text, flush=True)
+
+
+def main() -> None:
+    out, program = (Path(a).resolve() for a in sys.argv[1:3])
+    say("螢幕", pyautogui.size(), "核心數", psutil.cpu_count())
+    failed = []
+    for name in sys.argv[3].split(","):
+        try:
+            operate(name, out / name, program, sys.argv[4:])
+        except Exception:  # 一項失敗，其他項目照樣做
+            failed.append(name)
+            traceback.print_exc()
+    sys.exit(f"沒做完：{failed}" if failed else 0)
 
 
 if __name__ == "__main__":
