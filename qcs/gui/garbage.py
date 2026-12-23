@@ -8,8 +8,8 @@ Python 的循環垃圾回收沒有自己的執行緒，由「剛好碰到配置�
 走一遍要停一兩百毫秒，動畫會頓一下。所以把長期存在的物件凍結（不再走訪），分三種情況：
 
 - 忙的時候每 0.2 秒清一小批年輕的，一次幾毫秒。
-- 動畫播完的空檔，檢查上次凍結之後的物件（換掉的舊圖表），約 30 毫秒。
-- 停下來看結果時才重新整理：凍結的也檢查一次，再連同之後才載入的套件一起凍結。
+- 動畫播完的空檔，檢查上次凍結之後的物件（換掉的舊圖表），多半不到 30 毫秒。
+- 停下來看結果時才重新整理：凍結的也檢查一次，再連同之後才載入的套件一起凍結，一百多毫秒。
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ class GuiGarbageCollector(QObject):
     BUSY_CHECKS = 50  # 一直沒有空檔（連續播放）：約 10 秒就不等了，不讓舊圖表占的記憶體一直累積
     READING_CHECKS = 15  # 安靜約 3 秒：停下來看結果了
     SETTLE_CHECKS = 150  # 有新東西之後約 30 秒才重新整理，不用每次停下來都做
+    CROWD = 50_000  # 留下來的新物件超過這麼多（剛載入 Qiskit 約 11 萬個），下次停下來就整理
 
     def __init__(self, app: QObject) -> None:
         super().__init__(app)
@@ -82,6 +83,8 @@ class GuiGarbageCollector(QObject):
         ):
             gc.collect()
             self._waited = 0
+            if len(gc.get_objects()) > self.CROWD:
+                self._unsettled = self.SETTLE_CHECKS
 
     def settle(self) -> None:
         """清一次垃圾，剩下的（模組、主視窗、面板）凍結。啟動完成時也呼叫一次。

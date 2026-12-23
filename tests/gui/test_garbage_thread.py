@@ -110,10 +110,12 @@ class Session:
 
     def __init__(self, monkeypatch) -> None:
         self.cpu, self.new, self.log = 0.0, 0, []
+        self.alive = 20_000  # 上次凍結之後才有、而且還在用的物件
         fake_gc = SimpleNamespace(
             disable=lambda: None,
             get_threshold=lambda: (700, 10, 10),
             get_count=lambda: (self.new, 0, 0),
+            get_objects=lambda: range(self.alive),
             collect=lambda generation=2: self.log.append("full" if generation == 2 else "young"),
             freeze=lambda: self.log.append("freeze"),
             unfreeze=lambda: self.log.append("unfreeze"),
@@ -238,6 +240,17 @@ def test_permanent_objects_are_only_examined_while_the_user_reads(session) -> No
     session.animate(2)
     assert "unfreeze" not in session.rest(10)  # 剛做過，不用每次停下來都做
     assert session.rest(60).count("unfreeze") == 1
+
+
+def test_newly_loaded_packages_are_frozen_at_the_next_pause(session) -> None:
+    """Qiskit 是視窗出現之後才在背景載入的，多出十一萬個會一直留著的物件。
+    等到 30 秒後才凍結的話，這段時間每次回收都要多停一百毫秒。"""
+    session.alive = 110_000
+    session.animate(2)
+    assert session.rest(5) == ["full", "unfreeze", "full", "freeze"]
+    session.alive = 20_000
+    session.animate(2)
+    assert session.rest(5) == ["full"]
 
 
 def test_background_work_is_not_mistaken_for_a_quiet_moment(session) -> None:
