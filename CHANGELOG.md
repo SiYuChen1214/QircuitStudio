@@ -2,6 +2,18 @@
 
 格式：依日期由新到舊，分「新增」「修改」「修正」。
 
+## 2026-12-23（修正截圖工具，未發佈）
+
+### 新增
+
+- `tests/test_tools.py`：檢查 `tools/` 各腳本直接寫出來的設定與命令代號都註冊過。改名時漏改工具，測試會列出檔名與行號。另外檢查 `tools/screenshot.py` 直接執行時找得到專案。這些檢查不開視窗，約 2 秒。
+
+### 修正
+
+- `tools/screenshot.py` 改用 `appearance.theme` 切換 Studio 淺色與深色，並關掉「跟隨系統」。以前用的是已改名的 `appearance.mode`，切換時就出現 `KeyError`，視窗截圖都存不下來。輸出檔名不變。
+- `tools/screenshot.py` 照說明直接執行時找得到專案。以前沒有自己設定 `PYTHONPATH`，會先停在 `No module named 'qcs'`。
+- `tools/screenshot.py` 截圖時關閉動態效果。過場動畫會讓深色圖的程式碼框底緣多出一段白色漸淡。
+
 ## 2026-12-23（緩解讀取錯誤時保持介面回應，未發佈）
 
 ### 修正

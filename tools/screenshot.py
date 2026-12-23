@@ -12,6 +12,8 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # 直接執行時只會到 tools/ 找模組
+
 from qcs.app.paths import resolve_paths
 from qcs.gui.app import build_context
 from qcs.gui.early import prepare_application
@@ -29,6 +31,8 @@ def main(stage: str) -> None:
     app.setStyle("Fusion")
     prepare_application()
     ctx, _ = build_context(paths, gui=True)
+    # 換主題的過場會先蓋著舊畫面，程式碼框的底緣漸淡會取到舊主題的顏色
+    ctx.settings.set("appearance.motion", "off")
     ThemeEngine(app, ctx).apply()
     window = MainWindow(ctx, restore_layout=False)
     window.resize(1360, 820)
@@ -89,7 +93,9 @@ def main(stage: str) -> None:
             app.processEvents()
             time.sleep(0.05)
     for mode in ("light", "dark"):
-        ctx.settings.set("appearance.mode", mode)
+        ctx.settings.set_many(
+            {"appearance.theme": f"studio-{mode}", "appearance.follow_system": False}
+        )
         for _ in range(10):
             app.processEvents()
             time.sleep(0.03)
