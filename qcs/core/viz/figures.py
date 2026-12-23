@@ -787,6 +787,8 @@ def bloch_relayout(fig: Figure) -> None:
         return
     opts: BlochOptions = fig._qcs_bloch_options
     w, h = (v * 72.0 for v in fig.get_size_inches())
+    if w <= 0 or h <= 0:
+        return  # 版面排到一半，圖短暫沒有高度：留著上次的位置，排好之後會再呼叫一次
     title_pt = _TITLE_PT if fig._suptitle is not None else 0.0
     rows, cols = _bloch_grid(w, h - title_pt, len(spheres))
     col, cell_h = w / cols, (h - title_pt) / rows

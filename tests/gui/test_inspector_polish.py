@@ -55,6 +55,26 @@ def test_new_sphere_fades_in_instead_of_popping(gui, qtbot) -> None:
     assert getattr(sphere0.ax, "_qcs_fade", 1.0) == pytest.approx(1.0)
 
 
+def test_stepping_while_the_panel_has_no_height_still_shows_both_spheres(gui, qtbot) -> None:
+    """排版面的途中，圖的高度會短暫是 0。這時按下一步，兩顆球的起點會算成無限大，
+    之後每一格都是無效的數值，球就不見了。"""
+    gui.ctx.settings.set("appearance.motion", "on")
+    panel = ready_panel(gui, qtbot)
+    panel.insp.set_step(0)
+    single = panel.figure.figure
+    size = single.get_size_inches()
+    single.set_size_inches(size[0], 0.0)
+    panel._relayout_spheres(single)
+    panel.insp.set_step(1)
+    pair = panel.figure.figure
+    pair.set_size_inches(*size)
+    panel._relayout_spheres(pair)
+    qtbot.waitUntil(lambda: pair._qcs_split_from is None, timeout=5000)
+    for sphere in pair._qcs_bloch:
+        x, y, w, h = sphere.ax.get_position(original=True).bounds
+        assert 0 <= x < x + w <= 1.001 and 0 <= y < y + h <= 1.001
+
+
 def test_stepping_again_mid_animation_continues_from_where_the_arrow_is(gui, qtbot) -> None:
     gui.ctx.settings.set("appearance.motion", "on")
     panel = ready_panel(gui, qtbot)

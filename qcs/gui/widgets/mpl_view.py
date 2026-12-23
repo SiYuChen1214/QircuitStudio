@@ -158,6 +158,8 @@ class _PanelCanvas(FigureCanvasQTAgg):
 
     def draw(self) -> None:
         self._backdrop, moving, self._moving = None, self._moving, None
+        if self.width() <= 0 or self.height() <= 0:
+            return  # 面板壓到最扁：沒有東西可畫，3D 座標軸還會出錯；有了大小會再整張重畫
         if moving is None:
             super().draw()
             return

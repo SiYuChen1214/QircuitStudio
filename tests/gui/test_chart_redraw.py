@@ -119,6 +119,21 @@ def test_a_change_during_the_animation_is_not_hidden_by_the_old_backdrop(qtbot, 
     np.testing.assert_array_equal(frame, pixels(view.canvas))
 
 
+def test_a_canvas_squeezed_flat_skips_the_frame_instead_of_failing(qtbot) -> None:
+    """面板被壓到最扁時，畫布還算看得見、高度卻是 0，而動畫的計時器照樣會來要下一格。"""
+    view = shown_spheres(qtbot)
+    moving_frame(view, 0.3)
+    size = view.canvas.size()
+    view.canvas.resize(size.width(), 0)
+    qtbot.wait(30)  # 改大小時排定的重畫，Matplotlib 自己會略過；出錯的是之後的每一格
+    point_arrow(view, 0.6)
+    view.canvas.draw_moving(lambda: bloch_moving_artists(view.figure))
+    view.canvas.resize(size)
+    qtbot.wait(30)
+    frame = moving_frame(view, 0.9)
+    np.testing.assert_array_equal(frame, pixels(view.canvas))
+
+
 def test_the_arrow_animation_redraws_the_spheres_only_at_both_ends(gui, qtbot, monkeypatch):
     gui.ctx.settings.set("appearance.motion", "on")
     panel = ready_panel(gui, qtbot)
