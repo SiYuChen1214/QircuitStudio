@@ -23,7 +23,7 @@ from qcs.gui.widgets.anim import animation_allowed, tokens_of
 STYLES = ("bars", "dots")
 COUNT = 5
 PERIOD = 1.1  # 一個起伏循環（秒）
-TICK_MS = 40  # 25 Hz 就夠順
+TICK_MS = 33  # 每秒 30 格
 
 
 class BusyIndicator(QWidget):
@@ -38,6 +38,8 @@ class BusyIndicator(QWidget):
         self._active = False
         self._t0 = time.monotonic()
         self._timer = QTimer(self)
+        # 粗略計時器在 Windows 只有 15.6 毫秒的解析度，連續的波形會忽快忽慢
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.setInterval(TICK_MS)
         self._timer.timeout.connect(self.update)
         self.setFixedSize(QSize(30, 16))

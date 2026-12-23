@@ -74,6 +74,7 @@ from qcs.core.inspector.metrics import bloch_azimuth, wrap_pi
 from qcs.core.viz import (
     BlochOptions,
     bloch_figure,
+    bloch_moving_artists,
     bloch_relayout,
     histogram_figure,
     phase_base,
@@ -875,6 +876,7 @@ class StepInspectorPanel(QWidget):
             for spring in springs:
                 spring.snap()
         self._springs = springs
+        self.figure.canvas.draw_idle()  # 這一步的文字也換了：整張重畫
         self._apply_springs()
         if all(spring.settled for spring in springs):
             self._spring_timer.stop()
@@ -886,9 +888,11 @@ class StepInspectorPanel(QWidget):
         fig = self.figure.figure
         if fig is None or self.figure.canvas is None:
             return
+        only_arrows = not all(spring.settled for spring in self._springs)  # 停下來那一格完整重畫
         # 新球淡入的同時，讓兩顆球從原本的位置滑到各自的欄位。
         if getattr(fig, "_qcs_split_from", None) is not None and len(self._springs) == 2:
             self._position_split(fig, self._springs[0].fade)
+            only_arrows = False
         for i, spring in enumerate(self._springs):
             set_bloch_arrow(fig, i, spring.vector)
             sphere = fig._qcs_bloch[i] if i < len(getattr(fig, "_qcs_bloch", ())) else None
@@ -899,8 +903,12 @@ class StepInspectorPanel(QWidget):
             # 不然球會永遠停在 99.9% 的透明度
             if gap > 1e-3 or (gap > 0 and spring.settled):
                 set_bloch_sphere_opacity(fig, i, spring.fade)
+                only_arrows = False
         self._shown_vectors = [spring.vector for spring in self._springs]
-        self.figure.canvas.draw_idle()
+        if only_arrows:
+            self.figure.canvas.draw_moving(lambda: bloch_moving_artists(fig))
+        else:
+            self.figure.canvas.draw_idle()
 
     def _spring_tick(self) -> None:
         now = time.perf_counter()

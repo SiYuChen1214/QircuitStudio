@@ -108,7 +108,9 @@ class SpringValue(QObject):
             self._timer.start()
 
     def _tick(self) -> None:
-        dt = self._clock.restart() / 1000.0
+        # restart() 只有整數毫秒：每拍捨去零頭，動畫就會比設定的慢，更新率越高慢越多
+        dt = self._clock.nsecsElapsed() * 1e-9
+        self._clock.start()
         self._spring.step(min(dt, 0.1))
         self.changed.emit(self._spring.value)
         if self._spring.settled:

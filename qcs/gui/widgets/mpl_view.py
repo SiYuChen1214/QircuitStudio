@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
+from matplotlib.artist import Artist
+from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
+from matplotlib.font_manager import FontProperties, fontManager, get_font
 from mpl_toolkits.mplot3d import proj3d
 from mpl_toolkits.mplot3d.axes3d import _Quaternion
 from PySide6.QtCore import QSize, Qt
@@ -77,11 +81,55 @@ def sphere_on_screen(ax) -> tuple[tuple[float, float], float]:
     )
 
 
+class _Renderer(RendererAgg):
+    """記住每種字型的上下高度。
+
+    Matplotlib 每排一段文字，都要重新找一次字型檔、讀兩張字型表來算高度，一張直方圖排兩百多次，
+    佔整張圖重畫時間的三成。高度只跟字型、字級、解析度有關，同一個繪圖器裡算一次就好。
+    """
+
+    def __init__(self, width: float, height: float, dpi: float) -> None:
+        super().__init__(width, height, dpi)
+        self._heights: dict[FontProperties, tuple[float | None, float | None, float | None]] = {}
+
+    def _get_font_height_metrics(self, prop: FontProperties):
+        """Text._get_layout 會來問的（最小上高, 最小下深, 行距），單位是像素。算法和它自己的完全相同。"""
+        found = self._heights.get(prop)
+        if found is None:
+            found = self._heights[prop.copy()] = self._read_heights(
+                prop
+            )  # prop 之後可能被改，存副本
+        return found
+
+    def _read_heights(self, prop: FontProperties):
+        font = get_font(fontManager._find_fonts_by_props(prop))
+        for name, gap, up, down in (
+            ("OS/2", "sTypoLineGap", "sTypoAscender", "sTypoDescender"),
+            ("hhea", "lineGap", "ascent", "descent"),
+        ):
+            table = font.get_sfnt_table(name)
+            if table is not None:
+                units = font.get_sfnt_table("head")["unitsPerEm"]
+                scale = 1 / units * prop.get_size_in_points() * self.dpi / 72
+                return table[up] * scale, -table[down] * scale, table[gap] * scale
+        return None, None, None  # 沒有這些表的字型：交回給 Matplotlib 自己量
+
+
 class _PanelCanvas(FigureCanvasQTAgg):
     """版面切換時只畫最後一次尺寸。收起來的圖表等真的需要畫面才更新。"""
 
     _deferred = False
     _resize_from: QSize | None = None
+    _backdrop = None  # 動畫中不會動的部分（draw_moving）；圖一有別的變化就作廢
+    _moving: Callable[[], Sequence[Artist]] | None = None  # 下一次整張重畫要留下底圖時，哪些會動
+
+    def get_renderer(self) -> _Renderer:
+        width, height = self.get_width_height(physical=True)
+        key = width, height, self.figure.dpi
+        if self._lastKey != key:
+            self.renderer = _Renderer(*key)
+            self._lastKey = key
+        return self.renderer
 
     def resizeEvent(self, event) -> None:
         # 要切回同一個工作區時，QtAds 會先套預設大小，再套使用者的欄寬。
@@ -101,11 +149,56 @@ class _PanelCanvas(FigureCanvasQTAgg):
     def draw_idle(self) -> None:
         # QtAds 重排時會連續改尺寸，甚至在面板隱藏前先改一次。此時排入
         # Matplotlib 的零延遲計時器，會在過場中途把看不到的圖也畫完。
+        self._backdrop = self._moving = None
         self._deferred = not self.isVisible() or _transition_active(self.window())
         if self._deferred:
             self.update()
         else:
             super().draw_idle()
+
+    def draw(self) -> None:
+        self._backdrop, moving, self._moving = None, self._moving, None
+        if moving is None:
+            super().draw()
+            return
+        for artist in moving():
+            artist.set_animated(True)  # 整張重畫時跳過它們，留下不會動的底圖
+        try:
+            super().draw()
+        finally:
+            for artist in moving():
+                artist.set_animated(False)
+        self._backdrop = self.copy_from_bbox(self.figure.bbox)
+        self._draw_over(moving())
+
+    def draw_moving(self, moving: Callable[[], Sequence[Artist]]) -> None:
+        """動畫的一格：只重畫 moving() 給的東西（依繪製順序），其餘沿用第一格留下的底圖。
+
+        兩顆布洛赫球整張重畫要 40 毫秒，動畫只剩每秒 20 格左右；會動的只有箭頭。
+        這段期間圖上有別的變化時照常呼叫 draw_idle，下一次整張重畫就會留下新的底圖。"""
+        if getattr(self, "_draw_pending", False):
+            self._moving = moving  # 已經排定整張重畫：順便留下底圖
+        elif (
+            not self.isVisible()
+            or self._resize_from is not None
+            or _transition_active(self.window())
+        ):
+            self.draw_idle()
+        elif self._backdrop is None:
+            self._moving = moving
+            self.draw()
+        else:
+            self.restore_region(self._backdrop)
+            self._draw_over(moving())
+            self.update()
+
+    def _draw_over(self, artists: Sequence[Artist]) -> None:
+        renderer = self.get_renderer()
+        for artist in artists:
+            project = getattr(artist, "do_3d_projection", None)
+            if project is not None:
+                project()  # 平常由 3D 座標軸在整張重畫時統一呼叫
+            artist.draw(renderer)
 
     def paintEvent(self, event) -> None:
         # Qt 仍可能把中間尺寸的繪圖事件送到蓋板下。等取最後的快照再畫，

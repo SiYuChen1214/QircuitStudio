@@ -5,12 +5,15 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication, QCheckBox, QPushButton
 
 from qcs.gui.widgets import hold_confirm
+from qcs.gui.widgets.anim import SpringValue
 from qcs.gui.widgets.busy import BusyIndicator
 from qcs.gui.widgets.copy_feedback import flash_copied
 from qcs.gui.widgets.hold_confirm import HoldConfirmDialog, HoldToConfirmButton
@@ -269,6 +272,28 @@ def test_the_busy_indicator_is_still_when_motion_is_not_on(gui, qtbot) -> None:
         busy.set_active(True)
         assert busy.active() and not busy.animating()  # 看得出進行中，但不動
         busy.grab()  # 畫得出來
+
+
+def test_the_busy_wave_ticks_evenly(qtbot) -> None:
+    # 20 毫秒以上的粗略計時器在 Windows 只有 15.6 毫秒的解析度，連續的波形會忽快忽慢
+    busy = BusyIndicator()
+    qtbot.addWidget(busy)
+    assert busy._timer.timerType() == Qt.TimerType.PreciseTimer
+
+
+def test_a_spring_value_advances_by_the_real_elapsed_time(gui, qtbot, monkeypatch) -> None:
+    # 每一拍都捨去不足一毫秒的零頭，動畫就會比設定的慢，更新率越高慢越多
+    gui.ctx.settings.set("appearance.motion", "on")
+    spring = SpringValue(gui.ctx, response=30.0)
+    spring._timer.setTimerType(Qt.TimerType.PreciseTimer)
+    spring._timer.setInterval(3)
+    steps = []
+    monkeypatch.setattr(spring._spring, "step", steps.append)
+    start = time.perf_counter()
+    spring.retarget(1.0)
+    qtbot.waitUntil(lambda: len(steps) >= 60)
+    spring._timer.stop()
+    assert sum(steps) == pytest.approx(time.perf_counter() - start, rel=0.05)
 
 
 def test_the_status_bar_shows_the_busy_indicator_while_a_run_is_in_progress(gui) -> None:

@@ -248,6 +248,7 @@ def histogram_figure(
                             fontsize=VALUE_LABEL_SIZES[0],
                             family="monospace",  # 數值：等寬字型
                             color=tokens["color.text"],
+                            annotation_clip=False,  # 長條頂端一定在圖內，不必每次量字都查一遍
                         )
                     )
         if value_texts:
@@ -1012,6 +1013,15 @@ def set_bloch_arrow(fig: Figure, index: int, vector: tuple[float, float, float])
     fade = float(getattr(sphere.ax, "_qcs_fade", 1.0))
     if fade < 1.0:
         _fade_arrow(sphere, fade)  # 淡入途中換的箭頭也要一樣淡
+
+
+def bloch_moving_artists(fig: Figure) -> list[Artist]:
+    """只換箭頭（set_bloch_arrow）時需要重畫的東西，依繪製順序：每顆球的箭頭，以及疊在箭頭上面的座標軸標籤。"""
+    moving: list[Artist] = []
+    for sphere in getattr(fig, "_qcs_bloch", ()):
+        moving += sphere.arrow.parts if sphere.arrow is not None else []
+        moving += sphere.ax.texts
+    return moving
 
 
 def bloch_figure(
