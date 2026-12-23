@@ -3,7 +3,8 @@
 
 - 可以隨時被打斷：中途再按一次，從畫面上現在的大小接著走向新的目標；
 - 動態設定不是「開」就直接設定（和以前一樣）；
-- 計時器只在滑動時跑，到位就停。彈簧掛在分割器底下：分割器被 QtAds 刪掉（重排版面）就一起消失。
+- 計時器只在滑動時跑，到位就停。彈簧掛在分割器底下：分割器被 QtAds 刪掉（重排版面）就一起消失；
+- 滑動時在分割器上標記 GLIDING：圖表整張重畫一次約 50 毫秒，看到標記就等停下來再畫。
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QSplitter
 from shiboken6 import isValid
 
+from qcs.gui.motion import GLIDING
 from qcs.gui.widgets.anim import SpringValue, animation_allowed
 
 
@@ -40,6 +42,7 @@ class SplitterGlide:
                 self._splitter.setSizes(list(sizes))
                 return
             self._start, self._target = current, self._reachable(sizes)  # 從現在的大小出發
+            self._splitter.setProperty(GLIDING, True)
             self._spring.jump(0.0)
             self._spring.retarget(1.0)
         except RuntimeError:  # 分割器已被刪除
@@ -69,6 +72,8 @@ class SplitterGlide:
     def stop(self) -> None:
         """停在現在的大小。先清掉目標，jump 才不會又把舊的動畫畫一次。"""
         self._target = []
+        if isValid(self._splitter):
+            self._splitter.setProperty(GLIDING, False)
         if isValid(self._spring):
             self._spring.jump(1.0)
 
@@ -81,6 +86,8 @@ class SplitterGlide:
             blend = [round(a + (b - a) * t) for a, b in zip(self._start, self._target, strict=True)]
             if t >= 0.999:
                 blend = list(self._target)
+            if blend == self._target:
+                self._splitter.setProperty(GLIDING, False)  # 到了：剩下的不到半個像素
             self._splitter.setSizes(blend)
         except RuntimeError:
             self.stop()

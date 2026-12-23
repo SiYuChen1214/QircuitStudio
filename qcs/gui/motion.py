@@ -341,6 +341,18 @@ class _WorkspaceCover(_Ghost):
     previous_content: tuple | None = None
 
 
+# 分割器的動態屬性：正在滑動（docking/splitter_glide.py），底下的東西每一格都在改大小
+GLIDING = "qcsGliding"
+
+
+def gliding(widget: QWidget) -> bool:
+    """這個元件所在的面板正在滑到新的大小。重畫很慢的東西（圖表）等停下來再照最後的大小畫。"""
+    parent = widget.parentWidget()
+    while parent is not None and not parent.property(GLIDING):
+        parent = parent.parentWidget()
+    return parent is not None
+
+
 def workspace_layout_pending(window: QWidget) -> bool:
     """舊畫面仍蓋著工作區，QtAds 還在調整各區域大小。"""
     cover = window.findChild(_WorkspaceCover, options=Qt.FindChildOption.FindDirectChildrenOnly)

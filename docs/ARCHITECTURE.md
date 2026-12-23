@@ -527,6 +527,7 @@ class PanelSpec:
 - 面板可以把自己的狀態存進工作區，例如直方圖目前顯示「計數」還是「機率」。介面是 `save_state() -> dict` 和 `restore_state(dict)`。
 - 開窗時先把所有空的停靠元件排進版面，再放內容（`docking/host.py` 的 `_make_dock`、`_fill_dock`）。先放內容的話，每次分割都要替整個面板重新套樣式。
 - 圖表畫布（`widgets/mpl_view.py`）的動畫用 `draw_moving()`：第一格完整重畫並留下底圖，之後只畫會動的部分。其他改變照常用 `draw_idle()`，底圖會跟著作廢。
+- 面板滑動時（`docking/splitter_glide.py`），分割器帶著 `GLIDING` 標記。圖表整張重畫一次約 50 毫秒，看到標記就先沿用原本的圖，停下來才照最後的大小重畫。
 - **空白狀態**：每個面板都要提供 `EmptyState(圖示, 標題, 說明, 動作按鈕)`，例如畫布顯示「拖一個閘到這裡開始」。
 
 ### 7.2 工作區配置（Workspace）

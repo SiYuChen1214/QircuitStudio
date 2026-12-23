@@ -14,10 +14,11 @@ from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties, fontManager, get_font
 from mpl_toolkits.mplot3d import proj3d
 from mpl_toolkits.mplot3d.axes3d import _Quaternion
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QGuiApplication, QResizeEvent
+from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtGui import QGuiApplication, QImage, QPainter, QResizeEvent
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
+from qcs.app.spring import Spring1D
 from qcs.core.viz import (
     BLOCH_DEFAULT_VIEW,
     bloch_roll,
@@ -26,7 +27,7 @@ from qcs.core.viz import (
     set_bloch_zoom,
 )
 from qcs.gui.metrics import space
-from qcs.gui.motion import _transition_active, workspace_layout_pending
+from qcs.gui.motion import Ticker, _transition_active, gliding, workspace_layout_pending
 
 MIN_DEG_PER_PX, MAX_DEG_PER_PX = 0.15, 1.5  # 球很小或很大時，每像素轉的角度不要太極端
 
@@ -116,12 +117,23 @@ class _Renderer(RendererAgg):
 
 
 class _PanelCanvas(FigureCanvasQTAgg):
-    """版面切換時只畫最後一次尺寸。收起來的圖表等真的需要畫面才更新。"""
+    """版面切換時只畫最後一次尺寸。收起來的圖表等真的需要畫面才更新。
+
+    面板滑動時（畫布最大化、換版面比例）先沿用原本的圖，停下來才照新的大小重畫一次，再交叉淡入。
+    整張重畫約 50 毫秒，每一格都畫的話，畫面一秒只剩十幾格。"""
+
+    FADE_RESPONSE = 0.16
 
     _deferred = False
     _resize_from: QSize | None = None
+    _still: QImage | None = None  # 滑動時沿用的圖；重畫之後淡出
     _backdrop = None  # 動畫中不會動的部分（draw_moving）；圖一有別的變化就作廢
     _moving: Callable[[], Sequence[Artist]] | None = None  # 下一次整張重畫要留下底圖時，哪些會動
+
+    def __init__(self, figure: Figure) -> None:
+        super().__init__(figure)
+        self._still_opacity = Spring1D(1.0, response=self.FADE_RESPONSE, eps=0.01)
+        self._ticker = Ticker(self, self._tick)
 
     def get_renderer(self) -> _Renderer:
         width, height = self.get_width_height(physical=True)
@@ -135,22 +147,62 @@ class _PanelCanvas(FigureCanvasQTAgg):
         # 要切回同一個工作區時，QtAds 會先套預設大小，再套使用者的欄寬。
         # Matplotlib 收到任何一次 resize 都會把整張圖標成過期。已有畫面時，
         # 先保留原本的繪圖緩衝，等到真正要顯示才通知它最後的尺寸。
-        if self._resize_from is not None or (
-            hasattr(self, "renderer") and _transition_active(self.window())
+        sliding = hasattr(self, "renderer") and gliding(self)
+        if (
+            self._resize_from is not None
+            or sliding
+            or (hasattr(self, "renderer") and _transition_active(self.window()))
         ):
             if self._resize_from is None:
                 # 隱藏分頁重新出現時 oldSize 可能是無效尺寸，以圖表的實際大小為準。
                 w, h = self.figure.bbox.size / self.device_pixel_ratio
                 self._resize_from = QSize(round(w), round(h))
+                self._still = None  # 前一次還在淡出就又開始滑：從現在的圖接著走
+            if sliding and self._still is None:
+                self._keep_picture()
             self.update()
             return
         super().resizeEvent(event)
+
+    def _keep_picture(self) -> None:
+        self._still = self._picture().copy()
+        self._still_opacity.jump(1.0)
+        self._still_opacity.retarget(0.0)
+        self._ticker.start()
+
+    def _picture(self) -> QImage:
+        """繪圖緩衝現在的內容。和緩衝共用記憶體，要留著用就得另外複製。"""
+        buffer = self.buffer_rgba()
+        height, width = buffer.shape[:2]
+        image = QImage(buffer, width, height, QImage.Format.Format_RGBA8888)
+        image.setDevicePixelRatio(self.device_pixel_ratio)
+        return image
+
+    def _sliding(self) -> bool:
+        """尺寸還沒通知 Matplotlib，而且面板還在滑。"""
+        return self._resize_from is not None and gliding(self)
+
+    def _tick(self, dt: float) -> bool:
+        """面板滑動時等它停；停下來重畫之後，讓原本的圖淡出。"""
+        if self._still is None or self.visibleRegion().isEmpty():
+            self._still = None  # 藏起來或被擠出畫面，不會有繪圖事件：下次顯示時直接畫新的
+            return False
+        if self._resize_from is None:
+            self._still_opacity.step(dt)
+            if self._still_opacity.settled:
+                self._still = None
+        elif gliding(self):
+            return True
+        self.update()  # 停了（分割器不一定還會再改一次大小），或淡出的下一格
+        return self._still is not None
 
     def draw_idle(self) -> None:
         # QtAds 重排時會連續改尺寸，甚至在面板隱藏前先改一次。此時排入
         # Matplotlib 的零延遲計時器，會在過場中途把看不到的圖也畫完。
         self._backdrop = self._moving = None
-        self._deferred = not self.isVisible() or _transition_active(self.window())
+        self._deferred = (
+            not self.isVisible() or _transition_active(self.window()) or self._sliding()
+        )
         if self._deferred:
             self.update()
         else:
@@ -209,15 +261,39 @@ class _PanelCanvas(FigureCanvasQTAgg):
             self.window()
         ):
             return
+        if self._still is not None and self._sliding():
+            self._paint_still(QPainter(self))
+            return
         if self._resize_from is not None:
             old, self._resize_from = self._resize_from, None
             if old != self.size() or self.figure.stale:
                 super().resizeEvent(QResizeEvent(self.size(), old))
+            else:
+                self._still = None  # 滑回原本的大小：圖沒有變，不用淡
         if self._deferred:
             self._deferred = False
             # QTAgg 在繪製前會處理待畫的要求，過場取快照時也會經過這裡。
             super().draw_idle()
-        super().paintEvent(event)
+        if self._still is None:
+            super().paintEvent(event)
+            return
+        self._draw_idle()
+        painter = QPainter(self)
+        opacity = max(0.0, min(1.0, self._still_opacity.value))
+        painter.setOpacity(1.0 - opacity)
+        painter.drawImage(0, 0, self._picture())
+        painter.setOpacity(opacity)
+        self._paint_still(painter)
+
+    def _paint_still(self, painter: QPainter) -> None:
+        """原本的圖放在正中間：面板變大時維持原樣，變小時整張縮小，不拉長也不切掉。"""
+        size = self._still.deviceIndependentSize()
+        fit = min(self.width() / size.width(), self.height() / size.height(), 1.0)
+        width, height = size.width() * fit, size.height() * fit
+        left, top = round((self.width() - width) / 2), round((self.height() - height) / 2)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(QRectF(left, top, width, height), self._still)
+        painter.end()
 
 
 class FigureView(QWidget):

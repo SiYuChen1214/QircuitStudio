@@ -8,6 +8,9 @@ import numpy as np
 import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.font_manager import fontManager
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QSplitter, QVBoxLayout, QWidget
 
 from qcs.app.style.tokens import build_tokens
 from qcs.core.viz import (
@@ -17,6 +20,7 @@ from qcs.core.viz import (
     histogram_figure,
     set_bloch_arrow,
 )
+from qcs.gui.docking.splitter_glide import SplitterGlide
 from qcs.gui.widgets.mpl_view import FigureView
 from tests.gui.test_inspector_polish import ready_panel
 
@@ -150,3 +154,157 @@ def test_the_arrow_animation_redraws_the_spheres_only_at_both_ends(gui, qtbot, m
     assert panel.figure.figure is fig
     assert len(ticks) >= 5
     assert len(full) <= 2
+
+
+# ── 面板滑動時（畫布最大化、換版面比例）：先用原本的圖，停下來才重畫 ─────────
+class _Gliding:
+    """分割器下半部放一張直方圖。滑動由測試一格一格推進。"""
+
+    def __init__(self, ctx, qtbot, monkeypatch) -> None:
+        ctx.settings.set("appearance.motion", "on")
+        self.splitter = QSplitter(Qt.Orientation.Vertical)
+        qtbot.addWidget(self.splitter)
+        self.view = FigureView()
+        self.view.set_figure(histogram_dots_figure(SERIES, 3, TOKENS, legend=True))
+        self.splitter.addWidget(QWidget())
+        self.splitter.addWidget(self.view)
+        self.splitter.resize(620, 700)
+        self.splitter.setSizes([450, 250])
+        self.splitter.show()
+        qtbot.waitExposed(self.splitter)
+        self.canvas = self.view.canvas
+        self.picture()
+        self.drawn: list[int] = []  # 每次整張重畫時，圖的高度（像素）
+        draw = type(self.canvas).draw
+
+        def counted(canvas) -> None:
+            self.drawn.append(round(canvas.figure.bbox.height))
+            draw(canvas)
+
+        monkeypatch.setattr(type(self.canvas), "draw", counted)
+        self.glide = SplitterGlide(ctx, self.splitter)
+
+    def picture(self) -> np.ndarray:
+        image = self.canvas.grab().toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+        return np.asarray(image.constBits()).reshape(image.height(), image.width(), 4).copy()
+
+    def slide(self, sizes: list[int], until: float = 1.0) -> None:
+        """滑向 sizes，走到 until（1＝走完）為止。"""
+        self.glide.to(sizes)
+        spring = self.glide._spring
+        while spring.running and spring.value < until:
+            spring._spring.step(1 / 60)
+            spring.changed.emit(spring.value)
+            if spring._spring.settled:
+                spring._timer.stop()
+            if not self.canvas.visibleRegion().isEmpty():  # 看不到的 Qt 不會畫，這裡也不能替它畫
+                self.picture()
+
+    def finished(self) -> bool:
+        return not self.canvas._ticker.running
+
+
+@pytest.fixture
+def gliding(ctx, qtbot, monkeypatch) -> _Gliding:
+    return _Gliding(ctx, qtbot, monkeypatch)
+
+
+def test_a_gliding_chart_is_drawn_once_when_it_stops(gliding, qtbot) -> None:
+    """整張重畫一次約 50 毫秒。以前滑動的每一格都重畫，畫面一秒只剩十幾格。"""
+    gliding.slide([200, 500], until=0.9)
+    assert gliding.canvas.height() > 400 and gliding.drawn == []
+    gliding.slide([200, 500])
+    qtbot.waitUntil(gliding.finished, timeout=3000)
+    assert gliding.drawn == [gliding.canvas.height()]
+
+
+def test_a_growing_chart_keeps_its_picture_while_it_glides(gliding) -> None:
+    """不拉長、不變空白：原本的圖原樣留在正中間。"""
+    before = gliding.picture()
+    gliding.slide([200, 500], until=0.6)
+    during = gliding.picture()
+    room = during.shape[0] - before.shape[0]
+    assert room > 80
+    np.testing.assert_array_equal(during[room // 2 : room // 2 + before.shape[0]], before)
+
+
+def test_a_shrinking_chart_stays_whole_while_it_glides(gliding) -> None:
+    """面板變矮時整張縮小，不是把橫軸切掉。"""
+    before = gliding.picture()
+    gliding.slide([600, 100], until=0.6)
+    during = gliding.picture()
+    assert during.shape[0] < before.shape[0] - 80
+
+    def ink(picture: np.ndarray) -> np.ndarray:
+        rows = (picture != picture[0, 0]).any(axis=2).any(axis=1)
+        return np.flatnonzero(rows) / len(rows)  # 有東西的列，換算成整張圖的比例
+
+    assert ink(during)[[0, -1]] == pytest.approx(ink(before)[[0, -1]], abs=0.03)
+
+
+def test_the_chart_ends_up_exactly_as_if_it_had_jumped(gliding, qtbot) -> None:
+    gliding.slide([200, 500])
+    qtbot.waitUntil(gliding.finished, timeout=3000)
+    glided = gliding.picture()
+    gliding.canvas.draw()
+    np.testing.assert_array_equal(gliding.picture(), glided)
+
+
+def test_gliding_back_to_the_same_size_draws_nothing(gliding, qtbot) -> None:
+    sizes = gliding.splitter.sizes()
+    gliding.slide([200, 500], until=0.5)
+    gliding.slide(sizes)
+    qtbot.waitUntil(gliding.finished, timeout=3000)
+    assert gliding.drawn == []
+
+
+def test_gliding_again_during_the_fade_starts_from_the_new_picture(gliding, qtbot) -> None:
+    gliding.slide([200, 500])
+    qtbot.waitUntil(lambda: gliding.drawn != [], timeout=3000)
+    assert not gliding.finished()  # 照新的大小畫好了，舊圖還在淡出
+    big = gliding.canvas._picture().copy()
+    gliding.slide([450, 250], until=0.3)
+    assert gliding.canvas._still == big
+
+
+@pytest.mark.parametrize("what", ["hidden", "moved elsewhere"])
+def test_a_chart_taken_away_mid_glide_still_gets_its_final_size(gliding, qtbot, what) -> None:
+    """滑到一半換了分頁，或 QtAds 重排版面把它移到別的地方：不能停在舊的大小。"""
+    gliding.slide([200, 500], until=0.5)
+    if what == "hidden":
+        gliding.view.hide()
+        qtbot.waitUntil(gliding.finished, timeout=3000)  # 看不到就不用一直等
+        gliding.slide([200, 500])
+        gliding.view.show()
+    else:
+        other = QWidget()
+        qtbot.addWidget(other)
+        other.resize(500, 380)
+        QVBoxLayout(other).addWidget(gliding.view)
+        other.show()
+    qtbot.waitUntil(lambda: gliding.drawn != [] and gliding.finished(), timeout=3000)
+    assert gliding.drawn[-1] == gliding.canvas.height() == round(gliding.view.figure.bbox.height)
+
+
+def test_a_chart_squeezed_out_of_sight_does_not_keep_a_timer_running(gliding, qtbot) -> None:
+    """「畫布最大化」時結果區只剩一條，圖表整個在可見範圍外、收不到繪圖事件：不能一直等下去。
+    滑回來時圖要在，而且大小正確。"""
+    panel, sizes = QWidget(), gliding.splitter.sizes()
+    chart = gliding.view
+    gliding.splitter.replaceWidget(1, panel)  # 和停靠面板一樣：面板比看得到的範圍高，超出的被裁掉
+    panel.setMinimumHeight(20)
+    chart.setParent(panel)
+    chart.setGeometry(0, 40, 600, 200)
+    panel.show()
+    chart.show()
+    gliding.splitter.setSizes(sizes)
+    gliding.picture()
+
+    panel.resizeEvent = lambda e: chart.resize(600, max(140, e.size().height() - 40))
+    gliding.slide([700, 0])
+    assert panel.height() <= 40 and gliding.canvas.visibleRegion().isEmpty()
+    qtbot.waitUntil(gliding.finished, timeout=2000)
+    gliding.slide([200, 500])
+    qtbot.waitUntil(gliding.finished, timeout=3000)
+    assert gliding.canvas.height() > 300
+    assert gliding.canvas.height() == round(gliding.view.figure.bbox.height)
