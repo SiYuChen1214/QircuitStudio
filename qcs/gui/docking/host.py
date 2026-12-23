@@ -1955,7 +1955,16 @@ class DockingHost:
             self._workspace_states[key] = self.manager.saveState()
             self._pristine = True
         finally:
+            if not self.window.isVisible():
+                self._hide_empty_splitters()
             self.window.setUpdatesEnabled(was_enabled)
+
+    def _hide_empty_splitters(self) -> None:
+        """關掉一欄裡最後一個面板時，QtAds 會收起整欄，但只在視窗看得到的時候。
+        視窗顯示前就關掉的（啟動時直接進入門模式），顯示後右邊三分之一會是空白。"""
+        for splitter in reversed(self.manager.findChildren(ads.CDockSplitter)):  # 先裡層再外層
+            if not splitter.hasVisibleContent():
+                splitter.hide()
 
     def _toggle_only(
         self, wanted: set[str], results_tab: str | None = None, *, use_defaults: bool = True
