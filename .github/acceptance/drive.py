@@ -101,13 +101,18 @@ class Probe(threading.Thread):
         """這段時間裡最長的一次。"""
         return max((d for s, d in list(self.log) if s + d >= begin and s <= end), default=0.0)
 
+    def top(self, begin: float, end: float) -> list[list[float]]:
+        """最長的 3 次：［停多久, 按下 F5 後第幾秒開始停］。"""
+        inside = [(d, s - begin) for s, d in list(self.log) if s + d >= begin and s <= end]
+        return [[round(d, 2), round(s, 2)] for d, s in sorted(inside, reverse=True)[:3]]
+
     def answered_since(self, moment: float) -> bool:
         return bool(self.log) and self.log[-1][0] + self.log[-1][1] > moment
 
 
 class App:
     def __init__(self, out: Path, command: list[str], cwd: Path) -> None:
-        self.out, self.data = out, {}
+        self.out, self.data, self.closed = out, {}, False
         self.process = subprocess.Popen(command, cwd=cwd)
         self.main = psutil.Process(self.process.pid)
         say("啟動", command)
@@ -234,9 +239,15 @@ class App:
             "途中最多落後（像素）": max(behind[5:]),
         }
 
-    def close(self) -> None:
-        kids = self.children()
-        user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
+    def close(self, button: tuple[int, int] | None = None) -> None:
+        """關閉視窗：有給位置就用滑鼠按右上角的 ✕，否則送關閉訊息。"""
+        if self.closed:
+            return
+        self.closed, kids = True, self.children()
+        if button is None:
+            user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
+        else:
+            self.click(button)
         took = wait(lambda: self.process.poll() is not None, 40)
         time.sleep(1)
         self.data["關閉花的時間（秒）"] = took and round(took, 2)
@@ -285,6 +296,7 @@ class Panel:
             json.dumps(named, ensure_ascii=False, indent=1), encoding="utf-8"
         )
         self.app = app
+        self.close_button = center(named["✕"])
         self.cancel = center(named["取消計算"])
         self.corner = (self.cancel[0] - 28, self.cancel[1] + 14)  # 避開圖示與文字，只看底色
         self.tabs = {
@@ -390,8 +402,8 @@ def mps(app: App) -> None:
     begin = panel.run()
     panel.finish()
     time.sleep(1.5)
-    app.data["算完花的時間（秒）"] = round(now() - begin, 1)
-    app.data["視窗最長沒有回應（秒）"] = round(panel.probe.longest(begin, now()), 2)
+    app.data["算完後又等 1.5 秒，這時是按下 F5 後第幾秒"] = round(now() - begin, 1)
+    app.data["最長的 3 次停頓［停多久, 第幾秒開始］"] = panel.probe.top(begin, now())
     panel.probe.stopped = True
     app.shot("5-histogram")
     app.click(panel.tabs["數值"])
@@ -402,20 +414,50 @@ def mps(app: App) -> None:
     app.shot("7-beginner")
 
 
-ITEMS = {
-    "respond": (respond, {}),
-    "mitigate": (mitigate, {"sim.mitigate_readout": True}),
-    "mps": (mps, {"sim.backend": "aer_mps"}),
+def close_sampling(app: App) -> None:
+    """取樣到一半，用滑鼠按視窗右上角的 ✕。"""
+    panel = Panel(app)
+    panel.run()
+    time.sleep(4)
+    close_now(app, panel)
+
+
+def close_mitigating(app: App) -> None:
+    """取樣完、校正算到一半，用滑鼠按視窗右上角的 ✕。"""
+    panel = Panel(app)
+    panel.run()
+    panel.finish()
+    time.sleep(2)
+    close_now(app, panel)
+
+
+def close_now(app: App, panel: Panel) -> None:
+    app.data["按關閉時還在算"] = app.loaded()
+    app.data["按關閉時的工作行程數"] = len(app.children())
+    app.shot("5-before-close")
+    panel.probe.stopped = True
+    app.close(panel.close_button)
+
+
+MITIGATE = {"sim.mitigate_readout": True}
+DARK = {"sim.backend": "aer_mps", "appearance.theme": "studio-dark"}
+ITEMS = {  # 名稱：（操作, 設定, 專案檔）
+    "respond": (respond, {}, "respond"),
+    "mitigate": (mitigate, MITIGATE, "mitigate"),
+    "mps": (mps, {"sim.backend": "aer_mps"}, "mps"),
+    "mps-dark": (mps, DARK, "mps"),
+    "close-sampling": (close_sampling, {}, "respond"),
+    "close-mitigating": (close_mitigating, MITIGATE, "mitigate"),
 }
 
 
 def operate(name: str, out: Path, program: Path, command: list[str]) -> None:
     say(f"======== {name}")
     out.mkdir(parents=True, exist_ok=True)
-    plain = Path(f"C:/qcs-check/{name}.qcs")  # 路徑只用英文，才能直接用鍵盤輸入
+    act, extra, sample = ITEMS[name]
+    plain = Path(f"C:/qcs-check/{sample}.qcs")  # 路徑只用英文，才能直接用鍵盤輸入
     plain.parent.mkdir(exist_ok=True)
-    shutil.copy(Path(__file__).with_name(f"{name}.qcs"), plain)
-    act, extra = ITEMS[name]
+    shutil.copy(Path(__file__).with_name(f"{sample}.qcs"), plain)
     settings = {"ui.language": "zh_TW", "ui.mode": "research", "window.start_filled": False}
     settings |= extra
     (program / "data").mkdir(exist_ok=True)

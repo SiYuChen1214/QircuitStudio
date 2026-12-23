@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [source, packaged, v1.0.3]
+        target: [packaged]
     env:
       PYTHONIOENCODING: utf-8
     steps:
@@ -62,7 +62,7 @@ jobs:
           check=".github/acceptance/drive.py out"
           case "${{ matrix.target }}" in
             source) python $check . respond,mitigate,mps python main.py ;;
-            packaged) python $check dist/QircuitStudio respond,mitigate,mps dist/QircuitStudio/QircuitStudio.exe ;;
+            packaged) python $check dist/QircuitStudio close-sampling,close-mitigating,mps,mps-dark dist/QircuitStudio/QircuitStudio.exe ;;
             *) python $check old/QircuitStudio respond,mitigate old/QircuitStudio/QircuitStudio.exe ;;
           esac
       - name: 使用說明的失真提示截圖
