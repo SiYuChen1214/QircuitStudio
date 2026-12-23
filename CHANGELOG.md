@@ -12,6 +12,16 @@
 - Windows 的部分只在 Linux 的 Wine 相容層上檢查過（Qiskit 換成空殼，沒有真的跑 Aer），還沒有在真正的 Windows 和打包版上驗收。
 - 新增 `tests/core/test_worker_orphan.py`：另開一個主程式與它的工作行程，強制結束主程式，確認工作行程在 5 秒內消失。
 
+## 2026-12-23（v1.0.3）
+
+### 新增
+
+- 新增 GitHub Actions Windows x64 自動打包與發佈工作流程（`.github/workflows/release.yml`）：推送 `v*` 標籤或手動觸發時，於 `windows-latest` 執行 `tools/build_exe.py --smoke` 與打包冒煙測試，產出 `QircuitStudio-<tag>-Windows-x64.zip` 與 `SHA256SUMS.txt` 並自動上傳至 GitHub Release。
+
+### 修改
+
+- 將應用程式版本（`qcs/__init__.py`、`pyproject.toml`）、程式內「更新內容」（`qcs/app/whats_new.json`）與文件版本說明（`README.md`、`docs/ROADMAP.md`、`docs/使用說明.md`）同步更新為 **1.0.3**，收錄 v1.0.2 之後的首次啟動選擇、更新內容頁、Windows 模擬閃退修正、Aer MPS 後端與可重現性紀錄。
+
 ## 2026-12-22（Aer MPS 取樣失真提示，未發佈）
 
 ### 新增
