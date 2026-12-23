@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import itertools
+import os
+import subprocess
+import sys
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -13,6 +17,7 @@ from qcs.app.style.tokens import build_tokens
 from qcs.core import bitorder, messages
 from qcs.core.viz import histogram_figure, save_figure, statevector_figure
 
+ROOT = Path(__file__).resolve().parents[2]
 TOKENS = build_tokens("light")
 COUNTS = {"00": 1852, "11": 1917, "01": 160, "10": 167}
 
@@ -33,6 +38,43 @@ def test_histogram_with_chinese_labels_draws_without_missing_glyph_warnings() ->
         ylabel_counts="計數",
     )
     draw_without_warnings(fig)
+
+
+LOOK = """
+import sys
+sys.path.insert(0, {root!r})
+from qcs.app.style.tokens import build_tokens
+from qcs.core.viz import histogram_figure
+fig = histogram_figure({{"理想": {{"00": 3, "11": 5}}}}, 2, build_tokens("light"))
+ax = fig.axes[0]
+ax.figure.canvas.draw()
+tick = ax.yaxis.get_major_ticks()[0]
+print(fig.dpi, ax.spines["left"].get_linewidth(), tick.label1.get_fontsize(), tick.tick1line.get_markersize())
+"""
+
+
+def test_charts_ignore_the_matplotlib_settings_of_the_computer(tmp_path) -> None:
+    """很多人為了自己的論文圖改過 matplotlibrc（解析度、字級、線寬），程式裡的圖不能跟著變。"""
+    mine, plain = tmp_path / "mine.rc", tmp_path / "plain.rc"
+    mine.write_text(
+        "figure.dpi: 200\nfont.size: 22\naxes.linewidth: 6\nytick.major.size: 20\n", "utf-8"
+    )
+    plain.write_text("", "utf-8")
+    script = LOOK.format(root=str(ROOT))
+    looks = [
+        subprocess.run(
+            [sys.executable, "-c", script],
+            env={**os.environ, "MATPLOTLIBRC": str(rc), "PYTHONIOENCODING": "utf-8"},
+            cwd=tmp_path,  # 目前資料夾裡的 matplotlibrc 會優先：這裡沒有
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+        for rc in (plain, mine)
+    ]
+    assert looks[0].startswith("100.0 ")
+    assert looks[1] == looks[0]
 
 
 def test_statevector_figure_draws_without_warnings() -> None:

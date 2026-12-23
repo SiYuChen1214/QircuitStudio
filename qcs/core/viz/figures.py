@@ -26,6 +26,9 @@ from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 from qcs.core import bitorder
 from qcs.core.messages import lmsg
 
+# 圖的外觀只由主題決定。使用者常為了自己的論文圖改過 matplotlibrc（解析度、字級、線寬），
+# 不還原的話，解析度設 200 就會讓圖上的字大一倍，圖被擠成一小塊。
+matplotlib.rcdefaults()
 matplotlib.rcParams["axes.unicode_minus"] = False
 # 圖上的字型順序。要「靜態」字型（Regular、Medium、Bold 各一個檔）：matplotlib 不支援可變字型（VF）
 # 選粗細，會一律用預設實例，而且把 Noto Sans TC 的可變字型當成最細的 100（Thin），結果所有圖上的字

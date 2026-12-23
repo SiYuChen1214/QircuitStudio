@@ -8,6 +8,7 @@ import types
 
 import numpy as np
 import pytest
+from PySide6.QtCore import Qt
 
 from qcs.core.viz import BLOCH_DEFAULT_VIEW, bloch_view
 from qcs.gui.commands.palette import rank_commands
@@ -577,12 +578,17 @@ def test_card_only_appears_after_hovering_for_a_moment(gui) -> None:
 def test_moving_over_the_sphere_keeps_restarting_the_wait(gui, qtbot) -> None:
     """在球上左右移動不會跳出卡片：每動一下就重新計時，要停住才算懸停。"""
     panel = bloch_panel(gui, PLUS_ZERO)
-    panel._tip_timer.setInterval(300)  # 測試用短一點；行為與正式的等待時間相同
+    timer = panel._tip_timer
+    # 看計時器剩多少，不看「幾毫秒後有沒有跳出來」：電腦忙的時候一次等待可能超過整段計時
+    timer.setTimerType(Qt.TimerType.PreciseTimer)  # 預設的粗略計時器會把剩餘時間取整
+    timer.setInterval(60_000)
     hover(panel, 0, settle=False)
-    for _ in range(3):  # 共 450 ms，每 150 ms 動一次：沒有重新計時的話 300 ms 就會跳出來
-        qtbot.wait(150)
-        assert not panel.tip.isVisible()
+    for _ in range(3):
+        qtbot.waitUntil(lambda: timer.remainingTime() < 59_980)  # 已經等了一會
         hover(panel, 0, settle=False)
+        assert timer.remainingTime() > 59_980 and not panel.tip.isVisible()
+    timer.setInterval(1)
+    hover(panel, 0, settle=False)
     qtbot.waitUntil(panel.tip.isVisible, timeout=2000)  # 停住之後才出現
     assert panel.tip.title.text() == "q[0]"
 
