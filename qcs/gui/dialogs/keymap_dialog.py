@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from qcs.app.commands import Command
 from qcs.app.context import AppContext
+from qcs.app.keymap import key_id
 from qcs.app.search import best_score
 from qcs.core.messages import lmsg
 from qcs.gui.dialogs import release_when_closed
@@ -166,11 +167,11 @@ class KeymapDialog(MotionDialog):
     def conflicts_of(self, cmd: Command, key: str) -> list[Command]:
         if not key:
             return []
-        out = []
-        for other in self.ctx.commands:
-            if other.id != cmd.id and key in self.ctx.keymap.keys_for(other):
-                out.append(other)
-        return out
+        return [
+            other
+            for other in self.ctx.commands
+            if other.id != cmd.id and key_id(key) in map(key_id, self.ctx.keymap.keys_for(other))
+        ]
 
     def _preview_conflicts(self) -> None:
         cmd = self.selected_command()
@@ -200,7 +201,8 @@ class KeymapDialog(MotionDialog):
             if choice != "steal":
                 return False
             for other in clash:
-                remaining = [k for k in self.ctx.keymap.keys_for(other) if k != key]
+                keys = self.ctx.keymap.keys_for(other)
+                remaining = [k for k in keys if key_id(k) != key_id(key)]
                 self.ctx.keymap.set_keys(other.id, remaining)
         self.ctx.keymap.set_keys(cmd.id, [key])
         self._saved(cmd.id)

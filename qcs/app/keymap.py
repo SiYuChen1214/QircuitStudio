@@ -17,6 +17,26 @@ from qcs.core.messages import lmsg
 log = logging.getLogger(__name__)
 
 
+# Qt 認得的另一種寫法。錄製出來的一律是短的，手寫的設定檔和預設值兩種都有
+_ALIASES = {
+    "delete": "del",
+    "escape": "esc",
+    "insert": "ins",
+    "page up": "pgup",
+    "page down": "pgdown",
+}
+
+
+def key_id(keys: str) -> str:
+    """同一個按鍵的不同寫法（Delete／Del、Shift+Ctrl+X／Ctrl+Shift+X）換成同一種，比對衝突用。"""
+    chords = []
+    for chord in keys.lower().split(", "):
+        modifiers, _plus, key = chord[:-1].rpartition("+")  # 最後一個字可能就是加號（Ctrl++）
+        key += chord[-1:]
+        chords.append("+".join([*sorted(modifiers.split("+")), _ALIASES.get(key, key)]))
+    return ", ".join(chords)
+
+
 class Keymap:
     def __init__(self, path: Path | None, commands: CommandRegistry) -> None:
         self.path = path
@@ -69,8 +89,10 @@ class Keymap:
 
     def conflicts(self) -> dict[str, list[str]]:
         """回傳 {按鍵: [命令 id, …]}，只列出被兩個以上命令使用的按鍵。"""
-        by_key: dict[str, list[str]] = {}
+        by_key: dict[str, tuple[str, list[str]]] = {}
         for cmd in self.commands:
             for key in self.keys_for(cmd):
-                by_key.setdefault(key, []).append(cmd.id)
-        return {k: v for k, v in by_key.items() if len(v) > 1}
+                _shown, ids = by_key.setdefault(key_id(key), (key, []))
+                if cmd.id not in ids:
+                    ids.append(cmd.id)
+        return {shown: ids for shown, ids in by_key.values() if len(ids) > 1}

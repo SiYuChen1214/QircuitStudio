@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 
 import pytest
@@ -9,6 +10,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QInputDialog, QLineEdit, QMessageBox
 
+from qcs.app.keymap import key_id
 from qcs.gui.dialogs.keymap_dialog import KeymapDialog
 from qcs.gui.panels.results import HistogramPanel
 from qcs.gui.workspaces import WorkspaceDialog
@@ -317,6 +319,28 @@ def test_conflict_is_detected_and_can_be_resolved_or_cancelled(gui) -> None:
     d.reset_all()
     assert gui.ctx.keymap.overrides == {}
     assert gui.ctx.keymap.keys_for(gui.ctx.commands.get("sim.run")) == ("F5",)
+
+
+def test_taking_the_delete_key_from_another_command_is_a_conflict(gui) -> None:
+    """錄製的 Delete 鍵寫成 Del，預設值寫的是 Delete。只比對字串就查不到衝突，結果兩個命令都失效。"""
+    d = dialog_for(gui)
+    select_command(d, "circuit.clear")
+    d.editor.setKeySequence(QKeySequence(Qt.Key.Key_Delete))
+    assert d.message.text()
+    assert not d.apply_edit(resolve="cancel")
+    assert d.apply_edit(resolve="steal")
+    actions = gui.window.actions.actions
+    assert actions["circuit.clear"].shortcuts() == [QKeySequence(Qt.Key.Key_Delete)]
+    assert actions["circuit.delete_selection"].shortcuts() == []
+
+
+def test_two_spellings_match_exactly_when_qt_reads_the_same_key() -> None:
+    short = "Del|Esc|PgUp|PgDown|Ins|Ctrl+,|Ctrl++|Ctrl+=|Ctrl+Shift++|+|Ctrl+X|Ctrl+Shift+X"
+    other = "Delete|Escape|Page Up|Page Down|Insert|ctrl+shift+x|Shift+Ctrl+X"
+    chords = "Ctrl+K|Ctrl+K, Ctrl+S|Alt+Shift+F5|Shift+Alt+F5"
+    keys = f"{short}|{other}|{chords}".split("|")
+    for a, b in itertools.combinations(keys, 2):
+        assert (key_id(a) == key_id(b)) == (QKeySequence(a) == QKeySequence(b)), (a, b)
 
 
 def test_clear_shortcut_and_conflict_marker(gui) -> None:
