@@ -17,6 +17,11 @@ from collections.abc import Callable
 from typing import Any
 
 from qcs.core.messages import lmsg
+from qcs.core.sim.orphan import (
+    bind_to_this_process,
+    die_with_main_program,
+    watch_main_program,
+)
 from qcs.core.sim.service import SimCancelled
 
 
@@ -34,6 +39,7 @@ def _resolve(path: str) -> Callable[..., Any]:
 
 
 def _loop(requests: Any, results: Any, warm: bool) -> None:  # 在子行程執行
+    watch_main_program()
     if warm:
         import qiskit  # noqa: F401
         import qiskit_aer  # noqa: F401
@@ -42,6 +48,7 @@ def _loop(requests: Any, results: Any, warm: bool) -> None:  # 在子行程執�
         msg = requests.get()
         if msg is None:
             return
+        die_with_main_program()
         job_id, func_path, args = msg
         try:
             func = _resolve(func_path)
@@ -89,6 +96,7 @@ class WorkerProcess:
                 os.environ.pop("OPENBLAS_NUM_THREADS", None)
             else:
                 os.environ["OPENBLAS_NUM_THREADS"] = previous
+        bind_to_this_process(self._proc)
 
     @property
     def alive(self) -> bool:

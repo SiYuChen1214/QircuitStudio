@@ -407,7 +407,7 @@ class NoiseProfile:
   - 電路參數沿用使用者的 `sweep.states`（每個點重新求值整個電路，非線性算式與其他固定參數都正確）；GPU 與 WSL 的路徑仍在 `sweep.py` 的命令列工具裡，面板用 CPU。雜訊強度的掃描，理想的態只算一次，當成參考線。
   - **讀取錯誤**不改變量子態，所以保真度不含它；機率與 Pauli 期望值含它：機率 = A·p（A 是各位元 2×2 矩陣的張量積），Pauli σ → βσ + αI（β = 1 − p01 − p10、α = p10 − p01；σ 在量測前被轉到 Z 基底，讀取錯誤作用在 Z 上，轉回來形式不變）。這和「數值」面板用計數算的 ⟨ZZ⟩ 是同一個量，只是沒有取樣雜訊（作業雜訊：精確值 0.8394，計數 0.840）。假後端的讀取錯誤取自它的校正資料。
   - 「掃描」面板在工作行程裡算（`run_scan` 也回報進度；取消＝結束行程）；結果帶 revision，電路改了就丟棄。起點、終點可以寫算式（`pi/2`、`2*pi`），角度跟著「角度單位」設定；CSV 用 utf-8-sig（Excel 直接開得起來），角度單位選「度」時第一欄也是度。
-- **工作行程與記憶體**（5d 後補）：「比較」「掃描」面板與大電路／假後端的執行都用常駐的 `WorkerProcess`（`spawn`）。注意 Windows 的**提交上限**（實體記憶體＋分頁檔）而不是實體記憶體：OpenBLAS 每個執行緒預訂約 0.17 GB，預設每核心一個，載入 Qiskit 的行程就預訂約 3 GB。所以工作行程的 `OPENBLAS_NUM_THREADS = 1`、主程式 4（`main.py`）、測試 2；面板被銷毀時要結束自己的行程（`destroyed` 訊號）；測試預設不開行程。新增會開行程的功能時，要在測試裡避免「每個測試開一個、沒人關」。
+- **工作行程與記憶體**（5d 後補）：「比較」「掃描」面板與大電路／假後端的執行都用常駐的 `WorkerProcess`（`spawn`）。注意 Windows 的**提交上限**（實體記憶體＋分頁檔）而不是實體記憶體：OpenBLAS 每個執行緒預訂約 0.17 GB，預設每核心一個，載入 Qiskit 的行程就預訂約 3 GB。所以工作行程的 `OPENBLAS_NUM_THREADS = 1`、主程式 4（`main.py`）、測試 2；面板被銷毀時要結束自己的行程（`destroyed` 訊號）；測試預設不開行程。新增會開行程的功能時，要在測試裡避免「每個測試開一個、沒人關」。主程式意外結束時怎麼收掉工作行程，見 5.5。
 - **測試用的 Bell 雜訊參考設定**（正式版已移除「作業預設」命令；只在 `tests/preset.py` 與驗收測試使用）：
   - 單位元閘去極化 p₁ = 0.01
   - CNOT 去極化 p₂ = 0.05
@@ -426,6 +426,25 @@ GUI 主執行緒 ── JobRunner(QObject) ──┬── 小工作（估算 < 
 ```
 
 為什麼要用行程：Aer 開始計算後，**同一個行程裡沒有辦法中途停止**。用執行緒只能在「步驟之間」取消；要讓「取消」按鈕真正立刻生效，必須把計算放在另一個行程裡，才能直接終止它。
+
+**主程式被強制結束或當掉時**（`core/sim/orphan.py`）：正常關閉視窗會呼叫 `WorkerProcess.stop()`，意外結束時來不及。工作行程自己也拿著請求佇列的寫入端，`requests.get()` 等不到結尾，所以要另外得知主程式消失了：
+
+| 工作行程正在做什麼 | 怎麼結束 |
+| --- | --- |
+| 啟動中、閒置、送出結果 | 一條執行緒等 `multiprocessing.parent_process()` 結束，等到就 `os._exit` |
+| 計算中（Linux） | 收到工作時，在 `parent_process().sentinel`（管線的讀取端，寫入端只有主程式拿著）設定 `O_ASYNC` 與 `F_SETSIG = SIGKILL`。主程式一消失，核心就關閉寫入端並送出訊號 |
+| 計算中（Windows） | 主程式開好工作行程後，把它放進設了 `KILL_ON_JOB_CLOSE` 的 Job Object。主程式一消失，Windows 就關閉控制代碼並結束裡面的行程 |
+| 計算中（上面的機制失效，或其他平台） | 算完目前這件工作，那條執行緒就結束行程 |
+
+計算中要靠作業系統，是因為 Aer 從頭到尾握著 GIL（Python 的全域鎖），行程裡的其他執行緒都輪不到執行（實測 22 位元的電路算了 35 秒，另一條執行緒就停了 35 秒）。直接結束不會弄壞資料：工作行程只做計算，不寫使用者的檔案。
+
+評估過、沒有採用的做法：
+
+- **`PR_SET_PDEATHSIG`**：它看的是「開行程的執行緒」，不是主程式。面板在 `QThread` 裡開行程，那條執行緒一結束，還要重複使用的工作行程就會被誤殺。
+- **用 `multiprocessing.connection.wait` 同時等請求與主程式，等到就 `return`**：要用到 `Queue` 的私有屬性。而且 Python 正常結束前會等佇列把結果送完，這時已經沒有人收，結果比管線的緩衝區大就永遠卡住。
+- **只等目前這件工作算完**：最簡單，但大電路可能要算好幾分鐘，這段時間照樣占著 CPU 與記憶體，所以只當成底線。
+
+目前只在 Linux 驗證過。Windows 的部分只在 Linux 的 Wine 相容層上檢查過（Qiskit 換成空殼，沒有真的跑 Aer），真正的 Windows 與打包版還沒有驗收。
 
 ---
 
@@ -904,7 +923,7 @@ QircuitStudio/
 │  │  ├─ gates/                  #   registry.py、standard.py、custom.py、matrix.py
 │  │  ├─ expr.py                 #   安全算式解析
 │  │  ├─ convert/                #   to_qiskit.py、from_qiskit.py
-│  │  ├─ sim/                    #   backends.py、service.py、truncation.py、versions.py、worker.py、device.py、scan.py、sweep.py、compare.py、channel.py、transpile_view.py
+│  │  ├─ sim/                    #   backends.py、service.py、truncation.py、versions.py、worker.py、orphan.py、device.py、scan.py、sweep.py、compare.py、channel.py、transpile_view.py
 │  │  ├─ analysis/               #   basic.py、bloch.py、info.py、pauli_expr.py、reference.py
 │  │  ├─ inspector/              #   timeline.py（逐步時間軸）、metrics.py、branching.py、entanglement.py、checks.py、optimize.py
 │  │  ├─ physics/                #   hamiltonian.py、exact.py、evolution.py（量子模型）
