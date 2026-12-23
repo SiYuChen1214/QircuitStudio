@@ -15,7 +15,11 @@ from qcs.app.edits import AddOperation
 from qcs.app.step_inspector import READY
 from qcs.app.style.contrast import contrast_ratio
 from qcs.app.style.tokens import solid_color
-from qcs.gui.metrics import INSPECTOR_SPHERES_MIN_HEIGHT
+from qcs.gui.metrics import (
+    INSPECTOR_CURVE_MIN_HEIGHT,
+    INSPECTOR_PAGE_MIN_HEIGHT,
+    INSPECTOR_SPHERES_MIN_HEIGHT,
+)
 from qcs.gui.panels.step_inspector import PAGES, StepInspectorPanel
 from qcs.gui.widgets import rounded_tip
 
@@ -193,6 +197,40 @@ def test_both_spheres_stay_in_sight_on_every_page(gui, qtbot, window, ratio) -> 
     assert top + panel.figure.height() <= max(area, top + INSPECTOR_SPHERES_MIN_HEIGHT)
     if window[1] > 1000:  # 地方夠的時候，球用滿看得到的高度，「回到原本視角」也看得到
         assert 0 <= area - bottom_in(panel, panel.reset_view_button) <= 12
+
+
+def show_curve(panel, qtbot) -> None:
+    show_page(panel, "entangle")
+    qtbot.waitUntil(
+        lambda: panel.insp.curve_ready() and panel.curve_view.isVisible(), timeout=60000
+    )
+    qtbot.wait(30)
+
+
+@pytest.mark.parametrize("window", [(1280, 720), (1280, 1100)])
+def test_the_curve_and_the_tables_end_inside_the_visible_part(gui, qtbot, window) -> None:
+    """糾纏曲線被「檢查」頁撐到五百多像素高，橫軸在畫面外；表格和左邊「球＋↺」一樣高，最後幾列也是。"""
+    gui.window.resize(*window)
+    panel = ready_panel(gui, qtbot)
+    docking = gui.window.docking
+    docking.set_canvas_ratio(docking.CANVAS_RATIOS["results"])
+    show_curve(panel, qtbot)
+    area = panel.parentWidget().height()
+    assert bottom_in(panel, panel.curve_view) <= area
+    for page, widget in (("metrics", panel.metrics), ("phase", panel.phase_table)):
+        show_page(panel, page)
+        assert bottom_in(panel, widget) <= area, page
+
+
+def test_charts_keep_a_readable_height_when_there_is_little_room(gui, qtbot) -> None:
+    gui.window.resize(1280, 720)
+    panel = ready_panel(gui, qtbot)
+    docking = gui.window.docking
+    docking.set_canvas_ratio(docking.CANVAS_RATIOS["circuit"])
+    show_curve(panel, qtbot)
+    assert panel.curve_view.height() == INSPECTOR_CURVE_MIN_HEIGHT
+    show_page(panel, "prob")
+    assert panel.prob_view.height() == INSPECTOR_PAGE_MIN_HEIGHT
 
 
 @pytest.mark.parametrize("language", ["zh_TW", "en"])

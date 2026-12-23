@@ -25,6 +25,7 @@ from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
     QPoint,
+    QRect,
     QSize,
     Qt,
     QTimer,
@@ -86,9 +87,17 @@ from qcs.core.viz import (
     set_bloch_sphere_opacity,
     update_bloch_figure,
 )
-from qcs.core.viz.entanglement_plot import curve_step_at, entanglement_figure, set_curve_cursor
+from qcs.core.viz.entanglement_plot import (
+    curve_relayout,
+    curve_step_at,
+    entanglement_figure,
+    set_curve_cursor,
+)
 from qcs.gui.jobs.inspector_job import InspectorRunner, wait_for_jobs
 from qcs.gui.metrics import (
+    INSPECTOR_CURVE_GOOD_HEIGHT,
+    INSPECTOR_CURVE_MIN_HEIGHT,
+    INSPECTOR_PAGE_MIN_HEIGHT,
     INSPECTOR_SPHERES_GOOD_HEIGHT,
     INSPECTOR_SPHERES_MIN_HEIGHT,
     INSPECTOR_TABLE_MIN_WIDTH,
@@ -213,12 +222,34 @@ class _StepNotes(QWidget):
 class _Pages(MotionStackedLayout):
     """右欄的六頁。寬度取最寬的一頁（換頁時欄寬不變），高度只看目前這一頁，不被「檢查」頁撐高。"""
 
+    _room: int | None = None  # 還沒量之前不限制
+
+    def set_room(self, height: int) -> None:
+        """看得到的高度。左邊的球加上「↺」可能更高，右邊不必跟著變高：最後幾列會在畫面外。
+
+        直方圖除外：圖裡固定的字就占一百多像素，壓矮之後繪圖區只剩一條線，寧可往下捲。"""
+        if height != self._room:
+            self._room = height
+            self.update()
+
     def minimumSize(self) -> QSize:
         size = super().minimumSize()
         page = self.currentWidget()
         if page is not None:
             size.setHeight(page.minimumSizeHint().height())
         return size
+
+    def heightForWidth(self, width: int) -> int:
+        """頁裡有會換行的文字時，Qt 問的是這個，不是 minimumSize；它原本取所有頁裡最高的。"""
+        page = self.currentWidget()
+        needed = page.heightForWidth(width) if page is not None else 0
+        return max(needed, self.minimumSize().height())
+
+    def setGeometry(self, rect: QRect) -> None:
+        if self._room is not None and not isinstance(self.currentWidget(), FigureView):
+            height = max(self._room, self.heightForWidth(rect.width()))
+            rect = QRect(rect.x(), rect.y(), rect.width(), min(rect.height(), height))
+        super().setGeometry(rect)
 
 
 class StepInspectorPanel(QWidget):
@@ -248,6 +279,7 @@ class StepInspectorPanel(QWidget):
         self._roll = 0.0
         self._springs: list[ArrowSpring] = []
         self._area: QWidget | None = None
+        self._curve_host: QWidget | None = None
         self._spring_clock = 0.0
         self._spring_timer = QTimer(self)
         self._spring_timer.setInterval(16)
@@ -377,7 +409,7 @@ class StepInspectorPanel(QWidget):
         self._glide = ViewGlide(ctx, self.figure, self)
         figure_col = self.figure_col = QVBoxLayout()
         figure_col.setContentsMargins(0, 0, 0, 0)
-        figure_col.addWidget(self.figure)  # 高度由 _fit_spheres() 決定
+        figure_col.addWidget(self.figure)  # 高度由 _fit_heights() 決定
         reset_row = QHBoxLayout()
         reset_row.addStretch(1)
         self.reset_view_button = QPushButton("↺")
@@ -388,7 +420,7 @@ class StepInspectorPanel(QWidget):
         figure_col.addLayout(reset_row)
         figure_col.addStretch(1)  # 右邊的頁比較高時，多的高度留在下面
         h.addLayout(figure_col, 4)  # 數值表格比布洛赫球更需要寬度（窄時球讓出空間）
-        right = QVBoxLayout()
+        right = self.right_col = QVBoxLayout()
         h.addLayout(right, 7)
         right.addWidget(self.page_control)
         self.pages = _Pages(None, ctx)
@@ -408,6 +440,7 @@ class StepInspectorPanel(QWidget):
         self.pages.addWidget(self.metrics)
         self.prob_view = FigureView()
         self.prob_view.setObjectName("InspectProb")
+        self.prob_view.setMinimumHeight(INSPECTOR_PAGE_MIN_HEIGHT)
         self.pages.addWidget(self.prob_view)
         phase_page = QWidget()
         pv = QHBoxLayout(phase_page)
@@ -493,7 +526,8 @@ class StepInspectorPanel(QWidget):
         self.partition_button.setMenu(self.partition_menu)
         top.addWidget(self.partition_button)
         v.addWidget(top)
-        host = QWidget()
+        host = self._curve_host = QWidget()
+        host.installEventFilter(self)
         self.curve_stack = QStackedLayout(host)
         self.curve_empty = EmptyState(
             tr("inspect.curve.loading.title"), tr("inspect.curve.loading.body")
@@ -527,7 +561,7 @@ class StepInspectorPanel(QWidget):
             self._area = area
             if area is not None:
                 area.installEventFilter(self)
-        self._fit_spheres()
+        self._fit_heights()
         self.insp.set_active(True)
         self.runner.ensure_built()
         self._apply_marker()
@@ -543,12 +577,17 @@ class StepInspectorPanel(QWidget):
         self._clear_marker()
         # 只是被別的分頁蓋住（使用者還在用）就維持同步；真的被關掉會走 on_dock_closed
 
-    def _fit_spheres(self) -> None:
-        """球的高度只看「看得到多高」：不跟著右邊那一頁的長短變（換頁時球才不會跳），
-        兩顆球也不會有一顆在畫面外。"""
+    def _room_below(self, widget: QWidget) -> int:
+        """面板捲到最上面時，從這個元件的上緣往下還看得到多高。"""
+        assert self._area is not None
+        return self._area.height() - widget.mapTo(self, QPoint(0, 0)).y()
+
+    def _fit_heights(self) -> None:
+        """圖的高度只看「看得到多高」。球不跟著右邊那一頁的長短變（換頁時球才不會跳），
+        也不會有一顆在畫面外；右邊的表格與糾纏曲線也不比看得到的高。"""
         if self._area is None:
             return
-        room = self._area.height() - self._host.mapTo(self, QPoint(0, 0)).y()
+        room = self._room_below(self._host)
         button = self.reset_view_button.sizeHint().height() + self.figure_col.spacing()
         self.figure.setFixedHeight(
             max(
@@ -557,6 +596,10 @@ class StepInspectorPanel(QWidget):
                 INSPECTOR_SPHERES_MIN_HEIGHT,
             )
         )
+        tabs = self.page_control.sizeHint().height() + self.right_col.spacing()
+        self.pages.set_room(max(room - tabs, INSPECTOR_PAGE_MIN_HEIGHT))
+        curve = min(self._room_below(self._curve_host), INSPECTOR_CURVE_GOOD_HEIGHT)
+        self.curve_view.setMinimumHeight(max(curve, INSPECTOR_CURVE_MIN_HEIGHT))
 
     def on_dock_closed(self) -> None:
         """面板真的被關掉（停靠系統通知；只是被別的分頁蓋住不會走到這裡）：放開其他面板。"""
@@ -1022,9 +1065,10 @@ class StepInspectorPanel(QWidget):
     def eventFilter(self, obj, event) -> bool:
         """表格的懸停提示：滑鼠移到有說明的格子上就顯示圓角提示框，離開就收起來。"""
         kind = event.type()
-        if obj in (self._area, self._host):  # 拉動分隔線，或上面的控制列換行把內容往下推
+        # 拉動分隔線，或上面的控制列換行把內容往下推
+        if obj in (self._area, self._host, self._curve_host):
             if kind in (QEvent.Type.Resize, QEvent.Type.Move):
-                self._fit_spheres()
+                self._fit_heights()
         elif kind == QEvent.Type.MouseMove:
             for table in (self.metrics, self.phase_table):
                 if obj is table.viewport():
@@ -1451,7 +1495,7 @@ class StepInspectorPanel(QWidget):
                     "mixed": tr("inspect.curve.mixed"),
                 },
             )
-            self.curve_view.set_figure(fig)
+            self.curve_view.set_figure(fig, relayout=curve_relayout)
             assert self.curve_view.canvas is not None
             self.curve_view.canvas.mpl_connect("button_press_event", self._curve_clicked)
             self._curve_fig_key = key
