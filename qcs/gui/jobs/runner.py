@@ -3,6 +3,7 @@
 - 精確狀態向量：電路一改就（稍等一下，合併連續的編輯）在小執行緒算，自動更新（D4）。
 - 取樣＋雜訊：按「執行」才算（D4）。位元數少用執行緒（取消在階段之間生效）；
   位元數多用常駐工作行程（取消＝結束行程，立即生效，D2）。
+- 用 MPS 取樣而且可能截斷時，同時在工作行程裡估計保真度，兩件事都做完才交出結果。
 - 結果都帶 revision，到達時若已過期就丟棄。
 """
 
@@ -10,8 +11,9 @@ from __future__ import annotations
 
 import logging
 import random
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
 from PySide6.QtWidgets import QMessageBox
@@ -26,14 +28,25 @@ from qcs.core.sim.backends import (
     DEFAULT_BACKEND,
     BackendError,
     check_supported,
+    effective_backend_id,
     resolve_backend,
 )
 from qcs.core.sim.service import MAX_FIDELITY_QUBITS, MAX_STATEVECTOR_QUBITS
 from qcs.core.sim.worker import WorkerProcess
 
+if TYPE_CHECKING:
+    from qcs.core.sim import SimResult
+    from qcs.core.sim.truncation import MpsFidelity
+
 log = logging.getLogger(__name__)
 
 SV_DEBOUNCE_MS = 120
+
+
+def may_truncate(request: SimRequest) -> bool:
+    """這次取樣的 MPS 會不會截斷：會的話，取樣時要同時檢查。"""
+    backend = resolve_backend(request.experiment.backend)
+    return backend.may_truncate(request.circuit["num_qubits"])
 
 
 class SimJob(QThread):
@@ -43,6 +56,7 @@ class SimJob(QThread):
     was_cancelled = Signal()
 
     def __init__(self, request: SimRequest, worker: WorkerProcess | None) -> None:
+        """worker：可以用的工作行程。整個模擬在裡面跑；會截斷的 MPS 在執行緒裡取樣，行程只用來檢查。"""
         super().__init__()
         self.request = request
         self.worker = worker
@@ -60,22 +74,56 @@ class SimJob(QThread):
                 except (OSError, RuntimeError) as exc:
                     log.warning("無法啟動模擬行程，改用執行緒計算：%s", exc)
                     worker = None
-            if worker is not None:
+            if worker is None:
+                result = self._simulate()
+            elif may_truncate(self.request):
+                result = self._simulate_and_check(worker)
+            else:
                 result = worker.run_blocking(
                     "qcs.core.sim.service:run_simulation",
                     (self.request,),
                     cancelled=lambda: self._cancel,
                     progress=self.progressed.emit,
                 )
-            else:
-                result = run_simulation(
-                    self.request, progress=self.progressed.emit, cancelled=lambda: self._cancel
-                )
             self.succeeded.emit(result)
         except SimCancelled:
             self.was_cancelled.emit()
         except Exception as exc:
             self.failed.emit(exc)
+
+    def _simulate(self) -> SimResult:
+        return run_simulation(
+            self.request, progress=self.progressed.emit, cancelled=lambda: self._cancel
+        )
+
+    def _simulate_and_check(self, worker: WorkerProcess) -> SimResult:
+        """檢查完才交出結果，失真的計數才不會先顯示出來、過一下才補上警告。"""
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            check = pool.submit(self._estimate_fidelity, worker)
+            try:
+                result = self._simulate()
+            except Exception:
+                self.cancel()  # 沒有結果可以檢查了：不要讓取消或錯誤訊息等它算完
+                raise
+            if not check.done():
+                self.progressed.emit(1.0, "truncation")
+            result.mps_fidelity = check.result()
+        return result
+
+    def _estimate_fidelity(self, worker: WorkerProcess) -> MpsFidelity | None:
+        """計數不靠這項檢查，所以做不完（取消、行程當掉）就當成沒有檢查，不能讓執行失敗。"""
+        try:
+            options = resolve_backend(self.request.experiment.backend).aer_options
+            return worker.run_blocking(
+                "qcs.core.sim.truncation:estimate_mps_fidelity",
+                (self.request, options),
+                cancelled=lambda: self._cancel,
+            )
+        except SimCancelled:
+            return None
+        except Exception:
+            log.warning("MPS 截斷檢查沒有完成", exc_info=True)
+            return None
 
 
 class MitigationJob(QThread):
@@ -134,24 +182,31 @@ class JobRunner(QObject):
         ctx.settings.changed.connect(
             lambda k: self.request_mitigation() if k == "sim.mitigate_readout" else None
         )
-        ctx.settings.changed.connect(
-            lambda k: self._prestart_for_backend() if k == "sim.noise_source" else None
-        )
+        ctx.settings.changed.connect(self._prestart_for_backend)
         self.schedule_statevector()
 
-    def _prestart_for_backend(self) -> None:
-        """選了假後端：先把工作行程開好（開行程要 1～3 秒），按 F5 時就不必等。"""
-        if self._closed:
-            return
-        if not self.ctx.settings.get("sim.noise_source") or self.worker is not None:
+    def _prestart_for_backend(self, key: str) -> None:
+        """選了假後端，或會截斷的 MPS：按下執行時要用到工作行程。"""
+        if (key == "sim.noise_source" and self.ctx.settings.get(key)) or (
+            key == "sim.backend" and self._may_truncate()
+        ):
+            self._prestart_worker()
+
+    def _may_truncate(self) -> bool:
+        backend = resolve_backend(effective_backend_id(self.ctx.settings.get("sim.backend")))
+        return backend.may_truncate(self.ctx.document.model.num_qubits)
+
+    def _prestart_worker(self) -> None:
+        """先把工作行程開好（開行程要 1～3 秒），按 F5 時就不必等。"""
+        if self._closed or self.worker is not None:
             return
         worker = WorkerProcess()
         try:
             worker.start()
         except (OSError, RuntimeError):
             log.warning("無法預先啟動模擬行程，執行時會再試一次", exc_info=True)
-            return
-        self.worker = worker
+        else:
+            self.worker = worker
 
     # ── 精確狀態向量（自動）────────────────────────────
     def _on_document_changed(self, revision: int) -> None:
@@ -171,17 +226,9 @@ class JobRunner(QObject):
             self._state_pending = True  # 等目前這個算完，再用最新的電路重算
             return
         doc = self.ctx.document
-        if self.worker is None and doc.model.num_qubits >= self.ctx.settings.get(
-            "sim.process_over_qubits"
-        ):
-            # 在電路編輯暫停後預載，讓首次執行也能直接提交到常駐行程。
-            worker = WorkerProcess()
-            try:
-                worker.start()
-            except (OSError, RuntimeError):
-                log.warning("無法預先啟動模擬行程，執行時會再試一次", exc_info=True)
-            else:
-                self.worker = worker
+        over = doc.model.num_qubits >= self.ctx.settings.get("sim.process_over_qubits")
+        if over or self._may_truncate():
+            self._prestart_worker()  # 在電路編輯暫停後預載，讓首次執行也能直接提交到常駐行程
         job = StateJob(doc.revision, doc.model.snapshot())
         job.done.connect(self._on_state_done)
         job.failed.connect(lambda exc: log.warning("狀態向量計算失敗：%s", exc))
@@ -260,9 +307,10 @@ class JobRunner(QObject):
             n >= ctx.settings.get("sim.process_over_qubits")
             or bool(experiment.noise.enabled and fake_backend_name(experiment.noise.source))
         ) and experiment.backend == DEFAULT_BACKEND  # 外掛的後端在工作行程裡沒有載入：一律用執行緒
-        if use_process and self.worker is None:
+        needs_worker = use_process or may_truncate(request)
+        if needs_worker and self.worker is None:
             self.worker = WorkerProcess()
-        job = SimJob(request, self.worker if use_process else None)
+        job = SimJob(request, self.worker if needs_worker else None)
         job.progressed.connect(self._on_progress)
         job.succeeded.connect(self._on_success)
         job.failed.connect(self._on_failure)

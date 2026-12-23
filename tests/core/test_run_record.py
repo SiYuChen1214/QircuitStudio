@@ -17,8 +17,9 @@ from qcs import __version__
 from qcs.core import messages
 from qcs.core.io.run_record import RunRecord, record_rows, record_text, script_with_record
 from qcs.core.model.experiment import Experiment, NoiseProfile, NoiseRule, homework_experiment
-from qcs.core.sim.backends import MPS_BACKEND
+from qcs.core.sim.backends import DEFAULT_BACKEND, MPS_BACKEND
 from qcs.core.sim.service import SimRequest, SimResult, run_simulation
+from qcs.core.sim.truncation import MpsFidelity
 from qcs.core.templates import TEMPLATES
 from tests.core.test_script_backends import BUILTIN
 
@@ -178,3 +179,52 @@ def test_english_record_has_no_chinese(english) -> None:
     script = script_with_record("pass\n", record)
     assert "Sampling backend: gone.sampler" in script and "Noise rule 2: bit_flip" in script
     assert not re.search(r"[\u3000-\u9fff\uff00-\uffef]", script)
+
+
+MPS_LABEL = "MPS 估計保真度"
+
+
+def mps_rows(
+    fidelity: MpsFidelity | None,
+    *,
+    qubits: int = 14,
+    backend: str = MPS_BACKEND,
+    finished: float | None = 1.8e9,  # 2027 年。1970 年初的時間在 Windows 換算不了，會丟 OSError
+) -> dict[str, str]:
+    record = RunRecord(Experiment(backend=backend), {}, qubits, 1, finished, mps_fidelity=fidelity)
+    return dict(record_rows(record))
+
+
+@pytest.mark.parametrize(
+    ("fidelity", "expected"),
+    [
+        (MpsFidelity(1, None), "理想約 1.000"),
+        (MpsFidelity(1, 0.1834), "理想約 1.000、含雜訊約 0.18"),
+        # 門檻附近多印一位，才看得出是低於還是高於 0.99
+        (MpsFidelity(0.9862, 0.9949), "理想約 0.986、含雜訊約 0.995"),
+        (None, "沒有完成檢查，無法判斷取樣有沒有失真"),
+    ],
+)
+def test_record_tells_how_much_of_the_state_mps_kept(fidelity, expected) -> None:
+    assert mps_rows(fidelity)[MPS_LABEL] == expected
+
+
+@pytest.mark.parametrize(
+    "where", [{"backend": DEFAULT_BACKEND}, {"qubits": 13}, {"finished": None}]
+)
+def test_record_leaves_the_estimate_out_when_there_is_nothing_to_check(where) -> None:
+    assert MPS_LABEL not in mps_rows(None, **where)
+
+
+def test_estimate_follows_the_result_even_when_its_plugin_is_gone() -> None:
+    result = run(replace(homework_experiment(), shots=16))
+    result.mps_fidelity = MpsFidelity(0.5, None)
+    result.experiment = replace(result.experiment, backend="removed_plugin")
+    rows = dict(record_rows(RunRecord.from_result(result)))
+    assert rows[MPS_LABEL] == "理想約 0.50"
+
+
+def test_estimate_is_in_english_too(english) -> None:
+    rows = mps_rows(MpsFidelity(1, 0.1834))
+    assert rows["Estimated MPS fidelity"] == "ideal 1.000, noisy 0.18"
+    assert "check" in mps_rows(None)["Estimated MPS fidelity"].lower()

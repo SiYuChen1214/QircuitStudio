@@ -655,6 +655,7 @@ def register(api: PluginAPI) -> None:
 - 匯出：`core/exporters.py` 的 `EXPORTERS`（`ExportFormat(id, title_key, extension, build)`）。`PluginAPI.exporters` 註冊時順便替它加命令 `export.format.<id>`（owner 也是外掛，停用時一起移除）；命令的處理函式在 app 層、不碰 Qt，透過 gui 層提供的服務 `export_format`（`FileController.export_format`：先呼叫 `build`、轉不了就先說明，再跳存檔視窗、寫 UTF-8、通知）。
 - 取樣後端：`core/sim/backends.py` 的 `SAMPLING_BACKENDS`（內建 `aer` 與 `aer_mps`）。合約：收到已加好測量的 Qiskit 電路，回傳原始計數；位元順序、`marginal_counts`、空格由 `service._counts` 統一處理；轉譯用 `optimization_level=0`（鐵則 9）。`Experiment.backend` 帶代號進 `run_simulation`；不存進專案檔（那是這台電腦裝了哪些外掛的事）；`sim.backend` 在 `_SIM_KEYS` 裡，換後端會讓結果過期。
 - `SamplingBackend.aer_options` 是這個後端建立 `AerSimulator` 時用的參數，實際取樣、含雜訊時要換成矩陣閘的清單（`aer_method`）、「Qiskit 完整腳本」與執行紀錄都讀這一份，不各自維護。`None` 代表不是用 `AerSimulator` 跑的（外掛的預設值），腳本無法重現，改用 Aer 並說明原因。
+- MPS 截斷檢查：`SamplingBackend.may_truncate(n)` 比較公布的鍵維度上限和 2^⌊n/2⌋，判斷會不會截斷。會的話，`SimJob` 在執行緒取樣的同時，在工作行程執行 `core/sim/truncation.py` 的 `estimate_mps_fidelity`，兩者都完成才交出結果（`SimResult.mps_fidelity`）。檢查用的電路和取樣用的都來自 `service.sampled_circuit`。截斷量取自 Aer 的 `mps_log_data`：這份記錄整個行程共用而且沒有上鎖，同一行程有別的 MPS 模擬在跑就會當掉，所以不能在主行程檢查。檢查失敗或取消時計數照樣有效，`mps_fidelity` 是 `None`。
 - 執行紀錄：`run_simulation` 把實際用的 `Experiment` 與套件版本（`core/sim/versions.py`）放進 `SimResult.experiment`、`SimResult.versions`。`core/io/run_record.py` 只把它們排成文字；`app/run_record.py` 決定腳本用哪一份設定：結果仍有效就用那次執行的（含隨機抽到的種子），過期或還沒執行才用目前的設定。紀錄不存進專案檔，所以沒有動 `format_version`。
 - **行程邊界**：外掛模組用合成名稱載入、在 spawn 出來的工作行程裡不存在，所以：選了外掛後端時，`runner` 一律用執行緒；`run_comparison` 固定把後端換成 `aer`；工作行程裡用到不認得的後端代號會得到白話的 `BackendError`。後端不支援雜訊、位元超過上限，由 `check_supported` 在工作開始前拒絕（不要等到工作裡才爆）。
 - `effective_backend_id`：設定存的後端現在不能用（外掛停用）就當作 `aer`，設定的值不動，重新啟用後自動回來。
@@ -903,7 +904,7 @@ QircuitStudio/
 │  │  ├─ gates/                  #   registry.py、standard.py、custom.py、matrix.py
 │  │  ├─ expr.py                 #   安全算式解析
 │  │  ├─ convert/                #   to_qiskit.py、from_qiskit.py
-│  │  ├─ sim/                    #   backends.py、service.py、versions.py、worker.py、device.py、scan.py、sweep.py、compare.py、channel.py、transpile_view.py
+│  │  ├─ sim/                    #   backends.py、service.py、truncation.py、versions.py、worker.py、device.py、scan.py、sweep.py、compare.py、channel.py、transpile_view.py
 │  │  ├─ analysis/               #   basic.py、bloch.py、info.py、pauli_expr.py、reference.py
 │  │  ├─ inspector/              #   timeline.py（逐步時間軸）、metrics.py、branching.py、entanglement.py、checks.py、optimize.py
 │  │  ├─ physics/                #   hamiltonian.py、exact.py、evolution.py（量子模型）
