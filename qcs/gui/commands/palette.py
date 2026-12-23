@@ -104,39 +104,60 @@ class CommandPalette(MotionDialog):
         self.list.itemActivated.connect(self._run_item)
         self.list.itemClicked.connect(self._run_item)
         self.list.currentRowChanged.connect(self._sync_selection)
+        self.list.verticalScrollBar().valueChanged.connect(self._fill_rows)
+        self._selected = -1
         self.refresh()
 
     # ── 內容 ───────────────────────────────────────────
     def refresh(self) -> None:
         self.list.clear()
+        self._selected = -1
         results = rank_commands(self.ctx, self.input.text())
         if not results:
             empty = QListWidgetItem(self.ctx.tr("palette.empty"))
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
             self.list.addItem(empty)
             return
+        # 列高要明確算出來：QListWidget 不會替 setItemWidget 的元件自動撐高，文字會被切掉
+        height = max(self._row(results[0]).sizeHint().height(), self.fontMetrics().height() + 20)
         for cmd in results:
             item = QListWidgetItem()
             item.setData(_ID_ROLE, cmd.id)
+            item.setSizeHint(QSize(0, height))
             self.list.addItem(item)
-            row = self._row(cmd)
-            self.list.setItemWidget(item, row)
-            # 列高要明確算出來：QListWidget 不會替 setItemWidget 的元件自動撐高，文字會被切掉
-            height = max(row.sizeHint().height(), self.fontMetrics().height() + 20)
-            item.setSizeHint(QSize(row.sizeHint().width(), height))
         self.list.setCurrentRow(0)
+        self._fill_rows()
+
+    def _fill_rows(self) -> None:
+        """只替看得到的列建元件。命令有兩百多個，全部建好要 0.3 秒以上，而且打字時每按一個鍵就重來一次。"""
+        view = self.list.viewport().rect()
+        first = self.list.indexAt(view.topLeft()).row()
+        last = self.list.indexAt(view.bottomLeft()).row()
+        for row in range(max(first, 0), (last if last >= 0 else self.list.count() - 1) + 1):
+            item = self.list.item(row)
+            command = self.ctx.commands.get(item.data(_ID_ROLE) or "")
+            if command is None or self.list.itemWidget(item) is not None:
+                continue
+            widget = self._row(command)
+            self.list.setItemWidget(item, widget)
+            hint = widget.sizeHint().width()
+            if hint > view.width():  # 名稱很長：留給它完整的寬度，可以左右捲
+                item.setSizeHint(QSize(hint, item.sizeHint().height()))
         self._sync_selection(self.list.currentRow())
 
     def _sync_selection(self, current: int) -> None:
         """選中列的底色是強調色，文字要改用 on-accent 色，否則對比度不夠。"""
-        for i in range(self.list.count()):
-            widget = self.list.itemWidget(self.list.item(i))
+        previous, self._selected = self._selected, current
+        for row in {previous, current}:
+            item = self.list.item(row)
+            widget = self.list.itemWidget(item) if item is not None else None
             if widget is None:
                 continue
             for label in widget.findChildren(QLabel):
-                label.setProperty("qcsSelected", i == current)
-                label.style().unpolish(label)
-                label.style().polish(label)
+                if bool(label.property("qcsSelected")) != (row == current):
+                    label.setProperty("qcsSelected", row == current)
+                    label.style().unpolish(label)
+                    label.style().polish(label)
 
     def _row(self, cmd: Command) -> QWidget:
         row = QWidget()
@@ -195,3 +216,7 @@ class CommandPalette(MotionDialog):
             geo = parent.geometry()
             self.move(geo.center().x() - self.width() // 2, geo.top() + 80)
         self.input.setFocus()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fill_rows()  # 顯示之後才知道清單有多高
