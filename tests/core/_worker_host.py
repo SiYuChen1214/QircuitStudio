@@ -11,6 +11,7 @@ import ctypes
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -46,15 +47,19 @@ def main() -> None:
         seconds = 2
         worker_module._loop = loop_alone
         worker_module.bind_to_this_process = lambda _worker: None
-    worker = WorkerProcess(warm=state == "starting")
+    workers = [WorkerProcess(warm=state == "starting")]
+    if state == "computing":  # 真正的程式會同時開好幾個；Windows 把它們放進同一個 Job Object
+        workers.append(WorkerProcess(warm=False))
     if state == "starting":  # 不等它就緒：這時它正要匯入 Qiskit
-        worker.start()
-        pid = worker._proc.pid
+        workers[0].start()
+        pids = [workers[0]._proc.pid]
     else:
-        pid = worker.run_blocking("os:getpid", ())
-    print(json.dumps({"main": os.getpid(), "worker": pid}), flush=True)
+        pids = [worker.run_blocking("os:getpid", ()) for worker in workers]
+    print(json.dumps({"main": os.getpid(), "workers": pids}), flush=True)
     if state.startswith("computing"):
-        worker.run_blocking("tests.core._worker_host:hold_gil", (marker, seconds))
+        for number, worker in enumerate(workers):
+            job = ("tests.core._worker_host:hold_gil", (f"{marker}-{number}", seconds))
+            threading.Thread(target=worker.run_blocking, args=job, daemon=True).start()
     time.sleep(LIFETIME)
 
 

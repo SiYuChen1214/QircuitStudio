@@ -451,7 +451,7 @@ GUI 主執行緒 ── JobRunner(QObject) ─┬─ SimJob(QThread) ───�
 | --- | --- |
 | 啟動中、閒置、送出結果 | 一條執行緒等 `multiprocessing.parent_process()` 結束，等到就 `os._exit` |
 | 計算中（Linux） | 收到工作時，在 `parent_process().sentinel`（管線的讀取端，寫入端只有主程式拿著）設定 `O_ASYNC` 與 `F_SETSIG = SIGKILL`。主程式一消失，核心就關閉寫入端並送出訊號 |
-| 計算中（Windows） | 主程式開好工作行程後，把它放進設了 `KILL_ON_JOB_CLOSE` 的 Job Object。主程式一消失，Windows 就關閉控制代碼並結束裡面的行程 |
+| 計算中（Windows） | 主程式開好工作行程後，把它放進設了 `KILL_ON_JOB_CLOSE` 的 Job Object（所有工作行程共用一個）。主程式一消失，Windows 就關閉控制代碼並結束裡面的行程 |
 | 計算中（上面的機制失效，或其他平台） | 算完目前這件工作，那條執行緒就結束行程 |
 
 計算中要靠作業系統，是因為 Aer 和 `nnls` 一直握著 GIL，工作行程裡的那條執行緒也輪不到執行（實測 22 位元的電路算了 35 秒，它就停了 35 秒）。直接結束不會弄壞資料：工作行程只做計算，不寫使用者的檔案。
@@ -462,7 +462,7 @@ GUI 主執行緒 ── JobRunner(QObject) ─┬─ SimJob(QThread) ───�
 - **用 `multiprocessing.connection.wait` 同時等請求與主程式，等到就 `return`**：要用到 `Queue` 的私有屬性。而且 Python 正常結束前會等佇列把結果送完，這時已經沒有人收，結果比管線的緩衝區大就永遠卡住。
 - **只等目前這件工作算完**：最簡單，但大電路可能要算好幾分鐘，有些 MPS 電路還永遠算不完，這段時間照樣占著 CPU 與記憶體，所以只當成底線。
 
-目前只在 Linux 驗證過。Windows 的部分只在 Linux 的 Wine 相容層上檢查過（Qiskit 換成空殼，沒有真的跑 Aer），真正的 Windows 與打包版還沒有驗收。
+Linux 上有自動測試，也離屏執行主視窗驗證過，還沒有人工驗收。Windows 的部分在 Linux 的 Wine 相容層上檢查過（Qiskit 換成空殼，沒有真的跑 Aer），CI 也會在 Windows 上跑 `tests/core/test_worker_orphan.py`；Windows 實際操作與打包版還沒有驗收。
 
 ---
 

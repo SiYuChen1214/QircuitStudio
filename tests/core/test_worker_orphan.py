@@ -55,6 +55,10 @@ def main_program(state: str, folder: Path) -> Iterator[list[psutil.Process]]:
             text=True,
         )
     family: list[psutil.Process] = []
+
+    def started() -> list[Path]:
+        return list(folder.glob("computing-*"))  # 每個工作行程開始計算時各留一個標記
+
     try:
         line = popen.stdout.readline()
         assert line, log.read_text(encoding="utf-8")
@@ -62,8 +66,8 @@ def main_program(state: str, folder: Path) -> Iterator[list[psutil.Process]]:
         main = psutil.Process(pids["main"])  # Windows 的 venv 會多包一層，不一定是 popen.pid
         # Linux 上除了工作行程，還有 multiprocessing 的資源追蹤行程，也不能留下
         family = [main, *main.children(recursive=True)]
-        assert pids["worker"] in [p.pid for p in family]
-        while state.startswith("computing") and not marker.exists():
+        assert set(pids["workers"]) <= {p.pid for p in family}
+        while state.startswith("computing") and len(started()) < len(pids["workers"]):
             assert popen.poll() is None, log.read_text(encoding="utf-8")
             time.sleep(0.02)
         time.sleep(0.1)  # 標記之後才進入原生程式碼
@@ -86,7 +90,10 @@ def test_worker_exits_when_the_main_program_is_killed(tmp_path: Path, state: str
 
 
 def test_worker_exits_even_while_computing_with_the_gil_held(tmp_path: Path) -> None:
-    """Aer 計算時握著 GIL，工作行程裡的 Python 執行緒都跑不動，只能靠作業系統結束它。"""
+    """Aer 計算時握著 GIL，工作行程裡的 Python 執行緒都跑不動，只能靠作業系統結束它。
+
+    主程式同時開了兩個，兩個都要結束：Windows 對「放第二個行程進同一個 Job Object」另有條件。
+    """
     with main_program("computing", tmp_path) as family:
         family[0].kill()
         assert not survivors(family, DEADLINE)
