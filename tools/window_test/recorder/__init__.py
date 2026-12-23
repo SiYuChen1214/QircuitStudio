@@ -115,12 +115,12 @@ class Recorder:
 
 
 def blank_spot(window: QWidget) -> list[int]:
-    """分頁列上最寬的空白處：按住拖曳就是移動視窗。"""
+    """分頁列上最寬的空白處：按住拖曳就是移動視窗。分頁容器的空白處也會把滑鼠事件交給分頁列。"""
     row = next(w for w in window.findChildren(QWidget) if type(w).__name__ == "_DragRow")
     y, best, start = row.height() // 2, (0, 0), 0
     for x in range(row.width() + 1):
         spot = window.childAt(row.mapTo(window, QPoint(x, y))) if x < row.width() else None
-        if spot is not row:
+        if type(spot).__name__ not in ("_DragRow", "_TabBox"):
             best = max(best, (x - start, start))
             start = x + 1
     point = row.mapTo(window, QPoint(best[1] + best[0] // 2, y))

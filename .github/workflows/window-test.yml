@@ -13,11 +13,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  window:
+  # 和使用者在自己電腦上要執行的指令一樣：用 .venv 從原始碼的乾淨副本執行
+  local:
     runs-on: windows-latest
-    timeout-minutes: 30
-    env:
-      PYTHONIOENCODING: utf-8
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        scale: ["1", "1.5"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,21 +28,10 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements.txt
-      - run: python -m pip install -q -r requirements.txt
-      - name: 打包目前的版本
-        id: built
-        uses: actions/cache@v4
-        with:
-          path: dist/QircuitStudio
-          key: window-test-${{ hashFiles('qcs/**', 'plugins/**', 'main.py', 'tools/qircuit.spec', 'tools/build_exe.py', 'requirements.txt') }}
-      - if: steps.built.outputs.cache-hit != 'true'
-        run: python tools/build_exe.py
-      - name: 各準備一份乾淨的副本
-        shell: pwsh
+      - name: 建立 .venv
         run: |
-          New-Item -ItemType Directory apps, result | Out-Null
-          Copy-Item -Recurse dist\QircuitStudio apps\new1
-          Copy-Item -Recurse dist\QircuitStudio apps\new2
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install -q -r requirements.txt
       - name: 螢幕改成 1920×1080，拖曳時顯示視窗內容
         shell: python
         run: |
@@ -59,31 +51,22 @@ jobs:
           print("改解析度的結果（0 是成功）", user.ChangeDisplaySettingsW(ctypes.byref(mode), 0))
           print("拖曳設定", user.SystemParametersInfoW(0x25, 1, None, 0))
           print("現在", user.GetSystemMetrics(0), "x", user.GetSystemMetrics(1))
-      - name: 新版，縮放 100%
-        continue-on-error: true
-        run: python tools/window_test/drive.py --app apps/new1 --out result/new-100
-      - name: 新版，縮放 125%
-        continue-on-error: true
-        run: python tools/window_test/drive.py --app apps/new2 --out result/new-125 --scale 1.25
+      - name: 準備乾淨的副本
+        shell: powershell
+        run: |
+          git fetch origin claude/nifty-feynman-lykk50
+          New-Item -ItemType Directory -Force output\window-test | Out-Null
+          git archive --format=zip -o output\window-test\app.zip FETCH_HEAD main.py qcs plugins tools/window_test
+          Expand-Archive output\window-test\app.zip output\window-test\app
+          git status --short
+      - name: 操作視窗（縮放 ${{ matrix.scale }}）
+        shell: powershell
+        run: |
+          $env:PYTHONIOENCODING = 'utf-8'
+          .\.venv\Scripts\python.exe output\window-test\app\tools\window_test\drive.py --app output\window-test\app --out output\window-test\result --scale ${{ matrix.scale }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: window-test
-          path: result
+          name: window-test-${{ matrix.scale }}
+          path: output/window-test/result
           retention-days: 7
-
-  # 同一份校正，輪流在主程式與工作行程裡算，比較時間與數字
-  bench:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    env:
-      PYTHONIOENCODING: utf-8
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements.txt
-      - run: python -m pip install -q -r requirements.txt
-      - run: python tools/window_test/bench.py . 4
