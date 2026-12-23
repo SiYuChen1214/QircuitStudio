@@ -170,8 +170,6 @@ class Operation:
     label: str | None = None
     collapsed: bool = True              # 只對複合閘有意義
 
-> **實作現況（階段 2 第 3 批 3a）**：`Operation` 目前是簡化版：`clbits`（只有 measure 用，預設與量子位元同編號）與 `condition: tuple[int, int] | None`（古典位元、值；單一位元、作用在單一閘）。`column` 是「最小欄位」：預設 0＝純靠左排版，只有使用者把閘拖到比自動排出來更靠右的欄（刻意留空欄）時才 >0，存檔寫成 `col`。有可變位元數的元件（隔板、MCX）用 `GateSpec.variable`。存檔 `format_version` 為 4（4 新增電路的 `definitions`＝自訂閘定義，閘代號 `custom:名稱`；3 新增 `col`；2 新增 `clbits`／`if`）。自訂閘的實作：定義是純資料 dict（`composite`：內部閘列表、位元以 0 起算；`matrix`：[實部, 虛部] 矩陣），放在 `CircuitModel.definitions`；`CircuitModel.spec(gate)` 統一查規格；`core/gates/custom.py` 負責驗證與轉成 Qiskit Gate。與本節下面「CompositeDef／MatrixDef」的規劃相比：簡化為純資料、不支援參數與巢狀。測量放在「結尾」才不影響純態（`CircuitModel.terminal_measure_ids`）。
-
 @dataclass
 class CompositeDef:           # 自訂閘方式 1：把一段電路包成閘
     name: str
@@ -213,6 +211,8 @@ class Project:
     active_circuit: str
     ui_state: dict            # 選用：上次的工作區名稱、縮放等。不影響計算
 ```
+
+> **實作現況**：`Operation` 目前是簡化版：`clbits`（只有 measure 用，預設與量子位元同編號）與 `condition: tuple[int, int] | None`（古典位元、值；單一位元、作用在單一閘）。`column` 是「最小欄位」：預設 0＝純靠左排版，只有使用者把閘拖到比自動排出來更靠右的欄（刻意留空欄）時才 >0，存檔寫成 `col`。有可變位元數的元件（隔板、MCX）用 `GateSpec.variable`。專案檔的 `format_version` 目前是 8，各版的差異與升級函式在 `core/io/migrations.py`：2 新增 `clbits`／`if`；3 新增 `col`；4 新增電路的 `definitions`（自訂閘定義，閘代號 `custom:名稱`）；5 新增進階雜訊規則；6 新增逐步檢視的斷點與斷言；7 新增哈密頓量；8 把使用者寫的位元字串與 Pauli 字串改成最左邊是 q0。自訂閘的實作：定義是純資料 dict（`composite`：內部閘列表、位元以 0 起算；`matrix`：[實部, 虛部] 矩陣），放在 `CircuitModel.definitions`；`CircuitModel.spec(gate)` 統一查規格；`core/gates/custom.py` 負責驗證與轉成 Qiskit Gate。和上面「CompositeDef／MatrixDef」的規劃相比：簡化為純資料、不支援參數與巢狀。測量放在「結尾」才不影響純態（`CircuitModel.terminal_measure_ids`）。
 
 ### 4.3 欄位（column）規則
 
@@ -402,11 +402,6 @@ class NoiseProfile:
   - 電路參數沿用使用者的 `sweep.states`（每個點重新求值整個電路，非線性算式與其他固定參數都正確）；GPU 與 WSL 的路徑仍在 `sweep.py` 的命令列工具裡，面板用 CPU。雜訊強度的掃描，理想的態只算一次，當成參考線。
   - **讀取錯誤**不改變量子態，所以保真度不含它；機率與 Pauli 期望值含它：機率 = A·p（A 是各位元 2×2 矩陣的張量積），Pauli σ → βσ + αI（β = 1 − p01 − p10、α = p10 − p01；σ 在量測前被轉到 Z 基底，讀取錯誤作用在 Z 上，轉回來形式不變）。這和「數值」面板用計數算的 ⟨ZZ⟩ 是同一個量，只是沒有取樣雜訊（作業雜訊：精確值 0.8394，計數 0.840）。假後端的讀取錯誤取自它的校正資料。
   - 「掃描」面板在工作行程裡算（`run_scan` 也回報進度；取消＝結束行程）；結果帶 revision，電路改了就丟棄。起點、終點可以寫算式（`pi/2`、`2*pi`）。**掃的是變數本身的值，不做單位換算**；單位由電路決定（`variable_unit`）：閘裡寫 `(theta)*pi/180`（在「度」模式下輸入 theta 就會存成這樣）→ 度，直接寫 `theta` → 弧度，兩種都有 → mixed（提醒）。預設範圍、橫軸標籤（`theta (deg)`）、CSV 第一欄的欄名都跟著。CSV 用 utf-8-sig（Excel 直接開得起來）。
-- **參數掃描**（`core/sim/scan.py`，5d）：掃一個電路參數（角度）或一個雜訊強度（p₁、p₂、讀取錯誤 e、某條規則的某個參數），畫出保真度、機率、Pauli 期望值的曲線。
-  - 全部是**精確值**（沒有取樣雜訊）：理想用精確狀態向量，含雜訊用密度矩陣法（和 `run_simulation` 算保真度同一條路，最多 10 個位元）。所以曲線可以和解析式比到 1e-10。
-  - 電路參數沿用使用者的 `sweep.states`（每個點重新求值整個電路，非線性算式與其他固定參數都正確）；GPU 與 WSL 的路徑仍在 `sweep.py` 的命令列工具裡，面板用 CPU。雜訊強度的掃描，理想的態只算一次，當成參考線。
-  - **讀取錯誤**不改變量子態，所以保真度不含它；機率與 Pauli 期望值含它：機率 = A·p（A 是各位元 2×2 矩陣的張量積），Pauli σ → βσ + αI（β = 1 − p01 − p10、α = p10 − p01；σ 在量測前被轉到 Z 基底，讀取錯誤作用在 Z 上，轉回來形式不變）。這和「數值」面板用計數算的 ⟨ZZ⟩ 是同一個量，只是沒有取樣雜訊（作業雜訊：精確值 0.8394，計數 0.840）。假後端的讀取錯誤取自它的校正資料。
-  - 「掃描」面板在工作行程裡算（`run_scan` 也回報進度；取消＝結束行程）；結果帶 revision，電路改了就丟棄。起點、終點可以寫算式（`pi/2`、`2*pi`），角度跟著「角度單位」設定；CSV 用 utf-8-sig（Excel 直接開得起來），角度單位選「度」時第一欄也是度。
 - **工作行程與記憶體**（5d 後補）：「比較」「掃描」面板與大電路／假後端的執行都用常駐的 `WorkerProcess`（`spawn`）。注意 Windows 的**提交上限**（實體記憶體＋分頁檔）而不是實體記憶體：OpenBLAS 每個執行緒預訂約 0.17 GB，預設每核心一個，載入 Qiskit 的行程就預訂約 3 GB。所以工作行程的 `OPENBLAS_NUM_THREADS = 1`、主程式 4（`main.py`）、測試 2；面板被銷毀時要結束自己的行程（`destroyed` 訊號）；測試預設不開行程。新增會開行程的功能時，要在測試裡避免「每個測試開一個、沒人關」。
 - **測試用的 Bell 雜訊參考設定**（正式版已移除「作業預設」命令；只在 `tests/preset.py` 與驗收測試使用）：
   - 單位元閘去極化 p₁ = 0.01
@@ -523,10 +518,13 @@ class PanelSpec:
   - 開了哪些面板（含多開的實例）
   - 每個面板的狀態
   - 選用：主題覆寫，例如「報告截圖模式」固定用淺色主題、加大字級
-- 內建三組：
-  - **編輯模式**：閘清單、畫布、程式碼
-  - **分析模式**：畫布、直方圖、狀態向量、量子資訊
-  - **報告截圖模式**：隱藏工具列與側邊欄，畫布和圖表加大，使用淺色的「紙本」主題
+- 內建六組（`app/workspaces.py` 的 `BUILTINS`，`Ctrl+Alt+1`～`6` 依這個順序）：
+  - **編輯模式**：閘清單、閘屬性、畫布、實驗設定、雜訊
+  - **分析模式**：畫布、實驗設定、雜訊與各種結果面板，結果區占六成高
+  - **報告截圖模式**：只留畫布、直方圖、狀態向量，使用淺色的「紙本」主題
+  - **程式碼模式**：畫布與程式碼
+  - **全面模式**：全部面板，也是預設版面
+  - **入門模式**：閘清單、閘屬性、畫布、直方圖、布洛赫球
 - 切換方式：工具列的下拉選單、命令面板「工作區：切換到…」，或快捷鍵 `Ctrl+Alt+1`～`9`。
 - 存放位置：`<設定資料夾>/workspaces/<名稱>.json`。關閉程式時，會自動存成「上次的版面」。
 
@@ -725,7 +723,7 @@ tokens = 主題檔（themes/*.json）→ 套上使用者調整（強調色、字
 - **跳過多餘的重新套用**：Qt 即使收到完全相同的樣式表，也會把所有元件重新套用一遍（約 0.4 秒，這也是單次套用的主要成本）。樣式表與權杖都和上一次相同時，只更新片段清單狀態，不重畫介面。
 - **安全模式**：啟動時按住 Shift（在建立主題引擎之前判斷）。不載入片段、不監看資料夾，設定本身不被改動；管理頁顯示橫幅與「安全模式，未載入」。
 - **提醒方式**：已開啟的片段新出現問題時，用 `snippet_problem` 訊號通知狀態列（不跳對話框，存檔時每次都跳會很煩）；同一個問題不重複提醒，修好再壞才會再提醒。沒開的片段不驗證、不打擾。
-- **外掛的 QSS**（`api.gui.styles`）尚未實作，隨外掛管理頁那一批做。
+- **外掛的 QSS**（`api.gui.styles`）尚未提供，見《擴充指南》最後一節。
 
 ### 8.4 樣式選擇器約定（selector contract）
 
@@ -950,7 +948,7 @@ QircuitStudio/
 ├─ plugins/                      # examples/（hello、gate_and_panel、quirk_export、basic_sampler）與 ibm_quantum/
 ├─ tests/                        # core、app、reference（和 Qiskit 原生比對）、acceptance（作業驗收）、gui（pytest-qt，offscreen），以及根目錄的架構／環境／打包測試
 ├─ docs/                         # 使用說明.md、擴充指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、ROADMAP.md、THIRD_PARTY_NOTICES.md
-├─ tools/                        # build_exe.py、qircuit.spec、make_themes.py、make_icon.py、screenshot.py、screenshot_docs.py、bench_info_report.py、啟動.bat、建立捷徑.bat、建立捷徑_打包版.bat
+├─ tools/                        # build_exe.py、qircuit.spec、make_themes.py、make_icon.py、screenshot.py、screenshot_docs.py、record_bell.py、stress_gui.py、bench_info_report.py、啟動.bat、建立捷徑.bat、建立捷徑_打包版.bat
 ├─ .github/                      # CI（workflows/：ci.yml 檢查與快速測試、gui.yml 介面測試）、Issue 與 PR 樣板、CONTRIBUTING、SECURITY、CODE_OF_CONDUCT
 ├─ main.py、pyproject.toml、requirements.txt
 └─ LICENSE、CITATION.cff、CHANGELOG.md、README.md
@@ -990,7 +988,7 @@ QircuitStudio\data\
 ├─ plugin-state.json             # 外掛開關
 ├─ noise_profiles\*.json         # 存檔的雜訊設定
 ├─ templates\*.qcs.json          # 使用者自存的範本
-├─ recent.json                   # 最近開啟的檔案（階段 2 起）
+├─ recent_files.json             # 最近開啟的檔案
 └─ recent_commands.json          # 命令面板的最近使用（不放進 settings.json，避免觸發設定存檔）
 ```
 

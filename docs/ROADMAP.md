@@ -94,6 +94,7 @@
 - [ ] 在 Windows 上實際檢視新的表格、逐步檢視的兩行說明、命令面板與入門模式的啟動畫面，涵蓋淺色、深色與 1280 × 720。目前只用 Linux 離屏截圖檢查過版面。
 - [ ] 在 Windows 重拍改版後的說明截圖。README 首頁的 `step-inspector.png` 還是更早的介面。
   `tools\screenshot_docs.py step_overview step_phase step_pinned step_entangle step_checks step_optimize noise compare transpile snippets ibm_demo`
+- [ ] 使用說明的範本庫（`phase2d-dialog.png`）、滑桿（`apple-sliders.png`）與外觀設定（`phase3b-appearance.png`）還是舊的配色，沒有自動拍法，要手動重拍。
 
 **每次變更都要重跑**　Bell 態解析值驗收（`python -m pytest -m acceptance`）、中英文鍵值完整性與上列 GUI 測試。操作步驟見[參與開發](../.github/CONTRIBUTING.md)。
 
