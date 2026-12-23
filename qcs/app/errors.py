@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from qcs.app.secrets import scrub
 from qcs.core.messages import lmsg
@@ -69,6 +69,8 @@ def _explain(exc: BaseException) -> ErrorInfo:
     if isinstance(exc, MemoryError):
         return info("memory")
     if isinstance(exc, WorkerError):
+        if exc.original is not None:  # 說明和在主程式裡出錯時一樣，技術細節多了背景行程的 traceback
+            return replace(_explain(exc.original), detail=detail)
         return info("memory") if _says_out_of_memory(exc) else info("worker")
     if isinstance(exc, json.JSONDecodeError):  # 它是 ValueError 的一種，要排在 ValueError 前面
         return info("format")
