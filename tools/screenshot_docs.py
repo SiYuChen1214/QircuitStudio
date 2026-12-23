@@ -85,6 +85,7 @@ def boot(*, empty: bool = False) -> Env:
     from qcs.gui.app import build_context
     from qcs.gui.early import prepare_application
     from qcs.gui.main_window import MainWindow
+    from qcs.gui.qt_language import translate_qt
     from qcs.gui.theme.engine import ThemeEngine
     from tests.preset import apply_bell_noise_preset
 
@@ -97,6 +98,7 @@ def boot(*, empty: bool = False) -> Env:
     prepare_application()
     ctx, host = build_context(paths, gui=True)
     load_user_data(ctx)
+    translate_qt(app, ctx.catalog.language)
     ThemeEngine(app, ctx, watch=False).apply()
     host.discover()
     host.load_all()

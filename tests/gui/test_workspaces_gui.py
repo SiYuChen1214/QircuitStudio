@@ -7,7 +7,7 @@ import json
 import pytest
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import QInputDialog, QMessageBox
+from PySide6.QtWidgets import QInputDialog, QLineEdit, QMessageBox
 
 from qcs.gui.dialogs.keymap_dialog import KeymapDialog
 from qcs.gui.panels.results import HistogramPanel
@@ -329,6 +329,46 @@ def test_clear_shortcut_and_conflict_marker(gui) -> None:
     texts = [d.table.item(r, 2).text() for r in range(d.table.rowCount())]
     assert any(t.startswith("⚠") for t in texts)
     d.reset_all()
+
+
+def test_choosing_a_long_command_does_not_widen_the_dialog(gui) -> None:
+    """命令名稱長短差很多。放在一般標籤裡會把整個視窗撐寬，改選短的也不會縮回來。"""
+    gui.ctx.catalog.load("en")  # 英文名稱比較長
+    d = dialog_for(gui)
+    d.show()
+    width = d.width()
+    titles = [gui.ctx.command_title(cmd) for cmd in d.rows]
+    d.table.selectRow(titles.index(max(titles, key=len)))
+    d.layout().activate()
+    assert d.width() == width
+
+
+def test_the_shortcut_field_asks_in_the_interface_language(gui) -> None:
+    """Qt 每次重設這個欄位，都會換回自己的英文提示「Press shortcut」。"""
+    d = dialog_for(gui)
+    line = d.editor.findChild(QLineEdit)
+    asked = {line.placeholderText()}
+    for command_id in ("view.zoom_reset", "settings.keymap"):  # 有快捷鍵的、沒有快捷鍵的
+        select_command(d, command_id)
+        asked.add(line.placeholderText())
+    d.editor.setKeySequence(QKeySequence("Ctrl+Shift+9"))
+    d.editor.clear()
+    asked.add(line.placeholderText())
+    assert asked == {"按下快捷鍵…"}
+
+
+@pytest.mark.usefixtures("layout_font")
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_the_shortcut_prompt_is_readable_at_the_largest_font(gui, language) -> None:
+    gui.ctx.catalog.load(language)
+    gui.ctx.settings.set("appearance.font_size", 20)
+    d = dialog_for(gui)
+    d.show()
+    d.layout().activate()
+    line = d.editor.findChild(QLineEdit)
+    padding = line.sizeHint().width() - 17 * line.fontMetrics().horizontalAdvance("x")
+    needed = line.fontMetrics().horizontalAdvance(line.placeholderText()) + padding
+    assert line.width() >= needed
 
 
 def test_keymap_command_opens_the_dialog(gui) -> None:

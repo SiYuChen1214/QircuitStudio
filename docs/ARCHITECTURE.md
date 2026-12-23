@@ -874,6 +874,7 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 ## 9c. 介面語言（階段 6b）
 
 - **介面語言**（階段 6b）：字串表是 `app/i18n/<語言代碼>.json`（`zh_TW`、`en`），`Catalog.load(language)` 載入；`available_languages()` 列出有檔案的語言，設定 `ui.language` 的選項與它一致。語言在啟動時依設定決定（`load_user_data`），所以改語言要重新啟動（不做即時切換：每個控制項都要支援重新翻譯，風險大，而且會出現一半中文一半英文的畫面）。**新增介面文字時每個語言檔都要加**，`tests/app/test_i18n_complete.py` 檢查鍵一致、`{參數}` 一致、英文檔沒有中文；`tests/gui/test_english_ui.py` 用英文啟動掃過所有面板與對話框。外掛用 `add_strings` 加的字串在換語言時保留。
+- **Qt 內建的文字**（是／否、確定／取消、輸入框的右鍵選單、選色視窗）不在字串表裡。`gui/qt_language.py` 在啟動的前半段載入 Qt 附的 `qtbase_<語言>.qm`；沒有載入時不會有錯誤，只是一律顯示英文。新增介面語言時也要有對應的檔案，`tests/gui/test_qt_language.py` 會檢查，打包版由冒煙測試確認。
 
 - **說明文字的多語言**（階段 6b 第 2 批）：程式產生的文字（錯誤訊息、提醒、匯出欄位名稱、圖表標籤、產生的程式碼註解）用 `core/messages`：`lmsg("<模組>.<編號>", 參數=…)`，文字在 `core/messages/<語言>.json`。為什麼不放進介面字串表：core 不能依賴 app，這些文字又常在沒有 `ctx` 的地方產生（核心函式丟的 `ValueError`、背景行程）。語言是整個行程共用的（`set_language`），由 `load_user_data` 設定並寫進環境變數 `QCS_LANGUAGE`（工作行程用 spawn，沒有共用記憶體）。**要在函式裡呼叫、不要在模組載入時呼叫**（那時語言還沒設定）；需要延後翻譯的常數（`Registry` 的種類名稱、樣式片段的範例內容）存成鍵或函式。文字內容要和原本的中文完全相同（現有測試用中文訊息比對），英文檔另外翻。
 
@@ -930,7 +931,7 @@ QircuitStudio/
 │  └─ gui/                       # PySide6 + QtAds
 │     ├─ app.py、early.py、main_window.py、motion.py、splash.py、title_bar.py
 │     ├─ ribbon_layout.py、autosave.py、restart.py、workspaces.py、single_instance.py
-│     ├─ app_events.py（全域事件）、garbage.py（循環垃圾回收）
+│     ├─ app_events.py（全域事件）、garbage.py（循環垃圾回收）、qt_language.py（Qt 內建文字的翻譯）
 │     ├─ docking/                #   host.py、splitter_glide.py（QtAds 包裝）
 │     ├─ canvas/                 #   scene.py、view.py、animation.py、snap_glide.py
 │     ├─ commands/               #   actions.py、palette.py

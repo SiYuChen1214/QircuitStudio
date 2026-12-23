@@ -41,6 +41,7 @@ from qcs.app.style.tokens import build_tokens
 from qcs.core.messages import lmsg
 from qcs.gui import garbage
 from qcs.gui.app_icon import app_icon, set_windows_app_id
+from qcs.gui.qt_language import translate_qt
 from qcs.gui.single_instance import SingleInstance, bring_to_front
 from qcs.gui.splash import Splash, draw_splash
 from qcs.gui.startup import AerLoader, load_qiskit
@@ -318,12 +319,14 @@ def begin(argv: list[str] | None = None) -> EarlyStart | None:
         QGuiApplication.queryKeyboardModifiers() & Qt.KeyboardModifier.ShiftModifier
     )
 
+    values = _read_values(paths.settings_file)
+    language = values.get("ui.language", DEFAULT_LANGUAGE)
+    catalog = Catalog(language if isinstance(language, str) else DEFAULT_LANGUAGE)
+    translate_qt(app, catalog.language)  # 這麼早：匯入套件失敗時跳出的對話框也要是介面的語言
+
     # 啟動畫面：失敗（沒有螢幕、字型怪怪的…）不能擋住啟動，之後 run() 會用完整的主題引擎重畫一張
     try:
-        values = _read_values(paths.settings_file)
         early.splash_screen = last_window_screen(paths)
-        language = values.get("ui.language", DEFAULT_LANGUAGE)
-        catalog = Catalog(language if isinstance(language, str) else DEFAULT_LANGUAGE)
         splash = draw_splash(
             splash_tokens(paths, values),
             catalog.tr("app.name"),

@@ -9,7 +9,7 @@
 - **負號畫成 −（U+2212）**：和加號一樣寬。鍵盤上的 - 比較窄，複數的實部會對不齊。只改畫面
   （繪製器做的），`item.text()` 和複製出去的仍是 -，貼進 Python 或試算表才讀得懂。
 - **欄寬跟著內容**：放得下就把多的寬度分給各欄。放不下時，名稱類的欄位（NAME）先縮短成「命令名…」，
-  停著看得到全文；縮到一半還不夠才左右捲動（右緣淡出提示）。數字不會被截成「0.7071…」。
+  停著看得到全文；縮到最短還不夠，其餘的才左右捲動（右緣淡出提示）。數字不會被截成「0.7071…」。
 """
 
 from __future__ import annotations
@@ -46,7 +46,8 @@ _ALIGN = {
 
 
 CELL_GAP = 3  # 格子裡的按鈕離上下分隔線多遠
-NAME_MIN_SHARE = 0.5  # 名稱最多縮到原本的幾成；再短就認不出是哪一個了
+# 名稱最短縮到原本的一半，再短就認不出是哪一個。特別長的名稱縮到 12 個字寬也認得出來
+NAME_MIN_SHARE, NAME_MIN_EM = 0.5, 12
 
 
 def _figures() -> QFont:
@@ -190,13 +191,13 @@ class DataTable(QTableWidget):
         spare = self.viewport().width() - sum(self._natural.values())
         if spare < 0:
             takers = [c for c in self._natural if self._kinds[c] == NAME]
-            if -spare > sum(int(self._natural[c] * (1 - NAME_MIN_SHARE)) for c in takers):
-                spare = 0  # 縮了還是放不下：保持完整，左右捲動
         share, extra = divmod(spare, max(len(takers), 1))
         gain = {c: share + (i < extra) for i, c in enumerate(takers)}
+        longest = NAME_MIN_EM * self.fontInfo().pixelSize()
         header = self.horizontalHeader()
         for c, width in self._natural.items():
-            header.resizeSection(c, width + gain.get(c, 0))
+            shortest = min(round(width * NAME_MIN_SHARE), longest)  # 還放不下的部分左右捲動
+            header.resizeSection(c, max(width + gain.get(c, 0), shortest))
 
     # ── 高度 ───────────────────────────────────────────
     def height_for(self, rows: int) -> int:

@@ -703,6 +703,7 @@
   "keymap.title": "Keyboard shortcuts",
   "keymap.search": "Search commands or keys…",
   "keymap.pick": "Select a command first",
+  "keymap.press": "Press keys…",
   "keymap.col.command": "Command",
   "keymap.col.category": "Category",
   "keymap.col.keys": "Shortcut",

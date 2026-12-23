@@ -129,12 +129,13 @@ def test_a_narrow_table_scrolls_instead_of_cutting_numbers(table) -> None:
 
 
 LONG_NAME = "Command with a rather long name"
+COLUMNS = [("Command", NAME), ("Keys", TEXT), ("Default", TEXT)]
 COMMANDS = [(LONG_NAME, "Ctrl+Shift+F5", "F5"), ("Undo", "Ctrl+Z", "Ctrl+Z")]
 
 
-def natural_widths(t: DataTable) -> list[int]:
-    """每一欄剛好放得下內容的寬度：窄到要捲動時就是這個寬度。"""
-    show(t, 60)
+def natural_widths(table, columns, rows) -> list[int]:
+    """每一欄剛好放得下內容的寬度：不能縮短的欄（TEXT）窄到要捲動時，就是這個寬度。"""
+    t = show(table([(label, TEXT) for label, _kind in columns], rows), 60)
     return [t.columnWidth(c) for c in range(t.columnCount())]
 
 
@@ -151,8 +152,8 @@ def hover(qtbot, t: DataTable, row: int, column: int) -> str:
 
 def test_a_name_gives_way_before_other_columns_leave_the_screen(table, qtbot) -> None:
     """命令名稱很長時，右邊的快捷鍵仍然要看得到；名稱縮成「…」，停著看得到全文。"""
-    t = table([("Command", NAME), ("Keys", TEXT), ("Default", TEXT)], COMMANDS)
-    name, *others = natural_widths(t)
+    name, *others = natural_widths(table, COLUMNS, COMMANDS)
+    t = show(table(COLUMNS, COMMANDS), 600)
     frame = t.width() - t.viewport().width()
     show(t, frame + sum(others) + round(name * 0.7))
     assert t.horizontalScrollBar().maximum() == 0
@@ -163,22 +164,41 @@ def test_a_name_gives_way_before_other_columns_leave_the_screen(table, qtbot) ->
 
 
 def test_a_name_is_never_squeezed_to_a_few_letters(table) -> None:
-    t = table([("Command", NAME), ("Keys", TEXT), ("Default", TEXT)], COMMANDS)
-    name, *others = natural_widths(t)
+    """縮到一半還放不下就停在一半，其餘的左右捲動。以前這時會整個放棄縮短，右邊的欄反而離得更遠。"""
+    name, *others = natural_widths(table, COLUMNS, COMMANDS)
+    t = show(table(COLUMNS, COMMANDS), 600)
     frame = t.width() - t.viewport().width()
     show(t, frame + sum(others) + round(name * 0.3))
     assert t.horizontalScrollBar().maximum() > 0
-    assert [t.columnWidth(c) for c in range(3)] == [name, *others]
+    assert [t.columnWidth(1), t.columnWidth(2)] == others
+    assert t.columnWidth(0) == pytest.approx(name / 2, abs=1)
 
 
+def test_one_very_long_name_does_not_claim_half_the_table(table) -> None:
+    """一個特別長的名稱，一半也還是很長。縮到約 12 個字寬就認得出來，寬度留給別的欄。"""
+    rows = [(f"{LONG_NAME}, {LONG_NAME}, {LONG_NAME}", "Ctrl+Shift+F5", "F5"), *COMMANDS]
+    _name, *others = natural_widths(table, COLUMNS, rows)
+    t = show(table(COLUMNS, rows), 600)
+    frame, em = t.width() - t.viewport().width(), t.fontInfo().pixelSize()
+    show(t, frame + sum(others) + 13 * em)
+    assert t.horizontalScrollBar().maximum() == 0
+    assert [t.columnWidth(1), t.columnWidth(2)] == others
+
+
+@pytest.mark.parametrize(("size", "visible"), [(14, 4), (20, 3)])
 @pytest.mark.parametrize("language", ["zh_TW", "en"])
-def test_every_shortcut_column_is_visible_in_the_default_dialog(themed, qtbot, language) -> None:
+def test_the_shortcut_column_is_visible_in_the_default_dialog(
+    themed, qtbot, language, size, visible
+) -> None:
+    """最大字級時只有最後的「預設」欄可以要捲動才看得完；目前的快捷鍵一定要看得到。"""
     themed.ctx.catalog.load(language)
+    themed.ctx.settings.set("appearance.font_size", size)
     dialog = KeymapDialog(themed.ctx)
     qtbot.addWidget(dialog)
     dialog.show()
     QApplication.processEvents()
-    assert dialog.table.horizontalScrollBar().maximum() == 0
+    table = dialog.table
+    assert sum(table.columnWidth(c) for c in range(visible)) <= table.viewport().width()
 
 
 def test_spare_width_is_shared_by_all_columns(table) -> None:

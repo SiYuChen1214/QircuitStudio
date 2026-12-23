@@ -22,6 +22,7 @@ from qcs.core.messages import lmsg
 from qcs.gui.dialogs import release_when_closed
 from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets.data_table import NAME, TEXT, DataTable
+from qcs.gui.widgets.elided_label import ElidedLabel
 
 
 class KeymapDialog(MotionDialog):
@@ -53,8 +54,11 @@ class KeymapDialog(MotionDialog):
         self.table.currentCellChanged.connect(lambda *_: self._on_select())
         layout.addWidget(self.table, 1)
 
+        # 自己一行、放不下就縮略：命令名稱長短差很多，和按鈕擠同一行會把整個視窗撐寬
+        self.target = ElidedLabel(ctx.tr("keymap.pick"))
+        layout.addWidget(self.target)
+
         edit_row = QHBoxLayout()
-        self.target = QLabel(ctx.tr("keymap.pick"))
         self.editor = QKeySequenceEdit()
         self.editor.setObjectName("KeymapEditor")
         self.editor.setMaximumSequenceLength(2)  # 最多兩段，例如 Ctrl+K, Ctrl+S
@@ -62,11 +66,16 @@ class KeymapDialog(MotionDialog):
         self.apply_button = self._button("keymap.apply", self.apply_edit, "KeymapApply")
         self.clear_button = self._button("keymap.clear", self.clear_keys, "KeymapClear")
         self.reset_button = self._button("keymap.reset", self.reset_selected, "KeymapReset")
-        edit_row.addWidget(self.target, 1)
-        edit_row.addWidget(self.editor)
+        edit_row.addWidget(self.editor, 1)
         for b in (self.apply_button, self.clear_button, self.reset_button):
             edit_row.addWidget(b)
         layout.addLayout(edit_row)
+        line = self.editor.findChild(QLineEdit)
+        line.ensurePolished()  # 套上樣式表之後，字級與留白才是真的
+        metrics = line.fontMetrics()
+        padding = line.minimumSizeHint().width() - metrics.maxWidth()
+        prompt = metrics.horizontalAdvance(ctx.tr("keymap.press"))
+        self.editor.setMinimumWidth(prompt + padding)  # 大字級時按鈕很寬，提示仍要看得完
 
         bottom = QHBoxLayout()
         self.message = QLabel("")
@@ -78,6 +87,8 @@ class KeymapDialog(MotionDialog):
         bottom.addWidget(self.reset_all_button)
         layout.addLayout(bottom)
         self.editor.keySequenceChanged.connect(self._preview_conflicts)
+        self.editor.keySequenceChanged.connect(self._show_prompt)
+        self.editor.editingFinished.connect(self._show_prompt)
         self.rows: list[Command] = []
         self.fill()
 
@@ -141,7 +152,12 @@ class KeymapDialog(MotionDialog):
         self.editor.blockSignals(True)
         self.editor.setKeySequence(QKeySequence(keys[0]) if keys else QKeySequence())
         self.editor.blockSignals(False)
+        self._show_prompt()
         self.message.setText("")
+
+    def _show_prompt(self, *_args) -> None:
+        """Qt 每次重設欄位都會換回自己的提示，用詞和介面其他地方不同。"""
+        self.editor.findChild(QLineEdit).setPlaceholderText(self.ctx.tr("keymap.press"))
 
     # ── 衝突 ───────────────────────────────────────────
     def _typed(self) -> str:

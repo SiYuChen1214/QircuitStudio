@@ -703,6 +703,7 @@
   "keymap.title": "快捷鍵設定",
   "keymap.search": "搜尋命令或按鍵…",
   "keymap.pick": "請先選一個命令",
+  "keymap.press": "按下快捷鍵…",
   "keymap.col.command": "命令",
   "keymap.col.category": "分類",
   "keymap.col.keys": "快捷鍵",
