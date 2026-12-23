@@ -180,11 +180,11 @@ class App:
             after = self.cpu()
             quiet, before = (quiet + 1 if after - before < 0.15 else 0), after
 
-    def loaded(self) -> bool:
-        """正在大量計算：半秒內用掉 0.75 秒以上的處理器時間。"""
+    def loaded(self, enough: float = 0.75) -> bool:
+        """正在大量計算：半秒內用掉這麼多秒以上的處理器時間。"""
         before = self.cpu()
         time.sleep(0.5)
-        return self.cpu() - before > 0.75
+        return self.cpu() - before > enough
 
     def shot(self, name: str) -> None:
         time.sleep(0.1)
@@ -432,7 +432,7 @@ def close_mitigating(app: App) -> None:
 
 
 def close_now(app: App, panel: Panel) -> None:
-    app.data["按關閉時還在算"] = app.loaded()
+    app.data["按關閉時還在算"] = app.loaded(0.3)  # 緩解只用一個核心
     app.data["按關閉時的工作行程數"] = len(app.children())
     app.shot("5-before-close")
     panel.probe.stopped = True
@@ -460,7 +460,8 @@ def operate(name: str, out: Path, program: Path, command: list[str]) -> None:
     shutil.copy(Path(__file__).with_name(f"{sample}.qcs"), plain)
     settings = {"ui.language": "zh_TW", "ui.mode": "research", "window.start_filled": False}
     settings |= extra
-    (program / "data").mkdir(exist_ok=True)
+    shutil.rmtree(program / "data", ignore_errors=True)  # 不要留下前一項的版面
+    (program / "data").mkdir()
     (program / "data" / "settings.json").write_text(
         json.dumps({"format_version": 1, "values": settings}), encoding="utf-8"
     )
