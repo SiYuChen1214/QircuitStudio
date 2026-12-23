@@ -14,7 +14,8 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication, QEvent, QStandardPaths
+from PySide6.QtGui import QFontDatabase
 
 from qcs.app.context import AppContext
 from qcs.app.paths import AppPaths
@@ -143,6 +144,25 @@ def make_gui(
 @pytest.fixture
 def gui(qapp, qtbot, paths) -> Gui:
     return make_gui(qapp, qtbot, paths)
+
+
+@pytest.fixture(scope="module")
+def layout_font(qapp) -> Iterator[None]:
+    """Windows 的離屏 Qt 有時一個字型都沒有，連英文字母也用全形方塊量寬。
+    量寬度的測試用這個 fixture 借用系統字型，不能靠放寬尺寸或略過測試來掩蓋溢位。
+    """
+    if QFontDatabase.families():
+        yield
+        return
+    for name in ("NotoSansTC-VF.ttf", "IBMPlexSansTC-Regular.ttf", "msjh.ttc", "segoeui.ttf"):
+        path = QStandardPaths.locate(QStandardPaths.StandardLocation.FontsLocation, name)
+        if path and (font_id := QFontDatabase.addApplicationFont(path)) >= 0:
+            try:
+                yield
+            finally:
+                QFontDatabase.removeApplicationFont(font_id)
+            return
+    pytest.fail("Qt 找不到可用字型，無法測量停靠區寬度")
 
 
 class Themed(NamedTuple):

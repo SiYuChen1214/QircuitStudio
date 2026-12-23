@@ -56,6 +56,7 @@ from qcs.gui.metrics import TRANSPILE_LEFT_WIDTH, space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card
+from qcs.gui.widgets.column_scroll import ColumnScroll
 from qcs.gui.widgets.controls import SegmentedControl
 
 _JOBS: set[QThread] = set()
@@ -148,15 +149,7 @@ class TranspilePanel(QWidget):
         left_box = QWidget()
         left, right = QVBoxLayout(left_box), QVBoxLayout()
         left.setContentsMargins(0, 0, space(self.ctx, 2), 0)
-        left_scroll = QScrollArea()
-        left_scroll.setObjectName("TranspileOptionsScroll")
-        left_scroll.setWidgetResizable(True)
-        left_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        left_scroll.setWidget(left_box)
-        left_scroll.viewport().setAutoFillBackground(False)
-        left_box.setAutoFillBackground(False)
-        left_scroll.setFixedWidth(TRANSPILE_LEFT_WIDTH)
+        left_scroll = ColumnScroll(left_box, "TranspileOptionsScroll", width=TRANSPILE_LEFT_WIDTH)
         columns.addWidget(left_scroll, 0)
         columns.addLayout(right, 1)
 

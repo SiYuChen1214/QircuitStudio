@@ -846,7 +846,7 @@
   "inspector.measure.target": "Write to classical bit c",
   "inspector.count.mcx": "Number of controls",
   "inspector.count.barrier": "Number of qubits covered",
-  "inspector.cond.enable": "Add a condition (if)",
+  "inspector.cond.enable": "Add condition (if)",
   "inspector.cond.bit": "Classical bit c",
   "inspector.cond.value": "Equals",
   "results.state_unavailable.measure": "The circuit measures mid-way, so the state is no longer a single pure state and the exact state vector is not shown (measurements at the very end do not matter).",

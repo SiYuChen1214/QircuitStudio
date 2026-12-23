@@ -620,6 +620,9 @@ _MIN_FONT_SCALE = 0.62  # 欄位太窄時字最多縮到這個比例；再窄就
 _MIN_LABEL_SIDE_PT = 62.0  # 球所在的格子比這個小，球上的標籤就收起來
 _MIN_SPHERE_PT = 74.0  # 球的高度比這個小就收起底下的數值，把空間讓給球
 _H_PAD_PT = 10.0
+_STACK_GAIN = 1.25  # 排成好幾列，球要大過這個倍數才值得：一橫排最好比較
+_READABLE_COL_PT = 80.0  # 一橫排時每欄比這個窄，名稱與 |r| 就得縮小或收起來：球只要變大一點就值得換
+BLOCH_NAME_SEPARATOR = " · "  # 球名的兩個部分（作用前 · q[0]）；欄位太窄時從這裡分成兩行
 
 BLOCH_TEXT = {
     "qubit": "q[{k}]",
@@ -650,12 +653,22 @@ class _Sphere:
     phi: Any
     depth: list[tuple[Any, np.ndarray, tuple[float, float]]] = field(default_factory=list)
     arrow: Any = None  # 布洛赫向量的箭頭（向量長度 0 時沒有）；原地更新時換掉它
+    full_name: str = ""  # 完整的名稱；name 上顯示的可能分行或截短過
 
 
 def _text_width_pt(text: str, size: float, weight: int = 400) -> float:
-    """估計一段文字的寬度（點）。中日韓字全形，其他約 0.58 個字高；越粗越寬一點。"""
-    wide = sum(1.0 if ord(c) >= 0x2E80 else 0.58 for c in text)
+    """估計一段文字最寬那一行的寬度（點）。中日韓字全形，其他約 0.58 個字高；越粗越寬一點。"""
+    wide = max(sum(1.0 if ord(c) >= 0x2E80 else 0.58 for c in line) for line in text.split("\n"))
     return wide * size * (1.08 if weight >= 600 else 1.04 if weight >= 500 else 1.0)
+
+
+def _shorten(line: str, size: float, weight: int, width: float) -> str:
+    """放不下就從尾端截短，補上「…」。"""
+    if _text_width_pt(line, size, weight) <= width:
+        return line
+    while len(line) > 1 and _text_width_pt(line + "…", size, weight) > width:
+        line = line[:-1]
+    return line + "…"
 
 
 def _polyline_segments(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -741,23 +754,46 @@ def bloch_roll(fig: Figure) -> float:
     return 0.0
 
 
+def name_bloch_spheres(fig: Figure, names: Sequence[str]) -> None:
+    """換掉球的名稱（預設是 q[k]）。之後要呼叫 bloch_relayout。"""
+    for sphere, name in zip(fig._qcs_bloch, names, strict=True):
+        sphere.full_name = name
+
+
+def _bloch_grid(w: float, h: float, n: int) -> tuple[int, int]:
+    """n 顆球要排成（幾列, 幾欄）：選球最大的排法。
+
+    只看圖的大小，不看文字：逐步播放時角度的字數一直變，排法不能跟著換來換去。"""
+
+    def side(rows: int) -> float:  # 扣掉名稱與 |r| 各一行
+        return min(w / math.ceil(n / rows), h / rows - 2 * (_EDGE_PT + _HEADER_LINE_PT))
+
+    best = max(range(1, n + 1), key=side)
+    gain = _STACK_GAIN if w / n >= _READABLE_COL_PT else 1.0
+    rows = best if side(best) > gain * side(1) else 1
+    return rows, math.ceil(n / rows)
+
+
 def bloch_relayout(fig: Figure) -> None:
     """依圖「現在」的大小重新排版：上方名稱與 |r|、中間是球、下方 θ φ。
 
-    圖的大小改變（視窗縮放）時要再呼叫一次。空間不夠時依序退讓，文字絕不會超出自己那一欄：
-    一行放不下就分成兩行或三行；還不夠就把字縮小（最多縮到六成）；再窄就收起 |r| 與下方數值，
-    只留名稱；球太小也會收起下方數值，把空間讓給球。
+    圖的大小改變（視窗縮放）時要再呼叫一次。平常排成一橫排；圖又窄又高時改成好幾列，球才夠大。
+    空間不夠時依序退讓，文字絕不會超出自己那一格：一行放不下就分成兩行或三行；還不夠就把字縮小
+    （最多縮到六成）；再窄就收起 |r| 與下方數值，只留名稱（分成兩行、縮小、最後截短）；
+    球太小也會收起下方數值，把空間讓給球。
     """
     spheres: list[_Sphere] | None = getattr(fig, "_qcs_bloch", None)
     if not spheres:
         return
     opts: BlochOptions = fig._qcs_bloch_options
     w, h = (v * 72.0 for v in fig.get_size_inches())
-    n = len(spheres)
-    col = w / n
+    title_pt = _TITLE_PT if fig._suptitle is not None else 0.0
+    rows, cols = _bloch_grid(w, h - title_pt, len(spheres))
+    col, cell_h = w / cols, (h - title_pt) / rows
     pad = max(2.0, min(_H_PAD_PT, col * 0.06))
     avail = col - 2 * pad
-    title_pt = _TITLE_PT if fig._suptitle is not None else 0.0
+    for s in spheres:
+        s.name.set_text(s.full_name)
 
     # 字縮多少才放得下這一欄裡最寬的那段文字
     base = {"name": (11.0, BLOCH_NAME_WEIGHT), "radius": (10.0, BLOCH_TEXT_WEIGHT),
@@ -769,24 +805,34 @@ def bloch_relayout(fig: Figure) -> None:
     )
     scale = min(1.0, avail / widest) if widest > 0 else 1.0
     compact = scale >= _MIN_FONT_SCALE  # 縮到六成還放得下，就全部留著；否則只留名稱
-    scale = max(scale, _MIN_FONT_SCALE) if compact else 1.0
+    if not compact:
+        for s in spheres:
+            s.name.set_text(s.full_name.replace(BLOCH_NAME_SEPARATOR, "\n", 1))
+        widest = max(_text_width_pt(s.name.get_text(), *base["name"]) for s in spheres)
+        scale = min(1.0, avail / widest)
+    scale = max(scale, _MIN_FONT_SCALE)
 
     def size_of(key: str) -> float:
-        return base[key][0] * (scale if key != "name" or compact else 1.0)
+        return base[key][0] * scale
 
     for s in spheres:
         for key in base:
             getattr(s, key).set_fontsize(size_of(key))
         s.radius.set_visible(compact)
+        if not compact:
+            lines = s.name.get_text().split("\n")
+            name_font = size_of("name"), base["name"][1]
+            s.name.set_text("\n".join(_shorten(line, *name_font, avail) for line in lines))
 
     # 上方：名稱靠左、|r| 靠右；一行放不下就疊成兩行
     def width(s: _Sphere, key: str) -> float:
         return _text_width_pt(getattr(s, key).get_text(), size_of(key), base[key][1])
 
-    head_one_line = (not compact) or all(
-        width(s, "name") + width(s, "radius") + 14 <= avail for s in spheres
-    )
-    header_lines = 1 if head_one_line else 2
+    if compact:
+        one_line = all(width(s, "name") + width(s, "radius") + 14 <= avail for s in spheres)
+    else:
+        one_line = not any("\n" in s.name.get_text() for s in spheres)
+    header_lines = 1 if one_line else 2
     header_h = _EDGE_PT + header_lines * _HEADER_LINE_PT
 
     # 下方：只放 θ、φ（純度與完整向量在滑鼠懸停的卡片裡，平常不重複）。一行放不下就上下疊兩行
@@ -797,9 +843,9 @@ def bloch_relayout(fig: Figure) -> None:
     show_values = opts.values and compact
     lines = footer_lines() if show_values else 0
     footer_h = _EDGE_PT + (lines * _FOOTER_LINE_PT if lines else 0.0)
-    if show_values and h - title_pt - header_h - footer_h < _MIN_SPHERE_PT:
+    if show_values and cell_h - header_h - footer_h < _MIN_SPHERE_PT:
         show_values, lines, footer_h = False, 0, _EDGE_PT  # 球會太小：收起數值，把空間讓給球
-    sphere_h = max(h - title_pt - header_h - footer_h, 1.0)
+    sphere_h = max(cell_h - header_h - footer_h, 1.0)
     # 球小到標籤（|0⟩、|1⟩、x、y）會互相壓到，就把球上的標籤也收起來，只留球的幾何
     labels_fit = min(col, sphere_h) >= _MIN_LABEL_SIDE_PT
     for s in spheres:
@@ -813,9 +859,9 @@ def bloch_relayout(fig: Figure) -> None:
         return y / h
 
     for k, s in enumerate(spheres):
-        x0 = k * col
-        s.ax.set_position([fx(x0), fy(footer_h), fx(col), fy(sphere_h)])
-        top = h - title_pt - _EDGE_PT
+        x0, y0 = (k % cols) * col, (rows - 1 - k // cols) * cell_h  # 這一格的左下角
+        s.ax.set_position([fx(x0), fy(y0 + footer_h), fx(col), fy(sphere_h)])
+        top = y0 + cell_h - _EDGE_PT
         s.name.set_position((fx(x0 + pad), fy(top)))
         s.name.set_ha("left")
         s.name.set_va("top")
@@ -832,7 +878,7 @@ def bloch_relayout(fig: Figure) -> None:
         if not show_values:
             continue
         left, right, center = x0 + pad, x0 + col - pad, x0 + col / 2
-        row = [_EDGE_PT + i * _FOOTER_LINE_PT for i in range(2)]  # 由下往上的兩條行基線
+        row = [y0 + _EDGE_PT + i * _FOOTER_LINE_PT for i in range(2)]  # 由下往上的兩條行基線
         if lines == 1:
             placed = [(s.theta, left, "left", row[0]), (s.phi, right, "right", row[0])]
         else:
@@ -1130,6 +1176,7 @@ def bloch_figure(
                     phi=label(text["phi"].format(v=fmt_angle(info.phi_deg)), 10, muted),
                     depth=depth,
                     arrow=arrow,
+                    full_name=text["qubit"].format(k=k),
                 )
             )
         if not shown:  # 沒有任何量子位元（不應該發生）：留一張空圖

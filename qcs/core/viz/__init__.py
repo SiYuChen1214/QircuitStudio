@@ -1,5 +1,6 @@
 from qcs.core.viz.figures import (
     BLOCH_DEFAULT_VIEW,
+    BLOCH_NAME_SEPARATOR,
     BLOCH_ZOOM_RANGE,
     BlochOptions,
     apply_depth_cue,
@@ -12,6 +13,7 @@ from qcs.core.viz.figures import (
     histogram_dots_figure,
     histogram_figure,
     mpl_rc,
+    name_bloch_spheres,
     phase_base,
     phase_color,
     save_figure,
@@ -35,6 +37,7 @@ from qcs.core.viz.quantum_plots import (
 
 __all__ = [
     "BLOCH_DEFAULT_VIEW",
+    "BLOCH_NAME_SEPARATOR",
     "BLOCH_ZOOM_RANGE",
     "BlochOptions",
     "apply_depth_cue",
@@ -52,6 +55,7 @@ __all__ = [
     "ket_latex",
     "matrix_latex",
     "mpl_rc",
+    "name_bloch_spheres",
     "paulivec_figure",
     "phase_base",
     "phase_color",

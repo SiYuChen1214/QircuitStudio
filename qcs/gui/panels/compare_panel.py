@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QScrollArea,
     QStackedLayout,
     QTableWidget,
     QTableWidgetItem,
@@ -44,6 +43,7 @@ from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.noise_panel import FakeBackendDialog
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card, EmptyState
+from qcs.gui.widgets.column_scroll import ColumnScroll
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.result_status import set_stale_opacity
@@ -166,14 +166,7 @@ class ComparePanel(QWidget):
         self.entries_layout.setContentsMargins(0, 0, 0, 0)
         self.entries_layout.setSpacing(space(self.ctx, 1))
         self.entry_boxes: dict[str, QCheckBox] = {}
-        scroll = QScrollArea()
-        scroll.setObjectName("CompareEntriesScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(self.entries_box)
-        scroll.viewport().setAutoFillBackground(False)
-        self.entries_box.setAutoFillBackground(False)
+        scroll = ColumnScroll(self.entries_box, "CompareEntriesScroll")
         scroll.setMinimumHeight(COMPARE_LIST_MIN_HEIGHT)
         left.addWidget(scroll, 1)
         self.entries_fade = ScrollFade(scroll, ctx)  # 下面還有內容時，底緣淡出提示
