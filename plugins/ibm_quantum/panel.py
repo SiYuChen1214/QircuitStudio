@@ -16,19 +16,15 @@ from typing import Any
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -38,6 +34,7 @@ from qcs.app.secrets import scrub
 from qcs.core.viz.figures import histogram_figure
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets import hold_confirm
+from qcs.gui.widgets.data_table import NUMBER, TEXT, DataTable
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.scroll_fade import ScrollFade
 
@@ -198,15 +195,9 @@ class IBMPanel(QWidget):
 
         # ── 工作 ──
         col.addWidget(self._heading("heading.jobs"))
-        self.table = QTableWidget(0, 5)
-        self.table.setObjectName("IbmJobs")
-        self.table.setHorizontalHeaderLabels(
-            [tr(f"col.{c}") for c in ("time", "backend", "shots", "status", "depth")]
-        )
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        kinds = {"time": TEXT, "backend": TEXT, "shots": NUMBER, "status": TEXT, "depth": NUMBER}
+        columns = [(tr(f"col.{name}"), kind) for name, kind in kinds.items()]
+        self.table = DataTable(ctx, "IbmJobs", columns)
         self.table.setMinimumHeight(140)
         self.table.itemSelectionChanged.connect(self._selected)
         col.addWidget(self.table)
@@ -460,25 +451,21 @@ class IBMPanel(QWidget):
     # ── 工作表 ───────────────────────────────────────
     def _fill_table(self, select: str | None = None) -> None:
         jobs = list(reversed(self.store.jobs))  # 新的在上面
-        self.table.blockSignals(True)
-        self.table.setRowCount(len(jobs))
-        for row, job in enumerate(jobs):
-            stamp = time.strftime("%m-%d %H:%M", time.localtime(job.created))
-            cells = [
-                stamp,
-                job.backend + (" ·demo" if job.demo else ""),
-                str(job.shots),
-                self._t(f"status.{job.status}"),
-                f"{job.depth} / {job.two_qubit}",
-            ]
-            for c, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                item.setData(Qt.ItemDataRole.UserRole, job.job_id)
-                if job.error:
-                    item.setToolTip(job.error)
-                self.table.setItem(row, c, item)
-        self.table.blockSignals(False)
+        with self.table.filling():
+            self.table.setRowCount(len(jobs))
+            for row, job in enumerate(jobs):
+                cells = [
+                    time.strftime("%m-%d %H:%M", time.localtime(job.created)),
+                    job.backend + (" ·demo" if job.demo else ""),
+                    str(job.shots),
+                    self._t(f"status.{job.status}"),
+                    f"{job.depth} / {job.two_qubit}",
+                ]
+                for c, text in enumerate(cells):
+                    item = self.table.put(row, c, text)
+                    item.setData(Qt.ItemDataRole.UserRole, job.job_id)
+                    if job.error:
+                        item.setToolTip(job.error)
         if select is not None:
             for row in range(self.table.rowCount()):
                 if self.table.item(row, 0).data(Qt.ItemDataRole.UserRole) == select:

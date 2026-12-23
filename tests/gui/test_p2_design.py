@@ -562,3 +562,23 @@ def test_pressed_effect_is_centered_in_device_independent_coordinates(themed, qt
     motion.jump(scale=1.0)
     motion.finish()
     assert button.graphicsEffect() is None
+
+
+@pytest.mark.usefixtures("layout_font")
+def test_a_squeezable_segment_gives_up_padding_but_never_its_text(themed, qtbot) -> None:
+    labels = ["Metrics", "Prob", "Phase", "Entangle", "Checks", "Optimize"]
+    options = [(label, label) for label in labels]
+    fixed = SegmentedControl(options, "Prob")
+    control = SegmentedControl(options, "Prob", squeeze=True)
+    for widget in (fixed, control):
+        qtbot.addWidget(widget)
+        widget.show()
+    assert control.sizeHint() == fixed.sizeHint()  # 空間夠的時候兩種一樣
+    assert fixed.minimumSizeHint() == fixed.sizeHint()
+    narrow = control.minimumSizeHint().width()
+    assert narrow < control.sizeHint().width()
+    control.resize(narrow, control.height())
+    QApplication.processEvents()
+    for button in control.findChildren(QPushButton):
+        text = button.fontMetrics().horizontalAdvance(button.text())
+        assert button.width() >= text + 8, button.text()

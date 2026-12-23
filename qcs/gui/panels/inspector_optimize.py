@@ -5,15 +5,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -22,6 +17,7 @@ from qcs.app.context import AppContext
 from qcs.app.step_inspector import StepInspector
 from qcs.core.inspector import optimize
 from qcs.gui.metrics import space
+from qcs.gui.widgets.data_table import TEXT, DataTable
 
 
 class OptimizePage(QWidget):
@@ -38,29 +34,17 @@ class OptimizePage(QWidget):
         self.note.setProperty("qcsRole", "muted")
         self.note.setWordWrap(True)
         v.addWidget(self.note)
-        self.table = QTableWidget(0, 3)
-        self.table.setObjectName("InspectHints")
-        self.table.setHorizontalHeaderLabels(
+        self.table = DataTable(
+            ctx,
+            "InspectHints",
             [
-                tr("inspect.optimize.col.kind"),
-                tr("inspect.optimize.col.what"),
-                tr("inspect.optimize.col.steps"),
-            ]
+                (tr("inspect.optimize.col.kind"), TEXT),
+                (tr("inspect.optimize.col.what"), TEXT),
+                (tr("inspect.optimize.col.steps"), TEXT),
+            ],
+            stretch=1,
         )
-        self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setShowGrid(False)
-        self.table.setWordWrap(False)
-        self.table.setTextElideMode(Qt.TextElideMode.ElideNone)
         self.table.setProperty("qcsRole", "inspect-table")
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        header.setMinimumSectionSize(64)
-        header.setStretchLastSection(True)
-        header.setHighlightSections(False)
-        self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.table.itemSelectionChanged.connect(self._selected)
         v.addWidget(self.table, 1)
         row = QHBoxLayout()
@@ -92,15 +76,14 @@ class OptimizePage(QWidget):
         hints = self.insp.hints()
         self._building = True
         try:
-            self.table.setRowCount(len(hints))
-            for row, hint in enumerate(hints):
-                kind = "cancel" if hint.kind == optimize.CANCEL else "merge"
-                steps = [self.insp.step_of_op_id(i) for i in hint.op_ids]
-                self.table.setItem(row, 0, QTableWidgetItem(tr(f"inspect.optimize.kind.{kind}")))
-                self.table.setItem(row, 1, QTableWidgetItem(optimize.describe(hint, model)))
-                self.table.setItem(
-                    row, 2, QTableWidgetItem(tr("inspect.optimize.steps", a=steps[0], b=steps[1]))
-                )
+            with self.table.filling():
+                self.table.setRowCount(len(hints))
+                for row, hint in enumerate(hints):
+                    kind = "cancel" if hint.kind == optimize.CANCEL else "merge"
+                    a, b = (self.insp.step_of_op_id(i) for i in hint.op_ids)
+                    self.table.put(row, 0, tr(f"inspect.optimize.kind.{kind}"))
+                    self.table.put(row, 1, optimize.describe(hint, model))
+                    self.table.put(row, 2, tr("inspect.optimize.steps", a=a, b=b))
             selected = self.insp.selected_hint
             if selected is not None and selected < len(hints):
                 self.table.selectRow(selected)

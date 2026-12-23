@@ -66,7 +66,7 @@ def far_cx(gui) -> None:
 
 def table_numbers(panel) -> list[tuple[str, str, str]]:
     return [
-        tuple(panel.table.item(r, c).text() for c in range(3))
+        tuple(panel.table.item(r, c).text() for c in range(1, 4))
         for r in range(panel.table.rowCount())
     ]
 
@@ -100,7 +100,7 @@ def test_showing_the_panel_transpiles_the_current_circuit(gui, qtbot) -> None:
     )
     for lv, row in zip(expected.levels, rows[1:], strict=True):
         assert row == (str(lv.stats.depth), str(lv.stats.size), str(lv.stats.two_qubit))
-    assert [panel.table.item(r, 3).text() for r in range(1, 5)] == ["✓"] * 4
+    assert [panel.table.item(r, 4).text() for r in range(1, 5)] == ["✓"] * 4
     assert "q_0" in panel.text.toPlainText() and "Rz" in panel.text.toPlainText()  # 文字版電路圖
 
 
@@ -118,11 +118,11 @@ def test_a_line_device_adds_swaps_for_a_distant_cx(gui, qtbot) -> None:
     far_cx(gui)
     panel = panel_of(gui)
     settle(panel, qtbot)
-    free_two = int(panel.table.item(1, 2).text())
+    free_two = int(panel.table.item(1, 3).text())
     panel.topology_box.setCurrentIndex(panel.topology_box.findData("line"))
     settle(panel, qtbot)
-    assert int(panel.table.item(1, 2).text()) > free_two
-    assert panel.table.item(1, 3).text() == "✓"
+    assert int(panel.table.item(1, 3).text()) > free_two
+    assert panel.table.item(1, 4).text() == "✓"
 
 
 def test_selecting_a_row_shows_that_circuit_and_its_layout(gui, qtbot) -> None:
@@ -149,12 +149,12 @@ def test_editing_the_gate_list_switches_to_custom_and_unknown_gates_are_explaine
     panel.run()
     qtbot.waitUntil(lambda: not panel.running, timeout=30000)
     qtbot.waitUntil(lambda: "frobnicate" in panel.note.text(), timeout=5000)
-    assert panel._result is None and panel.table.item(1, 0).text() == ""
+    assert panel._result is None and panel.table.item(1, 1).text() == ""
     # 回到預設組：恢復
     panel.basis_box.setCurrentIndex(panel.basis_box.findData("ibm_cz"))
     settle(panel, qtbot)
     assert panel.gates_edit.text() == ", ".join(BASIS_PRESETS["ibm_cz"])
-    assert panel.table.item(1, 0).text() != ""
+    assert panel.table.item(1, 1).text() != ""
 
 
 def test_a_device_too_small_is_a_plain_note_not_an_error_dialog(gui, qtbot) -> None:
@@ -180,7 +180,7 @@ def test_fake_backend_fills_the_gates_and_coupling(gui, qtbot) -> None:
     assert panel.basis_box.currentData() == "custom" and "cx" in panel.gates_edit.text()
     settle(panel, qtbot)
     assert panel._result.device_qubits == 5 and panel._result.setup.label == "FakeManilaV2"
-    assert all(panel.table.item(r, 3).text() == "✓" for r in range(1, 5))
+    assert all(panel.table.item(r, 4).text() == "✓" for r in range(1, 5))
     assert "FakeManilaV2" in panel.topology_box.currentText()
 
 
@@ -235,7 +235,7 @@ def test_mid_circuit_measurement_explains_why_there_is_no_equivalence_check(gui,
     gui.ctx.document.execute(AddOperation("x", (1,), condition=(0, 1)))
     panel = panel_of(gui)
     settle(panel, qtbot)
-    assert panel.table.item(1, 3).text() == "—" and panel.note.text() != ""
+    assert panel.table.item(1, 4).text() == "—" and panel.note.text() != ""
 
 
 def test_a_stale_result_is_discarded_and_recomputed(gui, qtbot) -> None:
@@ -314,8 +314,8 @@ def test_first_open_shows_a_pending_placeholder_instead_of_a_blank_table(gui, qt
     panel = panel_of(gui)
     assert panel._result is None  # 剛開：要等 SHOW_DELAY_MS 才開始轉譯
     # 這幾秒表格不能是一整塊空白
-    assert panel.table.item(0, 0).text() == "…"
+    assert panel.table.item(0, 1).text() == "…"
     assert panel.detail.text() == gui.ctx.tr("transpile.running")
     settle(panel, qtbot)
-    assert panel.table.item(0, 0).text() not in ("", "…")
+    assert panel.table.item(0, 1).text() not in ("", "…")
     assert panel.detail.text() != gui.ctx.tr("transpile.running")

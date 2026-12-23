@@ -945,7 +945,7 @@ QircuitStudio/
 │     │                          #   template、matrix_gate、assign_qubits、ribbon_custom
 │     ├─ widgets/                #   ribbon、apple_slider、switch、hold_confirm、progress_ring、copy_feedback、
 │     │                          #   notch_slider、odometer、hue_orbit、step_track、scroll_fade、
-│     │                          #   view_glide、mpl_view、cards、controls 等
+│     │                          #   view_glide、mpl_view、cards、controls、data_table（所有表格）等
 │     └─ assets/                 #   qircuit.ico、qircuit.png（應用程式圖示；已進 git）
 ├─ plugins/                      # examples/（hello、gate_and_panel、quirk_export、basic_sampler）與 ibm_quantum/
 ├─ tests/                        # core、app、reference（和 Qiskit 原生比對）、acceptance（作業驗收）、gui（pytest-qt，offscreen），以及根目錄的架構／環境／打包測試

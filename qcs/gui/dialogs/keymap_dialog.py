@@ -6,14 +6,11 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QHBoxLayout,
-    QHeaderView,
     QKeySequenceEdit,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -24,6 +21,7 @@ from qcs.app.search import best_score
 from qcs.core.messages import lmsg
 from qcs.gui.dialogs import release_when_closed
 from qcs.gui.motion import MotionDialog
+from qcs.gui.widgets.data_table import NAME, TEXT, DataTable
 
 
 class KeymapDialog(MotionDialog):
@@ -41,24 +39,17 @@ class KeymapDialog(MotionDialog):
         self.search.textChanged.connect(self.fill)
         layout.addWidget(self.search)
 
-        self.table = QTableWidget(0, 4)
-        self.table.setObjectName("KeymapTable")
-        self.table.setHorizontalHeaderLabels(
+        self.table = DataTable(
+            ctx,
+            "KeymapTable",
             [
-                ctx.tr("keymap.col.command"),
-                ctx.tr("keymap.col.category"),
-                ctx.tr("keymap.col.keys"),
-                ctx.tr("keymap.col.default"),
-            ]
+                (ctx.tr("keymap.col.command"), NAME),
+                (ctx.tr("keymap.col.category"), TEXT),
+                (ctx.tr("keymap.col.keys"), TEXT),
+                (ctx.tr("keymap.col.default"), TEXT),
+            ],
+            stretch=0,
         )
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.verticalHeader().hide()
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for col in (1, 2, 3):
-            header.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.table.currentCellChanged.connect(lambda *_: self._on_select())
         layout.addWidget(self.table, 1)
 
@@ -115,22 +106,20 @@ class KeymapDialog(MotionDialog):
         commands.sort(key=lambda c: (ctx.tr(c.category), ctx.command_title(c)))
         conflicting = {cid for ids in keymap.conflicts().values() for cid in ids}
         self.rows = commands
-        self.table.setRowCount(len(commands))
-        for row, cmd in enumerate(commands):
-            keys = ", ".join(keymap.keys_for(cmd)) or "—"
-            default = ", ".join(cmd.default_keys) or "—"
-            if cmd.id in keymap.overrides:
-                keys += " " + ctx.tr("keymap.changed_mark")
-            for col, text in enumerate(
-                (ctx.command_title(cmd), ctx.tr(cmd.category), keys, default)
-            ):
-                item = QTableWidgetItem(text)
-                item.setData(Qt.ItemDataRole.UserRole, cmd.id)
-                if cmd.id in conflicting and col == 2:
-                    item.setText(f"⚠ {text}")
-                self.table.setItem(row, col, item)
-            if select == cmd.id:
-                self.table.selectRow(row)
+        with self.table.filling():
+            self.table.setRowCount(len(commands))
+            for row, cmd in enumerate(commands):
+                keys = ", ".join(keymap.keys_for(cmd)) or "—"
+                default = ", ".join(cmd.default_keys) or "—"
+                if cmd.id in keymap.overrides:
+                    keys += " " + ctx.tr("keymap.changed_mark")
+                if cmd.id in conflicting:
+                    keys = f"⚠ {keys}"
+                cells = (ctx.command_title(cmd), ctx.tr(cmd.category), keys, default)
+                for col, text in enumerate(cells):
+                    self.table.put(row, col, text).setData(Qt.ItemDataRole.UserRole, cmd.id)
+                if select == cmd.id:
+                    self.table.selectRow(row)
         if self.rows and self.table.currentRow() < 0:
             self.table.selectRow(0)
         self._on_select()

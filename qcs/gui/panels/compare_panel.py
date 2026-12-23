@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -19,8 +19,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QStackedLayout,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -45,6 +43,7 @@ from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.column_scroll import ColumnScroll
 from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.data_table import NAME, NUMBER, DataTable
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.result_status import set_stale_opacity
 from qcs.gui.widgets.scroll_fade import ScrollFade
@@ -219,21 +218,18 @@ class ComparePanel(QWidget):
         self.result_stack = v
         self.figure = FigureView()
         v.addWidget(self.figure)
-        self.table = QTableWidget(0, 5)
-        self.table.setObjectName("CompareTable")
-        self.table.setHorizontalHeaderLabels(
+        self.table = DataTable(
+            ctx,
+            "CompareTable",
             [
-                tr("compare.col.setting"),
-                tr("compare.col.fidelity"),
-                tr("compare.col.zz"),
-                tr("compare.col.xx"),
-                tr("compare.col.tvd"),
-            ]
+                (tr("compare.col.setting"), NAME),
+                (tr("compare.col.fidelity"), NUMBER),
+                (tr("compare.col.zz"), NUMBER),
+                (tr("compare.col.xx"), NUMBER),
+                (tr("compare.col.tvd"), NUMBER),
+            ],
         )
-        self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.table.horizontalHeader().setStretchLastSection(True)
         v.addWidget(self.table)
         self.stack.addWidget(self.empty)
         self.stack.addWidget(result_view)
@@ -522,20 +518,15 @@ class ComparePanel(QWidget):
         def parity(row, b) -> str:
             return f"{row.parity[b]:+.3f}" if b in row.parity else DASH
 
-        self.table.setRowCount(len(result.rows))
-        for r, row in enumerate(result.rows):
-            cells = (
-                row.label,
-                f"{row.fidelity:.4f}" if row.fidelity is not None else DASH,
-                parity(row, "Z"),
-                parity(row, "X"),
-                f"{row.tvd[basis]:.1%}" if basis in row.tvd else DASH,
-            )
-            for c, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                if c:
-                    item.setTextAlignment(
-                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-                    )
-                self.table.setItem(r, c, item)
-        self.table.resizeColumnsToContents()
+        with self.table.filling():
+            self.table.setRowCount(len(result.rows))
+            for r, row in enumerate(result.rows):
+                cells = (
+                    row.label,
+                    f"{row.fidelity:.4f}" if row.fidelity is not None else DASH,
+                    parity(row, "Z"),
+                    parity(row, "X"),
+                    f"{row.tvd[basis]:.1%}" if basis in row.tvd else DASH,
+                )
+                for c, text in enumerate(cells):
+                    self.table.put(r, c, text)

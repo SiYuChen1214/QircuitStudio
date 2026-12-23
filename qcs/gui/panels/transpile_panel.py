@@ -15,20 +15,16 @@ from typing import Any
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -58,6 +54,7 @@ from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.column_scroll import ColumnScroll
 from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.data_table import MARK, NUMBER, TEXT, DataTable
 
 _JOBS: set[QThread] = set()
 _CONNECTED = False
@@ -221,31 +218,22 @@ class TranspilePanel(QWidget):
         left.addStretch(1)
 
         # ── 右：比較表＋電路 ──
-        self.table = QTableWidget(len(LEVEL_ROWS), 4)
-        self.table.setObjectName("TranspileTable")
-        self.table.setHorizontalHeaderLabels(
-            [tr(f"transpile.col.{c}") for c in ("depth", "size", "two_qubit", "equivalent")]
+        self.table = DataTable(
+            ctx,
+            "TranspileTable",
+            [
+                (tr("transpile.col.circuit"), TEXT),
+                (tr("transpile.col.depth"), NUMBER),
+                (tr("transpile.col.size"), NUMBER),
+                (tr("transpile.col.two_qubit"), NUMBER),
+                (tr("transpile.col.equivalent"), MARK),
+            ],
         )
-        equiv_header = self.table.horizontalHeaderItem(3)
-        if equiv_header is not None:  # 欄名縮成「等價」，完整意思放在提示
-            equiv_header.setToolTip(tr("transpile.col.equivalent.tip"))
-        self.table.setVerticalHeaderLabels(
-            [tr("transpile.row.original")]
-            + [tr("transpile.row.level", level=lv) for lv in LEVEL_ROWS[1:]]
-        )
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        # 「雙位元閘」比其他欄名長：平均分配時在窄的面板裡被截成「雙位元」（實測 1280×720 只有
-        # 47 px）。這一欄依欄名寬度，其他欄平分剩下的寬度
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        two_qubit_header = self.table.horizontalHeaderItem(2)
-        if two_qubit_header is not None:
-            two_qubit_header.setToolTip(tr("transpile.col.two_qubit.tip"))
-        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self._fit_table_height()
+        # 欄名縮短了，完整意思放在提示
+        self.table.horizontalHeaderItem(3).setToolTip(tr("transpile.col.two_qubit.tip"))
+        self.table.horizontalHeaderItem(4).setToolTip(tr("transpile.col.equivalent.tip"))
+        self.table.setRowCount(len(LEVEL_ROWS))
+        self.table.show_rows(len(LEVEL_ROWS), exactly=True)
         self.table.currentCellChanged.connect(lambda r, _c, _pr, _pc: self._select_row(r))
         right.addWidget(self.table)
         self.detail = QLabel("")
@@ -484,10 +472,18 @@ class TranspilePanel(QWidget):
             self._timer.start()
 
     # ── 顯示 ───────────────────────────────────────────
+    def _put_rows(self, values: list[tuple[str, ...]], tip: str = "") -> None:
+        """每一列：列名＋深度、閘數、雙位元閘、等價。"""
+        tr = self.ctx.tr
+        names = [tr("transpile.row.original")]
+        names += [tr("transpile.row.level", level=lv) for lv in LEVEL_ROWS[1:]]
+        with self.table.filling():
+            for r, (name, cells) in enumerate(zip(names, values, strict=True)):
+                for c, text in enumerate((name, *cells)):
+                    self.table.put(r, c, text).setToolTip(tip if c else "")
+
     def _clear_table(self) -> None:
-        for r in range(self.table.rowCount()):
-            for c in range(self.table.columnCount()):
-                self.table.setItem(r, c, QTableWidgetItem(""))
+        self._put_rows([("",) * 4] * len(LEVEL_ROWS))
         self.detail.setText("")
         self.text.setPlainText("")
         self.stack.setCurrentWidget(self.text)
@@ -497,46 +493,29 @@ class TranspilePanel(QWidget):
         """還沒有任何結果（第一次開啟要等延遲加上轉譯，約幾秒）：表格先填「…」、下方寫「轉譯中…」，
         不然一整塊空白看起來像壞掉了。已經有舊結果時不用：舊數字留著，直到新結果取代。"""
         tr = self.ctx.tr
-        for r in range(self.table.rowCount()):
-            for c in range(self.table.columnCount()):
-                self.table.setItem(r, c, self._cell("…", tr("transpile.running")))
+        self._put_rows([("…",) * 4] * len(LEVEL_ROWS), tr("transpile.running"))
         self.detail.setText(tr("transpile.running"))
-
-    def _fit_table_height(self) -> None:
-        """表格剛好容得下標題列和 5 列資料，底下不留一條空白。"""
-        t = self.table
-        rows = sum(t.verticalHeader().sectionSize(r) for r in range(t.rowCount()))
-        t.setFixedHeight(t.horizontalHeader().height() + rows + 2 * t.frameWidth() + 2)
-
-    def _cell(self, text: str, tip: str = "") -> QTableWidgetItem:
-        item = QTableWidgetItem(text)
-        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-        if tip:
-            item.setToolTip(tip)
-        return item
 
     def _fill_table(self) -> None:
         result, tr = self._result, self.ctx.tr
         if result is None:
             return
-        rows = [(result.original, None)] + [(lv.stats, lv) for lv in result.levels]
-        for r, (stats, lv) in enumerate(rows):
-            self.table.setItem(r, 0, self._cell(str(stats.depth)))
-            self.table.setItem(r, 1, self._cell(str(stats.size)))
-            self.table.setItem(r, 2, self._cell(str(stats.two_qubit)))
+        rows, tips = [], []
+        for stats, lv in [(result.original, None)] + [(lv.stats, lv) for lv in result.levels]:
             if lv is None:
                 mark, tip = "", ""
             elif lv.equivalent is None:
-                mark, tip = (
-                    "—",
-                    tr(f"transpile.equiv_note.{result.equivalence_note or 'no_unitary'}"),
-                )
+                note = result.equivalence_note or "no_unitary"
+                mark, tip = "—", tr(f"transpile.equiv_note.{note}")
             elif lv.equivalent:
                 mark, tip = "✓", tr("transpile.equiv.yes")
             else:
                 mark, tip = "✗", tr("transpile.equiv.no")
-            self.table.setItem(r, 3, self._cell(mark, tip))
-        self._fit_table_height()
+            rows.append((str(stats.depth), str(stats.size), str(stats.two_qubit), mark))
+            tips.append(tip)
+        self._put_rows(rows)
+        for r, tip in enumerate(tips):
+            self.table.item(r, 4).setToolTip(tip)
         self._select_row(self._row)
 
     def _select_row(self, row: int) -> None:

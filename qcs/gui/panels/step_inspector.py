@@ -16,14 +16,15 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Mapping
+from functools import lru_cache
+from typing import Any
 
 import numpy as np
 from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
-    QSignalBlocker,
+    QPoint,
     QSize,
     Qt,
     QTimer,
@@ -31,18 +32,15 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QAction, QBrush, QColor, QKeyEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMenu,
     QPushButton,
+    QSizePolicy,
     QStackedLayout,
-    QTableWidget,
-    QTableWidgetItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -67,16 +65,21 @@ from qcs.app.step_inspector import (
     StepInspector,
     inspector_of,
 )
+from qcs.app.style.contrast import HIGH_TEXT_MIN, TEXT_MIN, ensure_contrast
+from qcs.app.style.oklch import hex_to_oklch, rgb_to_hex
+from qcs.app.style.tokens import solid_color
 from qcs.core import bitorder
 from qcs.core.inspector import IDEAL, NOISY, StateSnapshot
 from qcs.core.inspector.entanglement import ENTROPY, NEGATIVITY, default_partition
 from qcs.core.inspector.metrics import bloch_azimuth, wrap_pi
 from qcs.core.viz import (
+    BLOCH_NAME_SEPARATOR,
     BlochOptions,
     bloch_figure,
     bloch_moving_artists,
     bloch_relayout,
     histogram_figure,
+    name_bloch_spheres,
     phase_base,
     phase_color,
     set_bloch_arrow,
@@ -85,19 +88,25 @@ from qcs.core.viz import (
 )
 from qcs.core.viz.entanglement_plot import curve_step_at, entanglement_figure, set_curve_cursor
 from qcs.gui.jobs.inspector_job import InspectorRunner, wait_for_jobs
-from qcs.gui.metrics import space
+from qcs.gui.metrics import (
+    INSPECTOR_SPHERES_GOOD_HEIGHT,
+    INSPECTOR_SPHERES_MIN_HEIGHT,
+    INSPECTOR_TABLE_MIN_WIDTH,
+    space,
+)
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.inspector_checks import ChecksPage
 from qcs.gui.panels.inspector_optimize import OptimizePage
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.data_table import NAME, NUMBER, TEXT, DataTable
 from qcs.gui.widgets.elided_label import ElidedLabel
+from qcs.gui.widgets.flow_layout import FlowRow
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.phase_dial import PhaseDial
 from qcs.gui.widgets.ribbon_icons import glyph_icon
 from qcs.gui.widgets.rounded_tip import hide_tip, show_tip
-from qcs.gui.widgets.scroll_fade import ScrollFade
 from qcs.gui.widgets.step_track import StepTrack
 from qcs.gui.widgets.view_glide import ViewGlide
 
@@ -126,15 +135,24 @@ def format_number(value: float | None, digits: int = 4) -> str:
     return f"{value:.{digits}f}"
 
 
-def format_vector(vec: tuple[float, float, float] | None, digits: int = 3) -> str:
-    if vec is None:
-        return NA
-    return "(" + ", ".join(format_number(c, digits) for c in vec) + ")"
-
-
 def basis_label(index: int, n: int) -> str:
     """基底態的標籤。index 是 Qiskit 狀態向量的索引；字串依介面順序，最左邊是 q0。"""
     return f"|{bitorder.label(index, n)}⟩"
+
+
+@lru_cache(maxsize=1024)
+def _readable_phase(degrees: int, base: str, background: str, minimum: float) -> str:
+    color = rgb_to_hex(phase_color(math.radians(degrees), base))
+    return ensure_contrast(hex_to_oklch(color), [background], minimum)
+
+
+def phase_text_color(phase: float, tokens: Mapping[str, Any]) -> str:
+    """相位文字的顏色：色相和色環一樣，明度調到在表格的底色上讀得清楚。
+
+    取到整數度：看不出差別，而且一個主題最多算 361 次。播放時每一步都要重填整張表。"""
+    minimum = HIGH_TEXT_MIN if tokens.get("theme.contrast") == "high" else TEXT_MIN
+    background = solid_color(tokens, "glass.fill-strong")
+    return _readable_phase(round(math.degrees(phase)), phase_base(tokens), background, minimum)
 
 
 def phase_rows(
@@ -164,18 +182,43 @@ def _teardown(disconnectors: list, insp: StepInspector) -> None:
     insp.set_active(False)
 
 
-@contextmanager
-def _fill_table(table: QTableWidget) -> Iterator[None]:
-    """填完一整頁再依內容調欄寬，避免每次 setItem 都重新量整張表的字型。"""
-    header = table.horizontalHeader()
-    with QSignalBlocker(table):
-        header.setStretchLastSection(False)
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
-        try:
-            yield
-        finally:
-            header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-            header.setStretchLastSection(True)
+class _StepNotes(QWidget):
+    """第幾步在上、狀態在下，兩行小字。
+
+    擠在同一行的話，窄視窗裡兩段都只剩開頭幾個字。高度一律留兩行：狀態出現、消失時，
+    下面的球才不會跟著跳。"""
+
+    def __init__(self, step: ElidedLabel, status: ElidedLabel) -> None:
+        super().__init__()
+        self._step, self._status = step, status
+        self._least = ""
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        lines = QVBoxLayout(self)
+        lines.setContentsMargins(0, 0, 0, 0)
+        lines.setSpacing(0)
+        lines.addWidget(step)
+        lines.addWidget(status)
+
+    def set_least(self, text: str) -> None:
+        """寬度至少放得下 text（第幾步），再窄就整塊換到下一行。"""
+        if text != self._least:
+            self._least = text
+            self.updateGeometry()
+
+    def minimumSizeHint(self) -> QSize:
+        width = self._step.fontMetrics().horizontalAdvance(self._least)
+        return QSize(width, self._step.sizeHint().height() + self._status.sizeHint().height())
+
+
+class _Pages(MotionStackedLayout):
+    """右欄的六頁。寬度取最寬的一頁（換頁時欄寬不變），高度只看目前這一頁，不被「檢查」頁撐高。"""
+
+    def minimumSize(self) -> QSize:
+        size = super().minimumSize()
+        page = self.currentWidget()
+        if page is not None:
+            size.setHeight(page.minimumSizeHint().height())
+        return size
 
 
 class StepInspectorPanel(QWidget):
@@ -204,6 +247,7 @@ class StepInspectorPanel(QWidget):
         self._view = INITIAL_BLOCH_VIEW
         self._roll = 0.0
         self._springs: list[ArrowSpring] = []
+        self._area: QWidget | None = None
         self._spring_clock = 0.0
         self._spring_timer = QTimer(self)
         self._spring_timer.setInterval(16)
@@ -220,8 +264,8 @@ class StepInspectorPanel(QWidget):
         outer.addWidget(card)
         body = card.body
 
-        # ── 第一列：時間軸按鈕 ──
-        bar = QHBoxLayout()
+        # ── 第一列：時間軸按鈕。這一列和下一列放不下就換行，面板不會比停靠區寬 ──
+        bar = FlowRow(spacing=space(self.ctx, 2))
         self.buttons: dict[str, QToolButton] = {}
         self._transport_icon_state: tuple[str, str, bool] | None = None
         for key, glyph, command in (
@@ -261,18 +305,13 @@ class StepInspectorPanel(QWidget):
         # TabFocus：鍵盤 Tab 走得到、方向鍵可以逐步移動；滑鼠點擊不取得焦點（不搶畫布的焦點）
         self.slider.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.slider.valueChanged.connect(self._slider_changed)
-        bar.addWidget(self.slider, 2)
-        self.step_label = ElidedLabel()
-        self.step_label.setObjectName("InspectStepLabel")
-        self.step_label.setProperty("qcsRole", "muted")
-        # 剩下的寬度步驟條：文字＝2：3（寬度和文字長短無關，移動游標時步驟條不會忽寬忽窄）。
-        # 以前是 1：6，停靠時步驟條只剩約 50 px、看起來像開關；現在步驟條至少 MIN_TRACK_WIDTH，
-        # 停靠在 1280×720 時文字仍放得下「初始態 |0…0⟩（共 N 步）」，閘的長說明放不下就用「…」
-        bar.addWidget(self.step_label, 3)
-        body.addLayout(bar)
+        # 步驟條用這一列剩下的全部寬度，至少 MIN_TRACK_WIDTH。以前和步驟說明平分，停靠時只剩約 50 px、
+        # 看起來像開關。寬度和文字長短無關，移動游標時不會忽寬忽窄
+        bar.addWidget(self.slider)
+        body.addWidget(bar)
 
-        # ── 第二列：模式、位元、狀態說明 ──
-        row = QHBoxLayout()
+        # ── 第二列：模式、位元、第幾步、狀態說明 ──
+        row = FlowRow(spacing=space(self.ctx, 2))
         self.mode_control = SegmentedControl(
             [
                 (MODE_BEFORE_AFTER, tr("inspect.mode.before_after")),
@@ -307,21 +346,25 @@ class StepInspectorPanel(QWidget):
         self.sync_box.setChecked(bool(ctx.settings.get("inspect.sync_panels")))
         self.sync_box.toggled.connect(lambda on: ctx.settings.set("inspect.sync_panels", on))
         row.addWidget(self.sync_box)
+        self.step_label = ElidedLabel()
+        self.step_label.setObjectName("InspectStepLabel")
         self.status_label = ElidedLabel()
         self.status_label.setObjectName("InspectStatus")
-        self.status_label.setProperty("qcsRole", "muted")
-        row.addWidget(self.status_label, 1)
+        self.status_label.hide()
+        self.notes = _StepNotes(self.step_label, self.status_label)
+        row.addWidget(self.notes)
         self.page_control = SegmentedControl(
-            [(p, tr(f"inspect.page.{p}")) for p in PAGES], PAGES[0]
+            [(p, tr(f"inspect.page.{p}")) for p in PAGES], PAGES[0], squeeze=True
         )
         self.page_control.setObjectName("InspectPages")
         self.page_control.changed.connect(self._page_changed)
         # 分頁切換放在右欄表格的正上方，不和模式、位元、同步、狀態擠同一列：
         # 面板窄的時候那一列放不下，最右邊的「相位」會被切掉看不到
-        body.addLayout(row)
+        body.addWidget(row)
 
         # ── 內容：空白／錯誤狀態 或 球＋三頁 ──
-        host = QWidget()
+        host = self._host = QWidget()
+        host.installEventFilter(self)
         self.stack = MotionStackedLayout(host, ctx)
         self.empty = EmptyState(tr("inspect.empty.title"), tr("inspect.empty.body"))
         self.stack.addWidget(self.empty)
@@ -332,9 +375,9 @@ class StepInspectorPanel(QWidget):
         self.figure = FigureView()
         self.figure.setObjectName("InspectBloch")
         self._glide = ViewGlide(ctx, self.figure)
-        figure_col = QVBoxLayout()
+        figure_col = self.figure_col = QVBoxLayout()
         figure_col.setContentsMargins(0, 0, 0, 0)
-        figure_col.addWidget(self.figure, 1)
+        figure_col.addWidget(self.figure)  # 高度由 _fit_spheres() 決定
         reset_row = QHBoxLayout()
         reset_row.addStretch(1)
         self.reset_view_button = QPushButton("↺")
@@ -343,21 +386,25 @@ class StepInspectorPanel(QWidget):
         self.reset_view_button.clicked.connect(self.reset_view)
         reset_row.addWidget(self.reset_view_button)
         figure_col.addLayout(reset_row)
+        figure_col.addStretch(1)  # 右邊的頁比較高時，多的高度留在下面
         h.addLayout(figure_col, 4)  # 數值表格比布洛赫球更需要寬度（窄時球讓出空間）
         right = QVBoxLayout()
         h.addLayout(right, 7)
         right.addWidget(self.page_control)
-        self.pages = MotionStackedLayout(None, ctx)
+        self.pages = _Pages(None, ctx)
         right.addLayout(self.pages, 1)
         self.metrics = self._make_table(
-            [
-                tr("inspect.col.metric"),
-                tr("inspect.col.left"),
-                tr("inspect.col.right"),
-                tr("inspect.col.change"),
-            ],
             "InspectMetrics",
+            [
+                (tr("inspect.col.metric"), NAME),  # 窄的時候名稱讓位，數字永遠完整
+                (tr("inspect.col.left"), NUMBER),
+                (tr("inspect.col.right"), NUMBER),
+                (tr("inspect.col.change"), NUMBER),
+            ],
         )
+        for column in (1, 2, 3):
+            self.metrics.reserve(column, format_angle(-math.pi / 2))  # 最寬的一種數字
+        self.metrics.setMinimumWidth(INSPECTOR_TABLE_MIN_WIDTH)  # 再窄就由球讓出寬度
         self.pages.addWidget(self.metrics)
         self.prob_view = FigureView()
         self.prob_view.setObjectName("InspectProb")
@@ -365,7 +412,8 @@ class StepInspectorPanel(QWidget):
         phase_page = QWidget()
         pv = QHBoxLayout(phase_page)
         pv.setContentsMargins(0, 0, 0, 0)
-        self.phase_table = self._make_table([], "InspectPhase")
+        phase_columns = [(tr("inspect.col.state"), TEXT), *[("", NUMBER)] * 5]
+        self.phase_table = self._make_table("InspectPhase", phase_columns)
         self.phase_table.itemSelectionChanged.connect(self._phase_selected)
         pv.addWidget(self.phase_table, 1)
         self.dial = PhaseDial()
@@ -409,34 +457,13 @@ class StepInspectorPanel(QWidget):
         cmd = self.ctx.commands.get(command_id)
         return self.ctx.command_title(cmd) if cmd is not None else command_id
 
-    def _make_table(self, headers: list[str], name: str) -> QTableWidget:
-        table = QTableWidget(0, len(headers))
-        table.setObjectName(name)
-        table.setHorizontalHeaderLabels(headers)
-        table.verticalHeader().setVisible(False)
-        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        table.setShowGrid(False)
-        table.setWordWrap(False)  # 一列一行，窄的時候用省略號，不要把列撐高
+    def _make_table(self, name: str, columns: list[tuple[str, str]]) -> DataTable:
+        table = DataTable(self.ctx, name, columns)
         table.setProperty("qcsRole", "inspect-table")
         # 提示不用 Qt 內建的 setToolTip：它是方角，而且視窗沒有焦點時不會出現。
         # 每一格把說明放在 TIP_ROLE，滑鼠移動時由下面的事件過濾器顯示圓角提示框
-        table.setMouseTracking(True)
         table.viewport().setMouseTracking(True)
         table.viewport().installEventFilter(self)
-        header = table.horizontalHeader()
-        # 每一欄都依內容撐開：數值（例如 0.70710678+0.00000000j）要看得到完整，不被省略號截斷。
-        # 窄的時候表格可以左右捲動（滾輪、拖曳）；放得下時最後一欄吃掉剩下的寬度。
-        # 原本數字欄平分寬度，欄一窄就變成「0.7071…」，要看完整的值得把面板拉很寬（實測）
-        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        header.setMinimumSectionSize(64)
-        header.setStretchLastSection(True)
-        table.setTextElideMode(Qt.TextElideMode.ElideNone)
-        table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        table.horizontalHeader().setHighlightSections(False)
-        # 捲軸是隱藏的：右邊還有欄（例如「作用後」「變化」）時，右緣淡出提示可以左右捲
-        ScrollFade(table, self.ctx, match_background=True, edge="right")
         return table
 
     def _make_entangle_page(self) -> QWidget:
@@ -447,7 +474,7 @@ class StepInspectorPanel(QWidget):
         v = QVBoxLayout(page)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(space(self.ctx, 1.5))
-        top = QHBoxLayout()
+        top = FlowRow()
         self.measure_control = SegmentedControl(
             [(ENTROPY, tr("inspect.curve.entropy")), (NEGATIVITY, tr("inspect.curve.negativity"))],
             ENTROPY,
@@ -465,8 +492,7 @@ class StepInspectorPanel(QWidget):
         self.partition_menu.aboutToShow.connect(self._fill_partition_menu)
         self.partition_button.setMenu(self.partition_menu)
         top.addWidget(self.partition_button)
-        top.addStretch(1)
-        v.addLayout(top)
+        v.addWidget(top)
         host = QWidget()
         self.curve_stack = QStackedLayout(host)
         self.curve_empty = EmptyState(
@@ -496,6 +522,12 @@ class StepInspectorPanel(QWidget):
     # ── 可見性：看不到就不畫 ────────────────────────────
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        area = self.parentWidget()
+        if area is not self._area:  # 外層捲動區的可視範圍。面板比它高時，拉動分隔線只有它會變
+            self._area = area
+            if area is not None:
+                area.installEventFilter(self)
+        self._fit_spheres()
         self.insp.set_active(True)
         self.runner.ensure_built()
         self._apply_marker()
@@ -510,6 +542,21 @@ class StepInspectorPanel(QWidget):
         self._stop_playback()
         self._clear_marker()
         # 只是被別的分頁蓋住（使用者還在用）就維持同步；真的被關掉會走 on_dock_closed
+
+    def _fit_spheres(self) -> None:
+        """球的高度只看「看得到多高」：不跟著右邊那一頁的長短變（換頁時球才不會跳），
+        兩顆球也不會有一顆在畫面外。"""
+        if self._area is None:
+            return
+        room = self._area.height() - self._host.mapTo(self, QPoint(0, 0)).y()
+        button = self.reset_view_button.sizeHint().height() + self.figure_col.spacing()
+        self.figure.setFixedHeight(
+            max(
+                min(room, INSPECTOR_SPHERES_GOOD_HEIGHT),
+                room - button,
+                INSPECTOR_SPHERES_MIN_HEIGHT,
+            )
+        )
 
     def on_dock_closed(self) -> None:
         """面板真的被關掉（停靠系統通知；只是被別的分頁蓋住不會走到這裡）：放開其他面板。"""
@@ -588,6 +635,8 @@ class StepInspectorPanel(QWidget):
         self._invalidate_all()
         self._transport_icon_state = None
         self._sync_transport_icons()
+        if self.isVisible():
+            self._request_refresh()  # 只標記過期的話，畫面要到下一步才換色
 
     def _sync_transport_icons(self) -> None:
         tokens = current_tokens(self.ctx)
@@ -713,7 +762,9 @@ class StepInspectorPanel(QWidget):
             self.buttons["next"].setEnabled(usable and not at_end)
             self.buttons["end"].setEnabled(usable and not at_end)
             self.step_label.setText(self._step_text())
-            self.status_label.setText(self._status_text())
+            total = insp.last_step if tl is not None else insp.num_steps
+            self.notes.set_least(self.ctx.tr("inspect.step.plain", step=total, total=total))
+            self._show_status()
         finally:
             self._syncing = False
 
@@ -721,13 +772,16 @@ class StepInspectorPanel(QWidget):
         insp, tr = self.insp, self.ctx.tr
         total = insp.last_step if insp.timeline is not None else insp.num_steps
         stage = tr(f"inspect.stage.{insp.stage()}")
+        plain = tr("inspect.step.plain", step=insp.step, total=total)
+        if insp.status == LOADING:
+            return f"{plain} · {tr('inspect.status.loading')}"
         if insp.step == 0:
             # 第 0 步的階段一定是「初始態」，文字開頭已經寫了，不再重複（原本是「初始態 …· 初始態」，
             # 窄的時候還因此被縮略掉一半）
             return tr("inspect.step.initial", total=total)
         tl = insp.timeline
         if tl is None or tl.revision != self.ctx.document.revision or insp.step > tl.num_steps:
-            return tr("inspect.step.plain", step=insp.step, total=total)
+            return plain
         info = tl.steps[insp.step - 1]
         model = self.ctx.document.model
         qubits = ",".join(model.qubit_label(q) for q in info.qubits)
@@ -740,10 +794,15 @@ class StepInspectorPanel(QWidget):
         )
         return f"{text} · {stage}"
 
+    def _show_status(self) -> None:
+        if self.insp.status == LOADING:  # 寫在步驟後面；每次編輯都多一行又收掉，看起來在閃
+            return
+        text = self._status_text()
+        self.status_label.setText(text)
+        self.status_label.setVisible(bool(text))
+
     def _status_text(self) -> str:
         insp, tr = self.insp, self.ctx.tr
-        if insp.status == LOADING:
-            return tr("inspect.status.loading")
         tl = insp.timeline
         if tl is None:
             return ""
@@ -784,7 +843,8 @@ class StepInspectorPanel(QWidget):
         for snap, side in ((pair.left, "left"), (pair.right, "right")):
             if snap is not None and q < len(snap.bloch):
                 vectors.append(snap.bloch[q])
-                names.append(f"{self._side(pair, side)} · {self.ctx.document.model.qubit_label(q)}")
+                qubit = self.ctx.document.model.qubit_label(q)
+                names.append(f"{self._side(pair, side)}{BLOCH_NAME_SEPARATOR}{qubit}")
         if not vectors:
             return
         labels = {
@@ -825,8 +885,7 @@ class StepInspectorPanel(QWidget):
                 "button_press_event", lambda _event: self._glide.cancel()
             )
         fig = self.figure.figure
-        for sphere, name in zip(fig._qcs_bloch, names, strict=True):
-            sphere.name.set_text(name)  # 「前／後 · q[0]」：兩顆球永遠看得出誰是誰
+        name_bloch_spheres(fig, names)  # 「前／後 · q[0]」：兩顆球永遠看得出誰是誰
         self._relayout_spheres(fig)
         self._last_vectors = vectors
         self._retarget_springs(vectors)
@@ -952,7 +1011,7 @@ class StepInspectorPanel(QWidget):
             "optimize": lambda _pair: self.optimize_page.refresh(),
         }[page]
         if page in ("metrics", "phase"):
-            with _fill_table(self.metrics if page == "metrics" else self.phase_table):
+            with (self.metrics if page == "metrics" else self.phase_table).filling():
                 render(pair)
         else:
             render(pair)
@@ -963,7 +1022,10 @@ class StepInspectorPanel(QWidget):
     def eventFilter(self, obj, event) -> bool:
         """表格的懸停提示：滑鼠移到有說明的格子上就顯示圓角提示框，離開就收起來。"""
         kind = event.type()
-        if kind == QEvent.Type.MouseMove:
+        if obj in (self._area, self._host):  # 拉動分隔線，或上面的控制列換行把內容往下推
+            if kind in (QEvent.Type.Resize, QEvent.Type.Move):
+                self._fit_spheres()
+        elif kind == QEvent.Type.MouseMove:
             for table in (self.metrics, self.phase_table):
                 if obj is table.viewport():
                     item = table.itemAt(event.position().toPoint())
@@ -983,32 +1045,6 @@ class StepInspectorPanel(QWidget):
             hide_tip()
         return super().eventFilter(obj, event)
 
-    def _item(
-        self,
-        text: str,
-        *,
-        tip: str = "",
-        tip_title: str = "",
-        mono: bool = True,
-        bold: bool = False,
-    ):
-        item = QTableWidgetItem(text)
-        tokens = current_tokens(self.ctx)
-        if tip:
-            item.setData(TIP_ROLE, (tip_title, tip))
-        if text == NA:
-            item.setForeground(QBrush(QColor(tokens["color.text-muted"])))
-        f = item.font()
-        if mono:  # 數字用等寬字型、靠右：小數點和正負號才會上下對齊
-            # IBM Plex Mono 和 IBM Plex Sans TC 同一個字族，中文指標與等寬數字放在一起比較協調；
-            # 沒裝就用主題的等寬字型（不放進全域的 MONO_FONTS：啟動畫面的字型規格另有規定）
-            f.setFamilies(["IBM Plex Mono", tokens["font.mono"]])
-            item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        if bold:
-            f.setBold(True)
-        item.setFont(f)
-        return item
-
     def _render_metrics(self, pair: PairView) -> None:
         tr = self.ctx.tr
         q = min(self.insp.qubit, self.ctx.document.model.num_qubits - 1)
@@ -1023,22 +1059,24 @@ class StepInspectorPanel(QWidget):
                 tr("inspect.col.change"),
             ]
         )
-        rows: list[tuple[str, str, str, str, str]] = []  # 名稱, 左, 右, 變化, 提示
+        rows: list[tuple[str, ...]] = []  # 名稱, 左, 右, 變化, 提示
         bl = lf.bloch[q] if lf is not None else None
         br = rt.bloch[q] if rt is not None else None
         rl = math.sqrt(sum(c * c for c in bl)) if bl is not None else None
         rr = math.sqrt(sum(c * c for c in br)) if br is not None else None
         az_l = bloch_azimuth(bl) if bl is not None else None
         az_r = bloch_azimuth(br) if br is not None else None
-        rows.append(
-            (
-                tr("inspect.m.bloch", q=ql),
-                format_vector(bl),
-                format_vector(br),
-                format_vector(d.bloch_diff[q]) if d is not None else NA,
-                tr("inspect.tip.bloch"),
+        # 一個分量一列：寫成 (x, y, z) 一長串，會把「作用後」「變化」兩欄擠到畫面外
+        for i, axis in enumerate("xyz"):
+            rows.append(
+                (
+                    tr("inspect.m.bloch", axis=axis, q=ql),
+                    format_number(bl[i] if bl is not None else None),
+                    format_number(br[i] if br is not None else None),
+                    format_number(d.bloch_diff[q][i] if d is not None else None),
+                    tr("inspect.tip.bloch"),
+                )
             )
-        )
         rows.append(
             (
                 tr("inspect.m.radius", q=ql),
@@ -1131,11 +1169,10 @@ class StepInspectorPanel(QWidget):
         table = self.metrics
         table.setRowCount(len(rows))
         hint = tr("inspect.initial_hint") if pair.reason == "initial" else ""
-        for r, (name, a, b, c, tip) in enumerate(rows):
+        for r, (*cells, tip) in enumerate(rows):
             body = f"{tip}\n\n{hint}" if hint else tip
-            table.setItem(r, 0, self._item(name, tip=body, tip_title=name, mono=False))
-            for col, text in ((1, a), (2, b), (3, c)):
-                table.setItem(r, col, self._item(text or "", tip=body, tip_title=name))
+            for col, text in enumerate(cells):
+                table.put(r, col, text).setData(TIP_ROLE, (cells[0], body))
 
     def _render_prob(self, pair: PairView) -> None:
         tr = self.ctx.tr
@@ -1196,7 +1233,8 @@ class StepInspectorPanel(QWidget):
         unit = self._angle_unit()
         lf, rt, d = pair.left, pair.right, pair.delta
         table = self.phase_table
-        table.setColumnCount(6)
+        for column in (3, 4, 5):
+            table.reserve(column, format_angle(-2.5, unit))
         table.setHorizontalHeaderLabels(
             [
                 tr("inspect.col.state"),
@@ -1209,36 +1247,33 @@ class StepInspectorPanel(QWidget):
         )
         self._phase_basis = phase_rows(lf, rt)
         table.setRowCount(len(self._phase_basis))
-        accent = phase_base(current_tokens(self.ctx))  # 相位 0 的顏色（表格的相位文字、轉盤用）
-        highlight = QColor(current_tokens(self.ctx)["color.accent-container"])
+        tokens = current_tokens(self.ctx)
+        highlight = QColor(tokens["color.accent-container"])
         for r, i in enumerate(self._phase_basis):
-            table.setItem(r, 0, self._item(basis_label(i, n)))
-            table.setItem(r, 1, self._item(format_number(lf.probabilities[i]) if lf else NA))
-            table.setItem(r, 2, self._item(format_number(rt.probabilities[i]) if rt else NA))
+            table.put(r, 0, basis_label(i, n))
+            table.put(r, 1, format_number(lf.probabilities[i]) if lf else NA)
+            table.put(r, 2, format_number(rt.probabilities[i]) if rt else NA)
             for col, snap in ((3, lf), (4, rt)):
                 phase = snap.phases[i] if snap is not None and snap.phases is not None else None
-                item = self._item(format_angle(phase, unit))
+                item = table.put(r, col, format_angle(phase, unit))
                 if phase is not None:
-                    rgb = phase_color(phase, accent)
-                    item.setForeground(QBrush(QColor.fromRgbF(*rgb)))
+                    item.setForeground(QColor(phase_text_color(phase, tokens)))
                     item.setData(
                         TIP_ROLE, (tr("inspect.col.phase_cell"), tr("inspect.tip.phase_cell"))
                     )
-                table.setItem(r, col, item)
             dphi = d.phase_diff[i] if d is not None and d.phase_diff is not None else None
-            item = self._item(
-                format_angle(dphi, unit), bold=dphi is not None and abs(dphi) > PHASE_HIGHLIGHT
-            )
-            if dphi is not None and abs(dphi) > PHASE_HIGHLIGHT:
-                item.setBackground(QBrush(highlight))  # 相位差高亮
+            item = table.put(r, 5, format_angle(dphi, unit))
             item.setData(TIP_ROLE, (tr("inspect.col.dphi"), tr("inspect.tip.dphi")))
-            table.setItem(r, 5, item)
+            if dphi is not None and abs(dphi) > PHASE_HIGHLIGHT:
+                item.setBackground(QBrush(highlight))  # 相位差高亮；粗體不靠顏色也看得出來
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
         if self._phase_row >= len(self._phase_basis):
             self._phase_row = 0
         if self._phase_basis:
             table.selectRow(self._phase_row)
-        tokens = current_tokens(self.ctx)
-        self.dial.set_colors(accent, tokens["color.text"], tokens["color.text-muted"])
+        self.dial.set_colors(phase_base(tokens), tokens["color.text"], tokens["color.text-muted"])
         self._update_dial(animate=self._motion())
 
     def _phase_selected(self) -> None:
@@ -1308,7 +1343,7 @@ class StepInspectorPanel(QWidget):
         if self.isVisible():
             if self.page_control.value == "checks":
                 self._render_page("checks")
-            self.status_label.setText(self._status_text())
+            self._show_status()
 
     def _on_curve_changed(self) -> None:
         """曲線算好了、或二分改了：在看「糾纏」頁就重畫，不然等切過去再畫。"""

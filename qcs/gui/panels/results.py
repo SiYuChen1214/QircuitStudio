@@ -6,7 +6,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 import numpy as np
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QAction, QCursor, QFont
+from PySide6.QtGui import QAction, QCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -14,13 +14,10 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMenu,
     QPushButton,
     QSplitter,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -45,13 +42,14 @@ from qcs.core.viz import (
     statevector_figure,
     update_bloch_figure,
 )
-from qcs.core.viz.figures import MONO_FONTS, largest_amplitude_indices
+from qcs.core.viz.figures import largest_amplitude_indices
 from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.widgets.bloch_tip import BlochTip, TipData
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.copy_feedback import flash_copied
+from qcs.gui.widgets.data_table import NUMBER, TEXT, DataTable
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.odometer import OdometerLabel, apply_figure_features
 from qcs.gui.widgets.phase_wheel import PhaseWheel
@@ -461,6 +459,12 @@ ZERO_AMPLITUDE = (
 )
 
 
+def format_amplitude(a: complex) -> str:
+    """複數振幅，寫法和課本一樣：0.4674 - 0.3197i。四捨五入後是 0 的不帶負號。"""
+    real, imag = round(a.real, 4) + 0.0, round(a.imag, 4) + 0.0
+    return f"{real:.4f} {'-' if imag < 0 else '+'} {abs(imag):.4f}i"
+
+
 def state_rows(
     vector: np.ndarray, *, only_nonzero: bool, by_probability: bool, limit: int
 ) -> tuple[np.ndarray, int]:
@@ -506,7 +510,6 @@ class StatevectorPanel(_ResultPanel):
     MAX_ROWS = 64
     VISIBLE_ROWS = 4  # 表格預設露出幾列（其餘要捲動）；資料列少於這個數就全部露出
     MIN_ROWS = 2  # 表格最少保證露出幾列（使用者可以自己拖分隔線把圖或表格放大）
-    ROW_HEIGHT = 28
 
     def __init__(self, ctx: AppContext) -> None:
         super().__init__(ctx, "StatevectorPanel", uses_statevector=True)
@@ -557,20 +560,16 @@ class StatevectorPanel(_ResultPanel):
         controls.addWidget(self.count, 1)
         self._controls = controls
 
-        self.table = QTableWidget(0, 4)
-        self.table.setObjectName("StatevectorTable")
-        self.table.setHorizontalHeaderLabels(
+        self.table = DataTable(
+            ctx,
+            "StatevectorTable",
             [
-                ctx.tr("results.sv.col.state"),
-                ctx.tr("results.sv.col.amp"),
-                ctx.tr("results.sv.col.prob"),
-                ctx.tr("results.sv.col.phase"),
-            ]
+                (ctx.tr("results.sv.col.state"), TEXT),
+                (ctx.tr("results.sv.col.amp"), NUMBER),
+                (ctx.tr("results.sv.col.prob"), NUMBER),
+                (ctx.tr("results.sv.col.phase"), NUMBER),
+            ],
         )
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(self.ROW_HEIGHT)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         # 一列一列捲動：預設是逐像素，停在半列時第一列會被表頭切掉一半（捲軸又是隱藏的，看不出來）
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerItem)
         bottom = QWidget()
@@ -621,19 +620,7 @@ class StatevectorPanel(_ResultPanel):
 
     def _table_height(self, rows: int) -> int:
         """表頭加上 min(列數, VISIBLE_ROWS) 列的高度：資料不多就整個露出來，不會被切掉。"""
-        header = (
-            self.table.horizontalHeader().height()
-            or self.table.horizontalHeader().sizeHint().height()
-        )
-        return header + min(rows, self.VISIBLE_ROWS) * self.ROW_HEIGHT + 2
-
-    def _mono_font(self, tokens: dict) -> QFont:
-        font = QFont()
-        font.setFamilies(
-            [tokens["font.mono"], *MONO_FONTS]
-        )  # 第一個裝了的字型；數字等寬，正負號與小數點才對得齊
-        font.setStyleHint(QFont.StyleHint.Monospace)
-        return font
+        return self.table.height_for(min(rows, self.VISIBLE_ROWS))
 
     def refresh(self) -> None:
         vec = displayed_ideal(self.ctx)
@@ -668,21 +655,15 @@ class StatevectorPanel(_ResultPanel):
             limit=self.MAX_ROWS,
         )
         rows = len(index)
-        self.table.setRowCount(rows)
-        mono = self._mono_font(tokens)
-        for r, i in enumerate(index):
-            a = complex(vec[i])
-            cells = [
-                bitorder.label(int(i), n),
-                f"{a.real:+.4f}{a.imag:+.4f}i",
-                f"{abs(a) ** 2:.4f}",
-                f"{np.degrees(np.angle(a)):.1f}" if abs(a) > ZERO_AMPLITUDE else "—",
-            ]
-            for col, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                item.setFont(mono)
-                self.table.setItem(r, col, item)
+        with self.table.filling():
+            self.table.setRowCount(rows)
+            for r, i in enumerate(index):
+                a = complex(vec[i])
+                angle = f"{np.degrees(np.angle(a)):.1f}" if abs(a) > ZERO_AMPLITUDE else "—"
+                self.table.put(r, 0, bitorder.label(int(i), n))
+                self.table.put(r, 1, format_amplitude(a))
+                self.table.put(r, 2, f"{abs(a) ** 2:.4f}")
+                self.table.put(r, 3, angle)
         if total > rows:
             key = (
                 "results.sv.count.truncated.prob" if by_prob else "results.sv.count.truncated.state"
@@ -725,7 +706,7 @@ class StatevectorPanel(_ResultPanel):
         return tr(
             "results.sv.prob_tip" if self.table.isColumnHidden(1) else "results.sv.bar_tip",
             state=f"|{format(int(indices[pos]), f'0{n}b')}⟩",
-            amp=f"{a.real:+.4f}{a.imag:+.4f}i",
+            amp=format_amplitude(a),
             prob=f"{abs(a) ** 2:.4f}",
             phase=format_phase(phase, self.ctx.settings.get("edit.angle_unit")),
         )

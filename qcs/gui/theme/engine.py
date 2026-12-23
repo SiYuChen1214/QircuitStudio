@@ -57,6 +57,7 @@ from qcs.gui.theme.qss_check import check_qss
 from qcs.gui.theme.snippet_watcher import SnippetWatcher
 from qcs.gui.theme.system import effective_theme_id, system_mode
 from qcs.gui.widgets.combo_popup import position_choice, prepare_choice
+from qcs.gui.widgets.data_table import DataTable
 from qcs.gui.widgets.field_state import STATE_PROPERTY, field_state, set_spin_hover
 from qcs.gui.widgets.interaction import (
     INTERACTION_EVENTS,
@@ -660,6 +661,8 @@ class ThemeEngine(QObject):
             popup_filter.row_style.fill = t["color.accent"]
             popup_filter.row_style.text = t["color.on-accent"]
             popup_filter.row_style.line = t["color.border"]
+            popup_filter.row_style.muted = t["color.text-muted"]
+            popup_filter.row_style.focus = t["color.focus-ring"]
         for widget in self._app.allWidgets():
             if t["motion"] != "on" and (
                 hasattr(widget, "_qcs_feedback") or hasattr(widget, "_qcs_cue")
@@ -671,6 +674,8 @@ class ThemeEngine(QObject):
                 popup_filter.apply_spin_margin(widget)
             elif isinstance(widget, QTableView):
                 install_rounded_rows(widget, popup_filter.row_style)  # 已經建好的表格也套用
+                if isinstance(widget, DataTable):
+                    widget.restyle(t)
                 widget.viewport().update()
 
     def _on_setting_changed(self, keys: tuple[str, ...]) -> None:

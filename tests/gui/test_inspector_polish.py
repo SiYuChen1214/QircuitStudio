@@ -6,12 +6,17 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from matplotlib.colors import to_hex
 from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QMouseEvent
+from PySide6.QtGui import QFontMetricsF, QMouseEvent
 from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation
 from qcs.app.step_inspector import READY
+from qcs.app.style.contrast import contrast_ratio
+from qcs.app.style.tokens import solid_color
+from qcs.gui.metrics import INSPECTOR_SPHERES_MIN_HEIGHT
+from qcs.gui.panels.step_inspector import PAGES, StepInspectorPanel
 from qcs.gui.widgets import rounded_tip
 
 pytestmark = pytest.mark.gui
@@ -108,19 +113,201 @@ def test_metric_name_column_fits_its_text(gui, qtbot) -> None:
     assert table.columnWidth(0) >= longest  # 指標名稱不會被省略號截斷
 
 
-def test_numbers_are_monospace_and_right_aligned(gui, qtbot) -> None:
+def test_the_bloch_vector_takes_one_row_per_component(gui, qtbot) -> None:
+    """寫成 (x, y, z) 一長串會把欄位撐到「作用後」「變化」都在畫面外。"""
+    panel = ready_panel(gui, qtbot)
+    panel.insp.set_step(1)  # H：|0⟩ 的 (0, 0, 1) 變成 |+⟩ 的 (1, 0, 0)
+    panel._render_page("metrics")
+    table = panel.metrics
+    rows = [[table.item(r, c).text() for c in range(4)] for r in range(3)]
+    assert [name for name, *_ in rows] == [f"布洛赫向量 {axis}（q[0]）" for axis in "xyz"]
+    assert [numbers for _, *numbers in rows] == [
+        ["0.0000", "1.0000", "1.0000"],
+        ["0.0000", "0.0000", "0.0000"],
+        ["1.0000", "0.0000", "-1.0000"],
+    ]
+
+
+# 1280×720 的視窗、預設工作區裡，結果區可以用的寬度：依字型是 550～595 px
+DOCKED_WIDTH = 550
+
+
+def test_the_panel_is_not_wider_than_its_area_in_a_small_window(gui, qtbot) -> None:
+    """比停靠區寬的部分要左右捲動才看得到，而捲軸是隱藏的：「變化」欄與「最佳化」分頁就像不存在。"""
+    gui.window.resize(1280, 720)
+    panel = ready_panel(gui, qtbot)
+    QApplication.processEvents()
+    assert panel.parentWidget().width() >= DOCKED_WIDTH
+    assert panel.width() <= panel.parentWidget().width()
+
+
+def show_page(panel, page: str) -> None:
+    panel.page_control.set_value(page)
+    panel._page_changed(page)
+    for _ in range(4):
+        QApplication.processEvents()
+
+
+def bottom_in(panel, widget) -> int:
+    return widget.mapTo(panel, widget.rect().bottomLeft()).y() + 1
+
+
+@pytest.mark.parametrize(
+    ("window", "ratio"),
+    [((1280, 720), "balanced"), ((1280, 720), "results"), ((1280, 1100), "results")],
+)
+def test_both_spheres_stay_in_sight_on_every_page(gui, qtbot, window, ratio) -> None:
+    """球只看結果區看得到多高。跟著右邊那一頁的長短走，切到「糾纏」時球會突然變大往下跳；
+    固定留一個高度，結果區矮的時候「作用後」那顆球就在畫面外。"""
+    gui.window.resize(*window)
+    panel = ready_panel(gui, qtbot)
+    docking = gui.window.docking
+    docking.set_canvas_ratio(docking.CANVAS_RATIOS[ratio])
+    seen = {}
+    for page in PAGES:
+        show_page(panel, page)
+        seen[page] = (panel.figure.geometry(), panel.page_control.geometry())
+    assert all(geometry == seen["metrics"] for geometry in seen.values()), seen
+    area = panel.parentWidget().height()
+    top = bottom_in(panel, panel.figure) - panel.figure.height()
+    assert top + panel.figure.height() <= max(area, top + INSPECTOR_SPHERES_MIN_HEIGHT)
+    if window[1] > 1000:  # 地方夠的時候，球用滿看得到的高度，「回到原本視角」也看得到
+        assert 0 <= area - bottom_in(panel, panel.reset_view_button) <= 12
+
+
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_the_step_and_the_status_are_both_readable_in_a_small_window(
+    themed, qtbot, layout_font, language
+) -> None:
+    """兩段說明擠在同一行時，1280×720 只剩「第 2…」「斷點…」。"""
+    ctx = themed.ctx
+    ctx.catalog.load(language)
+    for gate, qubits in (("h", (0,)), ("cx", (0, 1))):
+        ctx.document.execute(AddOperation(gate, qubits))
+    panel = StepInspectorPanel(ctx)
+    qtbot.addWidget(panel)
+    panel.resize(DOCKED_WIDTH, 453)
+    panel.show()
+    qtbot.waitUntil(lambda: panel.insp.status == READY, timeout=60000)
+    panel.insp.set_step(2)
+    QApplication.processEvents()
+    step, status = panel.step_label, panel.status_label
+    needed = step.fontMetrics().horizontalAdvance(ctx.tr("inspect.step.plain", step=2, total=2))
+    assert step.width() >= needed
+    spheres = panel.figure.geometry()
+    # 有狀態要說明時寫在下一行，兩段都用滿寬度；控制列不變高，球不會跟著跳
+    panel.insp.pin_base(1)
+    QApplication.processEvents()
+    assert status.isVisible() and status.full_text()
+    assert status.y() >= step.geometry().bottom()
+    assert status.width() == step.width() >= needed
+    assert panel.figure.geometry() == spheres
+
+
+def test_editing_does_not_add_and_remove_a_status_line(gui, qtbot) -> None:
+    """「計算中…」每次編輯都出現一下：自己佔一行的話，文字會上下跳一次。"""
+    panel = ready_panel(gui, qtbot)
+    panel.insp.set_step(1)
+    before = panel.step_label.geometry()
+    gui.ctx.document.execute(AddOperation("x", (0,)))
+    assert panel.insp.status != READY  # 正在背景計算
+    panel._sync_controls()
+    assert gui.ctx.tr("inspect.status.loading") in panel.step_label.full_text()
+    assert not panel.status_label.isVisible() and panel.step_label.geometry() == before
+
+
+def test_the_checks_page_has_room_for_its_rows_in_a_small_window(gui, qtbot) -> None:
+    gui.window.resize(1280, 720)
+    panel = ready_panel(gui, qtbot)
+    gui.ctx.run_command("inspect.toggle_gate_breakpoint")
+    show_page(panel, "checks")
+    page = panel.checks_page
+    for table in (page.bp_table, page.as_table):
+        assert table.viewport().height() >= 3 * table.verticalHeader().defaultSectionSize()
+    assert page.bp_edit.width() >= 160  # 一個條件（P(|11⟩) > 0.4）看得完整
+
+
+@pytest.mark.usefixtures("layout_font")
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_before_after_and_change_all_fit_in_the_default_layout(themed, qtbot, language) -> None:
+    ctx = themed.ctx
+    ctx.catalog.load(language)
+    for gate, qubits in (("h", (0,)), ("cx", (0, 1))):
+        ctx.document.execute(AddOperation(gate, qubits))
+    panel = StepInspectorPanel(ctx)
+    qtbot.addWidget(panel)
+    panel.resize(DOCKED_WIDTH, 453)
+    panel.show()
+    qtbot.waitUntil(lambda: panel.insp.status == READY, timeout=60000)
+    assert panel.width() == DOCKED_WIDTH
+    for step in range(3):
+        panel.insp.set_step(step)
+        QApplication.processEvents()
+        assert panel.metrics.rowCount() > 8
+        assert panel.metrics.horizontalScrollBar().maximum() == 0, step
+    assert panel.figure.width() >= 90  # 兩顆球也要看得清楚
+
+
+def test_numbers_have_equal_width_figures_and_are_right_aligned(gui, qtbot) -> None:
     panel = ready_panel(gui, qtbot)
     panel.insp.set_step(2)
     panel._render_page("metrics")
-    item = panel.metrics.item(1, 2)  # |r| 作用後
+    item = panel.metrics.item(3, 2)  # |r| 作用後
     assert item.textAlignment() & Qt.AlignmentFlag.AlignRight
-    mono = gui.theme.tokens["font.mono"]
-    assert item.font().families() == ["IBM Plex Mono", mono]  # 沒裝 Plex 就落到主題的等寬字型
+    metrics = QFontMetricsF(panel.metrics.font())
+    assert len({round(metrics.horizontalAdvance(digit), 2) for digit in "0123456789"}) == 1
     name = panel.metrics.item(1, 0)
     assert not name.textAlignment() & Qt.AlignmentFlag.AlignRight  # 名稱不靠右
 
 
+def test_metric_columns_stay_put_while_the_signs_change(gui, qtbot) -> None:
+    """逐步播放時正負號一直變：欄寬跟著內容的話，整張表每走一步就左右抖一下。"""
+    panel = ready_panel(gui, qtbot)
+    panel.page_control.set_value("metrics")
+    panel._page_changed("metrics")
+    seen = set()
+    for step in (0, 1, 2):
+        panel.insp.set_step(step)
+        panel._render_page("metrics")
+        QApplication.processEvents()
+        seen.add(tuple(panel.metrics.columnViewportPosition(c) for c in range(4)))
+    assert len(seen) == 1
+
+
 # ── 圓角提示框 ─────────────────────────────────────────
+def test_phase_numbers_are_readable_against_the_table(gui, qtbot) -> None:
+    """相位色直接當文字色的話，淺色主題的青綠與深色主題的深藍幾乎看不見（對比低到 1.2）。"""
+    for q in (0, 1):
+        gui.ctx.document.execute(AddOperation("h", (q,)))
+    gui.ctx.document.execute(AddOperation("p", (0,), None, ("pi/2",)))
+    gui.ctx.document.execute(AddOperation("p", (1,), None, ("pi",)))
+    panel = ready_panel(gui, qtbot)
+    panel.page_control.set_value("phase")
+    panel.page_control.changed.emit("phase")
+    panel.insp.set_step(4)
+    for theme in ("studio-light", "emerald-dark", "high-contrast-light"):
+        gui.ctx.settings.set("appearance.theme", theme)
+        QApplication.processEvents()
+        tokens = gui.theme.tokens
+        table = panel.phase_table
+        colors = {table.item(r, 4).foreground().color().name() for r in range(4)}
+        assert len(colors) == 4  # 四個不同的相位仍然是四種顏色
+        needed = 7.0 if tokens["theme.contrast"] == "high" else 4.5
+        background = solid_color(tokens, "glass.fill-strong")
+        assert min(contrast_ratio(c, background) for c in colors) >= needed, theme
+
+
+def test_visible_spheres_follow_a_theme_change(gui, qtbot) -> None:
+    """以前要等下一步才換色：淺色換深色之後，球的標題是黑字配黑底。"""
+    gui.ctx.settings.set("appearance.theme", "studio-light")
+    panel = ready_panel(gui, qtbot)
+    panel.insp.set_step(1)
+    gui.ctx.settings.set("appearance.theme", "studio-dark")
+    QApplication.processEvents()
+    ink = to_hex(panel.figure.figure._qcs_bloch[0].name.get_color())
+    assert contrast_ratio(ink, gui.theme.tokens["color.card"]) >= 4.5
+
+
 def move_over(table, row: int, column: int):
     index = table.model().index(row, column)
     center = table.visualRect(index).center()
@@ -141,7 +328,7 @@ def test_metric_rows_show_a_detailed_rounded_tip_without_window_focus(gui, qtbot
     panel._render_page("metrics")
     table = panel.metrics
     assert table.item(0, 1).toolTip() == ""  # 不用 Qt 內建的方角提示
-    move_over(table, 1, 2)  # 「|r|」那一列
+    move_over(table, 3, 2)  # 「|r|」那一列
     assert rounded_tip.tip_visible()
     tip = rounded_tip._tip
     assert "|r|" in tip.title_label.text()

@@ -91,8 +91,8 @@ def test_transpile_two_qubit_header_is_not_truncated(gui, qtbot) -> None:
     settle(qtbot)
     table = dock.widget().table
     header = table.horizontalHeader()
-    item = table.horizontalHeaderItem(2)
-    assert header.sectionSize(2) >= header.fontMetrics().horizontalAdvance(item.text())
+    item = table.horizontalHeaderItem(3)
+    assert header.sectionSize(3) >= header.fontMetrics().horizontalAdvance(item.text())
     assert item.toolTip() == gui.ctx.tr("transpile.col.two_qubit.tip")
 
 
