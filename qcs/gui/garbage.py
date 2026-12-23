@@ -17,14 +17,32 @@ from __future__ import annotations
 import gc
 import time
 
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QAbstractAnimation, QObject, Qt, QTimer
+from PySide6.QtWidgets import QApplication
+
+FRAME_MS = 50  # 間隔不到這麼長的計時器都是動畫（一格 16～33 毫秒），到位就停
+
+
+def moving() -> bool:
+    """畫面上有動畫在播，或正按著滑鼠拖東西。
+
+    不能只看 CPU 時間：Windows 每 15.6 毫秒才記一次，一格只畫幾毫秒的動畫常常完全沒記到。"""
+    if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+        return True
+    running = QAbstractAnimation.State.Running
+    return any(
+        any(t.isActive() and t.interval() <= FRAME_MS for t in window.findChildren(QTimer))
+        or any(a.state() == running for a in window.findChildren(QAbstractAnimation))
+        for window in QApplication.topLevelWidgets()
+        if window.isVisible()
+    )
 
 
 class GuiGarbageCollector(QObject):
     """用 `install()` 裝，一個行程只有一個。"""
 
     INTERVAL_MS = 200
-    IDLE_LOAD = 0.1  # 介面執行緒用不到一成的 CPU：沒有動畫，也沒有人在操作
+    IDLE_LOAD = 0.1  # 介面執行緒用不到一成的 CPU 才算閒著
     PAUSE_CHECKS = 2  # 安靜約 0.4 秒：動畫播完了
     BUSY_CHECKS = 50  # 一直沒有空檔（連續播放）：約 10 秒就不等了，不讓舊圖表占的記憶體一直累積
     READING_CHECKS = 15  # 安靜約 3 秒：停下來看結果了
@@ -34,7 +52,7 @@ class GuiGarbageCollector(QObject):
         super().__init__(app)
         self._limit = gc.get_threshold()[0]
         self._cpu = time.thread_time()
-        self._quiet = 0  # 連續幾次檢查都閒著，也沒有新物件
+        self._quiet = 0  # 連續幾次檢查都閒著：沒有新物件，也沒有動畫在播
         self._waited = 0  # 從第一批還沒收的新物件算起，過了幾次檢查；0＝沒有東西要收
         self._unsettled = 0  # 同上，從上次整理之後的第一批算起
         gc.disable()
@@ -50,11 +68,13 @@ class GuiGarbageCollector(QObject):
         grown = gc.get_count()[0] > self._limit  # 門檻和自動回收相同
         if grown:
             gc.collect(0)
-        self._quiet = 0 if busy or grown else self._quiet + 1
         if grown or self._waited:
             self._waited += 1
         if grown or self._unsettled:
             self._unsettled += 1
+        if not self._unsettled:
+            return  # 上次整理之後沒有新東西，不用再看畫面有沒有在動
+        self._quiet = 0 if busy or grown or moving() else self._quiet + 1
         if self._unsettled >= self.SETTLE_CHECKS and self._quiet >= self.READING_CHECKS:
             self.settle()
         elif self._waited and (

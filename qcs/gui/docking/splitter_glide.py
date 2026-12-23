@@ -3,7 +3,7 @@
 
 - 可以隨時被打斷：中途再按一次，從畫面上現在的大小接著走向新的目標；
 - 動態設定不是「開」就直接設定（和以前一樣）；
-- 計時器只在滑動時跑，到位就停；分割器被 QtAds 刪掉（重排版面）就收掉這次動畫，不會出錯。
+- 計時器只在滑動時跑，到位就停。彈簧掛在分割器底下：分割器被 QtAds 刪掉（重排版面）就一起消失。
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from typing import Any
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QSplitter
+from shiboken6 import isValid
 
 from qcs.gui.widgets.anim import SpringValue, animation_allowed
 
@@ -22,11 +23,11 @@ class SplitterGlide:
         self._splitter = splitter
         self._start: list[int] = []
         self._target: list[int] = []
-        self._spring = SpringValue(ctx, 1.0, response=0.32)
+        self._spring = SpringValue(ctx, 1.0, response=0.32, parent=splitter)
         self._spring.changed.connect(self._apply)
 
     def gliding(self) -> bool:
-        return self._spring.running
+        return isValid(self._spring) and self._spring.running
 
     def to(self, sizes: list[int]) -> None:
         """滑到 sizes（各區塊的高度或寬度）。"""
@@ -68,7 +69,8 @@ class SplitterGlide:
     def stop(self) -> None:
         """停在現在的大小。先清掉目標，jump 才不會又把舊的動畫畫一次。"""
         self._target = []
-        self._spring.jump(1.0)
+        if isValid(self._spring):
+            self._spring.jump(1.0)
 
     def _apply(self, t: float) -> None:
         if not self._target:

@@ -10,16 +10,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QObject, QPointF
 
 from qcs.gui.widgets.anim import SpringValue, animation_allowed
 
 
 class SnapGlide:
-    def __init__(self, ctx: Any) -> None:
+    def __init__(self, ctx: Any, parent: QObject | None = None) -> None:
         self._ctx = ctx
-        self._dx = SpringValue(ctx, 0.0, response=0.16)
-        self._dy = SpringValue(ctx, 0.0, response=0.16)
+        self._dx = SpringValue(ctx, 0.0, response=0.16, parent=parent)
+        self._dy = SpringValue(ctx, 0.0, response=0.16, parent=parent)
         self._item = None
         self._cell: tuple[int, int] | None = None
         self._origin: QPointF | None = None  # 框現在「真正」所在格子的中心（場景座標）

@@ -16,10 +16,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QObject
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QObject, QPointF, Qt, QTimer, QVariantAnimation
+from PySide6.QtWidgets import QApplication, QWidget
 
 from qcs.gui import garbage
+from qcs.gui.canvas.view import CircuitView
 
 pytestmark = pytest.mark.gui
 
@@ -153,6 +154,78 @@ def test_a_full_collection_waits_for_the_end_of_an_animation(session) -> None:
 def test_memory_stays_bounded_when_the_interface_is_never_quiet(session) -> None:
     """一直播放或連續操作時，等不到空檔也要做，否則舊圖表占的記憶體會一直累積。"""
     assert 25 <= session.animate(300).count("full") <= 35
+
+
+def animation_timer(window: QWidget) -> QTimer:
+    """程式裡大部分的動畫：每格一次的計時器，掛在元件底下，到位就停。"""
+    timer = QTimer(QWidget(window))
+    timer.start(16)
+    return timer
+
+
+def tab_animation(window: QWidget) -> QVariantAnimation:
+    """停靠分頁讓位、逐步檢視換步：Qt 自己的動畫類別。"""
+    animation = QVariantAnimation(window, startValue=0.0, endValue=1.0, duration=60_000)
+    animation.start()
+    return animation
+
+
+@pytest.mark.parametrize("start_animation", [animation_timer, tab_animation])
+def test_a_light_animation_is_not_a_quiet_moment(session, qtbot, start_animation) -> None:
+    """Windows 每 15.6 毫秒才記一次 CPU 時間，一格只畫幾毫秒的動畫看起來就像完全沒有在忙。"""
+    window = QWidget()
+    qtbot.addWidget(window)
+    window.show()
+    animation = start_animation(window)
+    session.animate(1)
+    assert session.pass_time(5, load=0) == []
+    animation.stop()
+    assert session.pass_time(1, load=0) == ["full"]
+
+
+def maximize_canvas(gui) -> None:
+    gui.ctx.run_command("view.toggle_canvas_max")
+
+
+def snap_to_the_next_cell(gui) -> None:
+    view = gui.window.docking.docks["circuit.canvas"].widget().findChild(CircuitView)
+    view.scene_.show_drop_hint(0, 0, view.tokens)
+    view.snap_glide.moved(view.scene_.drop_hint, (0, 0), QPointF(100, 50))
+    view.snap_glide.moved(view.scene_.drop_hint, (1, 0), QPointF(164, 50))
+
+
+def turn_the_bloch_sphere(gui) -> None:
+    gui.window.docking.docks["results.bloch"].widget().set_view_preset("x")
+
+
+@pytest.mark.parametrize("play", [maximize_canvas, snap_to_the_next_cell, turn_the_bloch_sphere])
+def test_animations_outside_a_widget_are_recognised_too(gui, qtbot, play) -> None:
+    """這三個動畫由小幫手播放，不是元件自己播。計時器沒有掛在元件底下的話就認不出來，
+    元件被刪掉之後還會繼續跑。"""
+    gui.window.show()
+    gui.window.docking.docks["results.bloch"].raise_()
+    gui.ctx.settings.set("appearance.motion", "on")
+    qtbot.waitUntil(lambda: not garbage.moving(), timeout=5000)
+    play(gui)
+    assert garbage.moving()
+    qtbot.waitUntil(lambda: not garbage.moving(), timeout=5000)
+
+
+def test_dragging_is_not_a_quiet_moment(session, monkeypatch) -> None:
+    held = [Qt.MouseButton.LeftButton]
+    monkeypatch.setattr(garbage.QApplication, "mouseButtons", lambda: held[0])
+    session.animate(1)
+    assert session.pass_time(5, load=0) == []
+    held[0] = Qt.MouseButton.NoButton
+    assert session.pass_time(1, load=0) == ["full"]
+
+
+def test_nothing_keeps_animating_in_an_idle_window(gui, qtbot) -> None:
+    """動畫的計時器到位就要停。有一個空轉的話，除了耗電，也永遠等不到空檔。"""
+    gui.window.show()
+    qtbot.waitUntil(lambda: not garbage.moving(), timeout=5000)
+    qtbot.wait(300)
+    assert not garbage.moving()
 
 
 def test_permanent_objects_are_only_examined_while_the_user_reads(session) -> None:

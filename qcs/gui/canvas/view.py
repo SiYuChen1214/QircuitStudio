@@ -101,7 +101,7 @@ class CircuitView(QGraphicsView):
         ctx.services["canvas_view"] = self  # 縮放命令用
 
         self.animator = CanvasAnimator(self)  # 放閘、移閘的動作（animation.py）
-        self.snap_glide = SnapGlide(ctx)  # 拖閘時，放置提示框像被磁鐵吸過去一樣滑到下一格
+        self.snap_glide = SnapGlide(ctx, self)  # 拖閘時，放置提示框像被磁鐵吸過去一樣滑到下一格
         self._selection_pulse: QGraphicsPathItem | None = None
         self._last_pulsed_op: int | None = None
         self._pulse_fade = SpringValue(ctx, 0.0, response=0.24, parent=self)

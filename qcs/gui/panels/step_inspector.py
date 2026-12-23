@@ -374,7 +374,7 @@ class StepInspectorPanel(QWidget):
         h.setSpacing(space(self.ctx, 4))  # 球的外框和右邊的表格要有距離
         self.figure = FigureView()
         self.figure.setObjectName("InspectBloch")
-        self._glide = ViewGlide(ctx, self.figure)
+        self._glide = ViewGlide(ctx, self.figure, self)
         figure_col = self.figure_col = QVBoxLayout()
         figure_col.setContentsMargins(0, 0, 0, 0)
         figure_col.addWidget(self.figure)  # 高度由 _fit_spheres() 決定

@@ -769,7 +769,7 @@ class BlochPanel(_ResultPanel):
             ctx.tr("results.empty.bloch.title"), ctx.tr("results.empty.bloch.body")
         )
         self.figure = FigureView()
-        self._glide = ViewGlide(ctx, self.figure)  # ↺ 與預設視角：球平順轉過去
+        self._glide = ViewGlide(ctx, self.figure, self)  # ↺ 與預設視角：球平順轉過去
         self.stack.addWidget(self.empty)
         self.stack.addWidget(self.figure)
         self.vectors: list[tuple[float, float, float]] = []
