@@ -951,7 +951,7 @@ QircuitStudio/
 ├─ tests/                        # core、app、reference（和 Qiskit 原生比對）、acceptance（作業驗收）、gui（pytest-qt，offscreen），以及根目錄的架構／環境／打包測試
 ├─ docs/                         # 使用說明.md、擴充指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、ROADMAP.md、THIRD_PARTY_NOTICES.md
 ├─ tools/                        # build_exe.py、qircuit.spec、make_themes.py、make_icon.py、screenshot.py、screenshot_docs.py、bench_info_report.py、啟動.bat、建立捷徑.bat、建立捷徑_打包版.bat
-├─ .github/                      # CI（workflows/）、Issue 與 PR 樣板、CONTRIBUTING、SECURITY、CODE_OF_CONDUCT
+├─ .github/                      # CI（workflows/：ci.yml 檢查與快速測試、gui.yml 介面測試）、Issue 與 PR 樣板、CONTRIBUTING、SECURITY、CODE_OF_CONDUCT
 ├─ main.py、pyproject.toml、requirements.txt
 └─ LICENSE、CITATION.cff、CHANGELOG.md、README.md
 ```

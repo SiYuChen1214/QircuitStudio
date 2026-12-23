@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-import time
-
 import pytest
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
@@ -281,19 +279,31 @@ def test_the_busy_wave_ticks_evenly(qtbot) -> None:
     assert busy._timer.timerType() == Qt.TimerType.PreciseTimer
 
 
-def test_a_spring_value_advances_by_the_real_elapsed_time(gui, qtbot, monkeypatch) -> None:
+class _SixtyHertzClock:
+    """假的計時器：每一拍剛好 16.7 ms，和電腦忙不忙無關。"""
+
+    def start(self) -> None:
+        pass
+
+    def restart(self) -> int:
+        return 16
+
+    def nsecsElapsed(self) -> int:
+        return 16_700_000
+
+
+def test_a_spring_value_advances_by_the_real_elapsed_time(gui, monkeypatch) -> None:
     # 每一拍都捨去不足一毫秒的零頭，動畫就會比設定的慢，更新率越高慢越多
     gui.ctx.settings.set("appearance.motion", "on")
     spring = SpringValue(gui.ctx, response=30.0)
-    spring._timer.setTimerType(Qt.TimerType.PreciseTimer)
-    spring._timer.setInterval(3)
+    spring._clock = _SixtyHertzClock()
     steps = []
     monkeypatch.setattr(spring._spring, "step", steps.append)
-    start = time.perf_counter()
     spring.retarget(1.0)
-    qtbot.waitUntil(lambda: len(steps) >= 60)
     spring._timer.stop()
-    assert sum(steps) == pytest.approx(time.perf_counter() - start, rel=0.05)
+    for _ in range(60):
+        spring._tick()
+    assert sum(steps) == pytest.approx(60 * 0.0167)
 
 
 def test_the_status_bar_shows_the_busy_indicator_while_a_run_is_in_progress(gui) -> None:

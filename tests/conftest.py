@@ -81,7 +81,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--shard",
         default=None,
         metavar="K/N",
-        help="把測試分成 N 份，只跑第 K 份（1 起算）。CI 用來把 GUI 測試分給兩台機器同時跑。",
+        help="把測試分成 N 份，只跑第 K 份（1 起算）。CI 用來把 GUI 測試分給好幾台機器同時跑。",
     )
 
 

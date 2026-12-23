@@ -1,5 +1,6 @@
 name: CI
 
+# 每次都跑的檢查：格式、不需要介面的測試。介面測試在 gui.yml（只改文件時不跑）。
 on:
   push:
     branches: [main]
@@ -11,17 +12,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  checks:
     runs-on: windows-latest
-    # GUI 測試分成兩份，兩台機器同時跑（tests/conftest.py 的 --shard）；
-    # 一份壞了另一份照樣跑完，才看得到全部的失敗
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    name: test (${{ matrix.shard }}/2)
-    # 正常約 15～20 分鐘跑完；卡住時最多等這麼久，不會白白佔用 6 小時
-    timeout-minutes: 60
+    # 正常 5 分鐘以內；卡住時最多等這麼久，不會白白佔用 6 小時
+    timeout-minutes: 30
     env:
       QT_QPA_PLATFORM: offscreen
       QT_QPA_FONTDIR: C:/Windows/Fonts
@@ -34,15 +28,11 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
       - run: python -m pip install -r requirements.txt
-      # CI 機器的核心數不一定每次一樣，印出來，比較每次的耗時才有根據（-n auto 依這個開行程數）
-      - run: python -c "import os; print('CPU 核心數：', os.cpu_count())"
       - run: python -m ruff format --check .
       - run: python -m ruff check .
-      # 不需要介面的測試只要一兩分鐘，只在第 1 台跑；GUI 測試（主要的時間都在這裡）兩台各跑一半。
-      # 全部合起來正好是 -m "not slow"。-n auto：CI 機器有幾個核心就開幾個行程平行跑
-      # （本機預設仍然不平行，見 docs/CONVENTIONS.md「全套測試要跑多久」）。
-      - name: 快速測試（不含 GUI）
-        if: matrix.shard == 1
+      # 這一步和 gui.yml 的介面測試合起來正好是 -m "not slow"。-n auto：機器有幾個核心就開幾個行程
+      - name: 快速測試（不含介面）
         run: python -m pytest -m "not slow and not gui" -q -n auto --durations=15
-      - name: GUI 測試（第 ${{ matrix.shard }}/2 份）
-        run: python -m pytest -m "gui and not slow" -q -n auto --dist worksteal --durations=25 --shard ${{ matrix.shard }}/2
+      # 這個介面測試檢查文件裡的範例。只改文件時 gui.yml 不跑，所以在這裡也跑一次
+      - name: 文件裡的樣式範例
+        run: python -m pytest tests/gui/test_snippet_guide.py -q -n auto

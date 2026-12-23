@@ -30,17 +30,20 @@ COMMANDS = (
 )
 
 
-def _dialogs() -> list[QDialog]:
-    return [w for w in QApplication.topLevelWidgets() if isinstance(w, QDialog)]
+def _dialogs(window) -> list[QDialog]:
+    """這個視窗開出來的對話框。同一個行程裡，別的測試建的可能還沒回收，不算。"""
+    return [
+        w for w in QApplication.topLevelWidgets() if isinstance(w, QDialog) and w.parent() is window
+    ]
 
 
-def _close_and_flush() -> list[str]:
+def _close_and_flush(window) -> list[str]:
     """關掉所有對話框，回傳還留著的。"""
-    for dialog in _dialogs():
+    for dialog in _dialogs(window):
         dialog.reject()
     QApplication.processEvents()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-    return [type(d).__name__ for d in _dialogs()]
+    return [type(d).__name__ for d in _dialogs(window)]
 
 
 def test_closed_dialogs_are_released(gui) -> None:
@@ -48,8 +51,8 @@ def test_closed_dialogs_are_released(gui) -> None:
     kept = {}
     for command in COMMANDS:
         assert ctx.run_command(command), command
-        assert _dialogs(), command
-        if left := _close_and_flush():
+        assert _dialogs(window), command
+        if left := _close_and_flush(window):
             kept[command] = left
     openers = {
         "error": lambda: ctx.report_error("file.open", OSError("壞掉的檔案")),
@@ -58,8 +61,8 @@ def test_closed_dialogs_are_released(gui) -> None:
     }
     for name, show in openers.items():
         show()
-        assert _dialogs(), name
-        if left := _close_and_flush():
+        assert _dialogs(window), name
+        if left := _close_and_flush(window):
             kept[name] = left
     assert kept == {}
 
@@ -75,7 +78,7 @@ def test_closing_the_settings_leaves_no_stray_buttons(gui) -> None:
     before = strays()
     for _ in range(2):
         assert gui.ctx.run_command("settings.open")
-        _close_and_flush()
+        _close_and_flush(gui.window)
     assert strays() == before
 
 

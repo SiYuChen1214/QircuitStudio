@@ -1,0 +1,50 @@
+name: GUI
+
+# 介面測試，CI 的時間幾乎都花在這裡。和 ci.yml 分成兩個檔，才能在只改文件時整個略過。
+# 之後若把它設成合併的必要條件，要先拿掉 paths-ignore：略過的檢查會一直停在等待中。
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - ".github/ISSUE_TEMPLATE/**"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - ".github/ISSUE_TEMPLATE/**"
+
+# 同一個分支（或同一個 PR）又推了新的 commit，就取消還在跑的舊那次，不要排隊白跑。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gui:
+    runs-on: windows-latest
+    # 依測試名稱分給好幾台機器同時跑（tests/conftest.py 的 --shard）。要再快就在 shard 多加一個數字，
+    # 其他地方不用改。一份壞了其他照樣跑完，才看得到全部的失敗
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: gui (${{ matrix.shard }}/${{ strategy.job-total }})
+    # 正常 10 分鐘以內；卡住時最多等這麼久
+    timeout-minutes: 40
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QT_QPA_FONTDIR: C:/Windows/Fonts
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install -r requirements.txt
+      # 每次分到的機器快慢可以差兩倍，核心數也不一定一樣。印出來，比較耗時才有根據
+      - run: python -c "import os, platform; print('CPU 核心數：', os.cpu_count(), platform.processor())"
+      - name: 介面測試
+        run: python -m pytest -m "gui and not slow" -q -n auto --dist worksteal --durations=25 --shard ${{ matrix.shard }}/${{ strategy.job-total }}

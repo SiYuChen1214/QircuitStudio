@@ -1,6 +1,6 @@
 # Qircuit Studio
 
-[![CI](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/SiYuChen1214/QircuitStudio)](https://github.com/SiYuChen1214/QircuitStudio/releases/latest) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%2F11%20x64-blue) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![CI](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml) [![GUI](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/gui.yml/badge.svg)](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/gui.yml) [![Release](https://img.shields.io/github/v/release/SiYuChen1214/QircuitStudio)](https://github.com/SiYuChen1214/QircuitStudio/releases/latest) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%2F11%20x64-blue) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 用拖曳的方式畫量子電路，逐步觀察每個閘如何改變量子態。Qircuit Studio 是給量子計算初學者、授課教師與研究者的 Windows 桌面工具，使用 Qiskit 和 Aer 在本機模擬，提供繁體中文與英文介面。
 
