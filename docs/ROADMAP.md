@@ -89,6 +89,12 @@
 - [ ] 在 Windows 實際操作一次：展開紀錄、複製、另存 `.py` 後在自己的 Python 環境重跑。版面已用離屏截圖（中英文、深淺色）與 Windows 真實繪圖（175% 縮放、深淺色）檢查，都是 1280 × 720。
 - [ ] 重新打包後，在打包版確認紀錄的版本資訊與另存腳本。
 
+### 介面整理（2026-12-23）
+
+- [ ] 在 Windows 上實際檢視新的表格、逐步檢視的兩行說明、命令面板與入門模式的啟動畫面，涵蓋淺色、深色與 1280 × 720。目前只用 Linux 離屏截圖檢查過版面。
+- [ ] 在 Windows 重拍改版後的說明截圖。README 首頁的 `step-inspector.png` 還是更早的介面。
+  `tools\screenshot_docs.py step_overview step_phase step_pinned step_entangle step_checks step_optimize noise compare transpile snippets ibm_demo`
+
 **每次變更都要重跑**　Bell 態解析值驗收（`python -m pytest -m acceptance`）、中英文鍵值完整性與上列 GUI 測試。操作步驟見[參與開發](../.github/CONTRIBUTING.md)。
 
 ## 發佈

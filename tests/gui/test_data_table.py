@@ -140,8 +140,9 @@ def natural_widths(t: DataTable) -> list[int]:
 
 def hover(qtbot, t: DataTable, row: int, column: int) -> str:
     """滑鼠停在某一格上，回傳看到的提示。"""
-    QToolTip.hideText()  # 收起來有一點延遲
-    qtbot.waitUntil(lambda: not QToolTip.isVisible())
+    QToolTip.hideText()
+    # 收起來有一點延遲，而且關閉後要等 Qt 刪掉那個元件，text() 才不會回傳上一次的文字
+    qtbot.waitUntil(lambda: not QToolTip.text())
     spot = t.visualItemRect(t.item(row, column)).center()
     where = t.viewport().mapToGlobal(spot)
     QApplication.sendEvent(t.viewport(), QHelpEvent(QEvent.Type.ToolTip, spot, where))

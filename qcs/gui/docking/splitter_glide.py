@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QSplitter
 
 from qcs.gui.widgets.anim import SpringValue, animation_allowed
@@ -37,11 +38,32 @@ class SplitterGlide:
                 self.stop()
                 self._splitter.setSizes(list(sizes))
                 return
-            self._start, self._target = current, list(sizes)  # 從現在畫面上的大小出發
+            self._start, self._target = current, self._reachable(sizes)  # 從現在的大小出發
             self._spring.jump(0.0)
             self._spring.retarget(1.0)
         except RuntimeError:  # 分割器已被刪除
             self.stop()
+
+    def _reachable(self, sizes: list[int]) -> list[int]:
+        """把目標換成到得了的大小：每一塊都有最小尺寸，不夠的由其他塊平均讓出來（和 QSplitter 一樣）。
+
+        「畫布最大化」要的是 94%，但結果區有最小高度，矮的視窗只到得了六七成。照原本的目標走，
+        邊界會在彈簧最快的時候撞上最小高度，突然停住。"""
+        vertical = self._splitter.orientation() == Qt.Orientation.Vertical
+        least = []
+        for widget in map(self._splitter.widget, range(self._splitter.count())):
+            fixed, hint = widget.minimumSize(), widget.minimumSizeHint()
+            low = (fixed.height() or hint.height()) if vertical else (fixed.width() or hint.width())
+            least.append(0 if widget.isHidden() else max(low, 0))
+        out = [max(size, low) for size, low in zip(sizes, least, strict=True)]
+        over = sum(out) - sum(sizes)
+        while over > 0 and (room := [i for i, low in enumerate(least) if out[i] > low]):
+            share = max(over // len(room), 1)
+            for i in room:
+                cut = min(share, out[i] - least[i], over)
+                out[i] -= cut
+                over -= cut
+        return out
 
     def stop(self) -> None:
         """停在現在的大小。先清掉目標，jump 才不會又把舊的動畫畫一次。"""
