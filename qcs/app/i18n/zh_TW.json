@@ -1950,7 +1950,6 @@
   "physics.mps.disabled.circuit": "MPS 大系統演化不展開至電路畫布（畫布上限 30 位元）；請切換回 Lie／Suzuki Trotter 模式。",
   "physics.limit.exact.tip": "此計算需要完整態或稀疏矩陣，上限為 {limit} 位元；更大系統請改選 Aer MPS 時間演化。",
   "physics.limit.canvas.tip": "電路畫布上限維持 {limit} 位元；更大系統請改選 Aer MPS 直接於模型面板演化。",
-  "physics.limit.unsaved": "超過 {limit} 個位元的模型不會存進專案檔，重新開啟時會回到上次存的模型。",
   "physics.mps.result": "MPS 演化完成（n={qubits}，χ={chi}，耗時 {elapsed} 秒）。不展開完整態向量、不做 DMRG 基態求解。",
   "physics.mps.observables": "局域觀測量",
   "physics.mps.magnetization": "平均磁化 〈Z(t)〉",

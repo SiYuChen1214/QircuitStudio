@@ -11,7 +11,7 @@ import math
 import os
 import tempfile
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +22,19 @@ from qcs.core.messages import lmsg
 from qcs.core.model.circuit import MAX_QUBITS, CircuitModel
 from qcs.core.model.experiment import Experiment
 from qcs.core.noise.profile_io import profile_from_dict, profile_to_dict
-from qcs.core.physics.hamiltonian import HamiltonianSpec, spec_from_dict, spec_to_dict
+from qcs.core.physics.hamiltonian import (
+    MAX_MPS_QUBITS,
+    HamiltonianSpec,
+    spec_from_dict,
+    spec_to_dict,
+    validate_spec,
+)
 
 EXTENSION = ".qcs"
 APP_NAME = "Qircuit Studio"
 _REPLACE_LOCK = threading.Lock()
+# v1.0.3 和更早的程式讀得進的模型上限。那些版本不會再變，所以不跟著 `hamiltonian.MAX_QUBITS` 改
+_OLD_MODEL_QUBITS = 16
 
 
 @dataclass
@@ -83,6 +91,32 @@ def experiment_from_dict(data: dict[str, Any]) -> Experiment:
     )
 
 
+def _hamiltonian_to_dict(spec: HamiltonianSpec | None) -> dict[str, Any]:
+    """模型的欄位。超過 16 個位元的完整模型存在 `hamiltonian_full`。
+
+    v1.0.3 和更早的程式讀到 `hamiltonian` 超過 16 個位元，就拒絕開啟整個專案，但會忽略不認識的欄位。
+    所以 `hamiltonian` 另留一份只把位元數改成 16 的給它們看。自訂式子放不進 16 個位元時不寫這一欄，
+    舊版會當成沒有模型。
+    """
+    if spec is None:
+        return {}
+    if spec.qubits <= _OLD_MODEL_QUBITS:
+        return {"hamiltonian": spec_to_dict(spec)}
+    fields = {"hamiltonian_full": spec_to_dict(spec)}
+    reduced = replace(spec, qubits=_OLD_MODEL_QUBITS)
+    try:
+        validate_spec(reduced, limit=_OLD_MODEL_QUBITS)
+    except ValueError:
+        return fields
+    return {"hamiltonian": spec_to_dict(reduced), **fields}
+
+
+def _hamiltonian_from_dict(data: dict[str, Any]) -> HamiltonianSpec | None:
+    if "hamiltonian_full" in data:
+        return spec_from_dict(data["hamiltonian_full"], limit=MAX_MPS_QUBITS)
+    return spec_from_dict(data["hamiltonian"]) if "hamiltonian" in data else None
+
+
 def to_dict(project: Project, app_version: str = "") -> dict[str, Any]:
     return {
         "format_version": CURRENT_VERSION,
@@ -90,7 +124,7 @@ def to_dict(project: Project, app_version: str = "") -> dict[str, Any]:
         "app_version": app_version,
         "circuit": project.model.snapshot(),
         "experiment": experiment_to_dict(project.experiment),
-        **({"hamiltonian": spec_to_dict(project.hamiltonian)} if project.hamiltonian else {}),
+        **_hamiltonian_to_dict(project.hamiltonian),
         # 沒有任何內容就不寫這個欄位：只用到基本功能的專案檔和第 5 版長得一樣
         **(
             {"inspector": checks.to_dict(project.inspector)}
@@ -128,7 +162,7 @@ def from_dict(data: dict[str, Any]) -> Project:
         checked.next_id = max(model.next_id, 1 + max((op.id for op in model.operations), default=0))
         experiment = experiment_from_dict(data.get("experiment", {}))
         inspector = checks.from_dict(data.get("inspector"))
-        hamiltonian = spec_from_dict(data["hamiltonian"]) if "hamiltonian" in data else None
+        hamiltonian = _hamiltonian_from_dict(data)
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
         raise FormatError(lmsg("core.io.project.01", exc=exc)) from exc
     return Project(checked, experiment, inspector, hamiltonian)

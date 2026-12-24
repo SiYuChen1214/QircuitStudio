@@ -160,7 +160,7 @@ class ModelPanel(QWidget):
             button.clicked.connect(lambda _checked=False, a=action: ctx.run_command(f"physics.{a}"))
             self.buttons[action] = button
             buttons.addWidget(button)
-        self.mps_notice = QLabel()
+        self.mps_notice = QLabel(tr("physics.mps.notice"))
         self.mps_notice.setObjectName("ModelMpsNotice")
         self.mps_notice.setProperty("qcsRole", "muted")
         self.mps_notice.setWordWrap(True)
@@ -175,8 +175,6 @@ class ModelPanel(QWidget):
         for key in MODELS:
             self.kind.addItem(tr(f"physics.kind.{key}"), key)
         self.qubits = self._integer(1, MAX_MPS_QUBITS, 4)
-        # 打完才套用：輸入 40 會先經過 4，超過 16 個位元不存，專案檔就會留下沒有人要的 4
-        self.qubits.setKeyboardTracking(False)
         self.j = self._number(1)
         self.h = self._number(1)
         self.g = self._number(1)
@@ -388,7 +386,7 @@ class ModelPanel(QWidget):
         self.preview.setPlainText(
             "\n".join(f"{coeff:+.8g}  {bitorder.pauli_to_display(word)}" for word, coeff in terms)
         )
-        if commit and spec.qubits <= MAX_QUBITS:
+        if commit:
             self._committing = True
             try:
                 self.store.set(spec)
@@ -439,8 +437,6 @@ class ModelPanel(QWidget):
             for action in ("ground", "scan", "entropy", "circuit"):
                 self.buttons[action].setToolTip(tr(f"physics.action.{action}.tip"))
 
-        notes = [tr("physics.limit.unsaved", limit=MAX_QUBITS)] if over_exact else []
-        self.mps_notice.setText("\n".join([*notes, tr("physics.mps.notice")]))
         self.mps_notice.setVisible(mps or over_exact)
         custom = self.kind.currentData() == "custom"
         self._form.setRowVisible(self.expr, custom)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -17,10 +18,11 @@ from qcs.core.convert import to_qiskit
 from qcs.core.convert.from_qiskit import angle_to_expression, from_qiskit
 from qcs.core.gates import GATES
 from qcs.core.io.migrations import CURRENT_VERSION, FormatError, migrate
-from qcs.core.io.project import Project, load_project, save_project
+from qcs.core.io.project import Project, from_dict, load_project, save_project, to_dict
 from qcs.core.io.qasm import QasmError, from_qasm, qasm_version, to_qasm2, to_qasm3
 from qcs.core.model import CircuitModel
 from qcs.core.model.experiment import Experiment, NoiseProfile
+from qcs.core.physics.hamiltonian import HamiltonianSpec, spec_from_dict
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "projects"
 PARAM_VALUES = ("0.7", "-0.4", "1.3")
@@ -287,6 +289,57 @@ def test_save_overwrites_atomically_and_keeps_old_file_if_write_fails(
     with pytest.raises(OSError):
         save_project(path, Project(model, Experiment()))
     assert path.read_text(encoding="utf-8") == before  # 舊檔完好
+
+
+def project_with(spec: HamiltonianSpec) -> Project:
+    return Project(CircuitModel(num_qubits=2), Experiment(), hamiltonian=spec)
+
+
+LARGE_MODELS = [
+    HamiltonianSpec("transverse", 17, J=0.3, h=1.7, periodic=True),
+    HamiltonianSpec("cluster", 40, J=0.5, h=0.25, g=-2.0),
+    HamiltonianSpec("longitudinal", 256, J=1.5, h=0.7, g=0.1),
+    HamiltonianSpec("custom", 40, expression="-Z_0 Z_1 - 0.5 X_2"),
+    HamiltonianSpec("custom", 20, expression="-Z_0 Z_1 - 0.5 X_19"),
+    HamiltonianSpec("custom", 17, expression="X" + "I" * 16),
+]
+
+
+@pytest.mark.parametrize("spec", LARGE_MODELS, ids=lambda s: f"{s.kind}-{s.qubits}")
+def test_model_above_16_qubits_survives_save_and_open(tmp_path, spec) -> None:
+    path = tmp_path / "large.qcs"
+    save_project(path, project_with(spec))
+    assert load_project(path).hamiltonian == spec
+
+
+@pytest.mark.parametrize("spec", LARGE_MODELS, ids=lambda s: f"{s.kind}-{s.qubits}")
+def test_older_versions_can_still_open_a_file_with_a_large_model(spec) -> None:
+    """v1.0.3 和更早的程式讀到 `hamiltonian` 超過 16 個位元，或格式版本較新，就拒絕開啟整個專案。"""
+    data = to_dict(project_with(spec))
+    assert data["format_version"] == 8
+    if "hamiltonian" in data:  # 舊版會用 16 個位元的上限驗證這一欄
+        assert spec_from_dict(data["hamiltonian"]) == replace(spec, qubits=16)
+    else:  # 放不進 16 個位元的自訂式子：舊版當成沒有模型
+        assert spec.kind == "custom"
+        with pytest.raises(ValueError):
+            spec_from_dict(asdict(replace(spec, qubits=16)))
+
+
+def test_model_up_to_16_qubits_is_stored_as_before() -> None:
+    spec = HamiltonianSpec("transverse", 16, J=0.3)
+    data = to_dict(project_with(spec))
+    assert data["hamiltonian"] == asdict(spec)
+    assert set(data) == {
+        "format_version", "app", "app_version", "circuit", "experiment", "hamiltonian",
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize("qubits", [0, 257, 40.0, True, "40"])
+def test_invalid_large_model_is_rejected_with_explanation(qubits) -> None:
+    data = to_dict(project_with(HamiltonianSpec("transverse", 40)))
+    data["hamiltonian_full"]["qubits"] = qubits
+    with pytest.raises(FormatError, match="256"):
+        from_dict(data)
 
 
 def test_historical_v1_file_still_opens() -> None:

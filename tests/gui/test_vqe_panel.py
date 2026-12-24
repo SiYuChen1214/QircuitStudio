@@ -8,7 +8,9 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication, QFrame, QScrollArea
 
 from qcs.app.physics_model import model_of
+from qcs.core.messages import lmsg
 from qcs.core.physics.hamiltonian import HamiltonianSpec, transverse_ising
+from qcs.core.vqe.ansatz import MAX_VQE_QUBITS
 from qcs.core.vqe.solver import VqeRequest, VqeResult, run_vqe
 from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, VQE_PLOT_MIN_WIDTH
 from qcs.gui.panels.vqe import VqeJob, VqePanel
@@ -85,6 +87,22 @@ def test_project_change_cancels_and_ignores_queued_callbacks(themed, qtbot, monk
     store.load(None)
     assert not panel.project.isChecked()
     assert panel.operator.text() == "ZZ" and panel.qubits.value() == 2
+
+
+def test_project_model_above_the_vqe_limit_is_explained(themed, qtbot):
+    """專案的模型最多 256 個位元，VQE 只到 18 個。說明原因，不露出例外類別的名字。"""
+    ctx, _ = themed
+    model_of(ctx).set(HamiltonianSpec(qubits=40))
+    panel = VqePanel(ctx)
+    qtbot.addWidget(panel)
+    panel.project.setChecked(True)
+    panel._start()
+    assert panel.job.request.project_spec.qubits == 40
+    qtbot.waitUntil(lambda: panel.job is None, timeout=30_000)
+    assert panel.result is None
+    assert panel.note.text() == ctx.tr(
+        "vqe.failed", reason=lmsg("physics.error.spec", limit=MAX_VQE_QUBITS)
+    )
 
 
 def test_vqe_displays_resolved_difference_when_absolute_energies_round_together(

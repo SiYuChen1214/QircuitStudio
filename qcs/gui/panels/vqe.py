@@ -413,7 +413,10 @@ class VqePanel(QWidget):
             return
         self.stop_button.setEnabled(False)
         self._reset_display()
-        self.note.setText(self.ctx.tr("vqe.failed", reason=str(exc)))
+        # 工作行程的訊息開頭是例外類別的名字；輸入有誤時只顯示原本的說明
+        cause = getattr(exc, "original", None)
+        reason = str(cause if isinstance(cause, ValueError) else exc)
+        self.note.setText(self.ctx.tr("vqe.failed", reason=reason))
 
     def _cancel(self) -> None:
         if self.job is not None:

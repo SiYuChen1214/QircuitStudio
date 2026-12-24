@@ -1950,7 +1950,6 @@
   "physics.mps.disabled.circuit": "MPS large-system evolution does not expand onto the circuit canvas (30-qubit canvas limit); switch to Lie or Suzuki Trotter.",
   "physics.limit.exact.tip": "This calculation requires full-state or sparse matrices (limit {limit} qubits); use Aer MPS time evolution for larger systems.",
   "physics.limit.canvas.tip": "The circuit canvas limit remains {limit} qubits; use Aer MPS in the Model panel for larger systems.",
-  "physics.limit.unsaved": "Models over {limit} qubits are not saved in the project file; reopening it restores the last saved model.",
   "physics.mps.result": "MPS evolution done (n={qubits}, χ={chi}, elapsed {elapsed} s). Full statevectors and DMRG ground-state solving are not supported.",
   "physics.mps.observables": "Local observables",
   "physics.mps.magnetization": "Average magnetization <Z(t)>",

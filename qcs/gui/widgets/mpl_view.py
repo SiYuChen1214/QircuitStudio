@@ -127,7 +127,6 @@ class _PanelCanvas(FigureCanvasQTAgg):
 
     FADE_RESPONSE = 0.16
 
-    uses_wheel = False  # 滾輪有自己的用途（布洛赫球縮放）；沒有就交給外面的面板捲動
     _deferred = False
     _resize_from: QSize | None = None
     _still: QImage | None = None  # 滑動時沿用的圖；重畫之後淡出
@@ -148,9 +147,12 @@ class _PanelCanvas(FigureCanvasQTAgg):
         return self.renderer
 
     def wheelEvent(self, event) -> None:
+        """滑鼠停在圖表上時，滾輪照樣捲動外面的面板。
+
+        Matplotlib 一律把滾輪留在圖表裡，捲軸又是隱藏的，面板就捲不動了。
+        真的用到滾輪的圖（3D 球的縮放）要自己接受 `guiEvent`。"""
+        event.ignore()
         super().wheelEvent(event)
-        if not self.uses_wheel:  # matplotlib 一律收下滾輪，滑鼠停在圖上時面板就捲不動
-            event.ignore()
 
     def resizeEvent(self, event) -> None:
         # 要切回同一個工作區時，QtAds 會先套預設大小，再套使用者的欄寬。
@@ -398,7 +400,6 @@ class FigureView(QWidget):
         self.canvas.mpl_connect("motion_notify_event", self._rotate_move)
         self.canvas.mpl_connect("button_release_event", self._rotate_release)
         self.canvas.mpl_connect("scroll_event", self._scroll_zoom)
-        self.canvas.uses_wheel = True
 
     ZOOM_STEP = 1.1  # 滾輪每一格
     ZOOM_PER_PX = 0.01  # 右鍵拖曳：每像素
@@ -417,6 +418,8 @@ class FigureView(QWidget):
         if self.figure is None or not any(hasattr(a, "view_init") for a in self.figure.axes):
             return
         self.set_zoom(self._zoom * self.ZOOM_STEP ** float(event.step))
+        if event.guiEvent is not None:
+            event.guiEvent.accept()  # 拿去縮放了，外面的面板不要跟著捲
 
     def _rotate_press(self, event) -> None:
         self._drag = None

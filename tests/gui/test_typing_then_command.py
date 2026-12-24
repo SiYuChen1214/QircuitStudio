@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit
 from qcs.app.edits import AddOperation
 from qcs.app.physics_model import model_of
 from qcs.app.project import save_project_to
+from qcs.core.io.project import load_project
 from qcs.core.physics.hamiltonian import HamiltonianSpec
 from qcs.gui.file_actions import CANCEL
 
@@ -98,15 +99,16 @@ def test_a_half_typed_angle_is_not_saved(angle_field, qtbot) -> None:
     assert angle_field.field.text() == "pi/"  # 留著讓使用者改完
 
 
-@pytest.mark.parametrize(("typed", "saved"), [("12", 12), ("40", 10)])
-def test_the_model_never_saves_a_half_typed_size(gui, qtbot, tmp_path, typed, saved) -> None:
-    """輸入 40 會先經過 4。超過 16 個位元不能存進專案檔，這時留著原本的 10，不是存成 4。"""
+@pytest.mark.parametrize("typed", [12, 40])
+def test_saving_right_after_typing_the_model_size_keeps_all_digits(
+    gui, qtbot, tmp_path, typed
+) -> None:
+    """輸入 40 會先經過 4，存進專案檔的不能是途中的數字。"""
     ctx, window = gui.ctx, gui.window
     window.docking.docks["physics.model"].raise_()
     QApplication.processEvents()
     model_of(ctx).set(HamiltonianSpec(qubits=10))
     path = save_project_to(ctx, tmp_path / "chain")
-    _type_into(ctx.services["phase8_model_panel"].qubits, typed, qtbot)
+    _type_into(ctx.services["phase8_model_panel"].qubits, str(typed), qtbot)
     QTest.keyClick(window, Qt.Key.Key_S, CTRL)
-    data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["hamiltonian"]["qubits"] == saved
+    assert load_project(path).hamiltonian == HamiltonianSpec(qubits=typed)

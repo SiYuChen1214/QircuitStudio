@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
+from matplotlib.figure import Figure
 from PySide6.QtCore import QCoreApplication, QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QScrollArea, QSpinBox
 
+from qcs.app.style.tokens import build_tokens
+from qcs.core.viz import bloch_figure
 from qcs.gui.widgets.mpl_view import FigureView
 
 pytestmark = pytest.mark.gui
@@ -26,14 +30,6 @@ def _wheel(widget, delta: int) -> None:
         False,
     )
     QCoreApplication.sendEvent(widget, event)
-
-
-def _turn_wheel(widget, delta: int) -> None:
-    """像真的滑鼠一樣從視窗送進來。用 sendEvent 送的滾輪，Qt 不會往外層傳。"""
-    window = widget.window()
-    point = widget.mapTo(window, widget.visibleRegion().boundingRect().center())
-    QTest.wheelEvent(window.windowHandle(), QPointF(point), QPoint(0, delta))
-    QCoreApplication.processEvents()
 
 
 def test_wheel_over_unfocused_spinbox_scrolls_panel_instead_of_changing_value(gui, qapp) -> None:
@@ -72,57 +68,60 @@ def test_scroll_fade_shows_only_when_more_content_is_below(gui, qapp) -> None:
     assert not panel.fade.more_below()
 
 
-def _scrolling(view, qtbot) -> QScrollArea:
-    """圖比捲動區高的小面板，和 1280 × 720 時的結果區一樣。"""
-    view.setMinimumHeight(600)
-    area = QScrollArea()
-    qtbot.addWidget(area)
-    area.setWidgetResizable(True)
-    area.setWidget(view)
-    area.resize(300, 200)
-    area.show()
-    QCoreApplication.processEvents()
-    return area
+def _real_wheel(widget, delta: int) -> None:
+    """從視窗送進去，和真的滑鼠走同一條路。`sendEvent` 送的滾輪不會往外層傳，測不出這裡的問題。"""
+    window = widget.window()
+    spot = QPointF(widget.mapTo(window, QPoint(widget.width() // 2, 20)))
+    assert window.childAt(spot.toPoint()) is widget
+    QTest.wheelEvent(window.windowHandle(), spot, QPoint(0, delta))
 
 
-def test_wheel_over_a_chart_scrolls_the_panel(themed, qtbot) -> None:
-    """matplotlib 的畫布會把滾輪收下。平面的圖用不到，要交給外面，不然滑鼠停在圖上就捲不動。"""
-    from qcs.core.viz.scan_plot import line_figure
-    from qcs.gui.panels.results import current_tokens
-
-    view = FigureView()
-    view.set_figure(line_figure([0, 1], [[0, 1]], current_tokens(themed.ctx), "x", "y", ["z"]))
-    area = _scrolling(view, qtbot)
-    _turn_wheel(view.canvas, -120)
-    assert area.verticalScrollBar().value() > 0
-
-
-def test_wheel_over_the_bloch_sphere_still_zooms(themed, qtbot) -> None:
-    from qcs.core.viz.figures import bloch_figure
-    from qcs.gui.panels.results import current_tokens
-
-    view = FigureView()
-    view.set_figure(bloch_figure([(0.0, 0.0, 1.0)], current_tokens(themed.ctx)))
-    view.enable_rotation()
-    area = _scrolling(view, qtbot)
-    _turn_wheel(view.canvas, -120)
-    assert view.zoom() < 1.0
-    assert area.verticalScrollBar().value() == 0
-
-
-def test_wheel_over_the_model_chart_scrolls_the_model_panel(themed, qtbot) -> None:
-    """模型的結果圖比面板高，1280 × 720 時不捲動就看不到橫軸。"""
-    import numpy as np
-
-    from qcs.gui.panels.model_panel import ModelPanel
-
-    panel = ModelPanel(themed.ctx)
-    qtbot.addWidget(panel)
-    panel.resize(340, 260)
-    panel.show()
-    panel._plot("entropy", np.array([0.0, 1.0]), np.array([[0.0], [1.0]]))
-    QCoreApplication.processEvents()
+def test_wheel_over_the_model_chart_scrolls_the_panel(gui, qapp) -> None:
+    """結果圖比面板高，捲軸又隱藏了：以前滑鼠停在圖上就看不到下半部。"""
+    gui.window.resize(1280, 720)
+    gui.window.docking.show_panel("physics.model")
+    panel = gui.window.docking.docks["physics.model"].widget()
+    x = np.linspace(0, 1, 5)
+    panel._plot("mps", x, np.column_stack([x, 1 - x]))
+    qapp.processEvents()
     bar = panel._scroll.verticalScrollBar()
-    before = bar.value()
-    _turn_wheel(panel._figure.canvas, -120)
-    assert bar.value() > before
+    top = panel._figure.mapTo(panel._scroll.widget(), QPoint(0, 0)).y()
+    bar.setValue(top)  # 圖的上緣對齊看得到的範圍
+    assert top < bar.maximum()
+    _real_wheel(panel._figure.canvas, -120)
+    assert bar.value() > top
+
+
+@pytest.fixture
+def chart_in_scroll_area(qtbot):
+    """放在捲動區、比看得到的範圍高的圖表。"""
+    area, view = QScrollArea(), FigureView()
+    view.setFixedSize(300, 900)
+    area.setWidget(view)
+    area.resize(340, 300)
+    qtbot.addWidget(area)
+    area.show()
+    qtbot.waitExposed(area)
+    yield area.verticalScrollBar(), view
+
+
+def test_wheel_over_a_flat_chart_scrolls_the_panel(chart_in_scroll_area, qapp) -> None:
+    bar, view = chart_in_scroll_area
+    fig = Figure()
+    fig.subplots().plot([0, 1])
+    view.set_figure(fig)
+    view.enable_rotation()  # 逐步檢視在平面圖與球之間切換時也會呼叫；沒有球就不縮放
+    qapp.processEvents()
+    _real_wheel(view.canvas, -120)
+    assert bar.value() > 0 and view.zoom() == 1.0
+
+
+def test_wheel_over_a_bloch_sphere_zooms_without_scrolling(chart_in_scroll_area, qapp) -> None:
+    bar, view = chart_in_scroll_area
+    view.set_figure(bloch_figure([(0.0, 0.0, 1.0)], build_tokens()))
+    view.enable_rotation()
+    qapp.processEvents()
+    _real_wheel(view.canvas, 120)
+    assert view.zoom() > 1.0 and bar.value() == 0
+    _real_wheel(view.canvas, -120)
+    assert view.zoom() == pytest.approx(1.0) and bar.value() == 0
