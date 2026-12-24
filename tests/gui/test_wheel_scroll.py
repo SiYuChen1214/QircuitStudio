@@ -197,6 +197,24 @@ def test_field_the_user_operates_takes_the_wheel_again(scrolled_to_field, by) ->
     assert value() != before and bar.value() == top
 
 
+def test_slider_at_its_end_still_turns_back_when_the_panel_cannot_scroll(themed, qtbot) -> None:
+    """滑桿到底後，Qt 把滾輪傳給外層。面板也捲不動時，不能當成正在捲動，否則往回滾沒有反應。"""
+    area, body = QScrollArea(), QWidget()
+    body.setFixedSize(300, 200)
+    field, value = _slider(body)
+    field.setGeometry(20, 100, 240, 80)
+    field.setValue(0)
+    area.setWidget(body)
+    area.resize(340, 300)
+    qtbot.addWidget(area)
+    area.show()
+    qtbot.waitExposed(area)
+    _wheel_at(area, SPOT, -120)
+    assert value() == 0
+    _wheel_at(area, SPOT, 120)
+    assert value() > 0
+
+
 @pytest.fixture
 def chart_in_scroll_area(qtbot):
     """放在捲動區、比看得到的範圍高的圖表。"""

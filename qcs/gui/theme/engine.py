@@ -514,6 +514,13 @@ class RoundedPopupFilter(QObject):
                 right = max(right, self.spin_alert_margin)
             edit.setTextMargins(self.spin_margin, 0, right, 0)
 
+    @staticmethod
+    def _will_scroll(bar: QScrollBar, event) -> bool:
+        """往這個方向還捲得動嗎？已經到底就不算「正在捲動」。"""
+        if event.angleDelta().y() < 0:
+            return bar.value() < bar.maximum()
+        return bar.value() > bar.minimum()
+
     def _leaves_wheel_to_panel(self, obj, event) -> bool:
         """滑鼠下面的欄位要不要把這一格滾輪讓給外層的面板。捲軸已隱藏，滾輪是唯一的捲動方式。"""
         if not isinstance(obj, (QAbstractSpinBox, QComboBox, QAbstractSlider)):
@@ -573,7 +580,8 @@ class RoundedPopupFilter(QObject):
         elif kind in (QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress):
             self._scrolled_at = None
         elif kind == QEvent.Type.Wheel and isinstance(obj, QScrollBar):
-            self._scrolled_at = event.globalPosition()
+            if self._will_scroll(obj, event):
+                self._scrolled_at = event.globalPosition()
         elif kind == QEvent.Type.Wheel and self._leaves_wheel_to_panel(obj, event):
             area = obj.parentWidget()
             while area is not None and not isinstance(area, QAbstractScrollArea):
