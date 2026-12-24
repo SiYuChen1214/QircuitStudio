@@ -63,6 +63,7 @@ ENTER_BLUR = 5.0  # 新頁浮現時從柔化（模糊半徑，像素）變清楚
 SLIDE_FRACTION = 0.04  # 位移占寬度的比例
 SLIDE_MIN, SLIDE_MAX = 8.0, 24.0  # 位移的上下限（像素）
 RISE_PX = 12.0  # 對話框浮現時從下方升起的距離
+DIALOG_SCREEN_MARGIN = 56  # 對話框和螢幕上下緣之間至少留這麼多：標題列約 32，加上兩倍的升起距離
 TICK_MS = 16  # 約 60 Hz；每拍用實測的 dt 推進彈簧，所以畫面更新慢一點也不會變慢
 
 
@@ -1506,12 +1507,45 @@ class MotionDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         release_when_closed(self)
+        self._least_height = 0
 
     def _motion_profile(self) -> Profile | None:
         ctx = getattr(self, "ctx", None)
         return profile(ctx) if ctx is not None else None
 
+    def event(self, event) -> bool:
+        handled = super().event(event)
+        if event.type() == QEvent.Type.LayoutRequest and self.isVisible():
+            self._fit_text()  # 說明換了一段、多了錯誤訊息
+        return handled
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.isVisible() and event.size().width() != event.oldSize().width():
+            self._fit_text()
+
+    def _room(self) -> int:
+        """螢幕放得下的高度。"""
+        return self.screen().availableGeometry().height() - DIALOG_SCREEN_MARGIN
+
+    def _fit_text(self) -> None:
+        """視窗至少要高到放得下所有會換行的文字。
+
+        Qt 算視窗的最小尺寸時不管換行，大字級多出來的那幾行會被切掉，旁邊的欄位也會疊在一起。"""
+        layout = self.layout()
+        if layout is None:
+            return
+        needed = max(self._least_height, layout.totalMinimumSize().height())
+        if layout.hasHeightForWidth():
+            text = layout.totalMinimumHeightForWidth(self.width())
+            needed = max(needed, min(text, self._room()))
+        self.setMinimumHeight(needed)
+
     def showEvent(self, event) -> None:
+        self._least_height = self._least_height or self.minimumHeight()  # 子類別自己設的要保留
+        self._fit_text()  # 先決定大小，父類別才會放在主視窗正中間
+        if self.height() > self._room():  # 比螢幕高的話，最下面的按鈕按不到
+            self.resize(self.width(), self._room())
         super().showEvent(event)
         self._start_motion(entering=True)
 

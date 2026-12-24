@@ -303,11 +303,10 @@ class JobRunner(QObject):
     # ── 取樣＋雜訊（手動）──────────────────────────────
     def run_experiment(self) -> bool:
         # A finished thread may still have a queued result using _job_hash and _pending_run.
-        if (
-            self._closed
-            or self.ctx.results.running
-            or (self.job is not None and self.job.isRunning())
-        ):
+        if self._closed or self.ctx.results.running:
+            return False
+        # 上一次的結果已經送到，執行緒只差結束（不到一毫秒）。不等它的話，剛好這時按執行會沒有反應
+        if self.job is not None and not self.job.wait(1000):
             return False
         ctx = self.ctx
         experiment = experiment_from_settings(ctx.settings)

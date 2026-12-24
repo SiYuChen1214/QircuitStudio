@@ -43,6 +43,22 @@ def close_message_boxes(widget) -> list[str]:
     return texts
 
 
+@pytest.mark.parametrize("font_size", [14, 20])
+def test_the_whole_color_code_is_visible(gui, qtbot, font_size) -> None:
+    gui.ctx.settings.set("appearance.font_size", font_size)
+    dialog = AppearanceDialog(gui.ctx, gui.window)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    field = dialog.accent_hex
+    field.setText("#DDDDDD")  # 最寬的字母
+    ends = []
+    for move in (field.home, field.end):
+        move(False)
+        field.grab()  # 畫的時候才決定要不要往左捲
+        ends.append(field.cursorRect().left())
+    assert ends[1] - ends[0] >= field.fontMetrics().horizontalAdvance(field.text()) - 1
+
+
 # ── 命令 ────────────────────────────────────────────────
 def test_appearance_command_opens_the_dialog(gui) -> None:
     assert gui.ctx.run_command("settings.appearance")

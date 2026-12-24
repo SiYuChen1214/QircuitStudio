@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
@@ -11,6 +12,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSpinBox,
+    QStyle,
+    QStyleOptionFrame,
 )
 
 from qcs.gui.dialogs.settings_dialog import SettingsDialog
@@ -154,6 +157,25 @@ def test_page_buttons_open_the_dedicated_windows(gui, dialog) -> None:
     row.button.click()
     assert "keymap_dialog" in gui.ctx.services
     gui.ctx.services["keymap_dialog"].reject()
+
+
+@pytest.mark.parametrize(("language", "font_size"), [("en", 14), ("zh_TW", 20)])
+def test_the_automatic_color_hint_is_readable(themed, qtbot, language, font_size) -> None:
+    themed.ctx.catalog.load(language)
+    themed.ctx.settings.set("appearance.font_size", font_size)
+    dialog = SettingsDialog(themed.ctx)
+    qtbot.addWidget(dialog)
+    dialog.advanced.setChecked(True)
+    dialog.show()
+    QApplication.processEvents()
+    fields = [r.editor for r in dialog.rows.values() if r.spec.type == "color"]
+    assert fields
+    for field in fields:
+        option = QStyleOptionFrame()
+        field.initStyleOption(option)
+        room = field.style().subElementRect(QStyle.SubElement.SE_LineEditContents, option, field)
+        hint = field.fontMetrics().horizontalAdvance(field.placeholderText())
+        assert room.width() >= hint, (field.placeholderText(), room.width(), hint)
 
 
 def test_a_plugin_setting_shows_up_with_its_owner(gui, qtbot) -> None:

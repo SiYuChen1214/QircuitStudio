@@ -180,7 +180,26 @@ def test_cancel_gets_a_fresh_process_ready(ctx, jobs, fake, qtbot, monkeypatch) 
     jobs.cancel()
     finish(ctx, qtbot)
     assert ctx.results.message_key == "status.run_cancelled"
-    assert jobs.worker.alive and jobs.worker.starts == 2
+    qtbot.waitUntil(lambda: jobs.worker.alive)  # 執行緒結束之後才補開
+    assert jobs.worker.starts == 2
+
+
+def test_running_again_right_after_a_run_is_never_ignored(ctx, jobs, fake, qtbot, monkeypatch):
+    """結果先送到介面，執行緒過一下子才真的結束。這段時間按執行，不能沒有反應。"""
+    original = runner.SimJob.run
+
+    def slow_to_end(job) -> None:
+        original(job)
+        time.sleep(0.05)
+
+    monkeypatch.setattr(runner.SimJob, "run", slow_to_end)
+    load(ctx, random_circuit(2, 1), replace(NOISY, shots=10))
+    assert jobs.run_experiment()
+    finish(ctx, qtbot)
+    first = ctx.results.result
+    assert jobs.run_experiment()
+    finish(ctx, qtbot)
+    assert ctx.results.result is not first
 
 
 def test_closing_the_window_stops_every_process(ctx, jobs, fake, qtbot) -> None:

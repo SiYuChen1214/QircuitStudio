@@ -45,7 +45,7 @@ from qcs.gui.ribbon_layout import (
     Tab,
     resolved_tabs,
 )
-from qcs.gui.widgets.anim import animation_allowed
+from qcs.gui.widgets.anim import animation_allowed, tokens_of
 from qcs.gui.widgets.focus_ring import FocusRingToolButton
 from qcs.gui.widgets.ribbon_icons import PanelIconMenu, glyph_for_command
 
@@ -57,7 +57,7 @@ ITEM_HEIGHT = 22  # 快速存取鈕、齒輪、工作區切換的高度
 TAB_CONTENT = TAB_ROW_HEIGHT - TAB_TOP_PAD  # 分頁列本身（凸起上緣到卡片上緣）
 SMALL_ROWS = 2  # 完整模式：小按鈕一欄疊幾顆（三顆太高，使用者要整條約是執行鈕的 1.7 倍）
 ROW_HEIGHT = 24
-LABEL_HEIGHT = 16
+LABEL_HEIGHT = 16  # 群組名稱在預設字級（12 px 的小字）的高度，大字級等比例加高
 STRIP_GAP = 0  # 分頁直接接在展開區上面（像資料夾的標籤）
 FULL_PAD_TOP = 3  # 完整模式：展開區上緣到內容
 FULL_PAD_BOTTOM = 4  # 完整模式：群組名稱到展開區下緣
@@ -595,8 +595,13 @@ class Ribbon(QWidget):
         self._apply_collapsed()
 
     # ── 內容 ────────────────────────────────────────────
+    def _label_height(self) -> int:
+        return max(LABEL_HEIGHT, round(LABEL_HEIGHT * tokens_of(self.ctx)["font.size.sm"] / 12))
+
     def _strip_height(self) -> int:
-        return STRIP_COMPACT if self.mode == "compact" else STRIP_FULL
+        if self.mode == "compact":
+            return STRIP_COMPACT
+        return STRIP_FULL + self._label_height() - LABEL_HEIGHT
 
     def _group_title(self, key: str) -> str:
         title = self.ctx.tr(f"ribbon.group.{key}")
@@ -702,7 +707,7 @@ class Ribbon(QWidget):
         label = QLabel(self._group_title(group.key))
         label.setProperty("qcsRole", "ribbonGroupLabel")
         label.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        label.setFixedHeight(LABEL_HEIGHT)
+        label.setFixedHeight(self._label_height())
         column.addWidget(label)
         return box
 
