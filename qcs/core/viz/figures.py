@@ -344,15 +344,15 @@ def _above_axes(ax: Any, x: float, y: float) -> Any:
     return ax.transAxes + ScaledTranslation(x / 72, y / 72, ax.figure.dpi_scale_trans)
 
 
-class _BarHeaderLayout(TightLayoutEngine):
-    """長條圖的標題與圖例：同一列放得下就標題靠左、圖例靠右；放不下時圖例移到標題下方，
+class HeaderLayout(TightLayoutEngine):
+    """長條圖、掃描圖的標題與圖例：同一列放得下就標題靠左、圖例靠右；放不下時圖例移到標題下方，
     比圖還寬的圖例再分成幾列。
 
     圖會跟著面板改變大小，放不放得下要到繪製時才知道，所以每次排版都重新判斷，放大後會回到同一列。
     圖例不參與邊界的計算（set_in_layout(False)）：圖例比繪圖區寬時，長條才不會被擠窄。"""
 
-    def __init__(self, title: Text, legend: Callable[..., Legend]) -> None:
-        super().__init__()
+    def __init__(self, title: Text, legend: Callable[..., Legend], **padding: float) -> None:
+        super().__init__(**padding)
         self._title = title
         self._legend = legend  # 依排法重做圖例
 
@@ -364,7 +364,8 @@ class _BarHeaderLayout(TightLayoutEngine):
         legend.set_in_layout(False)
         super().execute(fig)
         title = self._title.get_window_extent()
-        if title.x1 + HEADER_GAP * px <= legend.get_window_extent().x0:
+        # 上緣的高度是標題留的：沒有標題時，圖例自己排一列
+        if self._title.get_text() and title.x1 + HEADER_GAP * px <= legend.get_window_extent().x0:
             return
         room = fig.bbox.width / px - 2 * HEADER_MARGIN
         legend = _wrapped_legend(
@@ -507,7 +508,7 @@ def histogram_figure(
         ax.spines["bottom"].set_color(tokens["color.border"])
         if title and not compact:
             # 標題靠左、圖例放在圖外的右上角同一列：圖很矮時，圖例在圖裡面會蓋住長條與數字、
-            # 還會和置中的標題擠在一起（實測）。同一列放不下時由 _BarHeaderLayout 改排
+            # 還會和置中的標題擠在一起（實測）。同一列放不下時由 HeaderLayout 改排
             heading = ax.set_title(
                 _joined(title), loc="left" if n_series > 1 else "center", pad=TITLE_PAD,
                 fontsize=11, fontweight="semibold",
@@ -536,7 +537,7 @@ def histogram_figure(
         if compact and states:
             fig.set_layout_engine(_BarLayout(ax, title, muted, states, top or 1.0, fitted, legend))
         elif title and n_series > 1 and not compact:
-            fig.set_layout_engine(_BarHeaderLayout(heading, legend))
+            fig.set_layout_engine(HeaderLayout(heading, legend))
         else:
             fig.set_layout_engine("tight")
     return fig

@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import math
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionFrame
 
 from qcs.app.edits import AddOperation, AddQubit, SetVariable
 from qcs.core.model.experiment import NoiseRule
 from qcs.gui.panels import noise_panel, scan_panel
 from qcs.gui.panels.scan_panel import ScanPanel
+from tests.gui.conftest import make_gui
 
 pytestmark = pytest.mark.gui
 
@@ -316,3 +318,28 @@ def test_the_curve_ends_inside_the_visible_part(gui, qtbot, window) -> None:
 def test_the_curve_keeps_a_readable_height_when_there_is_little_room(gui, qtbot) -> None:
     panel, _empty = scanned(gui, qtbot, (1280, 720), "circuit")
     assert panel.figure.height() == scan_panel.RESULTS_FIGURE_MIN_HEIGHT
+
+
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_the_curve_is_wider_than_the_options_in_the_small_window(
+    qapp, qtbot, paths, language
+) -> None:
+    """起點、終點兩格並排，以前把選項撐到 327 像素寬，圖只分到 214 像素。短短的數字不需要那麼寬。"""
+    paths.data.mkdir(parents=True, exist_ok=True)
+    values = {"ui.language": language}
+    paths.settings_file.write_text(json.dumps({"format_version": 1, "values": values}), "utf-8")
+    panel, _empty = scanned(make_gui(qapp, qtbot, paths), qtbot, (1280, 720), "results")
+    assert panel.figure.width() > panel.axis_box.width()
+    for field in (panel.start, panel.stop):
+        room = field.style().subElementRect(
+            QStyle.SubElement.SE_LineEditContents, _option(field), field
+        )
+        assert room.width() > field.fontMetrics().horizontalAdvance("0.123*pi")
+    figure = panel.figure.canvas.figure
+    assert figure.axes[0].bbox.width > 0.55 * figure.bbox.width
+
+
+def _option(field) -> QStyleOptionFrame:
+    option = QStyleOptionFrame()
+    field.initStyleOption(option)
+    return option

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -47,7 +48,7 @@ from qcs.core.sim.scan import (
 )
 from qcs.core.sim.worker import WorkerProcess
 from qcs.core.viz.scan_plot import available_metrics, scan_figure
-from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, SCAN_NOTE_MAX_WIDTH
+from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, SCAN_NOTE_MAX_WIDTH, SCAN_RANGE_MIN_WIDTH
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card, EmptyState
@@ -158,6 +159,9 @@ class ScanPanel(QWidget):
         self.stop.setObjectName("ScanStop")
         row = QHBoxLayout()
         for label, edit in ((tr("scan.start"), self.start), (tr("scan.stop"), self.stop)):
+            # 不照預設的建議寬度：兩格並排會把選項撐得比圖還寬
+            edit.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            edit.setMinimumWidth(SCAN_RANGE_MIN_WIDTH)
             col = QVBoxLayout()
             col.addWidget(QLabel(label))
             col.addWidget(edit)
@@ -508,7 +512,7 @@ class ScanPanel(QWidget):
                 result,
                 current_tokens(self.ctx),
                 self._metric,
-                title=tr(f"scan.title.{self._metric}"),
+                title=tr("scan.dashed") if self._metric == "prob" else "",
                 x_label=self._x_label(result),
                 labels=labels,
             )

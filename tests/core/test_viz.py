@@ -323,6 +323,92 @@ def test_every_probability_curve_of_a_scan_looks_different() -> None:
     assert names == [f"|{s}〉" for s in states]
 
 
+SCAN_TEXT = {
+    "zh_TW": {
+        "x": "p1（單位元閘去極化）", "note": "虛線：理想",
+        "ideal": "理想", "noisy": "含雜訊", "fidelity": "保真度", "prob": "機率",
+    },
+    "en": {
+        "x": "p1 (single-qubit depolarizing)", "note": "Dashed: ideal",
+        "ideal": "Ideal", "noisy": "Noisy", "fidelity": "Fidelity", "prob": "Probability",
+    },
+}  # fmt: skip
+
+
+def scan_chart(metric: str, qubits: int = 2, size: tuple[float, float] = (6.0, 3.6), lang="zh_TW"):
+    """掃描 p₁ 的曲線圖，文字和「掃描」面板相同。"""
+    from qcs.core.sim.scan import ScanAxis, ScanResult
+    from qcs.core.viz.scan_plot import scan_figure
+
+    x = np.linspace(0, 0.2, 41)
+    result = ScanResult(ScanAxis("noise", "p1", 0.0, 0.2, 41), x, "p1", qubits)
+    if metric == "fidelity":
+        result.series = {"fidelity": 1 - x}
+    elif metric == "expval":
+        result.pauli = "ZZ"
+        result.series = {"expval_ideal": 1 - 0 * x, "expval": 1 - x}
+    else:
+        states = [format(i, f"0{qubits}b") for i in range(2**qubits)]
+        result.series = {f"{kind}:{s}": x for kind in ("p", "p_ideal") for s in states}
+    text = SCAN_TEXT[lang]
+    note = text["note"] if metric == "prob" else ""
+    figure = scan_figure(
+        result, TOKENS, metric, title=note, x_label=text["x"], labels=text, size=size
+    )
+    draw_without_warnings(figure)
+    return figure
+
+
+def inside(box, figure) -> bool:
+    edge = figure.bbox
+    return edge.x0 <= box.x0 and box.x1 <= edge.x1 and edge.y0 <= box.y0 and box.y1 <= edge.y1
+
+
+@pytest.mark.parametrize(
+    "lang,size",
+    [
+        ("zh_TW", (2.14, 2.43)),  # 面板拖到最窄；英文的切換鈕比較長，圖至少有 290 像素寬
+        ("en", (2.9, 2.43)),
+        *itertools.product(("zh_TW", "en"), [(2.9, 1.5), (4.0, 3.0), (6.0, 3.6)]),
+    ],
+)
+@pytest.mark.parametrize("metric", ["fidelity", "expval", "prob"])
+def test_the_curves_of_a_scan_keep_most_of_the_room(metric, lang, size) -> None:
+    """「掃描」面板在 1280×720 時，圖只有兩百多像素寬：圖例放在右邊，保真度只剩 26 像素寬，期望值的
+    圖例整個跑出圖外。"""
+    figure = scan_chart(metric, 2, size, lang)
+    ax = figure.axes[0]
+    assert ax.bbox.width > 0.55 * figure.bbox.width
+    assert ax.bbox.height > 0.35 * figure.bbox.height
+    assert header_outside(figure) == [] and header_overlaps(figure) == []
+    assert inside(ax.xaxis.label.get_window_extent(), figure)
+
+
+@pytest.mark.parametrize("lang", ["zh_TW", "en"])
+@pytest.mark.parametrize("size", [(2.7, 1.5), (2.7, 2.43), (4.0, 3.0), (6.0, 3.6), (9.0, 4.2)])
+@pytest.mark.parametrize("qubits", [3, 4])
+def test_eight_or_sixteen_scan_curves_have_their_legend_beside_them(qubits, size, lang) -> None:
+    """四個位元有 16 條機率曲線：圖有 600×360 時，圖例仍上下都超出，還把曲線壓扁。"""
+    figure = scan_chart("prob", qubits, size, lang)
+    canvas, ax = FigureCanvasAgg(figure), figure.axes[0]
+    before = ax.bbox.bounds
+    canvas.draw()
+    assert ax.bbox.bounds == pytest.approx(before)  # 重畫一次（例如切換分頁）大小不變
+    legend, label = ax.get_legend().get_window_extent(), ax.xaxis.label.get_window_extent()
+    assert len(ax.get_legend().get_texts()) == 2**qubits
+    assert inside(legend, figure) and inside(label, figure)
+    assert ax.bbox.x1 < legend.x0 and label.y1 <= legend.y0
+    assert header_overlaps(figure) == []
+    assert ax.bbox.width > 0.25 * figure.bbox.width
+    assert ax.bbox.height > 0.45 * figure.bbox.height
+
+
+def test_a_single_scan_curve_needs_no_legend() -> None:
+    """保真度只有一條線，縱軸已經寫了是什麼。"""
+    assert scan_chart("fidelity").axes[0].get_legend() is None
+    assert scan_chart("expval").axes[0].get_legend() is not None
+
+
 # ── 圖上緣的標題、摘要與圖例 ────────────────────────────
 SMALL_PANEL = (5.81, 1.92)  # 1280×720 的主視窗裡，直方圖那張圖的大小（吋）
 FIVE_QUBITS = {f"{i:05b}": 100 + i for i in range(32)}
