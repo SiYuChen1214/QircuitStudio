@@ -53,6 +53,20 @@ def test_model_panel_mps_rows_and_guards(themed, qtbot):
     assert not panel.mps_notice.isHidden()
 
 
+def test_the_panel_says_that_a_large_model_is_not_saved(themed, qtbot):
+    """專案檔最多存 16 個位元。不說的話，存檔再打開才會發現模型不見了。"""
+    ctx, _theme = themed
+    panel = ModelPanel(ctx)
+    qtbot.addWidget(panel)
+    panel.show()
+    warning = ctx.tr("physics.limit.unsaved", limit=16)
+    panel.qubits.setValue(17)
+    assert panel.mps_notice.isVisible() and warning in panel.mps_notice.text()
+    panel.qubits.setValue(16)
+    panel.method.setCurrentIndex(panel.method.findData("mps"))
+    assert panel.mps_notice.isVisible() and warning not in panel.mps_notice.text()
+
+
 def test_model_panel_runs_mps_and_exports_limitations(gui, qtbot, tmp_path):
     gui.window.docking.show_panel("physics.model")
     panel = gui.window.docking.docks["physics.model"].widget()

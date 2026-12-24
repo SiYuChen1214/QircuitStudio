@@ -13,7 +13,14 @@ from __future__ import annotations
 from typing import Literal
 
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QAbstractSpinBox, QDoubleSpinBox, QSpinBox, QWidget
+from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
+    QDoubleSpinBox,
+    QLineEdit,
+    QSpinBox,
+    QWidget,
+)
 
 FieldState = Literal["invalid", "inactive"]
 STATE_PROPERTY = "qcsState"
@@ -76,6 +83,19 @@ def show_value(spin: QSpinBox | QDoubleSpinBox, value: float) -> None:
     if spin.value() != value:
         with QSignalBlocker(spin):
             spin.setValue(value)
+
+
+def finish_typing() -> None:
+    """讓正在打字的欄位先套用，和按 Enter 或點別的地方一樣。執行命令、詢問要不要存檔之前呼叫。
+
+    快捷鍵和選單不會移走焦點，打完才套用的欄位這時還是舊的值：畫面顯示新的角度，F5 算的卻是舊的，
+    Ctrl+S 也存到舊的。
+    """
+    field = QApplication.focusWidget()
+    if isinstance(field, QAbstractSpinBox):
+        field.interpretText()
+    elif isinstance(field, QLineEdit) and field.isModified() and field.hasAcceptableInput():
+        field.editingFinished.emit()
 
 
 def set_spin_hover(spin: QAbstractSpinBox, hovered: bool) -> None:

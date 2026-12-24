@@ -49,6 +49,7 @@ from qcs.core.sim.service import SimCancelled
 from qcs.core.sim.worker import WorkerError, WorkerProcess
 from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, space
 from qcs.gui.widgets.flow_layout import FlowLayout
+from qcs.gui.widgets.mpl_view import FigureView
 
 if TYPE_CHECKING:
     from qcs.app.context import AppContext
@@ -152,7 +153,7 @@ class ModelPanel(QWidget):
             button.clicked.connect(lambda _checked=False, a=action: ctx.run_command(f"physics.{a}"))
             self.buttons[action] = button
             buttons.addWidget(button)
-        self.mps_notice = QLabel(tr("physics.mps.notice"))
+        self.mps_notice = QLabel()
         self.mps_notice.setObjectName("ModelMpsNotice")
         self.mps_notice.setProperty("qcsRole", "muted")
         self.mps_notice.setWordWrap(True)
@@ -167,6 +168,8 @@ class ModelPanel(QWidget):
         for key in MODELS:
             self.kind.addItem(tr(f"physics.kind.{key}"), key)
         self.qubits = self._integer(1, MAX_MPS_QUBITS, 4)
+        # 打完才套用：輸入 40 會先經過 4，超過 16 個位元不存，專案檔就會留下沒有人要的 4
+        self.qubits.setKeyboardTracking(False)
         self.j = self._number(1)
         self.h = self._number(1)
         self.g = self._number(1)
@@ -429,6 +432,8 @@ class ModelPanel(QWidget):
             for action in ("ground", "scan", "entropy", "circuit"):
                 self.buttons[action].setToolTip(tr(f"physics.action.{action}.tip"))
 
+        notes = [tr("physics.limit.unsaved", limit=MAX_QUBITS)] if over_exact else []
+        self.mps_notice.setText("\n".join([*notes, tr("physics.mps.notice")]))
         self.mps_notice.setVisible(mps or over_exact)
         custom = self.kind.currentData() == "custom"
         self._form.setRowVisible(self.expr, custom)
@@ -593,8 +598,6 @@ class ModelPanel(QWidget):
             self._plot(kind, x, y, mps_result=mps_result)
 
     def _plot(self, kind, x, y, *, mps_result: MpsEvolutionResult | None = None) -> None:
-        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-
         from qcs.core.viz.scan_plot import line_figure
         from qcs.gui.panels.results import current_tokens
 
@@ -615,11 +618,10 @@ class ModelPanel(QWidget):
             self._figure.deleteLater()
         display_x = xlabel.replace("ℏ", r"$\hbar$")
         figure = line_figure(x, y.T, current_tokens(self.ctx), display_x, ylabel, names)
-        self._figure = FigureCanvasQTAgg(figure)
-        self._figure.setObjectName("ModelChart")
+        self._figure = FigureView()
         self._figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT)
+        self._figure.set_figure(figure)
         self.chart.addWidget(self._figure)
-        self._figure.draw_idle()
         if kind == "mps" and mps_result is not None:
             chi_label = (
                 str(mps_result.max_bond_dimension)

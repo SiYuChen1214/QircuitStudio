@@ -16,7 +16,16 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import PySide6QtAds as ads  # noqa: N813 - 慣例上 QtAds 都簡稱 ads
-from PySide6.QtCore import QByteArray, QEasingCurve, QEvent, QObject, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import (
+    QByteArray,
+    QEasingCurve,
+    QEvent,
+    QObject,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QMainWindow, QMenu, QSplitter, QWidget
 
@@ -837,6 +846,9 @@ class TabScrollSnap(AreaHelper):
     左邊對齊的狀態下完整露出。撐的是容器的最小寬度，不影響 sizeHint，TabOverflowWatcher 判斷
     「有沒有溢出」照舊。只有點選或切換分頁才滑動露出鄰居；滾輪、拖曳、縮放都不套動畫。"""
 
+    pressed = Signal()  # 使用者按住分頁，還不知道是點選還是要拖曳
+    picked = Signal(object)  # 使用者點了這個區域的分頁，而且不是要拖曳
+
     def __init__(self, area, settings) -> None:
         super().__init__(area)
         self._settings = settings
@@ -888,6 +900,7 @@ class TabScrollSnap(AreaHelper):
                 self._pressed = False
                 if obj.dragState() == ads.DraggingMousePressed and obj.isActiveTab():
                     self._queue_reveal()
+                    self.picked.emit(self._area)
                 else:
                     # QtAds 在放下重排後也會送 currentChanged；這不是再點選一次。
                     self._realign = True
@@ -944,6 +957,7 @@ class TabScrollSnap(AreaHelper):
                 self._realign = False
                 self._pressed = True
                 tab.installEventFilter(self)
+                self.pressed.emit()
             return
         if not self._realign:
             self._queue_reveal()
@@ -1605,8 +1619,7 @@ class DockingHost:
         area = _area_of(dock)
         if area is not None:
             area.setCurrentDockWidget(dock)
-        if not had_results:
-            self.expand_results()  # 結果區剛打開只有兩成高，圖會被壓成一條
+        self._results_picked(area, animate=had_results)  # 結果區剛打開就直接是最後的大小
         return True
 
     def hide_panel(self, panel_id: str) -> None:
@@ -1713,7 +1726,10 @@ class DockingHost:
         # 一定要保留參照：Python 物件被回收後，事件回呼拿到的是沒有屬性的空殼（切換主題時就會當掉）
         self._tab_watchers = [w for w in getattr(self, "_tab_watchers", []) if _alive(w)]
         self._tab_watchers.append(TabOverflowWatcher(area, self))
-        self._tab_watchers.append(TabScrollSnap(area, self.ctx.settings))
+        snap = TabScrollSnap(area, self.ctx.settings)
+        snap.pressed.connect(self._hold_divider)
+        snap.picked.connect(self._results_picked)
+        self._tab_watchers.append(snap)
 
     # ── 版面比例預設 ───────────────────────────────────
     CANVAS_RATIOS: ClassVar[dict[str, float]] = {
@@ -1800,7 +1816,29 @@ class DockingHost:
         """目前的上下比例是程式設的（不是使用者拖過或選過的）：之後還可以自動調整。"""
         return self._ratio_is_auto
 
-    def expand_results(self) -> bool:
+    def _results_picked(self, area, *, animate: bool = True) -> None:
+        """使用者選了結果區的面板（點分頁、用選單或命令打開）：還是一開始的兩成高就拉大。
+
+        狀態向量、布洛赫球不用執行就有圖，掃描、比較、模型、VQE 有自己的計算。等第一次執行才拉大的話，
+        1280×720 時切過去只有 123 px，圖幾乎都在畫面外。拉大過一次之後，換分頁時分界不再跟著跳。"""
+        splitter, index = self._center_splitter()
+        if area is None or splitter is None or splitter.count() != 2:
+            return
+        results = splitter.widget(1 - index)
+        if results is not area and not results.isAncestorOf(area):
+            return
+        splitter.refresh()  # 結果區可能剛打開，還沒有排到高度
+        ratio = self.canvas_ratio()
+        if ratio is not None and ratio > self.RESULT_RATIO:
+            self.expand_results(animate=animate)
+
+    def _hold_divider(self) -> None:
+        """按住分頁時，還在滑動的分界停在原地：分頁列從滑鼠底下移走的話，拖曳會放到別的位置。"""
+        splitter, _index = self._center_splitter()
+        if splitter is not None:
+            self.glide_sizes(splitter, splitter.sizes())
+
+    def expand_results(self, *, animate: bool = False) -> bool:
         """有結果了：把結果區拉大。使用者親手拖過分隔線（或選了預設比例）就不動，手動優先。
         只會拉大，不會縮小；已經夠大、或目前沒有顯示結果就回傳 False。
 
@@ -1822,7 +1860,7 @@ class DockingHost:
         canvas = min(int(total * self.RESULT_RATIO), max(total - wanted, canvas_min), total - least)
         if splitter.sizes()[index] <= canvas:
             return False
-        return self.set_canvas_ratio(canvas / total, auto=True)
+        return self.set_canvas_ratio(canvas / total, auto=True, animate=animate)
 
     def glide_sizes(self, splitter, sizes: list[int], animate: bool = False) -> None:
         """把分割器的各區塊設成 sizes；animate=True 用彈簧滑過去（動態不是「開」就直接設定）。"""

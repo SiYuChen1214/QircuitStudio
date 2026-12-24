@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT
@@ -159,6 +160,84 @@ def test_the_first_result_never_takes_height_away(gui) -> None:
     before = docking.canvas_ratio()
     first_result(gui)
     assert docking.canvas_ratio() <= before + 0.01
+
+
+# ── 還沒執行模擬，就切到別的結果 ──────────────────────────────
+def click_tab(gui, qtbot, panel_id: str) -> None:
+    tab = gui.window.docking.docks[panel_id].tabWidget()
+    qtbot.mouseClick(tab, Qt.MouseButton.LeftButton)
+    settle()
+
+
+def assert_there_is_room(docking) -> None:
+    assert docking.canvas_ratio() <= docking.RESULT_RATIO + 0.02
+    assert docking.ratio_is_automatic()
+
+
+@pytest.mark.parametrize(
+    "panel_id", ["results.statevector", "results.bloch", "results.scan", "physics.model"]
+)
+def test_picking_a_tab_before_the_first_run_makes_room_for_it(gui, qtbot, panel_id) -> None:
+    """狀態向量、布洛赫球不用執行就有圖，掃描、模型有自己的計算。只有兩成高的話幾乎看不到圖。"""
+    _ws, docking = small(gui)
+    assert docking.canvas_ratio() > 0.7
+    click_tab(gui, qtbot, panel_id)
+    assert_there_is_room(docking)
+
+
+def test_opening_a_tab_with_a_command_before_the_first_run_makes_room_for_it(gui) -> None:
+    _ws, docking = small(gui)
+    assert gui.ctx.run_command("view.show_panel.results.bloch")
+    settle()
+    assert_there_is_room(docking)
+    figure = docking.docks["results.bloch"].widget().figure
+    assert figure.visibleRegion().boundingRect().height() >= RESULTS_FIGURE_MIN_HEIGHT
+
+
+def test_picking_a_tab_keeps_the_size_the_user_chose(gui, qtbot) -> None:
+    _ws, docking = small(gui)
+    drag_to(gui, 0.66)
+    chosen = docking.canvas_ratio()
+    click_tab(gui, qtbot, "results.bloch")
+    assert docking.canvas_ratio() == pytest.approx(chosen, abs=0.005)
+
+
+def test_the_divider_waits_until_the_tab_is_released(gui, qtbot) -> None:
+    """按著分頁可能是要拖曳：這時分頁列不能從滑鼠底下移走。"""
+    _ws, docking = small(gui)
+    before = docking.canvas_ratio()
+    tab = docking.docks["results.bloch"].tabWidget()
+    qtbot.mousePress(tab, Qt.MouseButton.LeftButton)
+    settle()
+    assert docking.canvas_ratio() == pytest.approx(before, abs=0.005)
+    qtbot.mouseRelease(tab, Qt.MouseButton.LeftButton)
+    settle()
+    assert_there_is_room(docking)
+
+
+def test_holding_a_tab_stops_the_divider_until_it_is_released(gui, qtbot) -> None:
+    """結果區還在拉高時就按住分頁拖曳：分頁列要停在滑鼠底下，才放得到想要的位置。"""
+    _ws, docking = small(gui)
+    gui.ctx.settings.set("appearance.motion", "on")
+    tab = docking.docks["results.bloch"].tabWidget()
+    start = docking.canvas_ratio()
+    qtbot.mouseClick(tab, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: docking.canvas_ratio() < start - 0.02, timeout=5000)
+    qtbot.mousePress(tab, Qt.MouseButton.LeftButton)
+    held = docking.canvas_ratio()
+    assert held > docking.RESULT_RATIO + 0.02  # 還沒拉到底
+    qtbot.wait(150)
+    assert docking.canvas_ratio() == held
+    qtbot.mouseRelease(tab, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: docking.canvas_ratio() <= docking.RESULT_RATIO + 0.02, timeout=5000)
+
+
+def test_opening_a_side_panel_does_not_move_the_divider(gui) -> None:
+    _ws, docking = small(gui)
+    before = docking.canvas_ratio()
+    assert gui.ctx.run_command("view.show_panel.gate.inspector")
+    settle()
+    assert docking.canvas_ratio() == pytest.approx(before, abs=0.005)
 
 
 # ── 使用者調過的比例 ──────────────────────────────────────────
