@@ -37,6 +37,25 @@ def test_the_column_grows_with_its_contents(qtbot) -> None:
     qtbot.waitUntil(lambda: column.width() == 100)
 
 
+def test_the_first_layout_pass_already_sees_a_wider_row(qtbot) -> None:
+    """排在巢狀的列裡的元件變寬時，外面的版面可能比內容先重排：第一次問就要是新的寬度，
+    不然會先用舊的寬度畫一格再跳寬。"""
+    content = QWidget()
+    layout = QVBoxLayout(content)
+    layout.setContentsMargins(0, 0, 0, 0)
+    row = QHBoxLayout()
+    layout.addLayout(row)
+    button = QPushButton("A")
+    button.setFixedWidth(80)
+    row.addWidget(button)
+    column = ColumnScroll(content, "Options", width=100)
+    qtbot.addWidget(column)
+    column.show()
+    QApplication.processEvents()
+    button.setFixedWidth(240)
+    assert column.sizeHint().width() == column.minimumSizeHint().width() == 240
+
+
 @pytest.mark.usefixtures("layout_font")
 @pytest.mark.parametrize("language", ["zh_TW", "en"])
 @pytest.mark.parametrize("make", [ComparePanel, TranspilePanel])

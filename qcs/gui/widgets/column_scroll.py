@@ -27,7 +27,13 @@ class ColumnScroll(QScrollArea):
 
     def _content_width(self) -> int:
         content = self.widget()
-        return max(self._width, content.minimumSizeHint().width() if content is not None else 0)
+        if content is None:
+            return self._width
+        # 排在巢狀的列裡的元件變寬時，Qt 要等內容重排才會重算那一列。外面的版面先排到的話，
+        # 會先拿到舊的寬度，換字級時就多畫一格切到的畫面，再跳到新的寬度
+        if (layout := content.layout()) is not None:
+            layout.activate()
+        return max(self._width, content.minimumSizeHint().width())
 
     def minimumSizeHint(self) -> QSize:
         return QSize(self._content_width(), super().minimumSizeHint().height())

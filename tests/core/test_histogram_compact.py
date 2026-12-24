@@ -134,6 +134,31 @@ def test_a_legend_wider_than_the_panel_wraps(width: float, names) -> None:
     np.testing.assert_array_equal(np.asarray(fig.canvas.buffer_rgba()), first)
 
 
+@pytest.mark.parametrize("compact", [True, False], ids=["panel", "export"])
+def test_a_name_wider_than_the_figure_is_shortened_in_the_legend(compact: bool) -> None:
+    """設定檔的名稱可以很長。以前圖例連色塊都跑到圖外，分不出哪個顏色是哪一份。"""
+    name = "期末專題：含雜訊的量子傳態與糾錯碼比較，第二版修正稿（給組員看的）"
+    fig = panel_figure(4, (3.86, 1.93), ("理想", "目前的雜訊設定", name), compact=compact)
+    legend = fig.axes[0].get_legend()
+    assert box(legend).x0 >= 0 and box(legend).x1 <= fig.bbox.width
+    *others, shown = (text.get_text() for text in legend.get_texts())
+    assert others == ["理想", "目前的雜訊設定"]  # 放得下的不動
+    assert "…" in shown and shown[:4] == name[:4] and shown[-4:] == name[-4:]
+    assert name in histogram_bar_at(fig, fig.axes[0], 0, 0)[1]  # 滑鼠提示照樣是全名
+    fig.set_size_inches(9.0, 1.93)
+    fig.canvas.draw()
+    assert fig.axes[0].get_legend().get_texts()[2].get_text() == name
+
+
+def test_two_names_wider_than_the_figure_are_both_shortened() -> None:
+    names = [f"期末專題：含雜訊的量子傳態與糾錯碼比較，第二版修正稿（第 {k} 組）" for k in (1, 2)]
+    fig = panel_figure(4, (3.0, 1.93), ("理想", *names))
+    legend = fig.axes[0].get_legend()
+    assert box(legend).x0 >= 0 and box(legend).x1 <= fig.bbox.width
+    shown = [text.get_text() for text in legend.get_texts()[1:]]
+    assert [text[-5:] for text in shown] == [name[-5:] for name in names]  # 分得出是哪一份
+
+
 def test_a_wrapped_legend_returns_to_one_row_when_there_is_room() -> None:
     fig = panel_figure(4, (3.0, 1.93), LONG_NAMES[0])
     narrow = box(fig.axes[0].get_legend()).height

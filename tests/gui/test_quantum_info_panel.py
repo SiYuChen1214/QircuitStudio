@@ -8,6 +8,8 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation, AddQubit
+from qcs.core.templates import TEMPLATES
+from qcs.core.templates.user import refresh_user_templates, save_user_template
 from qcs.gui.panels import quantum_info
 from tests.preset import apply_bell_noise_preset
 
@@ -118,6 +120,29 @@ def test_the_reference_list_matches_the_qubit_count(gui, qtbot) -> None:
     assert "template:bell.phi_plus" not in ids and "template:ghz" in ids  # Bell 只有 2 位元
     titles = [panel.reference_box.itemText(i) for i in range(panel.reference_box.count())]
     assert all("template:" not in t for t in titles)
+
+
+def test_a_long_template_name_does_not_push_the_panel_out_of_view(gui, qtbot) -> None:
+    """選單的寬度以前照最長的範本名稱算，整個面板跟著變寬，右邊連同選單的箭頭都被切掉。"""
+    name = "期末專題：含雜訊的量子傳態與糾錯碼比較，第二版修正稿（給組員看的）"
+    folder = gui.ctx.paths.templates_dir
+    save_user_template(folder, name, gui.ctx.document.model)
+    try:
+        assert refresh_user_templates(folder) == []
+        gui.window.resize(1280, 720)
+        bell(gui)
+        wait_state(gui, qtbot)
+        panel = panel_of(gui)
+        gui.ctx.run_command("view.show_panel.results.info")
+        QApplication.processEvents()
+        box = panel.reference_box
+        at = next(i for i in range(box.count()) if name in box.itemText(i))
+        box.setCurrentIndex(at)
+        QApplication.processEvents()
+        assert box.visibleRegion().boundingRect().width() == box.width()
+        assert name in box.toolTip()  # 選單裡放不下全名，提示要讀得到
+    finally:
+        TEMPLATES.unregister_owner("user")
 
 
 def test_a_pauli_expression_gives_the_expectation_or_a_plain_error(gui, qtbot) -> None:

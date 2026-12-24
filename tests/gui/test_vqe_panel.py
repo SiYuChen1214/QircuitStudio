@@ -5,7 +5,7 @@ import multiprocessing as mp
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QApplication, QFrame, QScrollArea
+from PySide6.QtWidgets import QApplication, QBoxLayout, QFrame, QScrollArea
 
 from qcs.app.physics_model import model_of
 from qcs.core.messages import lmsg
@@ -14,6 +14,7 @@ from qcs.core.vqe.ansatz import MAX_VQE_QUBITS
 from qcs.core.vqe.solver import VqeRequest, VqeResult, run_vqe
 from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, VQE_PLOT_MIN_WIDTH
 from qcs.gui.panels.vqe import VqeJob, VqePanel
+from qcs.gui.widgets.column_scroll import ColumnScroll
 from tests.gui.conftest import make_gui, themed_context
 
 pytestmark = pytest.mark.gui
@@ -268,6 +269,29 @@ def test_the_options_keep_their_width_when_the_numbers_arrive(
         value = panel.values["error"]
         assert value.width() >= value.fontMetrics().horizontalAdvance(value.text())  # 沒有被切掉
         assert top_of(panel, panel._figure) < top_of(panel, panel.run_button)  # 圖還是在右邊
+
+
+@pytest.mark.usefixtures("layout_font")
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_the_options_are_not_cut_off_when_the_font_grows(qapp, qtbot, paths, language) -> None:
+    """面板開著時換字級，大小沒變也要重新分左右兩欄；字變大後放不下兩欄就改成上下排。"""
+    with themed_context(qapp, paths, **{"ui.language": language}) as themed:
+        panel = VqePanel(themed.ctx)
+        qtbot.addWidget(panel)
+        panel.resize(900, 400)
+        panel.show()
+        QApplication.processEvents()
+        (options,) = panel.findChildren(ColumnScroll)
+        before = options.width()
+        for font_size in (20, 14):
+            themed.ctx.settings.set("appearance.font_size", font_size)
+            QApplication.processEvents()
+            assert options.widget().width() <= options.viewport().width(), font_size
+        assert options.width() == before
+        panel.resize(553, 300)
+        themed.ctx.settings.set("appearance.font_size", 20)
+        QApplication.processEvents()
+        assert panel._columns.direction() == QBoxLayout.Direction.TopToBottom
 
 
 def test_the_thin_progress_bar_shows_no_clipped_text(themed, qtbot) -> None:

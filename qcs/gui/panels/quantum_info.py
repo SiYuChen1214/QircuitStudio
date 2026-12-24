@@ -166,6 +166,13 @@ class QuantumInfoPanel(_ResultPanel):
         options.addWidget(QLabel(tr("info.reference")))
         self.reference_box = QComboBox()
         self.reference_box.setObjectName("InfoReference")
+        # 依「最少字數」決定寬度：照最長的範本名稱算的話，整個面板跟著變寬，右邊連箭頭都被切掉。
+        # 展開的清單照樣顯示完整名稱，提示也讀得到
+        self.reference_box.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.reference_box.setMinimumContentsLength(16)
+        self.reference_box.currentTextChanged.connect(self.reference_box.setToolTip)
         self.reference_box.currentIndexChanged.connect(lambda _i: self.refresh())
         options.addWidget(self.reference_box, 1)
         self.form.addLayout(options)
@@ -295,6 +302,7 @@ class QuantumInfoPanel(_ResultPanel):
             self.reference_box.addItem(self._reference_title(choice), choice.id)
         self.reference_box.setCurrentIndex(max(0, self.reference_box.findData(current)))
         self.reference_box.blockSignals(False)
+        self.reference_box.setToolTip(self.reference_box.currentText())
 
     def _reference_title(self, choice) -> str:
         tr = self.ctx.tr

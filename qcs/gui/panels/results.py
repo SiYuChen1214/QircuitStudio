@@ -55,6 +55,8 @@ from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.copy_feedback import flash_copied
 from qcs.gui.widgets.data_table import NUMBER, TEXT, DataTable
+from qcs.gui.widgets.elided_label import ElidedLabel
+from qcs.gui.widgets.flow_layout import FlowRow
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.odometer import OdometerLabel, apply_figure_features
 from qcs.gui.widgets.phase_wheel import PhaseWheel
@@ -594,16 +596,15 @@ class StatevectorPanel(_ResultPanel):
             "state",
         )
         self.sort_control.setObjectName("StatevectorSort")
-        self.count = QLabel("")
+        self.count = ElidedLabel()  # 狀態很多時會說明怎麼找到其他狀態，完整的字在提示裡
         self.count.setObjectName("StatevectorCount")
         self.count.setProperty("qcsRole", "muted")
         self.only_nonzero.toggled.connect(lambda _c: self.refresh())
         self.sort_control.changed.connect(lambda _k: self.refresh())
-        controls = QHBoxLayout()
-        controls.setContentsMargins(0, 0, 0, 0)
+        controls = FlowRow()  # 放不下就換行：整列的寬度不能撐開面板，圖和表格的右邊會被切掉
         controls.addWidget(self.only_nonzero)
         controls.addWidget(self.sort_control)
-        controls.addWidget(self.count, 1)
+        controls.addWidget(self.count)
         self._controls = controls
 
         self.table = DataTable(
@@ -622,7 +623,7 @@ class StatevectorPanel(_ResultPanel):
         bottom_box = QVBoxLayout(bottom)
         bottom_box.setContentsMargins(0, 0, 0, 0)
         bottom_box.setSpacing(space(self.ctx, 1))
-        bottom_box.addLayout(controls)
+        bottom_box.addWidget(controls)
         bottom_box.addWidget(self.table, 1)
         self._bottom = bottom
         self._last_rows = -1
@@ -710,16 +711,20 @@ class StatevectorPanel(_ResultPanel):
                 self.table.put(r, 1, format_amplitude(a))
                 self.table.put(r, 2, f"{abs(a) ** 2:.4f}")
                 self.table.put(r, 3, angle)
+        brief = tr("results.sv.count", shown=rows, total=f"{total:,}")
         if total > rows:
             key = (
                 "results.sv.count.truncated.prob" if by_prob else "results.sv.count.truncated.state"
             )
             self.count.setText(tr(key, shown=rows, total=f"{total:,}"))
         else:
-            self.count.setText(tr("results.sv.count", shown=rows, total=f"{total:,}"))
+            self.count.setText(brief)
+        # 至少要看得到筆數，連這樣都放不下就換到下一行
+        self.count.setMinimumWidth(self.count.fontMetrics().horizontalAdvance(brief))
         want = self._table_height(rows)
         # 表格保證露出這麼多列（不被圖擠掉）；圖拿剩下的，但至少留一點高度
-        extra = self._controls.sizeHint().height() + 4
+        controls = max(self._controls.sizeHint().height(), self._controls.minimumHeight())
+        extra = controls + 4
         self._bottom.setMinimumHeight(self._table_height(min(rows, self.MIN_ROWS)) + extra)
         self.figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT)
         if rows != self._last_rows:

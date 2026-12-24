@@ -201,8 +201,24 @@ def _wrapped_legend(ax, legend: Callable[..., Legend], room: float, **place) -> 
         wrapped = legend(ncols=columns, **place)
         wrapped.set_in_layout(False)
         if wrapped.get_window_extent().width <= room:
-            break
+            return wrapped
+    # 分成一欄還是放不下：有名稱比圖還寬。不縮短的話，連色塊都在圖外
+    names = wrapped.get_texts()
+    widest = max(name.get_window_extent().width for name in names)
+    room -= wrapped.get_window_extent().width - widest  # 扣掉色塊與留白
+    for name in names:
+        _elide_middle(name, room)
     return wrapped
+
+
+def _elide_middle(text: Text, width: float) -> None:
+    """太寬就省略中間。名稱常常只差在開頭或結尾，兩頭都要留著。"""
+    full = text.get_text()
+    keep = min(len(full), round(len(full) * width / text.get_window_extent().width) + 2)
+    while text.get_window_extent().width > width and keep > 2:
+        keep -= 1
+        head = (keep + 1) // 2
+        text.set_text(f"{full[:head]}…{full[len(full) - keep + head :]}")
 
 
 class _PanelLayout(TightLayoutEngine):

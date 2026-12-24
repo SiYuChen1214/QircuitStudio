@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -36,7 +36,12 @@ from qcs.core.sim.compare import (
 )
 from qcs.core.sim.worker import WorkerProcess
 from qcs.core.viz import histogram_bar_at, histogram_figure
-from qcs.gui.metrics import COMPARE_LIST_MIN_HEIGHT, COMPARE_NOTE_MAX_WIDTH, space
+from qcs.gui.metrics import (
+    COMPARE_LIST_MIN_HEIGHT,
+    COMPARE_NAME_CHARS,
+    COMPARE_NOTE_MAX_WIDTH,
+    space,
+)
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.noise_panel import FakeBackendDialog
 from qcs.gui.panels.results import current_tokens
@@ -44,6 +49,7 @@ from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.column_scroll import ColumnScroll
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.data_table import NAME, NUMBER, DataTable
+from qcs.gui.widgets.flow_layout import FlowRow
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.result_status import set_stale_opacity
 from qcs.gui.widgets.scroll_fade import ScrollFade
@@ -193,7 +199,7 @@ class ComparePanel(QWidget):
         left.addStretch(0)
 
         # ── 右：結果 ──
-        controls = QHBoxLayout()
+        controls = FlowRow()  # 放不下就換行：整列的寬度不能撐開面板，圖的右邊會被切掉
         self.basis_control = SegmentedControl([("Z", "Z"), ("X", "X")], "Z")
         self.basis_control.changed.connect(self._set_basis)
         self.mode_control = SegmentedControl(
@@ -208,8 +214,7 @@ class ComparePanel(QWidget):
         )
         self.view_control.changed.connect(self._set_view)
         controls.addWidget(self.view_control)
-        controls.addStretch(1)
-        right.addLayout(controls)
+        right.addWidget(controls)
         host = QWidget()
         self.stack = MotionStackedLayout(host, ctx)
         self.empty = EmptyState(tr("compare.empty.title"), tr("compare.empty.body"))
@@ -263,8 +268,13 @@ class ComparePanel(QWidget):
             if item.widget() is not None:
                 item.widget().deleteLater()
         self.entry_boxes = {}
+        metrics = self.entries_box.fontMetrics()
+        longest = metrics.horizontalAdvance("國" * COMPARE_NAME_CHARS)
         for key, label in self._entry_specs():
-            box = QCheckBox(label)
+            # 設定檔的名稱可以很長。照全名排的話，這一欄會把右邊的圖推出畫面；頭尾都留著才分得出是哪一份
+            box = QCheckBox(metrics.elidedText(label, Qt.TextElideMode.ElideMiddle, longest))
+            if box.text() != label:
+                box.setToolTip(label)
             box.setChecked(key in checked)
             box.toggled.connect(lambda _on, b=box: self._on_entry_changed(b))
             self.entries_layout.addWidget(box)

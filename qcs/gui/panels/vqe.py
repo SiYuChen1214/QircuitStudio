@@ -5,7 +5,7 @@ from __future__ import annotations
 from threading import Event
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -249,8 +249,14 @@ class VqePanel(QWidget):
         super().resizeEvent(event)
         self._arrange()
 
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.LayoutRequest:  # 換字級時面板大小沒變，但設定要更寬
+            self._arrange()
+        return super().event(event)
+
     def _arrange(self) -> None:
         columns, margins = self._columns, self._columns.contentsMargins()
+        self._setup.layout().activate()  # 裡面的列重排之後，才問得到新的寬度
         setup = max(VQE_SETUP_WIDTH, self._setup.minimumSizeHint().width())
         plot = self.width() - margins.left() - margins.right() - columns.spacing() - setup
         wide = plot >= VQE_PLOT_MIN_WIDTH
