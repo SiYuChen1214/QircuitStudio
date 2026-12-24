@@ -137,7 +137,7 @@ class FakeWorker:
 
         return runner.mitigate_result(*args)
 
-    def __init__(self) -> None:
+    def __init__(self, *, keep_blas_threads: bool = False) -> None:
         self.alive = False
         self.busy = False
         self.starts = 0

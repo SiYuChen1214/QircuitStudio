@@ -403,6 +403,19 @@ def test_eight_or_sixteen_scan_curves_have_their_legend_beside_them(qubits, size
     assert ax.bbox.height > 0.45 * figure.bbox.height
 
 
+def test_dots_summary_stays_over_the_plot_when_there_is_room() -> None:
+    """入門模式的圖比面板寬，右側的數字要捲動才看得到。總變差距離排到那邊的話，結尾就會被切掉。"""
+    from qcs.core.viz import histogram_dots_figure
+
+    title, summary = "Z-basis measurement · 4,096 shots", "TVD 8.0%  Mitigated: 2.4%"
+    counts = {"00": 2048, "11": 2048}
+    series = {name: counts for name in ("Ideal", "Noisy", "Mitigated")}
+    fig = histogram_dots_figure(series, 2, TOKENS, title=(title, summary), size=(9.0, 1.92))
+    FigureCanvasAgg(fig).draw()
+    note = next(box for text, box in header_boxes(fig) if summary in text.get_text())
+    assert fig.axes[0].bbox.x0 <= note.x0 and note.x1 <= fig.axes[0].bbox.x1
+
+
 @pytest.mark.parametrize("size", [(5.5, 1.3), (3.0, 1.5), (6.0, 3.6)])
 @pytest.mark.parametrize(
     "name,curves",

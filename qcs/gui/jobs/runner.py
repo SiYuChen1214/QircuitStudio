@@ -237,7 +237,8 @@ class JobRunner(QObject):
         if check and self.checker is None:
             self.checker = WorkerProcess()
         if mitigate and self.mitigator is None:
-            self.mitigator = WorkerProcess()
+            # 很快就算完的緩解在執行緒裡算，兩邊的數字要完全相同
+            self.mitigator = WorkerProcess(keep_blas_threads=True)
         return (
             self.worker if away else None,
             self.checker if check else None,
