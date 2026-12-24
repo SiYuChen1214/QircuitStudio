@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QThread, Signal
-from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
     QAbstractSpinBox,
@@ -47,6 +47,8 @@ from qcs.core.messages import lmsg
 from qcs.gui.app_events import app_events_paused, listen_app_events
 from qcs.gui.motion import crossfade
 from qcs.gui.theme.fonts import (
+    CRISP_BELOW_SCALE,
+    CRISP_CJK_FONTS,
     MONO_FONTS,
     SYMBOL_FONTS,
     UI_FONTS,
@@ -309,13 +311,24 @@ def _brand_overrides_without_customized(spec: ThemeSpec, s) -> tuple[dict[str, A
     return overrides, accent_custom
 
 
-def _cjk_fallback(ui: str | None) -> str:
-    """手選字型若能顯示繁中就照用，否則沿用 Clay 的中文後備順序。"""
+def _crisp_cjk(ctx: AppContext) -> str | None:
+    """螢幕縮放不到 125% 時改用的中文字型；不需要換，或系統沒有，就是 None。
+
+    `screen_scale` 是主視窗所在螢幕的縮放，由啟動流程與主視窗更新；還沒有主視窗時看主螢幕。"""
+    scale = ctx.services.get("screen_scale")
+    if scale is None:
+        screen = QGuiApplication.primaryScreen()
+        scale = screen.devicePixelRatio() if screen is not None else 1.0
+    return first_installed(", ".join(CRISP_CJK_FONTS)) if scale < CRISP_BELOW_SCALE else None
+
+
+def _cjk_fallback(ui: str | None, crisp: str | None) -> str:
+    """手選字型若能顯示繁中就照用，否則沿用 Clay 的中文後備順序（低縮放時先用調過筆畫的）。"""
     from PySide6.QtGui import QFontDatabase
 
     if ui and QFontDatabase.WritingSystem.TraditionalChinese in QFontDatabase.writingSystems(ui):
         return ui
-    return resolve_family(UI_FONTS)
+    return crisp or resolve_family(UI_FONTS)
 
 
 def tokens_from_settings(
@@ -337,6 +350,10 @@ def tokens_from_settings(
         # 手選字型必須排在品牌字型之前。保留中文後備、標題與襯線字的獨立偏好，
         # 自訂主題與片段仍可明確指定自己的字型。
         theme_overrides["font.ui.prefer"] = ui
+    crisp = _crisp_cjk(ctx)
+    if crisp and spec.builtin:  # 內建主題指定的就是預設的 Noto Sans TC，不是另外挑的字型
+        for key in ("font.cjk.prefer", "font.cjk.serif.prefer"):
+            theme_overrides.pop(key, None)
     # 只用主題原本的品牌色當資料色預設值，不讓設定或樣式片段的介面色蓋過圖表。
     for slot, legacy in (
         ("ideal", "color.accent"),
@@ -353,7 +370,7 @@ def tokens_from_settings(
         DEFAULT_RADIUS if s.get("appearance.radius_mode") == "theme" else s.get("appearance.radius")
     )
     overrides = {**theme_overrides, **(snippet_tokens or {})}
-    cjk = _cjk_fallback(ui)
+    cjk = _cjk_fallback(ui, crisp)
     tokens = build_tokens(
         mode=spec.mode,
         accent=s.get("appearance.accent"),

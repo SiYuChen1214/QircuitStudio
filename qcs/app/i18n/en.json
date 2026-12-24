@@ -118,7 +118,7 @@
   "setting.appearance.motion": "Motion effects",
   "setting.appearance.motion.desc": "Animation speed: on, reduced, or off.",
   "setting.appearance.font_ui": "Interface font",
-  "setting.appearance.font_ui.desc": "Leave blank to let the theme choose from the installed fonts. The field shows the current choice.",
+  "setting.appearance.font_ui.desc": "Leave blank to let the theme choose from the installed fonts to suit your display scaling. The field shows the current choice.",
   "setting.appearance.font_mono": "Monospace font",
   "setting.appearance.font_mono.desc": "Font used for code and circuit labels. Leave empty for automatic.",
   "setting.appearance.gate.desc": "Color of this kind of gate on the circuit. To keep the text legible, the program may adjust the lightness slightly; reset to automatic to derive it from the theme.",

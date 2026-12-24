@@ -118,7 +118,7 @@
   "setting.appearance.motion": "動態效果",
   "setting.appearance.motion.desc": "動畫的快慢：開、減少、關。",
   "setting.appearance.font_ui": "介面字型",
-  "setting.appearance.font_ui.desc": "留空時，程式會依主題和已安裝的字型自動選擇。欄位會顯示目前選用的字型。",
+  "setting.appearance.font_ui.desc": "留空時，程式會依主題、已安裝的字型和螢幕縮放自動選擇。欄位會顯示目前選用的字型。",
   "setting.appearance.font_mono": "等寬字型",
   "setting.appearance.font_mono.desc": "程式碼與電路標籤用的字型。留空＝自動。",
   "setting.appearance.gate.desc": "電路上這一類閘的顏色。為了讓文字清楚，程式可能微調明度；恢復自動就依主題產生。",

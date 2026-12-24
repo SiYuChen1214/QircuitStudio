@@ -156,6 +156,7 @@ def test_installed_ui_choice_beats_brand_but_not_explicit_roles_or_user_themes(t
     installed = ["Inter", "Noto Sans TC", "Georgia", "Segoe UI", "Microsoft JhengHei"]
     monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_: installed))
     ctx, theme = themed
+    ctx.services["screen_scale"] = 1.75  # 一般縮放；100% 另有規則
     ctx.settings.set("appearance.motion", "off")
     ctx.settings.set("appearance.theme", "clay-dark")
     key = "appearance.font_ui"
@@ -198,6 +199,7 @@ def test_cjk_matches_clay_without_overriding_manual_or_explicit_theme_fonts(them
         staticmethod(lambda family: [traditional] if family == "Microsoft JhengHei" else []),
     )
     ctx, theme = themed
+    ctx.services["screen_scale"] = 1.75  # 一般縮放；100% 另有規則
     ctx.settings.set("appearance.motion", "off")
     ctx.settings.set("appearance.font_ui", "Arial")
     blank = ThemeSpec("plain", "dark", builtin=False)
@@ -227,3 +229,53 @@ def test_cjk_matches_clay_without_overriding_manual_or_explicit_theme_fonts(them
     ctx.settings.set("appearance.font_ui", "Microsoft JhengHei")
     assert theme.preview_tokens(blank)["font.cjk"] == "Microsoft JhengHei"
     assert theme.preview_tokens(engine.BUILTIN_THEMES["clay-dark"])["font.cjk"] == "Noto Sans TC"
+
+
+def crisp_fonts(monkeypatch, *installed: str) -> None:
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_: list(installed)))
+    traditional = QFontDatabase.WritingSystem.TraditionalChinese
+    chinese = ("Noto Sans TC", "Microsoft JhengHei UI")
+    monkeypatch.setattr(
+        QFontDatabase,
+        "writingSystems",
+        staticmethod(lambda family: [traditional] if family in chinese else []),
+    )
+
+
+@pytest.mark.parametrize("theme_id", ["studio-light", "clay-dark", "emerald-dark"])
+def test_chinese_uses_the_hinted_system_font_only_at_100_percent(
+    themed, monkeypatch, theme_id
+) -> None:
+    """Noto Sans TC 沒有為小字調過筆畫：100% 縮放時一橫會攤成兩列灰色，看起來糊。微軟正黑體有調過。"""
+    crisp_fonts(monkeypatch, "Noto Sans TC", "Microsoft JhengHei UI", "Inter", "SF Pro Text")
+    spec = engine.BUILTIN_THEMES[theme_id]
+    for scale, expected in (
+        (1.0, "Microsoft JhengHei UI"),
+        (1.25, "Noto Sans TC"),
+        (1.75, "Noto Sans TC"),
+    ):
+        themed.ctx.services["screen_scale"] = scale
+        tokens = engine.tokens_from_settings(themed.ctx, spec)
+        assert tokens["font.cjk"] == tokens["font.cjk.serif"] == expected, scale
+        assert tokens["font.ui"] == expected
+
+
+def test_100_percent_keeps_noto_when_there_is_nothing_sharper(themed, monkeypatch) -> None:
+    crisp_fonts(monkeypatch, "Noto Sans TC", "Segoe UI")
+    themed.ctx.services["screen_scale"] = 1.0
+    assert engine.tokens_from_settings(themed.ctx)["font.cjk"] == "Noto Sans TC"
+
+
+def test_100_percent_respects_a_chosen_font_and_custom_themes(themed, monkeypatch) -> None:
+    from qcs.app.style.themes import ThemeSpec
+
+    crisp_fonts(monkeypatch, "Noto Sans TC", "Microsoft JhengHei UI")
+    themed.ctx.services["screen_scale"] = 1.0
+    own = ThemeSpec("own", "dark", builtin=False, overrides={"font.cjk.prefer": "Noto Sans TC"})
+    assert engine.tokens_from_settings(themed.ctx, own)["font.cjk"] == "Noto Sans TC"
+    snippet = {"font.cjk.prefer": "Noto Sans TC"}
+    assert engine.tokens_from_settings(themed.ctx, None, snippet)["font.cjk"] == "Noto Sans TC"
+
+    themed.ctx.settings.set("appearance.font_ui", "Noto Sans TC")  # 自己選的就一直用它
+    tokens = engine.tokens_from_settings(themed.ctx, engine.BUILTIN_THEMES["clay-dark"])
+    assert tokens["font.ui"] == tokens["font.cjk"] == "Noto Sans TC"

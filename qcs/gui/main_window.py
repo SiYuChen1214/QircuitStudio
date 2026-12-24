@@ -51,6 +51,7 @@ log = logging.getLogger(__name__)
 
 LAST_LAYOUT_NAME = "last.json"  # 關閉程式時自動存的「上次的版面」
 TOOLBAR_COMMANDS = ("edit.undo", "edit.redo", "sim.run", "sim.cancel")  # 工具列也只放命令
+RESCALE_SETTLE_MS = 400  # 視窗停下來這麼久，才依新螢幕的縮放換字型
 MIN_WINDOW_SIZE = (1024, 640)  # 視窗不能再縮小（再小，面板只能互相疊著捲動）
 
 
@@ -60,6 +61,10 @@ class MainWindow(QMainWindow):
     def __init__(self, ctx: AppContext, *, restore_layout: bool = True) -> None:
         super().__init__()
         self.ctx = ctx
+        self._rescale_timer = QTimer(self)  # 建立視窗的途中就可能收到縮放改變的事件
+        self._rescale_timer.setSingleShot(True)
+        self._rescale_timer.setInterval(RESCALE_SETTLE_MS)
+        self._rescale_timer.timeout.connect(self._follow_screen_scale)
         self.setObjectName("MainWindow")
         self.setWindowTitle(ctx.tr("app.name"))
         # 無邊框＋自製標題列：選單放在原本標題文字的位置，右邊是視窗按鈕
@@ -313,6 +318,26 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._place_title_bar()
+
+    # ── 螢幕縮放 ───────────────────────────────────────
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.DevicePixelRatioChange:
+            self._rescale_timer.start()
+        return super().event(event)
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        if self._rescale_timer.isActive():
+            self._rescale_timer.start()  # 還在拖：換字型要重排整個介面，視窗會卡在半路
+
+    def _follow_screen_scale(self) -> None:
+        """搬到縮放不同的螢幕，或在系統設定改了縮放：小字用的字型可能要換（見 `CRISP_CJK_FONTS`）。"""
+        scale = self.devicePixelRatioF()
+        theme = self.ctx.services.get("theme")
+        if theme is None or scale == self.ctx.services.get("screen_scale"):
+            return
+        self.ctx.services["screen_scale"] = scale
+        theme.apply()
 
     def menuBar(self) -> QMenuBar:
         return self._menubar

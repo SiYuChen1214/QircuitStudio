@@ -698,7 +698,7 @@ def register(api: PluginAPI) -> None:
 | --- | --- | --- |
 | 顏色角色 | `bg`、`surface`、`surface-raised`、`card`、`border`、`text`、`text-muted`、`accent`、`on-accent`、`accent-container`、`success`、`warning`、`error`、`focus-ring` | 全部由「強調色＋明暗模式」計算出來 |
 | 閘類別色 | `gate.pauli`、`gate.clifford`、`gate.phase`、`gate.rotation`、`gate.multi`、`gate.measure`、`gate.custom`… | 色相固定，以維持「同類同色」的一致性。明度與彩度跟著主題調和，使用者也可以個別覆寫 |
-| 字型 | `font.ui`（預設 Noto Sans TC，備援微軟正黑體）、`font.mono`（Cascadia Mono，備援 Consolas）、`font.size.base`（預設 14 px） | 字級階梯：xs、sm、base、lg、xl、2xl，以 1.125 倍等比 |
+| 字型 | `font.ui`（預設 Noto Sans TC，備援微軟正黑體；螢幕縮放低於 125% 時相反，因為 Noto 沒有為小字調過筆畫）、`font.mono`（Cascadia Mono，備援 Consolas）、`font.size.base`（預設 14 px） | 字級階梯：xs、sm、base、lg、xl、2xl，以 1.125 倍等比 |
 | 圓角 | `radius.sm`、`radius.md`、`radius.lg`、`radius.xl` | 由「圓角大小」滑桿（0～24 px）推算 |
 | 間距 | `space.1`～`space.8` | 4 px 格線乘上密度係數：緊湊 0.75、標準 1.0、寬鬆 1.25 |
 | 間距的半格 | `space.1.25`、`space.1.5`… `space.4.5` | 4 px 格線之間的值（5、6、7、9、10、11、14、18 px），一樣乘上密度係數 |

@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -572,6 +572,11 @@ class TranspilePanel(QWidget):
         # 文字版：不折行（水平捲動），沒用到的線不畫（假後端有 127 條線）
         self.text.setPlainText(text_drawing(circuit))
         self.stack.setCurrentWidget(self.text)
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.DevicePixelRatioChange:
+            self._show_circuit()  # 圖是照螢幕縮放畫的，換了螢幕沿用舊圖會糊
+        return super().event(event)
 
     def _mpl_pixmap(self, circuit) -> QPixmap:
         """Qiskit 的 mpl 電路圖（文字、線條用主題的顏色）→ 透明背景的圖片。"""

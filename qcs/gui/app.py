@@ -92,6 +92,9 @@ def run(argv: list[str] | None = None, early: EarlyStart | None = None) -> int:
     ctx.services["ui_scale_at_launch"] = _scale_in_effect()  # 外觀視窗用它判斷「要不要重新啟動」
     warnings = load_user_data(ctx)  # 載入設定與快捷鍵，並接上「設定一改就存」
 
+    if early.splash_screen is not None:
+        # 主視窗會開在上次的螢幕：字型依它的縮放選，開好之後才不用整個介面重套一次
+        ctx.services["screen_scale"] = early.splash_screen.devicePixelRatio()
     theme = ThemeEngine(app, ctx, safe_mode=safe_mode)
     theme.apply()
     warnings += theme.warnings  # 壞掉的主題檔、找不到的主題：和設定的警告一起顯示在狀態列

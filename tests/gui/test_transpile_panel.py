@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 
 import pytest
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation, AddQubit
@@ -210,6 +211,21 @@ def test_the_figure_is_sharp_on_a_scaled_display(gui, qtbot, monkeypatch) -> Non
     assert sharp.devicePixelRatio() == 2.0
     assert abs(sharp.deviceIndependentSize().width() - normal.width()) <= 2
     assert abs(sharp.width() - 2 * normal.width()) <= 4
+
+
+def test_the_figure_is_redrawn_on_a_screen_with_another_scale(gui, qtbot, monkeypatch) -> None:
+    """視窗搬到縮放不同的螢幕：沿用舊的圖會被縮放，線條和文字就糊了。"""
+    bell(gui)
+    panel = panel_of(gui)
+    settle(panel, qtbot)
+    panel.view_control.set_value("figure")
+    panel.view_control.changed.emit("figure")
+    drawn = []
+    show = panel.picture.setPixmap
+    monkeypatch.setattr(panel.picture, "setPixmap", lambda pix: (drawn.append(pix), show(pix)))
+    monkeypatch.setattr(panel, "devicePixelRatioF", lambda: 2.0)
+    QApplication.sendEvent(panel, QEvent(QEvent.Type.DevicePixelRatioChange))
+    assert [pix.devicePixelRatio() for pix in drawn] == [2.0]
 
 
 def test_a_huge_circuit_is_not_drawn_as_a_figure(gui, qtbot) -> None:
