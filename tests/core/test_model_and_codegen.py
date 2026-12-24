@@ -123,7 +123,7 @@ def test_memory_estimate_and_levels() -> None:
     assert check_memory(29, "statevector", 8 * gb).level == "block"
     assert check_memory(27, "statevector", 8 * gb).level in ("warn", "block")
     # 矩陣乘積態的大小跟著鍵維度走，不是 2ⁿ：30 個位元只要幾 MB
-    assert check_memory(30, "matrix_product_state", gb).level == "ok"
+    assert check_memory(30, "matrix_product_state", 8 * gb, bond_dimension=64).level == "ok"
 
 
 def test_noise_off_gives_ideal_only_and_no_fidelity() -> None:

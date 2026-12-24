@@ -315,22 +315,26 @@ class JobRunner(QObject):
             experiment = replace(experiment, seed=random.SystemRandom().randrange(2**31))
         n = ctx.document.model.num_qubits
         try:  # 選的取樣後端能不能處理這個實驗（例如不支援雜訊）：工作開始前就用白話說明
+            backend = resolve_backend(experiment.backend)
             check_supported(
                 experiment.backend,
                 noise_enabled=experiment.noise.enabled,
                 num_qubits=n,
-                title=ctx.backend_title(resolve_backend(experiment.backend)),
+                title=ctx.backend_title(backend),
             )
         except BackendError as exc:
             self._notify("sim.backend.title", str(exc))
             return False
+        # 看最耗記憶體的那一步：保真度的密度矩陣、精確狀態向量（這兩項和取樣後端無關），或取樣
         if experiment.noise.enabled and n <= MAX_FIDELITY_QUBITS:
             method = "density_matrix"
-        elif n <= MAX_STATEVECTOR_QUBITS:
-            method = "statevector"  # 不管用哪個後端取樣，都會另外算精確狀態
+        elif n > MAX_STATEVECTOR_QUBITS and backend.max_bond_dimension is not None:
+            method = "matrix_product_state"
         else:
-            method = resolve_backend(experiment.backend).aer_method
-        verdict = check_memory(n, method, available_memory())
+            method = "statevector"
+        verdict = check_memory(
+            n, method, available_memory(), bond_dimension=backend.max_bond_dimension
+        )
         if verdict.level == "block":
             self._notify(
                 "memory.title",
