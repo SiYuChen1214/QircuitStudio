@@ -1,13 +1,18 @@
 """面板透過 Windows spawn 收到 VQE 進度，並可取消。"""
 
+import json
 import multiprocessing as mp
 
 import pytest
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtWidgets import QApplication, QFrame, QScrollArea
 
 from qcs.app.physics_model import model_of
 from qcs.core.physics.hamiltonian import HamiltonianSpec, transverse_ising
-from qcs.core.vqe.solver import VqeRequest, run_vqe
+from qcs.core.vqe.solver import VqeRequest, VqeResult, run_vqe
+from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, VQE_PLOT_MIN_WIDTH
 from qcs.gui.panels.vqe import VqeJob, VqePanel
+from tests.gui.conftest import make_gui
 
 pytestmark = pytest.mark.gui
 
@@ -147,3 +152,91 @@ def test_progress_and_exact_lines_follow_data_colors_not_ui_colors(themed, qtbot
         panel._theme_changed()
         lines = panel._figure.figure.axes[0].lines
         assert [to_hex(line.get_color()) for line in lines] == list(colors.values())
+
+
+# ── 版面 ─────────────────────────────────────────────────────
+def finish(panel, monkeypatch) -> None:
+    """不開背景程序，直接交出結果。數字和實際算出來的一樣長。"""
+    monkeypatch.setattr(VqeJob, "start", lambda self: None)
+    panel._start()
+    job = panel.job
+    history = (-1.0, -2.1, -2.2360679774997898)
+    job.succeeded.emit(
+        VqeResult(history[-1], -2.23606797749979, 4.440892098500626e-16, 2e-16, (), history, 3, 1)
+    )
+    job.finished.emit()
+    QApplication.processEvents()
+
+
+def top_of(panel, widget) -> int:
+    return widget.mapTo(panel, QPoint(0, 0)).y()
+
+
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_the_energy_plot_is_in_view_in_the_small_window(
+    qapp, qtbot, paths, monkeypatch, language
+) -> None:
+    """設定、數值、圖以前由上往下排，1280×720 時算完了，圖整張在畫面外。"""
+    paths.data.mkdir(parents=True, exist_ok=True)
+    values = {"ui.language": language}
+    paths.settings_file.write_text(json.dumps({"format_version": 1, "values": values}), "utf-8")
+    gui = make_gui(qapp, qtbot, paths)
+    gui.window.resize(1280, 720)
+    QApplication.processEvents()
+    assert gui.ctx.run_command("view.show_panel.results.vqe")
+    panel = gui.window.docking.docks["results.vqe"].widget()
+    qtbot.wait(30)
+    assert top_of(panel, panel.note) == top_of(panel, panel._setup)
+    assert panel.note.alignment() & Qt.AlignmentFlag.AlignTop
+    assert panel.kind.toolTip() == panel.kind.currentText()  # 名稱比選單寬時，提示寫全名
+    finish(panel, monkeypatch)
+    qtbot.wait(30)
+    for widget in (panel._figure, panel.run_button, *panel.values.values()):
+        assert widget.visibleRegion().boundingRect() == widget.rect()
+    ax = panel._figure.figure.axes[0]
+    assert not ax.bbox.overlaps(ax.get_legend().get_window_extent())  # 圖例不蓋住曲線
+    assert panel._figure.height() >= RESULTS_FIGURE_MIN_HEIGHT
+
+
+def test_a_narrow_panel_stacks_the_plot_below_the_options(themed, qtbot, monkeypatch) -> None:
+    panel = VqePanel(themed.ctx)
+    qtbot.addWidget(panel)
+    panel.show()
+    finish(panel, monkeypatch)
+    widths = []
+    monkeypatch.setattr(panel._figure.canvas, "draw", lambda: widths.append(panel._figure.width()))
+    options = panel.findChild(QScrollArea, "VqeOptions")
+    for width, stacked in ((700, False), (320, True), (700, False)):
+        panel.resize(width, 620)
+        QApplication.processEvents()
+        assert (top_of(panel, panel._figure) > top_of(panel, panel.run_button)) is stacked
+        assert panel._figure.height() >= RESULTS_FIGURE_MIN_HEIGHT
+        assert options.height() > 4 * panel.qubits.height()  # 設定不能只剩一列
+    assert min(widths) >= VQE_PLOT_MIN_WIDTH  # 換排法的途中不能先畫一張擠扁的，會閃一下
+
+
+@pytest.mark.parametrize("name", ["results.vqe", "physics.model"])
+def test_the_scrolling_options_have_no_square_frame(gui, name) -> None:
+    """面板已經有圓角外框，裡面再套一個方角的框很突兀，其他面板都沒有。"""
+    panel = gui.window.docking.docks[name].widget()
+    areas = [a for a in panel.findChildren(QScrollArea) if a.widget() is not None]
+    assert areas and all(a.frameShape() == QFrame.Shape.NoFrame for a in areas)
+
+
+def test_the_options_keep_their_width_when_the_numbers_arrive(themed, qtbot, monkeypatch) -> None:
+    """數值從「—」變成十幾位數字：旁邊的欄位不能跟著左右跳。"""
+    panel = VqePanel(themed.ctx)
+    qtbot.addWidget(panel)
+    panel.resize(553, 300)
+    panel.show()
+    QApplication.processEvents()
+    before = panel.run_button.width()
+    finish(panel, monkeypatch)
+    assert panel.run_button.width() == before
+
+
+def test_the_thin_progress_bar_shows_no_clipped_text(themed, qtbot) -> None:
+    """進度條只有幾像素高，Qt 預設寫的「100%」只露出一點上緣，看起來像髒點。"""
+    panel = VqePanel(themed.ctx)
+    qtbot.addWidget(panel)
+    assert not panel.bar.isTextVisible()

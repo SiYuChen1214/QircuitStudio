@@ -403,6 +403,35 @@ def test_eight_or_sixteen_scan_curves_have_their_legend_beside_them(qubits, size
     assert ax.bbox.height > 0.45 * figure.bbox.height
 
 
+@pytest.mark.parametrize("size", [(5.5, 1.3), (3.0, 1.5), (6.0, 3.6)])
+@pytest.mark.parametrize(
+    "name,curves",
+    [
+        ("Subsystem entropy (bits)", ["Subsystem entropy (bits)"]),
+        ("Energy", ["E0", "E1", "E2", "E3"]),
+        ("Energy", [f"E{i}" for i in range(12)]),
+        ("局域觀測量", ["平均磁化 〈Z(t)〉", "能量密度 〈H(t)〉/n"]),
+    ],
+)
+def test_the_curves_of_the_model_panel_show_their_names_in_full(name, curves, size) -> None:
+    """「模型」面板的圖只有 140 像素高：直寫的縱軸名稱比圖還高，頭尾被切掉；圖例蓋住一大塊曲線。"""
+    from qcs.core.viz.scan_plot import line_figure
+
+    x = np.linspace(0, 2, 9)
+    figure = line_figure(x, [x + i for i in range(len(curves))], TOKENS, "g", name, curves)
+    figure.set_size_inches(*size)
+    draw_without_warnings(figure)
+    ax = figure.axes[0]
+    legend = ax.get_legend()
+    assert name in [text.get_text() for text, _box in header_boxes(figure)]
+    assert header_outside(figure) == [] and header_overlaps(figure) == []
+    assert (legend is None) is (len(curves) == 1)
+    if legend is not None:
+        assert [t.get_text() for t in legend.get_texts()] == curves
+        assert not ax.bbox.overlaps(legend.get_window_extent())
+    assert ax.bbox.height > 0.35 * figure.bbox.height
+
+
 def test_a_single_scan_curve_needs_no_legend() -> None:
     """保真度只有一條線，縱軸已經寫了是什麼。"""
     assert scan_chart("fidelity").axes[0].get_legend() is None

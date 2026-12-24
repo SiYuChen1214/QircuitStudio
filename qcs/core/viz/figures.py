@@ -351,15 +351,24 @@ class HeaderLayout(TightLayoutEngine):
     圖會跟著面板改變大小，放不放得下要到繪製時才知道，所以每次排版都重新判斷，放大後會回到同一列。
     圖例不參與邊界的計算（set_in_layout(False)）：圖例比繪圖區寬時，長條才不會被擠窄。"""
 
-    def __init__(self, title: Text, legend: Callable[..., Legend], **padding: float) -> None:
+    def __init__(
+        self,
+        title: Text,
+        legend: Callable[..., Legend],
+        *,
+        gap: float = TITLE_PAD,
+        **padding: float,
+    ) -> None:
+        """gap：同一列時，標題離繪圖區幾點。padding：圖的四周留多少（見 TightLayoutEngine）。"""
         super().__init__(**padding)
         self._title = title
+        self._gap = gap
         self._legend = legend  # 依排法重做圖例
 
     def execute(self, fig: Figure) -> None:
         ax = fig.axes[0]
         px = fig.dpi / 72  # 一點是幾個像素
-        self._title.set_transform(_above_axes(ax, 0, TITLE_PAD))
+        self._title.set_transform(_above_axes(ax, 0, self._gap))
         legend = self._legend()
         legend.set_in_layout(False)
         super().execute(fig)
@@ -377,7 +386,7 @@ class HeaderLayout(TightLayoutEngine):
         shift = -min(max(0, left + max(width, title.width / px) - room), left)
         legend.set_bbox_to_anchor((0, 1), _above_axes(ax, shift, HEADER_ROW_GAP))
         base = height + 2 * HEADER_ROW_GAP  # 標題的字底離繪圖區這麼高
-        descent = TITLE_PAD - (title.y0 - ax.bbox.y1) / px
+        descent = self._gap - (title.y0 - ax.bbox.y1) / px
         self._title.set_transform(_above_axes(ax, shift, base + descent))
         # 上緣只留 HEADER_MARGIN：多出來的這一列大多由原本的留白吸收，長條幾乎不會變矮
         fig.subplots_adjust(top=1 - ((base + HEADER_MARGIN) * px + title.height) / fig.bbox.height)

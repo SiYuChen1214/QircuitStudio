@@ -1,4 +1,4 @@
-"""參數掃描的曲線圖。理想的值畫虛線、含雜訊的畫實線；顏色來自設計權杖，介面與匯出共用。"""
+"""曲線圖：參數掃描、能階與熵。理想的值畫虛線、含雜訊的畫實線；顏色來自設計權杖。"""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ from qcs.core.sim.scan import ScanResult
 from qcs.core.viz.figures import (
     HEADER_MARGIN,
     HEADER_ROW_GAP,
+    HEADING_GAP,
     PANEL_PAD,
     PANEL_TEXT,
-    TITLE_PAD,
     HeaderLayout,
     mpl_rc,
 )
@@ -24,6 +24,7 @@ from qcs.core.viz.figures import (
 METRICS = ("fidelity", "prob", "expval")  # 圖上可以選的三組曲線
 MARKERS = (None, "o", "s", "^")  # 顏色只有四種，第五條起用標記分開（最多 16 條機率曲線）
 MAX_HEADER_LINES = 4  # 線再多，圖例就不和標題放在一起：列數太多，曲線會沒有高度
+MAX_NAMED_LINES = 12  # 能階再多就不畫圖例
 
 
 class _SideLegend(TightLayoutEngine):
@@ -56,6 +57,47 @@ class _SideLegend(TightLayoutEngine):
             if box.height <= room:
                 break
         fig.subplots_adjust(right=(box.x0 - 2 * margin) / fig.bbox.width)
+
+
+def add_line_header(fig: Figure, ax, tokens: Mapping[str, Any], title: str = "") -> None:
+    """圖的左上角寫一行小字，線多於一條時加圖例，然後決定四周留多少。
+
+    面板裡的圖又矮又窄：圖例畫在圖裡會蓋住曲線，固定放在右邊會把曲線擠成一小條。"""
+    count = len(ax.get_legend_handles_labels()[1])
+    beside = count > MAX_HEADER_LINES  # 圖例放在曲線右邊，左上角的字不必和它對齊
+    heading = ax.set_title(
+        title,
+        loc="left",
+        pad=HEADER_ROW_GAP if beside else HEADING_GAP,
+        fontsize=PANEL_TEXT,
+        color=tokens["color.text-muted"],
+    )
+
+    def legend(**place) -> Legend:
+        style = {
+            "frameon": False,
+            "loc": "lower right",
+            "bbox_to_anchor": (1.0, 1.0),
+            "ncols": count,
+            "borderaxespad": 0.6,
+            "borderpad": 0,
+            "fontsize": PANEL_TEXT,
+            "handlelength": 1.3,
+            "handletextpad": 0.4,
+            "columnspacing": 0.8,
+            "labelcolor": tokens["color.text"],  # 繪製時會重做圖例，那時 rc_context 已經失效
+        }
+        return ax.legend(**(style | place))
+
+    if count < 2:  # 只有一條線時，縱軸或左上角已經寫了是什麼
+        fig.set_layout_engine("tight", pad=PANEL_PAD)
+        return
+    legend()
+    fig.set_layout_engine(
+        _SideLegend(legend)
+        if beside
+        else HeaderLayout(heading, legend, gap=HEADING_GAP, pad=PANEL_PAD)
+    )
 
 
 def available_metrics(result: ScanResult) -> list[str]:
@@ -133,45 +175,19 @@ def scan_figure(
                 elif f"p_ideal:{state}" in result.series:  # 沒有雜訊時圖例掛在理想的線上
                     ax.lines[-1].set_label(f"|{state}〉")
             ax.set_ylabel(labels.get("prob", ""))
-        names = ax.get_legend_handles_labels()[1]
         ax.set_xlabel(x_label if x_label is not None else result.x_label, fontsize=9)
         ax.grid(alpha=0.6)
         ax.set_axisbelow(True)
         for side in ("top", "right"):
             ax.spines[side].set_visible(False)
-        many = len(names) > MAX_HEADER_LINES
-        heading = ax.set_title(
-            title, loc="left", pad=HEADER_ROW_GAP if many else TITLE_PAD,
-            fontsize=PANEL_TEXT, color=tokens["color.text-muted"],
-        )  # fmt: skip
-
-        def legend(**place) -> Legend:
-            style = {
-                "frameon": False,
-                "loc": "lower right",
-                "bbox_to_anchor": (1.0, 1.0),
-                "ncols": len(names),
-                "borderaxespad": 0.2,
-                "fontsize": PANEL_TEXT,
-                "handlelength": 1.3,
-                "handletextpad": 0.4,
-                "columnspacing": 0.8,
-                "labelcolor": tokens["color.text"],  # 繪製時會重做圖例，那時 rc_context 已經失效
-            }
-            return ax.legend(**(style | place))
-
-        if len(names) < 2:  # 只有一條線時，縱軸已經寫了是什麼
-            fig.set_layout_engine("tight", pad=PANEL_PAD)
-            return fig
-        legend()
-        fig.set_layout_engine(
-            _SideLegend(legend) if many else HeaderLayout(heading, legend, pad=PANEL_PAD)
-        )
+        add_line_header(fig, ax, tokens, title)
     return fig
 
 
 def line_figure(x, lines, tokens, xlabel, ylabel, names) -> Figure:
-    """共用掃描圖的主題、線條及座標格式，也可畫能階與熵。"""
+    """能階與熵：和掃描圖同樣的主題、線條與座標格式。
+
+    縱軸的名稱橫寫在左上角：直寫的「Subsystem entropy (bits)」比面板裡的圖還高，頭尾會被切掉。"""
     palette = (
         tokens.get("chart.ideal") or tokens["color.accent"],
         tokens.get("chart.noisy") or tokens["gate.multi"],
@@ -179,20 +195,22 @@ def line_figure(x, lines, tokens, xlabel, ylabel, names) -> Figure:
         tokens.get("chart.reference") or tokens["color.text-muted"],
     )
     with matplotlib.rc_context(mpl_rc(tokens)):
-        fig = Figure(figsize=(6, 3.6), constrained_layout=True)
+        fig = Figure(figsize=(6, 3.6))
         ax = fig.subplots()
         styles = ("-", "--", "-.", ":")
+        named = len(names) <= MAX_NAMED_LINES
         for i, (values, name) in enumerate(zip(lines, names, strict=True)):
             ax.plot(
                 x,
                 values,
                 color=palette[i % len(palette)],
                 linestyle=styles[i // len(palette) % len(styles)],
-                label=name,
+                label=name if named else None,
             )
-        ax.set(xlabel=xlabel, ylabel=ylabel)
+        ax.set_xlabel(xlabel, fontsize=9)
         ax.grid(alpha=0.6)
         ax.set_axisbelow(True)
-        if 1 < len(names) <= 12:
-            ax.legend()
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+        add_line_header(fig, ax, tokens, ylabel)
         return fig

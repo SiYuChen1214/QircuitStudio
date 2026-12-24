@@ -5,9 +5,10 @@ from __future__ import annotations
 from threading import Event
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
@@ -25,6 +26,14 @@ from PySide6.QtWidgets import (
 
 from qcs.app.physics_model import model_of
 from qcs.core.vqe.ansatz import MAX_VQE_DEPTH, MAX_VQE_QUBITS
+from qcs.gui.metrics import (
+    RESULTS_FIGURE_MIN_HEIGHT,
+    VQE_PLOT_MIN_WIDTH,
+    VQE_SETUP_WIDTH,
+    space,
+)
+from qcs.gui.widgets.column_scroll import ColumnScroll
+from qcs.gui.widgets.scroll_fade import ScrollFade
 
 if TYPE_CHECKING:
     from qcs.app.context import AppContext
@@ -82,7 +91,20 @@ class VqeJob(QThread):
                 worker.stop()
 
 
+class _Value(QLabel):
+    """算出來的數字。一開始就留好最長的寬度，結果出來時旁邊的欄位不會左右跳。"""
+
+    def sizeHint(self) -> QSize:
+        longest = self.fontMetrics().horizontalAdvance("-2.2360679774997898")
+        return super().sizeHint().expandedTo(QSize(longest, 0))
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+
 class VqePanel(QWidget):
+    """夠寬時左邊是設定與數值、右邊是圖，矮的結果區也看得到圖；窄的時候由上往下排。"""
+
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
         self.ctx = ctx
@@ -93,7 +115,13 @@ class VqePanel(QWidget):
         self._figure = None
         self._line = None
 
-        root = QVBoxLayout(self)
+        self._columns = columns = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
+        self._setup = QWidget()
+        setup, outcome = QVBoxLayout(self._setup), QVBoxLayout()
+        setup.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(space(ctx, 3))
+        columns.addWidget(self._setup)
+        columns.addLayout(outcome)
         self._form = form = QFormLayout()
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self._store = model_of(ctx)
@@ -102,8 +130,15 @@ class VqePanel(QWidget):
         self.project.setObjectName("VqeProject")
         form.addRow(self.project)
         self.kind = QComboBox()
+        self.kind.currentTextChanged.connect(self.kind.setToolTip)
         for option in ("hva", "hea"):
             self.kind.addItem(ctx.tr(f"vqe.{option}"), option)
+        # 依「最少字數」決定寬度：英文的名稱很長，照它的話整欄被撐寬，圖就擠到畫面外。
+        # 展開的清單照樣顯示完整名稱，提示也讀得到
+        self.kind.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.kind.setMinimumContentsLength(16)
         self.qubits = self._integer(1, MAX_VQE_QUBITS, 4)
         self.depth = self._integer(1, MAX_VQE_DEPTH, 3)
         self.starts = self._integer(1, 12, 4)
@@ -136,14 +171,12 @@ class VqePanel(QWidget):
         form.addRow(self.periodic)
         form.addRow(self.exact)
         # 捲動參數區，讓 1280×720 和高縮放下仍可看圖、執行和取消。
-        from PySide6.QtWidgets import QScrollArea
-
         controls = QWidget()
         controls.setLayout(form)
-        inputs = QScrollArea()
-        inputs.setWidgetResizable(True)
-        inputs.setWidget(controls)
-        root.addWidget(inputs, 1)
+        form.setContentsMargins(0, 0, 0, 0)
+        inputs = ColumnScroll(controls, "VqeOptions")
+        self.fade = ScrollFade(inputs, ctx)  # 下面還有內容時，底緣淡出提示
+        setup.addWidget(inputs, 1)
 
         buttons = QHBoxLayout()
         self.run_button = QPushButton(ctx.tr("vqe.run"))
@@ -153,29 +186,32 @@ class VqePanel(QWidget):
         self.stop_button.setEnabled(False)
         buttons.addWidget(self.run_button)
         buttons.addWidget(self.stop_button)
-        root.addLayout(buttons)
+        setup.addLayout(buttons)
         self.run_button.clicked.connect(self._start)
         self.stop_button.clicked.connect(self._cancel)
 
         self.bar = QProgressBar()
         self.bar.setRange(0, 100)
-        root.addWidget(self.bar)
-        self.note = QLabel(ctx.tr("vqe.note"))
-        self.note.setWordWrap(True)
-        root.addWidget(self.note)
+        self.bar.setTextVisible(False)  # 只有幾像素高，字會被切到剩上緣
+        setup.addWidget(self.bar)
         stats = QGridLayout()
+        stats.setColumnStretch(1, 1)
+        stats.setVerticalSpacing(space(ctx, 1))
         self.values = {}
-        for i, key in enumerate(("energy", "exact", "error", "relative")):
-            label = QLabel(ctx.tr(f"vqe.{key}"))
-            value = QLabel(ctx.tr("vqe.na"))
+        for row, key in enumerate(("energy", "exact", "error", "relative")):
+            value = _Value(ctx.tr("vqe.na"))
             value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             value.setObjectName(f"VqeValue_{key}")
-            stats.addWidget(label, 2 * (i // 2), i % 2)
-            stats.addWidget(value, 2 * (i // 2) + 1, i % 2)
+            stats.addWidget(QLabel(ctx.tr(f"vqe.{key}")), row, 0)
+            stats.addWidget(value, row, 1)
             self.values[key] = value
-        root.addLayout(stats)
+        setup.addLayout(stats)
+        self.note = QLabel(ctx.tr("vqe.note"))
+        self.note.setWordWrap(True)
+        self.note.setAlignment(Qt.AlignmentFlag.AlignTop)
+        outcome.addWidget(self.note)
         self._plot_host = QVBoxLayout()
-        root.addLayout(self._plot_host, 2)
+        outcome.addLayout(self._plot_host, 1)
         self._plot_timer = QTimer(self)
         self._plot_timer.setSingleShot(True)
         self._plot_timer.timeout.connect(self._redraw)
@@ -202,6 +238,31 @@ class VqePanel(QWidget):
         theme = ctx.services.get("theme")
         if theme is not None:
             theme.changed.connect(self._theme_changed)
+
+    def heightForWidth(self, width: int) -> int:
+        """外層的捲動區照這個決定面板多高。Qt 預設答的是設定全部攤開的高度，圖會被推到畫面外；
+        設定自己會捲動，答最少要多高就好。"""
+        return self._columns.minimumHeightForWidth(width)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._arrange()
+
+    def _arrange(self) -> None:
+        columns, margins = self._columns, self._columns.contentsMargins()
+        setup = max(VQE_SETUP_WIDTH, self._setup.minimumSizeHint().width())
+        plot = self.width() - margins.left() - margins.right() - columns.spacing() - setup
+        wide = plot >= VQE_PLOT_MIN_WIDTH
+        drawn = self._figure is not None and not self._figure.isHidden()
+        columns.setDirection(
+            QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom
+        )
+        self._setup.setMinimumWidth(setup if wide else 0)
+        self._setup.setMaximumWidth(setup if wide else self.maximumWidth())
+        # 上下排時設定和圖各半；還沒有圖就全部給設定
+        columns.setStretch(0, 0 if wide else 1)
+        columns.setStretch(1, 1 if wide else int(drawn))
+        columns.activate()  # 現在就排好：晚一步的話，圖會先照舊的排法畫一張擠扁的
 
     @staticmethod
     def _integer(low: int, high: int, value: int) -> QSpinBox:
@@ -385,11 +446,13 @@ class VqePanel(QWidget):
         if not self.points:
             if self._figure is not None:
                 self._figure.hide()
+                self._arrange()
             return
         from matplotlib import rc_context
         from matplotlib.figure import Figure
 
         from qcs.core.viz.figures import mpl_rc
+        from qcs.core.viz.scan_plot import add_line_header
         from qcs.gui.panels.results import current_tokens
         from qcs.gui.widgets.mpl_view import FigureView
 
@@ -408,7 +471,7 @@ class VqePanel(QWidget):
             self._figure.canvas.draw_idle()
             return
         with rc_context(mpl_rc(tokens)):
-            fig = Figure(layout="tight")
+            fig = Figure()
             ax = fig.subplots()
             (self._line,) = ax.plot(
                 xs,
@@ -425,9 +488,11 @@ class VqePanel(QWidget):
                 )
             ax.set_xlabel(self.ctx.tr("vqe.evaluations"))
             ax.set_ylabel(self.ctx.tr("vqe.plot_energy"))
-            ax.legend(frameon=False)
+            add_line_header(fig, ax, tokens)
         if self._figure is None:
             self._figure = FigureView()
+            self._figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT)
             self._plot_host.addWidget(self._figure)
         self._figure.set_figure(fig)
         self._figure.show()
+        self._arrange()
