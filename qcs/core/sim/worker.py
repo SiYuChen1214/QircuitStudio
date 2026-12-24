@@ -13,7 +13,6 @@ import multiprocessing as mp
 import os
 import pickle
 import queue
-import threading
 import traceback
 from collections.abc import Callable
 from typing import Any
@@ -59,17 +58,7 @@ def _portable(exc: BaseException) -> BaseException | None:
         return None
 
 
-def _leave_with_the_app() -> None:
-    """主程式不見了就跟著結束。正常關閉時會收掉工作行程；當掉、或被工作管理員結束時沒有人收，
-    而工作行程自己也握著佇列的寫入端，等工作的那一行永遠等不到「另一頭不見了」。"""
-    parent = mp.parent_process()
-    if parent is not None:
-        parent.join()
-        os._exit(1)  # 可能正算到一半，直接結束
-
-
 def _loop(requests: Any, results: Any, warm: bool) -> None:  # 在子行程執行
-    threading.Thread(target=_leave_with_the_app, daemon=True).start()
     if warm:
         _warm_up()
     results.put(("ready",))
