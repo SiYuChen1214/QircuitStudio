@@ -1,0 +1,71 @@
+# 暫時的：在 Windows 上跑一般檢查沒有涵蓋的部分（標成 slow 的測試、打包版、真的桌面上的畫面）。
+# 只在這個開發分支上跑，不發佈任何東西；看完就移除，不併入 main。
+name: Windows extra check (temporary)
+
+on:
+  push:
+    branches: [claude/nifty-carson-76itv6]
+    paths: [".github/diag/**", ".github/workflows/windows-extra-check.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-extra-check
+  cancel-in-progress: true
+
+jobs:
+  slow:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QT_QPA_FONTDIR: C:/Windows/Fonts
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install -q -r requirements.txt
+      - run: python -m pytest -m "slow and not packaged" -v --durations=20
+  packaged:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONIOENCODING: utf-8
+      DIAG_OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install -q -r requirements.txt
+      - run: python tools/build_exe.py --smoke
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QPA_FONTDIR: C:/Windows/Fonts
+      - run: python -m pytest -m packaged -v
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QPA_FONTDIR: C:/Windows/Fonts
+      - run: python .github/diag/look.py --packaged
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONIOENCODING: utf-8
+      DIAG_OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install -q -r requirements.txt
+      - run: python .github/diag/look.py
