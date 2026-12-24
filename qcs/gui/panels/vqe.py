@@ -95,7 +95,8 @@ class _Value(QLabel):
     """算出來的數字。一開始就留好最長的寬度，結果出來時旁邊的欄位不會左右跳。"""
 
     def sizeHint(self) -> QSize:
-        longest = self.fontMetrics().horizontalAdvance("-2.2360679774997898")
+        # 最長的是捨入誤差那麼小的能量差：十七位有效數字加上指數
+        longest = self.fontMetrics().horizontalAdvance("-1.3322676295501878e-15")
         return super().sizeHint().expandedTo(QSize(longest, 0))
 
     def minimumSizeHint(self) -> QSize:

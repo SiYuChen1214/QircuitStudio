@@ -1859,7 +1859,7 @@
   "vqe.running": "Optimizing in a background process…",
   "vqe.energy": "VQE energy",
   "vqe.exact": "Exact energy",
-  "vqe.error": "Energy difference ΔE",
+  "vqe.error": "Difference ΔE",
   "vqe.relative": "Relative error",
   "vqe.na": "—",
   "vqe.exact_limit": "The exact comparison is unavailable above the diagonalization limit.",

@@ -14,7 +14,7 @@ from qcs.core.vqe.ansatz import MAX_VQE_QUBITS
 from qcs.core.vqe.solver import VqeRequest, VqeResult, run_vqe
 from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, VQE_PLOT_MIN_WIDTH
 from qcs.gui.panels.vqe import VqeJob, VqePanel
-from tests.gui.conftest import make_gui
+from tests.gui.conftest import make_gui, themed_context
 
 pytestmark = pytest.mark.gui
 
@@ -180,7 +180,17 @@ def finish(panel, monkeypatch) -> None:
     job = panel.job
     history = (-1.0, -2.1, -2.2360679774997898)
     job.succeeded.emit(
-        VqeResult(history[-1], -2.23606797749979, 4.440892098500626e-16, 2e-16, (), history, 3, 1)
+        VqeResult(
+            history[-1],
+            -2.23606797749979,
+            1.3322676295501878e-15,
+            5.95808e-16,
+            (),
+            history,
+            3,
+            1,
+            energy_difference=-1.3322676295501878e-15,
+        )
     )
     job.finished.emit()
     QApplication.processEvents()
@@ -241,16 +251,23 @@ def test_the_scrolling_options_have_no_square_frame(gui, name) -> None:
     assert areas and all(a.frameShape() == QFrame.Shape.NoFrame for a in areas)
 
 
-def test_the_options_keep_their_width_when_the_numbers_arrive(themed, qtbot, monkeypatch) -> None:
-    """數值從「—」變成十幾位數字：旁邊的欄位不能跟著左右跳。"""
-    panel = VqePanel(themed.ctx)
-    qtbot.addWidget(panel)
-    panel.resize(553, 300)
-    panel.show()
-    QApplication.processEvents()
-    before = panel.run_button.width()
-    finish(panel, monkeypatch)
-    assert panel.run_button.width() == before
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_the_options_keep_their_width_when_the_numbers_arrive(
+    qapp, qtbot, paths, monkeypatch, language
+) -> None:
+    """數值從「—」變成十幾位數字：旁邊的欄位不能跟著左右跳。最長的是捨入誤差那麼小的能量差。"""
+    with themed_context(qapp, paths, **{"ui.language": language}) as themed:
+        panel = VqePanel(themed.ctx)
+        qtbot.addWidget(panel)
+        panel.resize(553, 300)  # 1280×720 剛打開時的寬度
+        panel.show()
+        QApplication.processEvents()
+        before = panel.run_button.width()
+        finish(panel, monkeypatch)
+        assert panel.run_button.width() == before
+        value = panel.values["error"]
+        assert value.width() >= value.fontMetrics().horizontalAdvance(value.text())  # 沒有被切掉
+        assert top_of(panel, panel._figure) < top_of(panel, panel.run_button)  # 圖還是在右邊
 
 
 def test_the_thin_progress_bar_shows_no_clipped_text(themed, qtbot) -> None:
