@@ -371,7 +371,7 @@ class FolderOutline(QWidget):
             pass
 
     def _outline(self):
-        from PySide6.QtCore import QPoint, QPointF, QRectF
+        from PySide6.QtCore import QRectF
         from PySide6.QtGui import QPainterPath
 
         dock = self.area.currentDockWidget()
@@ -387,61 +387,50 @@ class FolderOutline(QWidget):
         tab = dock.tabWidget()
         # 功能區選中的分頁一律用主色外框（和面板被點到時一樣）
         focused = ribbon is not None or tab.property("focused") in (True, "true")
-        # 直線對齊實際像素：不對齊的話每條線都攤成一深一淡兩列，100% 縮放時看起來糊
-        origin = self.mapTo(self.window(), QPoint(0, 0))
-        width, height = self.area.width(), self.area.height()
-        pen = {"width": self._stroke_width(focused), "scale": self.devicePixelRatioF()}
         inset = DOCK_STROKE_INSET
-        card = QRectF(
-            QPointF(
-                align_line(card.left() + inset, **pen, origin=origin.x()),
-                align_line(card.top() + inset, **pen, origin=origin.y()),
-            ),
-            QPointF(
-                align_line(card.right() - inset, **pen, origin=origin.x(), extent=width),
-                align_line(card.bottom() - inset, **pen, origin=origin.y(), extent=height),
-            ),
-        )
+        card.adjust(inset, inset, -inset, -inset)
         t = self.ctx.services["theme"].tokens
         rc = min(float(t["radius.lg"]), card.height() / 2, card.width() / 2)
         has_tab = tab.isVisible() or (ribbon is not None and ribbon[1] is not None)
-        path = QPainterPath()
-        path.moveTo(card.left(), card.bottom() - rc)
         tab_geom = None
         if ribbon is not None and ribbon[1] is not None:
-            tab_geom = ribbon[1]
+            x0, x1, y0 = ribbon[1]
+            tab_geom = (x0 + 1.0, x1 - 1.0, y0 + inset)
         elif has_tab:
             tl = tab.mapTo(self.area, tab.rect().topLeft())
-            tab_geom = (tl.x(), tl.x() + tab.width(), tl.y())
-        if tab_geom is not None:
-            x0, x1, y0 = tab_geom
-            tab_geom = (
-                align_line(x0 + 1.0, **pen, origin=origin.x()),
-                align_line(x1 - 1.0, **pen, origin=origin.x(), extent=width),
-                align_line(y0 + inset, **pen, origin=origin.y()),
-            )
+            tab_geom = (tl.x() + 1.0, tl.x() + tab.width() - 1.0, tl.y() + inset)
         radius = max(0.0, float(t["radius.tab"]))
+
+        def shoulder(rise: float) -> float:
+            """內凹圓角的半徑。限制在可用的高度內，避免放大圓角時整個頁籤凸起消失或線條折返。"""
+            return min(radius * self.SHOULDER_RATIO, max(0.0, rise / 2))
+
+        left_attached = right_attached = False
+        if tab_geom is not None:
+            # 分頁的左右邊緣貼近卡片的邊：像資料夾的標籤，卡片的邊線一路往上接到分頁頂端。不處理的話，
+            # 內凹的曲線會畫到卡片外面，再折回角上，多出一個鉤子。要在對齊像素之前判斷：第一個分頁
+            # 剛好從圓角結束的地方凸起，移動不到一個像素就會變成貼邊
+            c = shoulder(card.top() - tab_geom[2])
+            left_attached = tab_geom[0] - c <= card.left() + rc
+            right_attached = tab_geom[1] + c >= card.right() - rc
+        card, tab_geom = self._on_pixels(card, tab_geom, focused)
         rise = card.top() - tab_geom[2] if tab_geom is not None else 0.0
         if rise <= 0:
             tab_geom = None
-        # 放大圓角時限制在可用的高度內，避免整個頁籤凸起消失或線條折返。
-        c = min(radius * self.SHOULDER_RATIO, max(0.0, rise / 2))
-        # 分頁的右邊緣貼近卡片右邊（最後一個分頁、或只有一個分頁而且很寬）：和左邊貼邊一樣，
-        # 卡片的右邊線一路往上接到分頁頂端。不處理的話，內凹的曲線會畫到卡片外面，
-        # 再折回右上角，多出一個鉤子
-        right_attached = tab_geom is not None and tab_geom[1] + c >= card.right() - rc
-        if right_attached:
+        elif right_attached:
             tab_geom = (tab_geom[0], card.right(), tab_geom[2])
+        c = shoulder(rise)
+        path = QPainterPath()
+        path.moveTo(card.left(), card.bottom() - rc)
 
         def finish_tab_right(x1: float, y0: float, r: float) -> None:
             """畫完分頁的頂端、準備接到卡片頂邊（或貼著右邊時直接往下）。"""
             path.quadTo(x1, y0, x1, y0 + r)
             if not right_attached:
                 path.lineTo(x1, card.top() - c)
-                path.quadTo(x1, card.top(), x1 + c, card.top())
+                path.quadTo(x1, card.top(), min(x1 + c, card.right() - rc), card.top())
 
-        if tab_geom is not None and tab_geom[0] - c <= card.left() + rc:
-            # 分頁靠在最左邊：像資料夾的標籤，左邊線一路往上接到分頁頂端
+        if tab_geom is not None and left_attached:
             _x0, x1, y0 = tab_geom
             r = max(0.0, min(radius, (x1 - card.left()) / 2, rise - c))
             path.lineTo(card.left(), y0 + r)
@@ -454,13 +443,13 @@ class FolderOutline(QWidget):
             if tab_geom is not None:
                 x0, x1, y0 = tab_geom
                 r = max(0.0, min(radius, (x1 - x0) / 2, rise - c))
-                path.lineTo(x0 - c, card.top())
+                path.lineTo(max(x0 - c, card.left() + rc), card.top())
                 path.quadTo(x0, card.top(), x0, card.top() - c)
                 path.lineTo(x0, y0 + r)
                 path.quadTo(x0, y0, x0 + r, y0)
                 path.lineTo(x1 - r, y0)
                 finish_tab_right(x1, y0, r)
-        if right_attached:
+        if tab_geom is not None and right_attached:
             path.lineTo(card.right(), card.bottom() - rc)
         else:
             path.lineTo(card.right() - rc, card.top())
@@ -471,6 +460,31 @@ class FolderOutline(QWidget):
         corner_arc(path, card, rc, "bottom-left")
         path.closeSubpath()
         return path, focused
+
+    def _on_pixels(self, card, tab_geom, focused: bool):
+        """把外框的直線對齊實際像素。不對齊的話每條線都攤成一深一淡兩列，100% 縮放時看起來糊。"""
+        from PySide6.QtCore import QPoint, QPointF, QRectF
+
+        origin = self.mapTo(self.window(), QPoint(0, 0))
+        pen = {"width": self._stroke_width(focused), "scale": self.devicePixelRatioF()}
+        across = {**pen, "origin": origin.x()}
+        down = {**pen, "origin": origin.y()}
+        width, height = self.area.width(), self.area.height()
+        card = QRectF(
+            QPointF(align_line(card.left(), **across), align_line(card.top(), **down)),
+            QPointF(
+                align_line(card.right(), **across, extent=width),
+                align_line(card.bottom(), **down, extent=height),
+            ),
+        )
+        if tab_geom is not None:
+            x0, x1, y0 = tab_geom
+            tab_geom = (
+                align_line(x0, **across),
+                align_line(x1, **across, extent=width),
+                align_line(y0, **down),
+            )
+        return card, tab_geom
 
     def _stroke_width(self, focused: bool) -> float:
         """外框的線寬：整數個實際像素。被點到的面板在高縮放時粗一點，100% 時兩種都是一個像素。"""

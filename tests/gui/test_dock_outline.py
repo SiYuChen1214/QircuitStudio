@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import QPoint, QPointF
+from PySide6.QtWidgets import QApplication
 
 from qcs.gui.docking.host import FolderOutline, _cpp_id, parse_css_color
 
@@ -117,6 +119,23 @@ def test_card_lines_are_one_solid_pixel_at_100_percent(gui, qtbot) -> None:
             assert drawn == [parse_css_color(color).alpha()], (name, side)
 
 
+@pytest.mark.parametrize("scale", [1.0, 1.25, 1.5, 1.75])
+def test_aligning_the_lines_keeps_the_shape_of_the_first_tab(gui, monkeypatch, scale) -> None:
+    """第一個分頁剛好從卡片圓角結束的地方凸起。對齊像素移動的那一點點，不能讓它變成貼齊卡片左緣。"""
+    monkeypatch.setattr(FolderOutline, "devicePixelRatioF", lambda _self: scale)
+    docks = gui.window.docking.docks
+    for name in ("gates.palette", "circuit.canvas", "code.view", "results.histogram"):
+        dock = docks[name]
+        area, tab = dock.dockAreaWidget(), dock.tabWidget()
+        area.setCurrentDockWidget(dock)
+        QApplication.processEvents()
+        left = tab.mapTo(area, QPoint(0, 0)).x()
+        above_card = dock.mapTo(area, QPoint(0, 0)).y() - 8
+        path, _focused = area.findChild(FolderOutline)._outline()
+        assert left > 10 and path.contains(QPointF(left + 12, above_card)), name  # 分頁本身
+        assert not path.contains(QPointF(left / 2, above_card)), name  # 卡片左上角的上方是空的
+
+
 def test_the_outline_never_touches_the_qtads_title_bar(gui, monkeypatch) -> None:
     """回歸：QtAds 刪掉舊的面板區域時連標題列一起刪掉，新物件剛好用到同一個記憶體位址，PySide 就把
     舊的、已失效的包裝物件交給新物件，碰它（連 isVisible()）都丟「already deleted」。外框的每次重畫都碰了
@@ -162,7 +181,6 @@ def test_a_failed_paint_is_retried_instead_of_staying_blank(gui, qtbot, monkeypa
 def test_the_active_results_tab_geometry_obeys_the_tab_radius_token(
     gui, qtbot, monkeypatch
 ) -> None:
-    from PySide6.QtCore import QPointF
     from PySide6.QtGui import QFontDatabase
 
     # 分頁寬度取決於分頁文字的字型；主題字型沒安裝時 Qt 改用替代字型。
@@ -210,7 +228,6 @@ def test_the_active_results_tab_geometry_obeys_the_tab_radius_token(
 
 
 def test_bloch_tab_is_drawn_when_following_theme_or_at_maximum_manual_radius(gui, qtbot) -> None:
-    from PySide6.QtWidgets import QApplication
 
     settings = gui.ctx.settings
     settings.set("appearance.radius", 24)
