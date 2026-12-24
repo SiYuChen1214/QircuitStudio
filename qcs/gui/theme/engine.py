@@ -636,7 +636,6 @@ class ThemeEngine(QObject):
         self._watcher: SnippetWatcher | None = None
         self._closed = False
         self._applied: tuple[str, Tokens] | None = None  # 上一次真的套用到介面的（樣式表, 權杖）
-        self.applying = False  # 樣式表換到一半：這時從畫面取樣的顏色不能用
         ctx.services["theme"] = self
         ctx.services["safe_mode"] = safe_mode
         ctx.services["system_theme_mode"] = system_mode()
@@ -895,8 +894,6 @@ class ThemeEngine(QObject):
         # 整個介面換樣式：舊畫面淡出，深淺色之間不會亮度驟變（動態設定為「關」時直接換）
         windows = [w for w in self._app.topLevelWidgets() if isinstance(w, QMainWindow)]
         with contextlib.ExitStack() as fade:
-            self.applying = True
-            fade.callback(setattr, self, "applying", False)
             for window in windows:
                 fade.enter_context(crossfade(window, self._ctx, response=0.20))
             # 先取完過場快照，再暫停重繪。離開時只恢復本次停用的視窗，
