@@ -100,6 +100,7 @@ class MainWindow(QMainWindow):
         # 浮在右上角的視窗按鈕要重新對位；不然它們會停在舊的位置（偏高或偏低）
         self.toolbar.height_changed.connect(self._replace_title_bar_soon)
         self.toolbar.outline_changed.connect(self._replace_title_bar_soon)
+        self.docking.docks["app.toolbar"].visibilityChanged.connect(self._replace_title_bar_soon)
         self.toolbar.height_changed.connect(
             lambda: self.isVisible() and QTimer.singleShot(0, self, self._fit_toolbar)
         )
@@ -275,15 +276,19 @@ class MainWindow(QMainWindow):
             self.fill_screen()
 
     def _title_bar_y(self, bar) -> int:
-        """視窗按鈕的 y：讓按鈕的垂直中線對齊功能區分頁列（分頁、模式切換、展開鈕）的中線。
-        以前寫死 14，比分頁列低了約 7 px。分頁列還沒排好版面時退回 14。"""
-        ribbon = getattr(getattr(self, "toolbar", None), "ribbon", None)
+        """視窗按鈕的 y：讓按鈕的垂直中線對齊功能區分頁列（分頁、模式切換、展開鈕）的中線；
+        功能區藏起來時（「報告」工作區）對齊最上面那排面板的分頁，不然會壓在面板的框線上。
+        以前寫死 14，比分頁列低了約 7 px。版面還沒排好時退回 14。"""
+        toolbar = getattr(self, "toolbar", None)
+        ribbon = getattr(toolbar, "ribbon", None)
         row = getattr(ribbon, "tab_row", None)
-        if row is None or not row.isVisible() or row.height() <= 0:
-            return 14
-        # 左右兩邊的東西比分頁抬高一點（見 Ribbon._lift），視窗按鈕和它們同一條中線
-        center = row.mapTo(self, row.rect().center()).y() + ribbon.item_center_offset()
-        return center - bar.buttons["min"].geometry().center().y()
+        center = None
+        if row is not None and row.isVisible() and row.height() > 0:
+            # 左右兩邊的東西比分頁抬高一點（見 Ribbon._lift），視窗按鈕和它們同一條中線
+            center = row.mapTo(self, row.rect().center()).y() + ribbon.item_center_offset()
+        elif toolbar is not None and not toolbar.isVisible():
+            center = self.docking.top_tabs_center()
+        return 14 if center is None else center - bar.buttons["min"].geometry().center().y()
 
     def _fit_toolbar(self) -> None:
         self.docking.fit_toolbar_height()

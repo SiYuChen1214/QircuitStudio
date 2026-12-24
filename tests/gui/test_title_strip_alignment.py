@@ -53,6 +53,20 @@ def test_the_alignment_survives_resizing_the_window(gui) -> None:
         assert abs(center_y(window, button) - tab_center) <= 1.0
 
 
+def test_without_the_ribbon_the_window_buttons_line_up_with_the_top_tabs(gui, qtbot) -> None:
+    """「報告」工作區沒有功能區：按鈕以前退回寫死的 14，剛好壓在畫布的框線上。"""
+    window = gui.window
+    assert window.workspaces.switch("builtin.report")
+    assert not window.toolbar.isVisible()
+    area = window.docking.docks["circuit.canvas"].dockAreaWidget()
+
+    def aligned() -> bool:
+        middle = center_y(window, area.titleBar())
+        return all(abs(center_y(window, b) - middle) <= 1 for b in named(window, "TitleButton"))
+
+    qtbot.waitUntil(aligned, timeout=2000)
+
+
 def test_compact_ribbon_buttons_are_a_single_row_high(gui) -> None:
     """精簡模式：每個按鈕都是單行，「執行模擬」「取消計算」不再是撐滿整欄的大按鈕。"""
     gui.ctx.settings.set("ribbon.mode", "compact")

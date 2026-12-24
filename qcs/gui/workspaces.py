@@ -229,7 +229,7 @@ class WorkspaceManager:
         except OSError:
             log.warning("清不掉工作區的記憶檔", exc_info=True)
 
-    def _apply_remembered(self, entry: dict[str, Any], default_ratio: float | None) -> None:
+    def _apply_remembered(self, entry: dict[str, Any], default_ratio: float | None = None) -> None:
         """切過去之後，把記下的比例、分頁、步進位置放回去。每一項都獨立：壞掉的資料略過那一項。
         default_ratio：這個工作區預設的比例；舊版沒有記比例是誰設的，不會比預設給結果更少。"""
         docking = self.docking

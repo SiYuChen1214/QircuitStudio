@@ -1956,6 +1956,17 @@ class DockingHost:
         self.set_canvas_ratio(self.CANVAS_RATIOS["results"], animate=True)
         self._ratio_before_zoom = current  # 要在設定之後：設定比例會讓舊的記錄作廢
 
+    def top_tabs_center(self) -> int | None:
+        """最上面那排面板的分頁中線（視窗座標）；沒有看得到的面板就回傳 None。"""
+        rows = []
+        for dock in self.docks.values():
+            area = _area_of(dock)
+            if area is None or not dock.isVisible() or area.window() is not self.window:
+                continue  # 沒打開、被別的分頁蓋住，或浮動在別的視窗
+            top = area.mapTo(self.window, area.rect().topLeft()).y()
+            rows.append((top, dock.mapTo(self.window, dock.rect().topLeft()).y()))
+        return sum(min(rows)) // 2 if rows else None
+
     def refresh_toolbar_outline(self) -> None:
         """功能區換了分頁：外框的凸起跟著移（FolderOutline 只認得 QtAds 自己的分頁切換）。"""
         dock = self.docks.get("app.toolbar")
