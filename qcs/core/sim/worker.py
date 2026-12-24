@@ -19,6 +19,11 @@ from collections.abc import Callable
 from typing import Any
 
 from qcs.core.messages import lmsg
+from qcs.core.sim.orphan import (
+    bind_to_this_process,
+    die_with_main_program,
+    watch_main_program,
+)
 from qcs.core.sim.service import SimCancelled, SimRequest, run_simulation
 
 # 程式碰了不該碰的位址，被系統結束：Linux 是訊號 11，Windows 是 0xC0000005
@@ -63,6 +68,7 @@ def _portable(exc: BaseException) -> BaseException | None:
 
 
 def _loop(requests: Any, results: Any, warm: bool) -> None:  # 在子行程執行
+    watch_main_program()
     if warm:
         _warm_up()
     results.put(("ready",))
@@ -70,6 +76,7 @@ def _loop(requests: Any, results: Any, warm: bool) -> None:  # 在子行程執�
         msg = requests.get()
         if msg is None:
             return
+        die_with_main_program()
         job_id, func_path, args = msg
         try:
             func = _resolve(func_path)
@@ -132,6 +139,7 @@ class WorkerProcess:
                     os.environ.pop("OPENBLAS_NUM_THREADS", None)
                 else:
                     os.environ["OPENBLAS_NUM_THREADS"] = previous
+        bind_to_this_process(proc)  # 不用 self._proc：別的執行緒可能正好呼叫 stop() 把它清成 None
 
     @property
     def alive(self) -> bool:
