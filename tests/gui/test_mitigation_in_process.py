@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from dataclasses import replace
@@ -18,7 +19,7 @@ from qcs.core.model.circuit import CircuitModel
 from qcs.core.sim import SimCancelled
 from qcs.core.sim.worker import WorkerError, _portable, _resolve
 from qcs.gui.jobs import runner
-from tests.gui.test_run_in_process import NOISY, finish, load
+from tests.gui.test_run_in_process import NOISY, finish, load, random_circuit
 
 MITIGATE = "qcs.core.mitigation.service:mitigate_result"
 
@@ -93,6 +94,20 @@ def test_running_again_during_mitigation_gives_both_their_results(ctx, jobs, qtb
     assert second is not first and second.seed == 7
     here = mitigate_result(request.circuit, request.experiment, second)
     assert same(ctx.results.mitigation, here)
+
+
+def test_the_process_gives_exactly_the_numbers_of_the_main_program(ctx, jobs, qtbot) -> None:
+    """OpenBLAS 的執行緒數不同，解方程組的最後一位就可能不同，所以要和主程式用一樣多。
+
+    GHZ 態試過的都剛好沒差；這個電路與種子在 Linux 上用 1 個執行緒算會差最後一位。"""
+    request = load(ctx, random_circuit(10, 2), replace(NOISY, seed=5))
+    ctx.settings.set("sim.mitigate_readout", True)
+    assert jobs.run_experiment()
+    qtbot.waitUntil(lambda: mitigated(ctx), timeout=60000)
+    here = mitigate_result(request.circuit, request.experiment, ctx.results.result)
+    assert same(ctx.results.mitigation, here)
+    name = "OPENBLAS_NUM_THREADS"
+    assert jobs.mitigator.run_blocking("os:getenv", (name,)) == os.environ[name]
 
 
 # ── 怎麼分 ──────────────────────────────────────────────────────────────

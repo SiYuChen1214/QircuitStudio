@@ -13,6 +13,7 @@ import multiprocessing as mp
 import os
 import pickle
 import queue
+import threading
 import traceback
 from collections.abc import Callable
 from typing import Any
@@ -22,6 +23,9 @@ from qcs.core.sim.service import SimCancelled, SimRequest, run_simulation
 
 # 程式碰了不該碰的位址，被系統結束：Linux 是訊號 11，Windows 是 0xC0000005
 CRASH_CODES = (-11, 0xC0000005)
+
+# 環境變數是整個行程共用的，兩個工作行程同時開時要排隊：後開的才不會把前一個暫時設的值當成原來的值還原
+_ENV_LOCK = threading.Lock()
 
 
 class WorkerError(Exception):
@@ -90,9 +94,12 @@ def _why_it_ended(code: int | None) -> str:
 
 
 class WorkerProcess:
-    def __init__(self, *, warm: bool = True) -> None:
+    def __init__(self, *, warm: bool = True, keep_blas_threads: bool = False) -> None:
+        """keep_blas_threads：OpenBLAS 的執行緒和主程式一樣多，不降成 1 個（見 start）。
+        結果要和在主程式裡算逐位元相同時才用，會多佔記憶體。"""
         self._ctx = mp.get_context("spawn")  # Windows 只有 spawn；明確指定讓各平台行為一致
         self._warm = warm
+        self._keep_blas_threads = keep_blas_threads
         self._proc: Any = None
         self._requests: Any = None
         self._results: Any = None
@@ -104,22 +111,27 @@ class WorkerProcess:
             return
         self._requests = self._ctx.Queue()
         self._results = self._ctx.Queue()
-        self._proc = self._ctx.Process(
+        proc = self._ctx.Process(
             target=_loop, args=(self._requests, self._results, self._warm), daemon=True
         )
         # 工作行程的 OpenBLAS 只用 1 個執行緒：每個執行緒會在 Windows 上多提交約 0.17 GB 虛擬記憶體，
         # 預設（每個核心一個）的行程光是載入 Qiskit 就提交約 3 GB，開幾個就把提交上限（記憶體加分頁檔）
         # 用完、Windows 會讓程式當掉。Aer 的主要計算用 OpenMP，不受影響。
         # 子行程繼承啟動當下的環境變數，所以只在 start() 期間設定，之後還原。
-        previous = os.environ.get("OPENBLAS_NUM_THREADS")
-        os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-        try:
-            self._proc.start()
-        finally:
-            if previous is None:
-                os.environ.pop("OPENBLAS_NUM_THREADS", None)
-            else:
-                os.environ["OPENBLAS_NUM_THREADS"] = previous
+        # 使用者自己設的數字照用；和 QCS_OPENBLAS_DEFAULT 相同的，是 main.py 替主程式設的預設值。
+        with _ENV_LOCK:
+            previous = os.environ.get("OPENBLAS_NUM_THREADS")
+            by_user = previous not in (None, os.environ.get("QCS_OPENBLAS_DEFAULT"))
+            if not by_user and not self._keep_blas_threads:
+                os.environ["OPENBLAS_NUM_THREADS"] = "1"
+            self._proc = proc  # 輪到了才設：還在等的時候，別的執行緒可能呼叫 stop()
+            try:
+                proc.start()
+            finally:
+                if previous is None:
+                    os.environ.pop("OPENBLAS_NUM_THREADS", None)
+                else:
+                    os.environ["OPENBLAS_NUM_THREADS"] = previous
 
     @property
     def alive(self) -> bool:
