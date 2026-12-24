@@ -12,6 +12,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.colors import to_hex
+from matplotlib.patches import Rectangle
+from matplotlib.text import Text
 
 from qcs.app.style.tokens import build_tokens
 from qcs.core import bitorder, messages
@@ -318,3 +321,181 @@ def test_every_probability_curve_of_a_scan_looks_different() -> None:
     assert len({(line.get_color(), line.get_marker()) for line in noisy}) == 16
     names = [text.get_text() for text in figure.axes[0].get_legend().get_texts()]
     assert names == [f"|{s}〉" for s in states]
+
+
+# ── 圖上緣的標題、摘要與圖例 ────────────────────────────
+SMALL_PANEL = (5.81, 1.92)  # 1280×720 的主視窗裡，直方圖那張圖的大小（吋）
+FIVE_QUBITS = {f"{i:05b}": 100 + i for i in range(32)}
+
+
+def header_boxes(fig) -> list:
+    """圖上緣看得見的字與圖例色塊各占哪裡：標題、摘要、圖例，以及點狀圖右側的欄標題。"""
+    ax = fig.axes[0]
+    legend = ax.get_legend()
+    names = {t.get_text() for t in legend.get_texts()} if legend is not None else set()
+    names |= {t.get_text() for t in ax.texts if t.get_fontweight() == "semibold"}
+    titles = {ax.get_title(loc) for loc in ("left", "center", "right")} - {""}
+    items = [t for t in ax.findobj(Text) if t.get_text() in titles | names and t.get_visible()]
+    if legend is not None:
+        items += [h for h in legend.legend_handles if isinstance(h, Rectangle)]
+    return [(item, item.get_window_extent()) for item in items]
+
+
+def header_overlaps(fig) -> list[tuple[str, str]]:
+    """上緣有哪兩樣東西疊在一起（寫出文字，失敗時看得懂是誰蓋住誰）。"""
+    return [
+        (str(a), str(b))
+        for (a, p), (b, q) in itertools.combinations(header_boxes(fig), 2)
+        if p.x0 < q.x1 and q.x0 < p.x1 and p.y0 < q.y1 and q.y0 < p.y1
+    ]
+
+
+def header_outside(fig) -> list[str]:
+    """上緣有哪些字或色塊超出圖的邊緣（會被切掉）。"""
+    edge = fig.bbox
+    return [
+        str(item)
+        for item, box in header_boxes(fig)
+        if box.x0 < edge.x0 or box.x1 > edge.x1 or box.y0 < edge.y0 or box.y1 > edge.y1
+    ]
+
+
+@pytest.mark.parametrize("size", [SMALL_PANEL, (6.0, 4.0)], ids=["small-window", "a4-export"])
+@pytest.mark.parametrize(
+    "title,labels",
+    [
+        ("Z 基底測量  ·  總變差距離 8.0%　緩解後：2.4%", ("理想", "含雜訊", "緩解後")),
+        ("Z-basis measurement  ·  TVD 8.0%  Mitigated: 2.4%", ("Ideal", "Noisy", "Mitigated")),
+    ],
+)
+def test_bar_title_and_legend_do_not_overlap(size, title, labels) -> None:
+    """五個位元、開讀取錯誤緩解：標題帶著總變差距離，圖例有三組。1280×720 的面板疊了約 50～110 像素，
+    匯出成 A4 報告的尺寸時英文疊了 80 像素。"""
+    series = {name: FIVE_QUBITS for name in labels}
+    fig = histogram_figure(series, 5, TOKENS, title=title, size=size)
+    canvas = FigureCanvasAgg(fig)
+    for _ in range(2):  # 同樣大小重畫一次（例如切換分頁），位置不能跳
+        canvas.draw()
+        assert header_overlaps(fig) == []
+
+
+def test_legend_below_the_title_keeps_the_theme_text_colour() -> None:
+    """圖例移到標題下方時是在繪製當下重做的：深色主題的字不能變回 matplotlib 預設的黑色。"""
+    dark = build_tokens("dark")
+    series = dict.fromkeys(("理想", "含雜訊", "緩解後"), FIVE_QUBITS)
+    title = "Z 基底測量  ·  總變差距離 8.0%　緩解後：2.4%"
+    fig = histogram_figure(series, 5, dark, title=title, size=SMALL_PANEL)
+    FigureCanvasAgg(fig).draw()
+    texts = fig.axes[0].get_legend().get_texts()
+    assert {to_hex(t.get_color()) for t in texts} == {to_hex(dark["color.text"])}
+
+
+@pytest.mark.parametrize(
+    "size,labels",
+    [
+        ((4.37, 1.93), ("Ideal", "Current noise settings", "Strong depolarizing",
+                        "Thermal relaxation (T1/T2)")),
+        ((4.44, 2.9), ("基準（雜訊）· 第 12 步", "游標（雜訊）· 第 13 步",
+                       "取樣結果（1,000,000 shots，估計值）")),
+    ],
+)  # fmt: skip
+def test_long_bar_legend_wraps_inside_the_figure_without_squeezing_the_bars(size, labels) -> None:
+    """比較面板與逐步檢視的圖例比圖還寬：以前會超出圖外，還把長條擠成 16 像素寬。"""
+    fig = histogram_figure(dict.fromkeys(labels, COUNTS), 2, TOKENS, title="Z 基底測量", size=size)
+    FigureCanvasAgg(fig).draw()
+    assert header_overlaps(fig) == []
+    assert header_outside(fig) == []
+    assert fig.axes[0].get_window_extent().width > 0.7 * fig.bbox.width
+
+
+def test_bar_legend_goes_back_to_the_title_row_when_there_is_room() -> None:
+    """圖例原本就和標題同一列、靠右：放得下時（投影片尺寸的匯出、放大後的面板）維持這樣。"""
+    title = "Z 基底測量  ·  總變差距離 8.0%　緩解後：2.4%"
+    series = dict.fromkeys(("理想", "含雜訊", "緩解後"), FIVE_QUBITS)
+    fig = histogram_figure(series, 5, TOKENS, title=title, size=SMALL_PANEL)
+    canvas = FigureCanvasAgg(fig)
+    ax = fig.axes[0]
+
+    def same_row() -> bool:
+        heading = next(b for t, b in header_boxes(fig) if t.get_text() == title)
+        legend = ax.get_legend().get_texts()[0].get_window_extent()
+        return legend.y0 < heading.y1 and heading.y0 < legend.y1
+
+    canvas.draw()
+    assert not same_row()
+    fig.set_size_inches(11.0, 6.2)
+    canvas.draw()
+    assert same_row() and header_overlaps(fig) == []
+    assert ax.get_legend().get_window_extent().x1 == pytest.approx(ax.bbox.x1, abs=3 * fig.dpi / 72)
+
+
+def test_the_extra_legend_row_leaves_the_bars_almost_as_tall() -> None:
+    """面板很矮時繪圖區只剩幾十像素：圖例多占的一列要由上緣的留白吸收，不能從長條扣。"""
+    series = dict.fromkeys(("理想", "含雜訊", "緩解後"), FIVE_QUBITS)
+    heights = []
+    for title in ("Z", "Z 基底測量  ·  總變差距離 8.0%　緩解後：2.4%"):  # 同一列、兩列
+        fig = histogram_figure(series, 5, TOKENS, title=title, size=SMALL_PANEL)
+        FigureCanvasAgg(fig).draw()
+        heights.append(fig.axes[0].get_window_extent().height)
+    assert heights[1] > 0.85 * heights[0]
+
+
+def test_bar_legend_without_a_title_stays_inside_the_figure() -> None:
+    fig = histogram_figure({"理想": COUNTS, "含雜訊": COUNTS}, 2, TOKENS, size=(6.0, 3.6))
+    FigureCanvasAgg(fig).draw()
+    assert header_outside(fig) == []
+
+
+@pytest.mark.parametrize("qubits,shots", [(2, 4096), (3, 1_000_000)])
+@pytest.mark.parametrize(
+    "title,summary,labels",
+    [
+        ("Z 基底測量 · {:,} 次取樣", "總變差距離 8.0%　緩解後：2.4%", ("理想", "含雜訊", "緩解後")),
+        ("Z-basis measurement · {:,} shots", "TVD 8.0%  Mitigated: 2.4%",
+         ("Ideal", "Noisy", "Mitigated")),
+    ],
+)  # fmt: skip
+def test_dots_title_and_summary_do_not_overlap_in_the_small_window(
+    title, summary, labels, qubits, shots
+) -> None:
+    """兩、三個位元的點狀圖（Bell、GHZ）：右側三欄數字占掉寬度，標題和總變差距離疊了約 40～150 像素。"""
+    from qcs.core.viz import histogram_dots_figure
+
+    states = [format(i, f"0{qubits}b") for i in range(2**qubits)]
+    counts = {s: shots // 2 if s in (states[0], states[-1]) else 0 for s in states}
+    fig = histogram_dots_figure(
+        dict.fromkeys(labels, counts), qubits, TOKENS, title=(title.format(shots), summary),
+        size=SMALL_PANEL,
+    )  # fmt: skip
+    FigureCanvasAgg(fig).draw()
+    assert header_overlaps(fig) == []
+    assert header_outside(fig) == []
+    assert summary in fig.axes[0].get_title("left")  # 放不下時省略前面的，總變差距離留到最後
+
+
+@pytest.mark.parametrize("shots", [4096, 1_000_000])
+@pytest.mark.parametrize(
+    "width,summary,labels",
+    [
+        (4.44, "總變差距離 100.0%　緩解後：100.0%", ("理想", "含雜訊", "緩解後")),
+        (3.62, "總變差距離 100.0%", ("理想", "含雜訊")),
+    ],
+)
+def test_dots_header_fits_the_narrowest_panel_and_recovers(width, summary, labels, shots) -> None:
+    """面板拖到最窄（繁中完整模式，有、沒有讀取錯誤緩解）、文字又最長時也不疊，放大後恢復原狀。"""
+    from qcs.core.viz import histogram_dots_figure
+
+    title = f"Z 基底測量 · {shots:,} 次取樣"
+    counts = {"00": shots // 2, "11": shots // 2}
+    fig = histogram_dots_figure(
+        dict.fromkeys(labels, counts), 2, TOKENS, title=(title, summary), size=(width, 1.92)
+    )
+    canvas = FigureCanvasAgg(fig)
+    for _ in range(2):  # 同樣大小重畫一次（例如切換分頁），位置不能跳
+        canvas.draw()
+        assert header_overlaps(fig) == []
+        assert header_outside(fig) == []
+        assert shots > 4096 or fig.axes[0].get_title("left") == summary
+    fig.set_size_inches(9.0, 4.0)
+    canvas.draw()
+    assert fig.axes[0].get_title("left") == f"{title} · {summary}"

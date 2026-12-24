@@ -35,7 +35,7 @@ from qcs.core.sim.compare import (
     run_comparison,
 )
 from qcs.core.sim.worker import WorkerProcess
-from qcs.core.viz import histogram_figure
+from qcs.core.viz import histogram_bar_at, histogram_figure
 from qcs.gui.metrics import COMPARE_LIST_MIN_HEIGHT, COMPARE_NOTE_MAX_WIDTH, space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.noise_panel import FakeBackendDialog
@@ -496,23 +496,34 @@ class ComparePanel(QWidget):
             self.basis_control.set_value(self._basis)
         basis = self._basis
         series = {row.label: row.counts[basis] for row in result.rows if basis in row.counts}
-        extra = {"xlabel": tr("results.axis.classical")} if result.measure_bits else {}
+        order = tr("results.title.classical") if result.measure_bits else ""
         self.figure.set_figure(
             histogram_figure(
                 series,
                 result.measure_bits or result.num_qubits,
                 current_tokens(self.ctx),
-                **extra,
-                title=tr(f"results.title.{basis.lower()}"),
+                title=[tr(f"results.title.{basis.lower()}"), order],
                 mode=self._mode,
-                ylabel_counts=tr("results.mode.counts"),
-                ylabel_prob=tr("results.mode.prob"),
-                value_labels=False,  # 數值在右邊的表裡；四組長條上的數字會擠在一起
+                value_labels=False,  # 四組長條上的數字會擠在一起，滑鼠指著時由 bar_tip 顯示
+                compact=True,
             )
         )
+        self.figure.set_tips(self.bar_tip, current_tokens(self.ctx))
         self._fill_table(result, basis)
         self.stack.setCurrentWidget(self.stack.widget(1))
         self._sync_stale()
+
+    def bar_tip(self, event) -> tuple[str, str] | None:
+        """滑鼠指著的長條：（基底態, 每一種設定的次數與機率）。"""
+        found = histogram_bar_at(self.figure.figure, event.inaxes, event.xdata, event.ydata)
+        if found is None:
+            return None
+        (state, values), shots = found, self._result.shots
+        probs = {n: v if self._mode == "prob" else v / shots for n, v in values.items()}
+        return state, "\n".join(
+            self.ctx.tr("results.bar_tip", name=n, count=f"{round(p * shots):,}", prob=f"{p:.2%}")
+            for n, p in probs.items()
+        )
 
     def _fill_table(self, result: CompareResult, basis: str) -> None:
         def parity(row, b) -> str:

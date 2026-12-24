@@ -111,6 +111,41 @@ def test_drawing_again_changes_nothing(n: int) -> None:
     np.testing.assert_array_equal(np.asarray(fig.canvas.buffer_rgba()), first)
 
 
+LONG_NAMES = [  # 逐步檢視：固定基準、含雜訊、最後一步有取樣結果
+    ("基準（雜訊）· 第 12 步", "游標（雜訊）· 第 13 步", "取樣結果（1,000,000 shots）"),
+    ("Base (noisy) · step 12", "Cursor (noisy) · step 13", "Sampled (1,000,000 shots)"),
+]
+
+
+@pytest.mark.parametrize("names", LONG_NAMES, ids=["zh", "en"])
+@pytest.mark.parametrize("width", [3.0, 4.4, 5.92])
+def test_a_legend_wider_than_the_panel_wraps(width: float, names) -> None:
+    """以前圖例跑出圖外，長條被擠到只剩圖寬的 3%。"""
+    fig = panel_figure(4, (width, 1.93), names)
+    ax = fig.axes[0]
+    legend, plot = box(ax.get_legend()), box(ax)
+    assert legend.x0 >= 0 and legend.x1 <= fig.bbox.width
+    assert plot.y1 <= legend.y0 and legend.y1 <= fig.bbox.height
+    assert plot.width >= 0.7 * fig.bbox.width and plot.height >= 90
+    if ax.get_title(loc="left"):
+        assert box(ax._left_title).x1 < legend.x0
+    first = np.asarray(fig.canvas.buffer_rgba()).copy()
+    fig.canvas.draw()  # 重畫一次不能跳
+    np.testing.assert_array_equal(np.asarray(fig.canvas.buffer_rgba()), first)
+
+
+def test_a_wrapped_legend_returns_to_one_row_when_there_is_room() -> None:
+    fig = panel_figure(4, (3.0, 1.93), LONG_NAMES[0])
+    narrow = box(fig.axes[0].get_legend()).height
+    fig.set_size_inches(9.0, 1.93)
+    fig.canvas.draw()
+    assert box(fig.axes[0].get_legend()).height < 0.6 * narrow
+    fresh = panel_figure(4, (9.0, 1.93), LONG_NAMES[0])
+    np.testing.assert_array_equal(
+        np.asarray(fig.canvas.buffer_rgba()), np.asarray(fresh.canvas.buffer_rgba())
+    )
+
+
 # ── 點狀圖：每一列都讀得到 ───────────────────────────────────────
 def test_rows_never_overlap_at_the_smallest_height() -> None:
     ax = panel_figure(3, (5.92, 1.7)).axes[0]

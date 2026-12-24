@@ -21,8 +21,11 @@ from matplotlib.artist import Artist
 from matplotlib.collections import PolyCollection
 from matplotlib.figure import Figure
 from matplotlib.layout_engine import ConstrainedLayoutEngine, TightLayoutEngine
+from matplotlib.legend import Legend
 from matplotlib.lines import Line2D
 from matplotlib.offsetbox import AnnotationBbox, DrawingArea
+from matplotlib.text import Text
+from matplotlib.transforms import ScaledTranslation
 from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 
 from qcs.core import bitorder
@@ -179,10 +182,27 @@ PANEL_PAD = 0.7  # 圖的四周留幾個字高；外面的圓角框自己也有�
 HEADING_GAP = 7.0  # 標題那一排的基線離資料多高（點）
 STATE_LABEL_SIZES = (8.5, 7.5)  # 橫軸的基底態：放不下時先縮小一號，再放不下就隔幾個標一個
 DOT_SIZE = 90.0  # 點狀圖的點（面積，平方點）
+# 直方圖上緣的標題與圖例。距離都用點，和字級同一個單位，不隨圖的大小縮放
+HEADER_GAP = 6.0  # 同一列的兩段文字之間至少留這麼寬
+HEADER_ROW_GAP = 4.0  # 標題、圖例、繪圖區上下之間的空隙
+HEADER_MARGIN = 5.0  # 排得很滿時，文字離圖的邊緣至少這麼遠
+TITLE_PAD = 10.0  # 標題與圖例同一列時，標題離繪圖區這麼遠
 
 
 def _joined(title: str | Sequence[str]) -> str:
     return title if isinstance(title, str) else " · ".join(t for t in title if t)
+
+
+def _wrapped_legend(ax, legend: Callable[..., Legend], room: float, **place) -> Legend:
+    """圖例排成最少的列數，寬度不超過 room（像素）。matplotlib 的圖例建好之後不能改欄數，要重做。
+
+    它不參與邊界的計算：圖例比繪圖區寬時，長條才不會被擠窄。上緣要留多高由呼叫的人決定。"""
+    for columns in range(len(ax.get_legend().get_texts()), 0, -1):
+        wrapped = legend(ncols=columns, **place)
+        wrapped.set_in_layout(False)
+        if wrapped.get_window_extent().width <= room:
+            break
+    return wrapped
 
 
 class _PanelLayout(TightLayoutEngine):
@@ -200,6 +220,7 @@ class _PanelLayout(TightLayoutEngine):
 
     def execute(self, fig: Figure) -> None:
         ax = fig.axes[0]
+        self._title.set_text(_joined(self._parts))
         self._reset(ax)
         super().execute(fig)
         renderer = fig._get_renderer()
@@ -227,11 +248,14 @@ class _PanelLayout(TightLayoutEngine):
 
 
 class _BarLayout(_PanelLayout):
-    """長條圖：橫軸的基底態一律水平；長條上的數字不頂到標題。"""
+    """長條圖：橫軸的基底態一律水平；長條上的數字不頂到標題；圖例比圖還寬時分成幾列。"""
 
-    def __init__(self, ax, title, color, states, top: float, values: _FitValueLabels | None):
+    def __init__(
+        self, ax, title, color, states, top: float, values: _FitValueLabels | None,
+        legend: Callable[..., Legend],
+    ) -> None:  # fmt: skip
         super().__init__(ax, title, color)
-        self._states, self._top, self._values = states, top, values
+        self._states, self._top, self._values, self._legend = states, top, values, legend
         if values is not None:
             values.leave_layout()
 
@@ -239,8 +263,13 @@ class _BarLayout(_PanelLayout):
         # 只標第一個：高度照算，左右不會因為標籤多寡而留得不一樣
         ax.set_xticks([0], self._states[:1], fontsize=STATE_LABEL_SIZES[0])
         ax.set_ylim(0, self._top * 1.04)
+        if ax.get_legend() is not None:
+            fig = ax.get_figure()
+            margin = (PANEL_PAD * matplotlib.rcParams["font.size"] + HEADER_MARGIN) * fig.dpi / 72
+            _wrapped_legend(ax, self._legend, fig.bbox.width - 2 * margin)
 
     def _fit(self, ax, renderer) -> None:
+        self._leave_room_for_legend(ax, renderer)
         self._label_states(ax, renderer)
         if self._values is None:
             return
@@ -248,6 +277,16 @@ class _BarLayout(_PanelLayout):
         ax.set_ylim(0, self._top * height / max(height - room, 1))
         if not self._values.fit(renderer):
             ax.set_ylim(0, self._top * 1.04)
+
+    def _leave_room_for_legend(self, ax, renderer) -> None:
+        """標題那一排的高度排版時已經留了，圖例多出來的幾列再往下讓。"""
+        fig, legend = ax.get_figure(), ax.get_legend()
+        if legend is None:
+            return
+        edge = PANEL_PAD * renderer.points_to_pixels(matplotlib.rcParams["font.size"])
+        over = legend.get_window_extent(renderer).y1 - (fig.bbox.y1 - edge)
+        if over > 0:
+            fig.subplots_adjust(top=(ax.bbox.y1 - over) / fig.bbox.height)
 
     def _label_states(self, ax, renderer) -> None:
         states, slot = self._states, ax.bbox.width / len(self._states)
@@ -298,6 +337,49 @@ def histogram_title_at(fig: Figure, x: float, y: float) -> bool:
     """滑鼠（圖上的像素，原點在左下角）是不是指著面板裡那張圖的標題。"""
     layout = fig.get_layout_engine()
     return isinstance(layout, _PanelLayout) and layout.title_contains(x, y)
+
+
+def _above_axes(ax: Any, x: float, y: float) -> Any:
+    """上緣文字的定位：從繪圖區的上緣往右 x 點、往上 y 點。"""
+    return ax.transAxes + ScaledTranslation(x / 72, y / 72, ax.figure.dpi_scale_trans)
+
+
+class _BarHeaderLayout(TightLayoutEngine):
+    """長條圖的標題與圖例：同一列放得下就標題靠左、圖例靠右；放不下時圖例移到標題下方，
+    比圖還寬的圖例再分成幾列。
+
+    圖會跟著面板改變大小，放不放得下要到繪製時才知道，所以每次排版都重新判斷，放大後會回到同一列。
+    圖例不參與邊界的計算（set_in_layout(False)）：圖例比繪圖區寬時，長條才不會被擠窄。"""
+
+    def __init__(self, title: Text, legend: Callable[..., Legend]) -> None:
+        super().__init__()
+        self._title = title
+        self._legend = legend  # 依排法重做圖例
+
+    def execute(self, fig: Figure) -> None:
+        ax = fig.axes[0]
+        px = fig.dpi / 72  # 一點是幾個像素
+        self._title.set_transform(_above_axes(ax, 0, TITLE_PAD))
+        legend = self._legend()
+        legend.set_in_layout(False)
+        super().execute(fig)
+        title = self._title.get_window_extent()
+        if title.x1 + HEADER_GAP * px <= legend.get_window_extent().x0:
+            return
+        room = fig.bbox.width / px - 2 * HEADER_MARGIN
+        legend = _wrapped_legend(
+            ax, self._legend, room * px, loc="lower left", borderpad=0, borderaxespad=0
+        )
+        width, height = legend.get_window_extent().size / px
+        # 標題與圖例都從繪圖區的左緣開始；右邊會超出時一起往左移，最多移到圖的左緣
+        left = ax.bbox.x0 / px - HEADER_MARGIN
+        shift = -min(max(0, left + max(width, title.width / px) - room), left)
+        legend.set_bbox_to_anchor((0, 1), _above_axes(ax, shift, HEADER_ROW_GAP))
+        base = height + 2 * HEADER_ROW_GAP  # 標題的字底離繪圖區這麼高
+        descent = TITLE_PAD - (title.y0 - ax.bbox.y1) / px
+        self._title.set_transform(_above_axes(ax, shift, base + descent))
+        # 上緣只留 HEADER_MARGIN：多出來的這一列大多由原本的留白吸收，長條幾乎不會變矮
+        fig.subplots_adjust(top=1 - ((base + HEADER_MARGIN) * px + title.height) / fig.bbox.height)
 
 
 def histogram_figure(
@@ -425,28 +507,36 @@ def histogram_figure(
         ax.spines["bottom"].set_color(tokens["color.border"])
         if title and not compact:
             # 標題靠左、圖例放在圖外的右上角同一列：圖很矮時，圖例在圖裡面會蓋住長條與數字、
-            # 還會和置中的標題擠在一起（實測）
-            ax.set_title(
-                _joined(title), loc="left" if n_series > 1 else "center", pad=10, fontsize=11,
-                fontweight="semibold",
+            # 還會和置中的標題擠在一起（實測）。同一列放不下時由 _BarHeaderLayout 改排
+            heading = ax.set_title(
+                _joined(title), loc="left" if n_series > 1 else "center", pad=TITLE_PAD,
+                fontsize=11, fontweight="semibold",
             )  # fmt: skip
+
+        def legend(**place) -> Legend:
+            style = {
+                "frameon": False,
+                "loc": "lower right",
+                "bbox_to_anchor": (1.0, 1.0),
+                "ncols": n_series,
+                "borderaxespad": 0.6 if compact else 0.2,
+                "borderpad": 0.0 if compact else 0.4,
+                "fontsize": PANEL_TEXT if compact else 9,
+                "handlelength": 0.9,  # 色塊縮成小方塊（原本是一條粗扁的橫棒）
+                "handleheight": 0.9,
+                "handletextpad": 0.5,
+                "columnspacing": 1.4,
+                "labelcolor": tokens["color.text"],  # 繪製時會重做圖例，那時 rc_context 已經失效
+            }
+            return ax.legend(**(style | place))
+
         if n_series > 1:
-            ax.legend(
-                frameon=False,
-                loc="lower right",
-                bbox_to_anchor=(1.0, 1.0),
-                ncol=n_series,
-                borderaxespad=0.6 if compact else 0.2,
-                borderpad=0.0 if compact else 0.4,
-                fontsize=PANEL_TEXT if compact else 9,
-                handlelength=0.9,  # 色塊縮成小方塊（原本是一條粗扁的橫棒）
-                handleheight=0.9,
-                handletextpad=0.5,
-                columnspacing=1.4,
-            )
+            legend()
         # 視窗改變大小時，每次繪製都會重新排版
         if compact and states:
-            fig.set_layout_engine(_BarLayout(ax, title, muted, states, top or 1.0, fitted))
+            fig.set_layout_engine(_BarLayout(ax, title, muted, states, top or 1.0, fitted, legend))
+        elif title and n_series > 1 and not compact:
+            fig.set_layout_engine(_BarHeaderLayout(heading, legend))
         else:
             fig.set_layout_engine("tight")
     return fig

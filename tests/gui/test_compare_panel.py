@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -11,7 +12,8 @@ from qcs.app.edits import AddOperation
 from qcs.core.model import NoiseProfile
 from qcs.gui.panels import compare_panel
 from qcs.gui.panels.compare_panel import ComparePanel
-from tests.preset import apply_bell_noise_preset
+from tests.gui.test_mitigation_in_process import ghz
+from tests.preset import apply_bell_noise_preset, apply_noise_preset
 
 pytestmark = pytest.mark.gui
 
@@ -78,6 +80,42 @@ def test_running_shows_ideal_plus_the_chosen_settings_side_by_side(gui, qtbot) -
     panel._set_basis("X")
     panel._set_mode("counts")
     assert panel._basis == "X" and panel._mode == "counts" and panel._result is result
+
+
+def test_the_chart_leaves_the_height_to_the_bars(gui, qtbot) -> None:
+    """以前標題、圖例、軸名稱各占一排，5 個位元的標籤又是斜的，長條只剩圖高的四成。"""
+    gui.ctx.document.load(ghz(5).snapshot())
+    apply_noise_preset(gui.ctx.settings)
+    panel = panel_of(gui)
+    run_and_wait(panel, qtbot)
+    figure = panel.figure.figure
+    figure.set_size_inches(7.2, 2.0)
+    figure.canvas.draw()
+    ax = figure.axes[0]
+    assert ax.bbox.height >= 0.6 * figure.bbox.height
+    assert {label.get_rotation() for label in ax.get_xticklabels()} == {0.0}
+
+
+def test_pointing_at_a_bar_shows_the_value_of_every_setting(gui, qtbot) -> None:
+    """位元多時橫軸不會標出每一個結果。只翻轉 q0：內部是 01，介面上 q0 在最左邊，是 10。"""
+    gui.ctx.document.execute(AddOperation("x", (0,)))
+    apply_noise_preset(gui.ctx.settings)
+    panel = panel_of(gui)
+    run_and_wait(panel, qtbot)
+    ideal, noisy = (row.counts["Z"].get("01", 0) for row in panel._result.rows)
+    assert ideal == 4096 and noisy < 4096
+    for mode in ("prob", "counts"):  # 縱軸換了單位，說明一樣兩個都寫
+        panel._set_mode(mode)
+        figure = panel.figure.figure
+        figure.canvas.draw()
+        over = SimpleNamespace(inaxes=figure.axes[0], xdata=int("10", 2), ydata=1e-6)
+        title, body = panel.bar_tip(over)
+        assert title == "10"
+        assert body.splitlines() == [
+            f"理想：{ideal:,}（{ideal / 4096:.2%}）",
+            f"目前的雜訊設定：{noisy:,}（{noisy / 4096:.2%}）",
+        ]
+    assert panel.bar_tip(SimpleNamespace(inaxes=None, xdata=None, ydata=None)) is None
 
 
 def test_at_most_three_settings_can_be_compared(gui) -> None:
