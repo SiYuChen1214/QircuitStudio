@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import itertools
 import json
 import os
 import sys
@@ -65,13 +66,29 @@ def collect_garbage_on_the_gui_thread(qapp) -> None:
     """和正式程式一樣。前一個測試留下的計時器與元件若在背景執行緒被回收，整個測試行程會當掉。"""
     from qcs.gui import garbage
 
-    garbage.install(qapp)
+    collector = garbage.install(qapp)
+    # 停下來三秒就重新整理的話，會走訪前面所有測試留下的物件。改由下面的 fixture 在測試之間做
+    collector.CROWD = collector.SETTLE_CHECKS = sys.maxsize
+
+
+_tests = itertools.count(1)
+
+
+@pytest.fixture(autouse=True)
+def examine_old_objects_only_between_tests(collect_garbage_on_the_gui_thread) -> Iterator[None]:
+    """測試行程會累積上百萬個前面測試留下的物件，完整回收一次要停半秒到一秒多。剛好落在測試途中，
+    看時間的測試就會以為介面卡住，或以為使用者已經停下來。正式程式在啟動完成時凍結長期物件，
+    沒有這個問題。這裡也先凍結，途中只檢查這個測試自己建立的物件；舊的每十個測試收一次。"""
+    if next(_tests) % 10 == 0:
+        gc.collect()
+    gc.freeze()
+    yield
+    gc.unfreeze()  # 這個行程還要開很多視窗，不能永久留下
 
 
 @pytest.fixture(autouse=True)
 def flush_widget_deletions() -> Iterator[None]:
     yield
-    gc.unfreeze()  # 走過正式啟動流程的測試會凍結當時的物件；這個行程還要開很多視窗，不能永久留下
     # pytest-qt 已對視窗呼叫 deleteLater。離屏測試沒有持續的事件迴圈，
     # 須送出延遲刪除事件，下一個測試套用樣式時才不會連舊視窗一起重畫。
     if QCoreApplication.instance() is not None:
@@ -112,12 +129,8 @@ def no_worker_processes_by_default(monkeypatch) -> Iterator[None]:
 @pytest.fixture
 def jobs(ctx, qapp) -> Iterator[JobRunner]:
     """只有背景工作、沒有主視窗。電路改了不會自動算狀態向量，要測的自己呼叫 `_start_state_job`。"""
-    from qcs.gui import garbage
     from qcs.gui.jobs.runner import JobRunner
 
-    # 和正式程式啟動完成時一樣。測試行程會累積上百萬個前面測試留下的物件，不先凍結的話，
-    # 剛好在計算途中輪到的完整回收要停一秒以上，會被誤認成計算卡住了介面。
-    garbage.install(qapp).settle()
     runner = JobRunner(ctx)
     runner._timer.stop()
     yield runner
@@ -216,6 +229,7 @@ def make_gui(
     window.destroyed.connect(lambda *_: (theme.shutdown(), theme.deleteLater()))
     qtbot.addWidget(window)
     window.show()
+    gc.freeze()  # 正式程式也是視窗出現時凍結，之後的完整回收才不會走訪整個主視窗
     return Gui(ctx, window, theme)
 
 

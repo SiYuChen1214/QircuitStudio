@@ -6,7 +6,6 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
-from qcs.gui import garbage
 from qcs.gui.docking.tab_drag import TabDragPreview
 
 
@@ -32,8 +31,6 @@ def _event(tab, kind, global_pos):
 
 
 def _fixtures(gui, *, source_index=0):
-    # 和正式程式啟動完成時一樣（原因見 conftest 的 jobs）：完整回收剛好落在滑動途中，會停將近一秒
-    garbage.install(QApplication.instance()).settle()
     gui.ctx.settings.set("appearance.motion", "on")
     gui.window.resize(2350, 1000)
     gui.window.show()

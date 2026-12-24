@@ -273,6 +273,12 @@ def test_objects_that_were_frozen_can_still_be_released(qapp) -> None:
     assert alive() is None
 
 
+def test_a_collection_during_a_test_skips_what_earlier_tests_left_behind(gui) -> None:
+    """測試行程會累積上百萬個物件，走一遍要停半秒到一秒多。看時間的測試途中剛好輪到，就會偶爾失敗。"""
+    assert gc.get_freeze_count() > 100_000  # 套件、主視窗，以及前面測試留下的
+    assert len(gc.get_objects()) < 20_000
+
+
 def test_startup_leaves_permanent_objects_out_of_later_collections(
     qapp, qtbot, paths, monkeypatch
 ) -> None:
@@ -287,6 +293,7 @@ def test_startup_leaves_permanent_objects_out_of_later_collections(
 
     monkeypatch.setattr(MainWindow, "_update_finder", staticmethod(lambda: ([], False)))
     monkeypatch.setattr(QApplication, "exec", staticmethod(lambda: 0))
+    gc.unfreeze()  # 測試一開始就凍結了前面留下的物件（conftest），先還原才量得出啟動凍結了多少
     before = gc.get_freeze_count()
     early = EarlyStart(paths, qapp, Instance(), None, False)
     assert app_module.run(early=early) == 0
