@@ -21,6 +21,10 @@ jobs:
       PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 0be4b75e9a9e63045127ff9e214e5c3e9db0cb50
+          path: before
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -29,7 +33,7 @@ jobs:
       - run: python -m pip install -q -r requirements.txt
       - name: 比較
         run: |
-          python .github/diag/charts.py
+          python .github/diag/sharp.py
         env:
           DIAG_OUT: ${{ github.workspace }}/out
       - uses: actions/upload-artifact@v4

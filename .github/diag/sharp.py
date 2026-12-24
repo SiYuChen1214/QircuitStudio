@@ -19,15 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(os.environ.get("DIAG_OUT", ROOT / "output" / "diag"))
 VARIANTS = {
-    "noto": {},
-    "noto-nohint": {"hint": "PreferNoHinting"},
-    "noto-vertical": {"hint": "PreferVerticalHinting"},
-    "noto-gdi": {"platform": "windows:fontengine=gdi"},
-    "noto-freetype": {"platform": "windows:fontengine=freetype"},
-    "jhenghei": {"cjk": "Microsoft JhengHei UI"},
-    "segoe-jhenghei": {"ui": "Segoe UI", "cjk": "Microsoft JhengHei UI"},
-    "noto-125": {"scale": "1.25"},
-    "noto-150": {"scale": "1.5"},
+    "before": {"root": "before"},
+    "after": {},
+    "after-dark": {"theme": "studio-dark"},
+    "after-125": {"scale": "1.25"},
 }
 # 邏輯座標：功能區、左欄、結果區、右欄
 CROPS = [(0, 0, 480, 104), (0, 118, 280, 130), (280, 360, 480, 130), (905, 118, 370, 130)]
@@ -78,7 +73,7 @@ def system_info() -> None:
 
 def child(name: str) -> None:
     spec = VARIANTS[name]
-    sys.path.insert(0, str(ROOT))
+    sys.path.insert(0, str(ROOT / spec["root"] if "root" in spec else ROOT))
     from qcs.gui.startup import load_qiskit
 
     load_qiskit()
@@ -113,6 +108,7 @@ def child(name: str) -> None:
         "ui.mode": "research",
         "ui.language": "zh_TW",
         "appearance.motion": "off",
+        "appearance.theme": spec.get("theme", "studio-light"),
     }.items():
         ctx.settings.set(key, value)
     if "ui" in spec:
@@ -154,6 +150,7 @@ def child(name: str) -> None:
                 "exact": QFontInfo(font).family(),
                 "拉丁／中文": raw,
                 "px": font.pixelSize(),
+                "權杖": [engine.tokens["font.ui"], engine.tokens["font.cjk"]],
                 "hint": str(font.hintingPreference()).split(".")[-1],
             },
             ensure_ascii=False,
@@ -182,19 +179,8 @@ def send(name: str) -> None:
         print("沒有圖", name)
         return
     image = Image.open(path).convert("RGB")
-    ratio = image.width / 1280
-    parts = [
-        image.crop(tuple(round(v * ratio) for v in (x, y, x + w, y + h))) for x, y, w, h in CROPS
-    ]
-    sheet = Image.new(
-        "RGB", (parts[0].width + parts[2].width, sum(p.height for p in parts[:2])), "red"
-    )
-    sheet.paste(parts[0], (0, 0))
-    sheet.paste(parts[1], (0, parts[0].height))
-    sheet.paste(parts[2], (parts[0].width, 0))
-    sheet.paste(parts[3], (parts[0].width, parts[2].height))
     data = io.BytesIO()
-    sheet.save(data, "PNG", optimize=True)
+    image.save(data, "PNG", optimize=True)
     text = base64.b64encode(data.getvalue()).decode()
     print(f"@@SIZE {name} {image.size} {len(text)}")
     for i in range(0, len(text), 3000):
