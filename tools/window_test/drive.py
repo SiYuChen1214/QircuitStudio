@@ -717,6 +717,8 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--scale", help="再放大幾倍，例如 1.25（平常不用給，跟著系統）")
     args = parser.parse_args()
+    if not sys.stdout.isatty():  # 被別的程式接走輸出時，Windows 預設用舊編碼，印中文會出錯
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     folder, out = args.app.resolve(), args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     project = prepare(folder)
