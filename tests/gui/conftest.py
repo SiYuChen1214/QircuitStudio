@@ -48,11 +48,9 @@ def _reserve_offscreen_font_streams(system: str, qpa: str) -> None:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def load_qiskit_on_main_thread() -> None:
-    """和正式啟動一樣，先在主執行緒載入 Qiskit（見 docs/CONVENTIONS.md「冷啟動與原生模組」）。
-
-    只跑一個測試時，第一次載入可能落在背景的 QThread，它結束後再建立電路就會當掉。跑整套時看不出來，
-    因為別的測試檔在收集時就載入了。test_early_start.py 檢查載入順序時另開行程或攔截匯入，不受影響。"""
+def load_qiskit_on_the_main_thread() -> None:
+    """和正式程式同一個預載順序。沒有這一步，第一個算狀態向量的 QThread 會成為 Qiskit 的載入者，
+    它結束後下一個 QThread 一用 Qiskit，整個測試行程就當掉（原因見 load_qiskit）。"""
     from qcs.gui.startup import load_qiskit
 
     load_qiskit()

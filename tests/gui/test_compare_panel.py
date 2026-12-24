@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation
 from qcs.core.model import NoiseProfile
+from qcs.gui.panels import compare_panel
 from qcs.gui.panels.compare_panel import ComparePanel
 from tests.preset import apply_bell_noise_preset
 
@@ -184,10 +185,9 @@ def test_cancelling_kills_the_worker_and_the_next_run_starts_a_new_one(
     assert panel.run()
     qtbot.waitUntil(lambda: panel.cancel_button.isVisibleTo(panel), timeout=5000)
     panel.cancel()
-    # running 在執行緒結束時就變 False，這時說明文字的訊號可能還在排隊，所以要再等文字本身
-    qtbot.waitUntil(lambda: not panel.running, timeout=30000)
-    qtbot.waitUntil(lambda: panel.note.text() == gui.ctx.tr("compare.cancelled"), timeout=5000)
-    assert panel._result is None
+    # 執行緒結束時，它送出的訊號可能還沒處理，文字還是舊的；要等訊號都處理完
+    qtbot.waitUntil(lambda: not compare_panel._JOBS, timeout=30000)
+    assert panel.note.text() == gui.ctx.tr("compare.cancelled") and panel._result is None
     panel.set_checked({"current"})
     run_and_wait(panel, qtbot)  # 行程被結束後，下一次自動重開
     assert panel._result is not None
