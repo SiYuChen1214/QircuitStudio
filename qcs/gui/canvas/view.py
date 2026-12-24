@@ -233,12 +233,16 @@ class CircuitView(QGraphicsView):
     def rebuild(self) -> None:
         before = self.animator.snapshot()  # 動畫要比對重畫前後的位置
         self._selection_pulse = None  # populate() 會刪掉場景中舊的提示框
+        across = self.horizontalScrollBar()
+        leftmost = across.value() == across.minimum()
         self.scene_.populate(
             self.ctx.document.model,
             self.tokens,
             self.ctx.selection.ids,
         )
         self._fit_wires()
+        if leftmost:  # 名稱變長時場景往左延伸；捲軸停在原處的話，新的名稱會在畫面外
+            across.setValue(across.minimum())
         self._built_revision = self.ctx.document.revision
         self._update_minimum_height()
         self.animator.play(before)

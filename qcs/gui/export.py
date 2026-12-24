@@ -157,7 +157,7 @@ def render_circuit_own(ctx: AppContext, tokens: dict, path: Path, dpi: int) -> N
         gen = QSvgGenerator()
         gen.setFileName(str(path))
         gen.setSize(rect.size().toSize())
-        gen.setViewBox(rect)
+        gen.setViewBox(QRectF(0, 0, rect.width(), rect.height()))  # 場景的左緣可能是負的
         painter = _painter_for(gen, path)
         scene.render(painter, QRectF(0, 0, rect.width(), rect.height()), rect)
         painter.end()
