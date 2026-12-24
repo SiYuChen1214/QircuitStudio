@@ -7,15 +7,17 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QThread, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, Qt, QThread, Signal
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
+    QAbstractSlider,
     QAbstractSpinBox,
     QApplication,
     QComboBox,
     QMainWindow,
     QMenu,
+    QScrollBar,
     QTableView,
     QWidget,
 )
@@ -500,6 +502,9 @@ class RoundedPopupFilter(QObject):
     )
     # 數字框的滑過狀態：進來、離開，以及停用（停用時滑鼠還停在上面也要把箭頭收起來）
     _SPIN_HOVER = (QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.EnabledChange)
+    # 上一格滾輪捲動面板時，滑鼠在哪裡（螢幕座標）。使用者按了滑鼠或鍵盤就清掉
+    _scrolled_at: QPointF | None = None
+    _WHEEL_WOBBLE = 10  # 轉滾輪時滑鼠難免晃動，這麼多像素以內都算沒有移動
 
     def apply_spin_margin(self, spin: QAbstractSpinBox) -> None:
         edit = spin.lineEdit()
@@ -508,6 +513,22 @@ class RoundedPopupFilter(QObject):
             if field_state(spin) == "invalid":
                 right = max(right, self.spin_alert_margin)
             edit.setTextMargins(self.spin_margin, 0, right, 0)
+
+    @staticmethod
+    def _will_scroll(bar: QScrollBar, event) -> bool:
+        """往這個方向還捲得動嗎？已經到底就不算「正在捲動」。"""
+        if event.angleDelta().y() < 0:
+            return bar.value() < bar.maximum()
+        return bar.value() > bar.minimum()
+
+    def _leaves_wheel_to_panel(self, obj, event) -> bool:
+        """滑鼠下面的欄位要不要把這一格滾輪讓給外層的面板。捲軸已隱藏，滾輪是唯一的捲動方式。"""
+        if not isinstance(obj, (QAbstractSpinBox, QComboBox, QAbstractSlider)):
+            return False
+        at = self._scrolled_at
+        if at is not None and (event.globalPosition() - at).manhattanLength() <= self._WHEEL_WOBBLE:
+            return True  # 滑鼠沒動，是面板捲到一半，欄位剛好跑到滑鼠下面
+        return not isinstance(obj, QAbstractSlider) and not obj.hasFocus()
 
     def eventFilter(self, obj, event) -> bool:
         # 整個 QApplication 的過濾器，在收到事件的執行緒裡被呼叫；背景執行緒物件的事件不能在這裡碰 Qt 元件
@@ -556,13 +577,12 @@ class RoundedPopupFilter(QObject):
             obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         elif kind == QEvent.Type.Polish and isinstance(obj, (QAbstractSpinBox, QComboBox)):
             obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # 點一下才取得焦點，滾輪經過不會改值
-        elif (
-            kind == QEvent.Type.Wheel
-            and isinstance(obj, (QAbstractSpinBox, QComboBox))
-            and not obj.hasFocus()
-            and obj.parentWidget() is not None
-        ):
-            # 沒有取得焦點的數字框／下拉選單不吃滾輪：交給外層，面板才捲得動（捲軸已隱藏）
+        elif kind in (QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress):
+            self._scrolled_at = None
+        elif kind == QEvent.Type.Wheel and isinstance(obj, QScrollBar):
+            if self._will_scroll(obj, event):
+                self._scrolled_at = event.globalPosition()
+        elif kind == QEvent.Type.Wheel and self._leaves_wheel_to_panel(obj, event):
             area = obj.parentWidget()
             while area is not None and not isinstance(area, QAbstractScrollArea):
                 area = area.parentWidget()
