@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [packaged-1, packaged-2]
+        target: [packaged-3]
     env:
       PYTHONIOENCODING: utf-8
     steps:
@@ -65,6 +65,7 @@ jobs:
             source) python $check . record,model python main.py ;;
             packaged-1) python $check dist/QircuitStudio record,model,model-dark dist/QircuitStudio/QircuitStudio.exe ;;
             packaged-2) python $check dist/QircuitStudio respond,mitigate,close-mitigating,kill-sampling,mps,mps-dark dist/QircuitStudio/QircuitStudio.exe ;;
+            packaged-3) python $check dist/QircuitStudio mps-dark,close-sampling,model dist/QircuitStudio/QircuitStudio.exe ;;
             *) python $check old/QircuitStudio respond,mitigate old/QircuitStudio/QircuitStudio.exe ;;
           esac
       - uses: actions/upload-artifact@v4

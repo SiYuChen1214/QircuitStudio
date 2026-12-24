@@ -261,7 +261,8 @@ class App:
         return any(text_of(user32.GetClassNameW, h) == "#32770" for h in self._windows())
 
     def color(self, spot: tuple[int, int]) -> tuple[int, int, int]:
-        return pyautogui.pixel(*self.place(*spot))
+        x, y = self.place(*spot)  # pyautogui.pixel 遇到較大的裝置代碼會出錯，改用截圖
+        return ImageGrab.grab(bbox=(x, y, x + 1, y + 1)).getpixel((0, 0))
 
     def drag(self, handle: tuple[int, int], dx: int, dy: int, seconds: float = 1.0) -> dict:
         """按住標題列拖動，看視窗跟不跟得上滑鼠。"""
@@ -600,6 +601,12 @@ def model(app: App) -> None:
         time.sleep(0.1)
     time.sleep(0.6)
     app.shot("9-result-lower")
+    app.move((800, 436))  # 換到按鈕列右邊的空白處再試一次
+    for _ in range(12):
+        pyautogui.scroll(-120)
+        time.sleep(0.1)
+    time.sleep(0.6)
+    app.shot("9-result-lower-beside")
     app.close(center(app.locate()["✕"]), "不儲存")  # 模型參數算專案的一部分，改過就會問
 
 
