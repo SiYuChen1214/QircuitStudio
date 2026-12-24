@@ -272,6 +272,26 @@ class App:
                         return str(control.GetPattern(pattern).Value)
         return None
 
+    def numbers(self, left: int) -> list[list]:
+        """視窗裡 x 大於 left 的數字框與滑桿，現在的值（由上到下）。"""
+        base, found = rect_of(self.hwnd)[0], []
+        kinds = (uiautomation.ControlType.SpinnerControl, uiautomation.ControlType.SliderControl)
+        with uiautomation.UIAutomationInitializerInThread():
+            root = uiautomation.ControlFromHandle(self.hwnd)
+            for control, _depth in uiautomation.WalkControl(root, includeTop=False, maxDepth=25):
+                r = control.BoundingRectangle
+                if control.ControlType not in kinds or r.left - base < left:
+                    continue
+                for pattern in (
+                    uiautomation.PatternId.RangeValuePattern,
+                    uiautomation.PatternId.ValuePattern,
+                ):
+                    with contextlib.suppress(Exception):
+                        value = control.GetPattern(pattern).Value
+                        found.append([control.ControlTypeName, control.Name, str(value)])
+                        break
+        return found
+
     def dialog(self) -> bool:
         return any(text_of(user32.GetClassNameW, h) == "#32770" for h in self._windows())
 
@@ -690,21 +710,35 @@ def fixed(app: App) -> None:
     app.click(app.find("MPS 時間演化", lambda b: b[1] > 380))
     done = wait(lambda: any(n.startswith("MPS 演化完成") for n in app.locate()), 120, 0.2)
     say("演化完成", done)
-    app.move((400, 620))  # 停在圖上
+    app.move((400, 620))  # 停在圖上，之後滑鼠都不移動
     time.sleep(1.5)
     app.shot("5-result")
     start = look(app)
-    for k in range(1, 4):
-        for _ in range(3):
+
+    def state() -> dict:
+        return {
+            "狀態": next((n for n in app.locate() if n.startswith("MPS 演化完成")), "結果不見了"),
+            "哈密頓量": app.value("哈密頓量"),
+            "量子位元": app.value("量子位元"),
+        }
+
+    app.data["滾動前"] = state()
+    ticks = 0
+    for more in (3, 3, 3, 8):
+        for _ in range(more):
             pyautogui.scroll(-120)
             time.sleep(0.15)
+        ticks += more
         time.sleep(0.5)
-        app.shot(f"6-chart-down-{3 * k}")
+        app.shot(f"6-chart-down-{ticks}")
+    app.data["往下滾 17 格後"] = state()
     app.data["在模型圖上往下滾，變了幾個像素"] = changed(app, start)
-    for _ in range(14):
+    for _ in range(22):
         pyautogui.scroll(120)
         time.sleep(0.1)
     time.sleep(0.6)
+    app.shot("6-chart-back-up")
+    app.data["滾回最上面後"] = state()
     app.data["滾回最上面後，和原本差幾個像素"] = changed(app, start)
     for title, key in (("狀態向量", "7-statevector"), ("布洛赫球", "8-bloch")):
         app.command(f"顯示面板：{title}")
@@ -722,15 +756,32 @@ def fixed(app: App) -> None:
     app.command("顯示面板：變分量子求解")
     time.sleep(1.5)
     app.shot("9-vqe")
-    with contextlib.suppress(KeyError, ValueError):
-        app.click(app.find("使用專案的哈密頓量"))
-        time.sleep(0.6)
-        app.click(app.find(VQE_RUN, lambda b: b[1] > 380))
-        note = wait(lambda: any(n.startswith("VQE 未完成") for n in app.locate()), 40, 0.3)
-        say("VQE 的說明", note)
-        app.data["VQE 的說明"] = [n for n in app.locate() if n.startswith("VQE")]
-        app.shot("9-vqe-limit")
+    app.click(app.find("使用專案的哈密頓量"))
+    time.sleep(0.6)
+    app.click(app.scroll_to(VQE_RUN, beside, 430, 640))
+    note = wait(lambda: any(n.startswith("VQE 未完成") for n in app.locate()), 40, 0.3)
+    say("VQE 的說明", note)
+    app.data["VQE 的說明"] = [n for n in app.locate() if n.startswith("VQE")]
+    app.shot("9-vqe-limit")
     app.close(center(app.locate()["✕"]))
+
+
+def noise(app: App) -> None:
+    """雜訊面板：滑鼠停在滑桿上方的空白處，不移動，一路滾到底再滾回來。數值都不能變。"""
+    app.click(app.find("結果", lambda b: b[1] < 30))
+    time.sleep(1.5)
+    app.move((1200, 317))
+    time.sleep(0.6)
+    before = app.numbers(900)
+    app.shot("1-before")
+    for name, delta in (("2-down", -120), ("3-back-up", 120)):
+        for _ in range(16):
+            pyautogui.scroll(delta)
+            time.sleep(0.12)
+        time.sleep(0.6)
+        app.shot(name)
+    after = app.numbers(900)
+    app.data |= {"滾動前": before, "滾動後": after, "都沒變": before == after and len(before) > 0}
 
 
 def old_opens(app: App) -> None:
@@ -848,6 +899,7 @@ ITEMS = {  # 名稱：（操作, 設定, 專案檔）
     "fixed": (fixed, {}, None),
     "fixed-dark": (fixed, {"appearance.theme": "studio-dark"}, None),
     "old-opens": (old_opens, {}, None),
+    "noise": (noise, {}, None),
     "close-sampling": (close_sampling, {}, "respond"),
     "close-mitigating": (close_mitigating, MITIGATE, "mitigate"),
     "kill-sampling": (kill_sampling, {}, "respond"),

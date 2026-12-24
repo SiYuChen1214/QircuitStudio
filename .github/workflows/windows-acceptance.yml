@@ -48,11 +48,11 @@ jobs:
       - name: 操作修正後的版本
         shell: bash
         timeout-minutes: 10
-        run: python .github/acceptance/drive.py out . ${{ matrix.target }} python main.py
+        run: python .github/acceptance/drive.py out . ${{ matrix.target }},noise python main.py
       - name: 用 v1.0.3 開啟同一個檔案
         shell: bash
         timeout-minutes: 6
-        run: python .github/acceptance/drive.py out old/QircuitStudio old-opens old/QircuitStudio/QircuitStudio.exe
+        run: python .github/acceptance/drive.py out/v1.0.3 old/QircuitStudio old-opens,noise old/QircuitStudio/QircuitStudio.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with:
