@@ -593,10 +593,9 @@ class ModelPanel(QWidget):
             self._plot(kind, x, y, mps_result=mps_result)
 
     def _plot(self, kind, x, y, *, mps_result: MpsEvolutionResult | None = None) -> None:
-        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-
         from qcs.core.viz.scan_plot import line_figure
         from qcs.gui.panels.results import current_tokens
+        from qcs.gui.widgets.mpl_view import ChartCanvas
 
         self._curve = (kind, x, y, mps_result)
         tr = self.ctx.tr
@@ -615,7 +614,7 @@ class ModelPanel(QWidget):
             self._figure.deleteLater()
         display_x = xlabel.replace("ℏ", r"$\hbar$")
         figure = line_figure(x, y.T, current_tokens(self.ctx), display_x, ylabel, names)
-        self._figure = FigureCanvasQTAgg(figure)
+        self._figure = ChartCanvas(figure)
         self._figure.setObjectName("ModelChart")
         self._figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT)
         self.chart.addWidget(self._figure)
