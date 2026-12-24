@@ -1,4 +1,4 @@
-"""用 MPS 執行時，同時在獨立行程檢查有沒有失真。檢查不能改變計數，做不完也不能讓執行失敗。"""
+"""用 MPS 執行時，同時在另一個行程檢查有沒有失真。檢查不能改變計數，做不完也不能讓執行失敗。"""
 
 from __future__ import annotations
 
@@ -37,48 +37,11 @@ def load(ctx, qubits: int, gates: list = GHZ, *, backend: str = MPS_BACKEND) -> 
     return replace(request, experiment=replace(request.experiment, backend=backend))
 
 
-class FakeWorker:
-    """代替工作行程，不真的開行程：記下收到的工作，再依 `answer` 回答。"""
-
-    @staticmethod
-    def answer(_cancelled) -> MpsFidelity:
-        return MpsFidelity(0.5, None)
-
-    def __init__(self) -> None:
-        self.starts = 0
-        self.calls: list[tuple[str, tuple]] = []
-
-    def start(self) -> None:
-        self.starts += 1
-
-    def stop(self) -> None: ...
-
-    def run_blocking(self, path: str, args: tuple, *, cancelled, progress=None) -> MpsFidelity:
-        self.calls.append((path, args))
-        return self.answer(cancelled)
-
-
 def until_cancelled(cancelled) -> MpsFidelity:
     """一直算不完的檢查，取消才會停。"""
     while not cancelled():
         threading.Event().wait(0.01)
     raise SimCancelled
-
-
-@pytest.fixture
-def jobs(ctx, qapp):
-    jobs = runner.JobRunner(ctx)
-    jobs._timer.stop()
-    yield jobs
-    jobs.shutdown()
-
-
-@pytest.fixture
-def fake(monkeypatch) -> type[FakeWorker]:
-    monkeypatch.setattr(runner, "WorkerProcess", FakeWorker)
-    # 測試會換掉 answer，結束後要還原
-    monkeypatch.setattr(FakeWorker, "answer", staticmethod(FakeWorker.answer))
-    return FakeWorker
 
 
 def finish(ctx, qtbot) -> None:
@@ -104,17 +67,17 @@ def test_nothing_is_checked_when_nothing_can_be_truncated(
     assert jobs.run_experiment()
     finish(ctx, qtbot)
     assert ctx.results.result.mps_fidelity is None
-    assert jobs.worker is None  # 也不要白白開一個行程
+    assert jobs.checker is None  # 也不要白白開一個行程
 
 
 def test_default_backend_still_simulates_large_circuits_in_the_process(
-    ctx, jobs, fake, qtbot
+    ctx, jobs, fake, qtbot, monkeypatch
 ) -> None:
-    """行程只有遇到 MPS 才拿來檢查。預設的 Aer 仍然整個在行程裡算，按取消才會立即停下來。"""
+    """設定的位元數一到就用行程，不管估計要算多久。預設的 Aer 沒有截斷，不必檢查。"""
     load(ctx, 3, backend=DEFAULT_BACKEND)
     ctx.settings.set("sim.process_over_qubits", 2)
     sample = SimpleNamespace(revision=ctx.document.revision, elapsed=0.1)
-    fake.answer = staticmethod(lambda _cancelled: sample)
+    monkeypatch.setattr(runner, "run_simulation", lambda _request, **_kwargs: sample)
     assert jobs.run_experiment()
     finish(ctx, qtbot)
     assert [path for path, _args in jobs.worker.calls] == ["qcs.core.sim.service:run_simulation"]
@@ -133,7 +96,8 @@ def test_plugin_backend_is_checked_with_its_own_options(ctx, jobs, fake, qtbot) 
         finish(ctx, qtbot)
     finally:
         SAMPLING_BACKENDS.unregister_owner("plugin")
-    ((_path, (checked, used)),) = jobs.worker.calls
+    assert jobs.worker is None  # 外掛只在主程式裡載入，取樣要留在執行緒
+    ((_path, (checked, used)),) = jobs.checker.calls
     assert (checked.circuit, checked.experiment) == (request.circuit, request.experiment)
     assert used == options
     assert ctx.results.result.mps_fidelity == MpsFidelity(0.5, None)
@@ -220,15 +184,18 @@ def test_process_is_started_before_the_first_run(ctx, jobs, fake) -> None:
     """開行程要 1～3 秒。等按下執行才開，很快就算完的電路會明顯變慢。"""
     load(ctx, 13)
     jobs._start_state_job()
-    assert jobs.worker is None
-    load(ctx, 14)
+    assert jobs.checker is None
+    ctx.document.load(request_for(14, GHZ, noise=False).circuit)
     jobs._state_job.wait(5000)
     jobs._start_state_job()  # 電路編輯停下來之後
-    assert jobs.worker.starts == 1
+    assert jobs.checker.starts == 1
 
 
-def test_choosing_the_mps_backend_starts_the_process(ctx, jobs, fake) -> None:
+def test_choosing_the_mps_backend_starts_the_process(ctx, jobs, fake, qtbot) -> None:
     load(ctx, 14, backend=DEFAULT_BACKEND)
-    assert jobs.worker is None
+    jobs._timer.stop()  # 只看設定，不要讓剛載入的電路觸發
+    qtbot.wait(20)
+    assert jobs.worker is None and jobs.checker is None
     ctx.settings.set("sim.backend", MPS_BACKEND)
-    assert jobs.worker.starts == 1
+    qtbot.waitUntil(lambda: jobs.checker is not None)
+    assert jobs.worker.starts == 1 and jobs.checker.starts == 1

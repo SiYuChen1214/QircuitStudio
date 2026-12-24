@@ -14,22 +14,13 @@ from qcs.core.sim.backends import (
     mps_options,
 )
 from qcs.gui.jobs import runner
-from tests.gui.test_mps_check import FakeWorker, finish, load
+from tests.gui.test_mps_check import finish, load
 
 GB, MB = 1024**3, 1024**2
 
 
 @pytest.fixture
-def jobs(ctx, qapp, monkeypatch):
-    monkeypatch.setattr(runner, "WorkerProcess", FakeWorker)
-    jobs = runner.JobRunner(ctx)
-    jobs._timer.stop()
-    yield jobs
-    jobs.shutdown()
-
-
-@pytest.fixture
-def press_run(ctx, jobs, monkeypatch):
+def press_run(ctx, jobs, fake, monkeypatch):
     """按下執行，回傳 "run"（直接執行）、"warn"（先問要不要繼續）或 "block"（擋下來）。只看決定，不真的計算。"""
     monkeypatch.setattr(runner.SimJob, "start", lambda _job: None)
 
@@ -53,7 +44,7 @@ def test_30_qubits_on_mps_are_not_blocked_with_8_gb(press_run, noise) -> None:
     assert press_run(30, 8 * GB, backend=MPS_BACKEND, noise=noise) == "run"
 
 
-def test_30_qubit_ghz_really_runs_on_mps_with_8_gb(ctx, jobs, qtbot, monkeypatch) -> None:
+def test_30_qubit_ghz_really_runs_on_mps_with_8_gb(ctx, jobs, fake, qtbot, monkeypatch) -> None:
     """同一個電路用狀態向量要 32 GB。"""
     monkeypatch.setattr(runner, "available_memory", lambda: 8 * GB)
     load(ctx, 30, [("h", (0,), ()), *(("cx", (q, q + 1), ()) for q in range(29))])

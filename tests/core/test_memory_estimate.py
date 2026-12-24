@@ -15,19 +15,18 @@ def pretend_cores(monkeypatch, count: int | None) -> None:
     monkeypatch.setattr(resources.os, "cpu_count", lambda: count)
 
 
-# 實測：Linux、qiskit-aer 0.18.4，30 位元的隨機電路加上雜訊，把鍵維度撐到上限。整個執行（取樣與截斷
-# 檢查兩個行程）的 RSS 峰值比開始前多幾 MB，3 次取最大。量測方式見 ARCHITECTURE.md 5.3
+# 實測：Linux、qiskit-aer 0.18.4，30 位元的隨機電路加上雜訊，把鍵維度撐到上限。量整個執行多用幾 MB，
+# 再扣掉上限改成 2 時的用量，剩下的就是張量占的。3 次取最大。量測方式見 ARCHITECTURE.md 5.3
 @pytest.mark.parametrize(
     ("bond_dimension", "cores", "measured_mb"),
-    [(64, 1, 19.7), (64, 4, 39.2), (64, 16, 105.9), (64, 32, 198.1), (128, 4, 106.2)],
+    [(64, 1, 9.9), (64, 4, 23.8), (64, 16, 79.2), (64, 32, 153.8), (128, 4, 89.7)],
 )
-def test_mps_estimate_matches_the_measured_peak(
+def test_mps_estimate_covers_the_measured_tensors_without_doubling_them(
     monkeypatch, bond_dimension, cores, measured_mb
 ) -> None:
-    """電路物件等和鍵維度無關的用量沒有算進去，核心少的時候估算會低幾 MB。"""
     pretend_cores(monkeypatch, cores)
     estimate = estimate_bytes(30, MPS, bond_dimension=bond_dimension) / 1024**2
-    assert measured_mb - 5 < estimate < 2 * measured_mb
+    assert measured_mb < estimate < 2 * measured_mb
 
 
 @pytest.mark.parametrize("num_qubits", [24, 30])

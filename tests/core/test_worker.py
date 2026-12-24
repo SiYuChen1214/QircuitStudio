@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 
@@ -56,3 +57,19 @@ def test_simulation_in_process_matches_in_thread_exactly() -> None:
     # 執行紀錄的內容也要跟著結果回來；掉了的話，畫面上的紀錄會無聲無息地消失
     assert remote.experiment == request.experiment and remote.versions == local.versions != {}
     assert seen
+
+
+def modules_loaded_by_a_run() -> set[str]:
+    before = set(sys.modules)
+    snapshot = TEMPLATES.get("teleport").build().snapshot()
+    run_simulation(SimRequest(snapshot, homework_experiment()))
+    return set(sys.modules) - before
+
+
+def test_a_ready_process_has_nothing_left_to_load() -> None:
+    """Qiskit 有一千多個模組到第一次轉譯時才載入，約 1 秒。沒有先載完，第一次執行會比在主程式裡慢。"""
+    worker = WorkerProcess(warm=True)
+    try:
+        assert worker.run_blocking(f"{__name__}:modules_loaded_by_a_run", ()) == set()
+    finally:
+        worker.stop()

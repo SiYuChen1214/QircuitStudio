@@ -358,6 +358,7 @@
   "core.sim.truncation.01": "ideal {ideal}",
   "core.sim.truncation.02": "ideal {ideal}, noisy {noisy}",
   "core.sim.worker.01": "The worker process ended unexpectedly (possibly out of memory)",
+  "core.sim.worker.02": "The worker process crashed in the middle of a computation (exit code {code})",
   "core.templates.library.01": "{name} must be between 0 and {v} ({n} bits can represent up to {v})",
   "core.templates.library.02": "The secret string",
   "core.templates.library.03": "The secret string must be between 1 and {v} (it cannot be 0)",
