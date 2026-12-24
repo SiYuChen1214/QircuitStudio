@@ -211,6 +211,7 @@ def _register_settings(api: PluginAPI) -> None:
     s.register(SettingSpec(
         id="appearance.accent_mode", type="enum", default="legacy", choices=("legacy", "theme", "manual"),
         title_key="appearance.accent.follow", section=SECTION_APPEARANCE, hidden=True,
+        tags=("accent", "theme", "強調色", "主題"),
     ))  # fmt: skip
     s.register(SettingSpec(
         id="appearance.font_size", type="int", default=14, minimum=11, maximum=20,
