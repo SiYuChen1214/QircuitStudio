@@ -168,6 +168,8 @@
   "appearance.import.failed": "Could not import this theme",
   "appearance.import.done": "Ready to import “{name}”.",
   "appearance.section.color": "Color",
+  "appearance.accent.follow": "Follow theme",
+  "appearance.accent.follow.tip": "Using the theme’s accent color. Uncheck to restore your custom color.",
   "appearance.accent.pick": "Other color…",
   "appearance.accent.hex": "Hex code",
   "appearance.accent.invalid": "Enter a #rrggbb value, for example #b48cff.",

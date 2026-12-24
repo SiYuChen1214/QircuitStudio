@@ -68,7 +68,7 @@ from qcs.gui.metrics import (
 )
 from qcs.gui.motion import MotionDialog
 from qcs.gui.theme.engine import follows_theme_radius, tokens_from_settings
-from qcs.gui.widgets.apple_slider import AppleSlider
+from qcs.gui.widgets.apple_slider import DISABLED_OPACITY, AppleSlider
 from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.elided_label import ElidedLabel
@@ -122,6 +122,8 @@ class ColorSwatch(QAbstractButton):
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():
+            p.setOpacity(DISABLED_OPACITY)
         r = QRectF(self.rect()).adjusted(3, 3, -3, -3)
         p.setPen(QPen(self.palette().color(QPalette.ColorRole.Mid), 1))
         p.setBrush(QColor(self.color))
@@ -529,10 +531,18 @@ class AppearanceDialog(MotionDialog):
         self.accent_orbit.previewed.connect(self._orbit_preview)
         self.accent_orbit.committed.connect(self._set_accent)
         orbit_row.addWidget(self.accent_orbit)
-        orbit_note = QLabel(self.ctx.tr("appearance.accent.orbit"))
-        orbit_note.setProperty("qcsRole", "muted")
-        orbit_note.setWordWrap(True)
-        orbit_row.addWidget(orbit_note, 1)
+        options = QVBoxLayout()
+        options.addStretch()
+        self.accent_follow_theme = QCheckBox(self.ctx.tr("appearance.accent.follow"))
+        self.accent_follow_theme.setObjectName("AppearanceAccentFollowTheme")
+        self.accent_follow_theme.toggled.connect(self._accent_follow_changed)
+        options.addWidget(self.accent_follow_theme, 0, Qt.AlignmentFlag.AlignLeft)
+        self.orbit_note = QLabel()
+        self.orbit_note.setProperty("qcsRole", "muted")
+        self.orbit_note.setWordWrap(True)
+        options.addWidget(self.orbit_note)
+        options.addStretch()
+        orbit_row.addLayout(options, 1)
         layout.addLayout(orbit_row)
 
         row = QHBoxLayout()
@@ -560,8 +570,15 @@ class AppearanceDialog(MotionDialog):
         if not self.accent_hex.hasFocus():
             self.accent_hex.setText(color.lower())
 
+    def _accent_follow_changed(self, follow: bool) -> None:
+        if not self._syncing:
+            self._stage("appearance.accent_mode", "theme" if follow else "manual")
+
     def _set_accent(self, color: str) -> None:
+        if self._syncing or self._applying or self.accent_follow_theme.isChecked():
+            return
         self.accent_note.clear()
+        self.draft.set("appearance.accent_mode", "manual")
         self._stage("appearance.accent", color.lower())
 
     def _accent_hex_edited(self) -> None:
@@ -776,10 +793,21 @@ class AppearanceDialog(MotionDialog):
                 if self._gallery_dirty
                 else selected.tokens
             )
-            accent = s.get("appearance.accent").lower()
+            follow = s.get("appearance.accent_mode") == "theme"
+            self.accent_follow_theme.setChecked(follow)
+            if follow:
+                self.accent_note.clear()
+            accent = (local["color.accent"] if follow else s.get("appearance.accent")).lower()
+            self.orbit_note.setText(
+                self.ctx.tr("appearance.accent.follow.tip" if follow else "appearance.accent.orbit")
+            )
+            self.accent_orbit.setEnabled(not follow)
+            self.accent_hex.setEnabled(not follow)
+            self.accent_pick.setEnabled(not follow)
             for color, swatch in self.accent_swatches.items():
+                swatch.setEnabled(not follow)
                 swatch.setChecked(color.lower() == accent)
-            if not self.accent_hex.hasFocus() and not self.accent_note.text():
+            if follow or (not self.accent_hex.hasFocus() and not self.accent_note.text()):
                 self.accent_hex.setText(accent)
             if not self.accent_orbit._dragging:
                 self.accent_orbit.set_color(accent)

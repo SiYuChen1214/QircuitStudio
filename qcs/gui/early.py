@@ -32,9 +32,11 @@ from qcs.app.scale import read_ui_scale
 from qcs.app.secrets import ScrubFilter, scrub
 from qcs.app.style.themes import (
     BUILTIN_THEMES,
+    DEFAULT_ACCENT,
     DEFAULT_THEME,
     ThemeSpec,
     read_theme_file,
+    resolve_accent,
     system_variant,
 )
 from qcs.app.style.tokens import build_tokens
@@ -273,10 +275,14 @@ def splash_tokens(paths: AppPaths, values: dict[str, Any]) -> dict[str, Any]:
         theme_id = system_variant(theme_id, system_mode())
     spec = _theme_spec(paths, theme_id)
     accent = values.get("appearance.accent")
-    kwargs: dict[str, Any] = {"contrast": spec.contrast, "surface": spec.surface}
-    if isinstance(accent, str) and accent.startswith("#") and len(accent) == 7:
-        kwargs["accent"] = accent
-    return dict(build_tokens(spec.mode, overrides=dict(spec.overrides) or None, **kwargs))
+    if not isinstance(accent, str) or not accent.startswith("#") or len(accent) != 7:
+        accent = DEFAULT_ACCENT
+    accent, overrides, _ = resolve_accent(
+        spec, accent, values.get("appearance.accent_mode", "legacy")
+    )
+    return build_tokens(
+        spec.mode, accent, contrast=spec.contrast, surface=spec.surface, overrides=overrides or None
+    )
 
 
 def begin(argv: list[str] | None = None) -> EarlyStart | None:

@@ -12,6 +12,8 @@ import pytest
 from PySide6.QtGui import QColor
 
 from qcs.app.paths import AppPaths, resolve_paths
+from qcs.app.style.themes import BUILTIN_THEMES
+from qcs.app.style.tokens import build_tokens
 from qcs.gui.early import _read_values, splash_tokens
 from qcs.gui.splash import SPLASH_H, SPLASH_W, Splash, draw_splash
 
@@ -58,6 +60,19 @@ def test_splash_tokens_follow_the_theme_and_accent_in_settings(isolated) -> None
     assert dark["mode"] == "dark" and light["mode"] == "light"
     assert dark["color.card"] != light["color.card"]
     assert dark["color.accent"] != light["color.accent"]  # 指定的強調色有影響
+
+
+@pytest.mark.parametrize("theme", ["dark", "clay-light"])
+def test_splash_ignores_saved_manual_accent_only_when_following(isolated, theme) -> None:
+    values = {"appearance.theme": theme}
+    original = splash_tokens(isolated, values)
+    values.update({"appearance.accent": "#13579b", "appearance.accent_mode": "theme"})
+    assert splash_tokens(isolated, values) == original
+    values["appearance.accent_mode"] = "manual"
+    # 深色主題會調整過暗的強調色，應比對調整後的填色。
+    expected = build_tokens(BUILTIN_THEMES[theme].mode, "#13579b")["color.accent"]
+    assert expected != original["color.accent"]
+    assert splash_tokens(isolated, values)["color.accent"] == expected
 
 
 def test_splash_tokens_read_user_themes_by_id_not_by_file_name(isolated) -> None:

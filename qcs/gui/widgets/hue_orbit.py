@@ -27,7 +27,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from qcs.gui.widgets.anim import SpringValue, tokens_of
-from qcs.gui.widgets.apple_slider import PRESS_GROW, THUMB_W, paint_thumb
+from qcs.gui.widgets.apple_slider import DISABLED_OPACITY, PRESS_GROW, THUMB_W, paint_thumb
 
 RING_W = 12.0
 KEY_STEP = 5.0  # 方向鍵一次轉幾度
@@ -144,18 +144,25 @@ class HueOrbit(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         c, r = self._center(), self._radius()
-        gradient = QConicalGradient(c, 0.0)  # 0 度在右邊、逆時針
-        for i in range(0, 13):
-            gradient.setColorAt(i / 12, QColor.fromHsvF((i % 12) / 12, self._sat, self._val))
+        if self.isEnabled():
+            gradient = QConicalGradient(c, 0.0)  # 0 度在右邊、逆時針
+            for i in range(0, 13):
+                gradient.setColorAt(i / 12, QColor.fromHsvF((i % 12) / 12, self._sat, self._val))
+            p.setBrush(QBrush(gradient))
+            fill = QColor(self.color())
+        else:
+            # 只改繪製，不把灰色寫回色相或手動色碼。
+            fill = QColor.fromHsv(0, 0, QColor(t["color.text-muted"]).value())
+            p.setOpacity(DISABLED_OPACITY)
+            p.setBrush(fill)
         # 色相環畫成「填色的圓環」（外圓減內圓），不靠漸層的筆畫：不受筆刷、筆的狀態影響
         band = QPainterPath()
         band.addEllipse(c, r + RING_W / 2, r + RING_W / 2)
         band.addEllipse(c, r - RING_W / 2, r - RING_W / 2)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(gradient))
         p.drawPath(band)
         # 中間：目前的顏色
-        p.setBrush(QColor(self.color()))
+        p.setBrush(fill)
         inner = r - RING_W / 2 - 8
         p.drawEllipse(c, inner, inner)
         # 圓點：蘋果的白色圓鈕（有陰影），中間填目前的顏色；按下去放大
@@ -165,7 +172,7 @@ class HueOrbit(QWidget):
             self._handle_pos(),
             self.thumb_scale(),
             t,
-            fill=QColor(self.color()),
+            fill=fill,
             angle=-(self._hue + 90.0),
         )
         if self.hasFocus():
