@@ -62,6 +62,41 @@ def test_first_result_makes_room_for_the_histogram_after_the_window_was_resized(
     assert view.height() >= view.minimumHeight()
 
 
+def test_histogram_title_row_is_readable_in_a_small_window(gui, qtbot) -> None:
+    """開讀取錯誤緩解時最擠：標題、總變差距離、三組圖例都在。以前在 1280×720 會互相蓋住。"""
+    import matplotlib
+
+    from qcs.gui.panels.results import HistogramPanel
+    from tests.core.test_viz import header_outside, header_overlaps
+    from tests.gui.test_mitigation_in_process import ghz
+
+    ctx = gui.ctx
+    gui.window.resize(1280, 720)
+    settle(qtbot)
+    apply_bell_noise_preset(ctx)
+    ctx.settings.set("sim.mitigate_readout", True)
+    panel = gui.window.docking.docks["results.histogram"].widget()
+    panel = panel if isinstance(panel, HistogramPanel) else panel.findChild(HistogramPanel)
+    # 有的 Linux 把 matplotlib 預設成 200 dpi，同樣大的面板只剩一半的吋數；Windows 是 100
+    with matplotlib.rc_context({"figure.dpi": 100}):
+        for qubits in (2, 5):  # 兩個位元是點狀圖，五個位元是長條圖
+            ctx.document.load(ghz(qubits).snapshot())
+            assert ctx.run_command("sim.run")
+            qtbot.waitUntil(
+                lambda n=qubits: (
+                    ctx.results.current_mitigation() is not None
+                    and ctx.results.result.num_qubits == n
+                ),
+                timeout=60000,
+            )
+            settle(qtbot)
+            panel.figure.canvas.draw()
+            fig = panel.figure.figure
+            assert len(fig.axes[0].get_legend().get_texts()) == 3
+            assert header_overlaps(fig) == [], qubits
+            assert header_outside(fig) == [], qubits
+
+
 def test_dragging_the_divider_still_counts_as_the_users_choice(gui, qtbot) -> None:
     docking = gui.window.docking
     splitter, _index = docking._center_splitter()

@@ -1,5 +1,35 @@
 [
   {
+    "version": "1.0.3",
+    "date": "2026-12-23",
+    "zh_TW": {
+      "new": [
+        "首次啟動模式選擇與入門體驗強化：全新資料目錄啟動時可先選擇「入門」或「完整」，並補上入門模式機率呈現與閘用途說明。",
+        "程式內「更新內容」頁：升級後可在狀態列與說明選單查看各版本的新增與修正摘要。",
+        "Qiskit Aer MPS 大系統模擬後端：模型面板支援選用 Aer MPS 進行超過畫布 30 位元上限的自旋鏈時間演化；取樣後端選用 Aer MPS 且電路達 14 位元以上時會自動估計截斷保真度並提示可能失真。",
+        "可重現性執行紀錄與 Qiskit 腳本另存：每筆結果附完整執行紀錄（版本、後端、種子、雜訊與轉譯參數），程式碼面板與匯出選單可將 Qiskit 完整腳本另存成獨立可重跑的 .py 檔。"
+      ],
+      "fixed": [
+        "由主執行緒預載 Qiskit 原生模組，修正 Windows 上執行模擬可能閃退的問題。",
+        "修正右上角視窗按鈕偶爾移位、切換動態效果重設分頁寬度、小面板裁切與同機率排序不一致，以及選取切換時誤改前一個閘參數的問題。",
+        "修正選用 Aer MPS 且開啟雜訊時 CRX／CRY／CRZ 重複套用雜訊，以及隨機種子寫入 Qiskit 腳本與畫面結果不一致的問題。"
+      ]
+    },
+    "en": {
+      "new": [
+        "First-launch mode chooser and Beginner mode improvements: new data directories let you start in Beginner or Full mode, with probability display and gate usage descriptions.",
+        "In-app What's New dialog: view a summary of additions and fixes for each release from the status bar or Help menu after upgrading.",
+        "Qiskit Aer MPS backend for large systems: the Model panel supports Aer MPS time evolution beyond the 30-qubit circuit canvas limit, and sampling with Aer MPS on circuits of 14+ qubits estimates truncation fidelity and warns when results may be distorted.",
+        "Reproducible run records and Qiskit script export: every result records versions, backend, seed, noise, and transpilation settings, and you can save a standalone runnable Qiskit .py script."
+      ],
+      "fixed": [
+        "Preload Qiskit native modules on the main thread to prevent Windows simulation crashes.",
+        "Fixed occasional top-right window button drift, tab width reset when toggling motion, small-panel clipping, tied-probability sorting, and editing the previous gate when switching selection.",
+        "Fixed duplicate noise on CRX/CRY/CRZ gates with Aer MPS and mismatched random seeds in exported Qiskit scripts."
+      ]
+    }
+  },
+  {
     "version": "1.0.2",
     "date": "2026-12-19",
     "zh_TW": {
@@ -30,11 +60,15 @@
     "date": "2026-12-15",
     "zh_TW": {
       "new": [],
-      "fixed": ["改善切換版面（工作區）的速度。"]
+      "fixed": [
+        "改善切換版面（工作區）的速度。"
+      ]
     },
     "en": {
       "new": [],
-      "fixed": ["Switching layouts (workspaces) is faster."]
+      "fixed": [
+        "Switching layouts (workspaces) is faster."
+      ]
     }
   },
   {

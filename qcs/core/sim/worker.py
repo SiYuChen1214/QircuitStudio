@@ -2,7 +2,7 @@
 
 為什麼需要：Aer 一旦開始算就停不下來，執行緒只能在階段之間取消；
 放在行程裡，當機或記憶體爆掉也不會拖垮主程式。
-「常駐」：行程先開好並預先 import Qiskit，下次提交工作時不必再等 1～3 秒。
+「常駐」：行程先開好並載入 Qiskit，提交工作時不必再等 1～3 秒。
 這個模組不依賴 Qt，GUI 層在自己的執行緒裡呼叫 run_blocking，主執行緒不會被擋住。
 """
 
@@ -11,21 +11,33 @@ from __future__ import annotations
 import importlib
 import multiprocessing as mp
 import os
+import pickle
 import queue
 import traceback
 from collections.abc import Callable
 from typing import Any
 
 from qcs.core.messages import lmsg
-from qcs.core.sim.service import SimCancelled
+from qcs.core.sim.orphan import (
+    bind_to_this_process,
+    die_with_main_program,
+    watch_main_program,
+)
+from qcs.core.sim.service import SimCancelled, SimRequest, run_simulation
+
+# 程式碰了不該碰的位址，被系統結束：Linux 是訊號 11，Windows 是 0xC0000005
+CRASH_CODES = (-11, 0xC0000005)
 
 
 class WorkerError(Exception):
-    """工作行程裡的函式丟出了例外。"""
+    """工作行程裡的函式丟出了例外，或行程自己結束了。"""
 
-    def __init__(self, message: str, remote_traceback: str = "") -> None:
+    def __init__(
+        self, message: str, remote_traceback: str = "", original: BaseException | None = None
+    ) -> None:
         super().__init__(message)
         self.remote_traceback = remote_traceback
+        self.original = original  # 原本的例外；行程結束了、或例外送不回來時是 None
 
 
 def _resolve(path: str) -> Callable[..., Any]:
@@ -33,15 +45,34 @@ def _resolve(path: str) -> Callable[..., Any]:
     return getattr(importlib.import_module(module), name)
 
 
+def _warm_up() -> None:
+    """先算一次 Bell 態。Qiskit 有一千多個模組到第一次轉譯時才載入（約 1 秒），先載完，
+    使用者的第一次執行才不會比在主程式裡算還慢。"""
+    from qcs.core.model import homework_experiment
+    from qcs.core.templates import TEMPLATES
+
+    snapshot = TEMPLATES.get("bell.phi_plus").build().snapshot()
+    run_simulation(SimRequest(snapshot, homework_experiment()))
+
+
+def _portable(exc: BaseException) -> BaseException | None:
+    """能送回主程式的例外。有些例外拆開後裝不回去，直接放進佇列的話主程式會永遠等不到，所以先試一次。"""
+    try:
+        return pickle.loads(pickle.dumps(exc))
+    except Exception:
+        return None
+
+
 def _loop(requests: Any, results: Any, warm: bool) -> None:  # 在子行程執行
+    watch_main_program()
     if warm:
-        import qiskit  # noqa: F401
-        import qiskit_aer  # noqa: F401
+        _warm_up()
     results.put(("ready",))
     while True:
         msg = requests.get()
         if msg is None:
             return
+        die_with_main_program()
         job_id, func_path, args = msg
         try:
             func = _resolve(func_path)
@@ -55,7 +86,14 @@ def _loop(requests: Any, results: Any, warm: bool) -> None:  # 在子行程執�
                 value = func(*args)
             results.put(("done", job_id, value))
         except BaseException as exc:
-            results.put(("error", job_id, f"{type(exc).__name__}: {exc}", traceback.format_exc()))
+            message = f"{type(exc).__name__}: {exc}"
+            results.put(("error", job_id, message, traceback.format_exc(), _portable(exc)))
+
+
+def _why_it_ended(code: int | None) -> str:
+    if code in CRASH_CODES:
+        return lmsg("core.sim.worker.02", code=code)
+    return lmsg("core.sim.worker.01")
 
 
 class WorkerProcess:
@@ -73,7 +111,7 @@ class WorkerProcess:
             return
         self._requests = self._ctx.Queue()
         self._results = self._ctx.Queue()
-        self._proc = self._ctx.Process(
+        proc = self._proc = self._ctx.Process(
             target=_loop, args=(self._requests, self._results, self._warm), daemon=True
         )
         # 工作行程的 OpenBLAS 只用 1 個執行緒：每個執行緒會在 Windows 上多提交約 0.17 GB 虛擬記憶體，
@@ -89,6 +127,7 @@ class WorkerProcess:
                 os.environ.pop("OPENBLAS_NUM_THREADS", None)
             else:
                 os.environ["OPENBLAS_NUM_THREADS"] = previous
+        bind_to_this_process(proc)  # 不用 self._proc：別的執行緒可能正好呼叫 stop() 把它清成 None
 
     @property
     def alive(self) -> bool:
@@ -127,8 +166,9 @@ class WorkerProcess:
             try:
                 msg = self._results.get(timeout=poll)
             except queue.Empty:
-                if not self.alive:
-                    raise WorkerError(lmsg("core.sim.worker.01")) from None
+                proc = self._proc  # 面板關閉時，別的執行緒可能正好呼叫 stop() 把它清成 None
+                if proc is None or not proc.is_alive():
+                    raise WorkerError(_why_it_ended(proc and proc.exitcode)) from None
                 continue
             kind = msg[0]
             if kind == "progress" and msg[1] == job_id and progress is not None:
@@ -136,4 +176,4 @@ class WorkerProcess:
             elif kind == "done" and msg[1] == job_id:
                 return msg[2]
             elif kind == "error" and msg[1] == job_id:
-                raise WorkerError(msg[2], msg[3])
+                raise WorkerError(*msg[2:])

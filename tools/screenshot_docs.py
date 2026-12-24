@@ -13,6 +13,7 @@ r"""補文件（docs\使用說明.md）裡「待補」的截圖，存到 docs\sc
 
 from __future__ import annotations
 
+import random
 import sys
 import tempfile
 import time
@@ -441,6 +442,33 @@ def step_optimize(env: Env) -> None:
     save(panel, "step-inspector-optimize.png")
 
 
+def mps_notice(env: Env) -> None:
+    """取樣失真提示：14 個位元的隨機電路，糾纏超過 Aer MPS 的鍵維度上限。會換掉電路，所以排在最後。"""
+    from qcs.core.model.circuit import CircuitModel
+    from qcs.core.sim.backends import MPS_BACKEND
+
+    rng = random.Random(1)
+    model = CircuitModel(num_qubits=14)
+    for _ in range(6):
+        order = rng.sample(range(14), 14)
+        for q in order:
+            angles = tuple(f"{rng.uniform(0, 6.28):.3f}" for _ in range(3))
+            model.operations.append(model.new_operation("u", (q,), angles))
+        for pair in zip(order[::2], order[1::2], strict=True):
+            model.operations.append(model.new_operation("cx", pair))
+    env.ctx.run_command("ui.mode.research")
+    env.ctx.settings.set("sim.backend", MPS_BACKEND)
+    env.ctx.settings.set("sim.shots", 64)  # 含雜訊的 MPS 每次取樣都要重新演化，次數少一點才不用等
+    env.ctx.document.load(model.snapshot())
+    env.ctx.run_command("sim.run")
+    wait_until(env, lambda: env.ctx.result_state() == "valid", 120, "MPS 取樣")
+    panel = float_panel(env, "results.histogram", (900, 760))
+    if panel.mps_notice.isHidden():
+        raise RuntimeError("這次取樣沒有失真提示")
+    pump(env.app, 1.0)
+    save(panel, "mps-notice.png")
+
+
 SHOTS: dict[str, Callable[[Env], None]] = {
     "advanced": advanced,
     "info": info,
@@ -461,6 +489,7 @@ SHOTS: dict[str, Callable[[Env], None]] = {
     "step_checks": step_checks,
     "step_optimize": step_optimize,
     "beginner": beginner,
+    "mps_notice": mps_notice,
 }
 
 

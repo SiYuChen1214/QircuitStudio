@@ -17,8 +17,11 @@ from PySide6.QtCore import QCoreApplication, QEvent
 
 from qcs.app.context import AppContext
 from qcs.app.paths import AppPaths
+from qcs.core.sim import SimCancelled
+from qcs.core.sim.truncation import MpsFidelity
 
 if TYPE_CHECKING:
+    from qcs.gui.jobs.runner import JobRunner
     from qcs.gui.theme.engine import ThemeEngine
 
 pytestmark = pytest.mark.gui
@@ -42,6 +45,15 @@ def _reserve_offscreen_font_streams(system: str, qpa: str) -> None:
     capacity = 2048
     if crt._getmaxstdio() < capacity and crt._setmaxstdio(capacity) != capacity:
         pytest.fail("無法增加 Windows 離屏測試的 C 檔案串流上限")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def load_qiskit_on_the_main_thread() -> None:
+    """和正式程式同一個預載順序。沒有這一步，第一個算狀態向量的 QThread 會成為 Qiskit 的載入者，
+    它結束後下一個 QThread 一用 Qiskit，整個測試行程就當掉（原因見 load_qiskit）。"""
+    from qcs.gui.startup import load_qiskit
+
+    load_qiskit()
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +94,75 @@ def no_worker_processes_by_default(monkeypatch) -> Iterator[None]:
     monkeypatch.setattr(ComparePanel, "USE_PROCESS", False)
     monkeypatch.setattr(ScanPanel, "USE_PROCESS", False)
     yield
+
+
+@pytest.fixture
+def jobs(ctx, qapp) -> Iterator[JobRunner]:
+    """只有背景工作、沒有主視窗。電路改了不會自動算狀態向量，要測的自己呼叫 `_start_state_job`。"""
+    from qcs.gui.jobs.runner import JobRunner
+
+    runner = JobRunner(ctx)
+    runner._timer.stop()
+    yield runner
+    runner.shutdown()
+
+
+class FakeWorker:
+    """代替工作行程，不真的開行程：記下收到的工作。模擬與緩解就地算完；檢查截斷時依 `answer` 回答。"""
+
+    @staticmethod
+    def answer(_cancelled) -> MpsFidelity:
+        return MpsFidelity(0.5, None)
+
+    @staticmethod
+    def mitigate(_cancelled, *args) -> object:
+        from qcs.gui.jobs import runner
+
+        return runner.mitigate_result(*args)
+
+    def __init__(self) -> None:
+        self.alive = False
+        self.busy = False
+        self.starts = 0
+        self.calls: list[tuple[str, tuple]] = []
+
+    def start(self) -> None:
+        self.starts += not self.alive
+        self.alive = True
+
+    def stop(self) -> None:
+        self.alive = False
+
+    def run_blocking(self, path: str, args: tuple, *, cancelled, progress=None) -> object:
+        from qcs.gui.jobs import runner
+
+        self.start()
+        self.calls.append((path, args))
+        # 真的行程會把別的工作的訊息丟掉：兩件同時做，其中一邊會永遠等不到結果
+        assert not self.busy, "一個行程一次只能做一件工作"
+        self.busy = True
+        try:
+            if path.endswith(":run_simulation"):
+                return runner.run_simulation(*args, progress=progress, cancelled=cancelled)
+            if path.endswith(":mitigate_result"):
+                return self.mitigate(cancelled, *args)
+            return self.answer(cancelled)
+        except SimCancelled:
+            self.stop()  # 和真的一樣：取消就是結束行程
+            raise
+        finally:
+            self.busy = False
+
+
+@pytest.fixture
+def fake(monkeypatch) -> type[FakeWorker]:
+    from qcs.gui.jobs import runner
+
+    monkeypatch.setattr(runner, "WorkerProcess", FakeWorker)
+    # 測試會換掉 answer 與 mitigate，結束後要還原
+    monkeypatch.setattr(FakeWorker, "answer", staticmethod(FakeWorker.answer))
+    monkeypatch.setattr(FakeWorker, "mitigate", staticmethod(FakeWorker.mitigate))
+    return FakeWorker
 
 
 @dataclass

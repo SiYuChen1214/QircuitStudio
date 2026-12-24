@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation, SetVariable
 from qcs.core.model.experiment import NoiseRule
-from qcs.gui.panels import noise_panel
+from qcs.gui.panels import noise_panel, scan_panel
 from qcs.gui.panels.scan_panel import ScanPanel
 
 pytestmark = pytest.mark.gui
@@ -153,13 +153,15 @@ def test_bad_input_is_explained_on_the_panel(gui, qtbot) -> None:
     assert panel.run() is False and "不能是空的" in panel.note.text()
     panel.stop.setText("1.5")  # 機率不能超過 1：在工作裡檢查，白話說明寫在面板上
     assert panel.run() is True
-    qtbot.waitUntil(lambda: not panel.running, timeout=60000)
+    # 執行緒結束時，它送出的訊號可能還沒處理，文字還是舊的；要等訊號都處理完
+    qtbot.waitUntil(lambda: not scan_panel._JOBS, timeout=60000)
     assert "必須介於 0 到 1" in panel.note.text() and panel._result is None
     panel.stop.setText("0.2")
     panel.pauli.setText("ZZZ")  # 位元數不對
     assert panel.run() is True
-    qtbot.waitUntil(lambda: not panel.running, timeout=60000)
+    qtbot.waitUntil(lambda: not scan_panel._JOBS, timeout=60000)
     assert panel.note.text() and panel._result is None
+    assert "「ZZZ」有 3 個字" in panel.note.text()  # 光看有沒有文字，讀到「掃描中…」也會過
 
 
 def test_probability_and_expectation_curves_for_a_parameter(gui, qtbot) -> None:
@@ -231,7 +233,7 @@ def test_the_scan_runs_in_the_worker_process_and_can_be_cancelled(gui, qtbot, mo
     assert panel.run()
     qtbot.waitUntil(lambda: panel.cancel_button.isVisibleTo(panel), timeout=5000)
     panel.cancel()
-    qtbot.waitUntil(lambda: not panel.running, timeout=30000)
+    qtbot.waitUntil(lambda: not scan_panel._JOBS, timeout=30000)
     assert panel.note.text() == gui.ctx.tr("scan.cancelled") and panel._result is None
     panel.points.setValue(5)
     run_and_wait(panel, qtbot)  # 行程被結束後，下一次自動重開
