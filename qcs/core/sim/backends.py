@@ -28,6 +28,10 @@ DEFAULT_BACKEND = "aer"
 MPS_BACKEND = "aer_mps"
 DEFAULT_MPS_MAX_BOND_DIMENSION = 64
 DEFAULT_MPS_TRUNCATION_THRESHOLD = 1e-12
+# 交給 Aer 的記憶體上限（MB），大到它自己的檢查擋不下畫布上的任何電路。那道檢查不看鍵維度上限，RXX
+# 之類的閘多套用幾次就會誤擋。官方的關閉方式（-1）在平行跑雜訊軌跡時無效；設到 2³² 以上則會讓 Aer
+# 內部的 32 位元整數溢位，小電路一次都不取樣。見 ARCHITECTURE.md 5.3
+MPS_MEMORY_LIMIT_MB = 10**9
 
 # run_counts(電路, shots, seed, 雜訊模型或 None) → 原始計數
 RunCounts = Callable[[Any, int, int, Any], dict[str, int]]
@@ -43,8 +47,9 @@ class SamplingBackend:
     owner: str = "builtin"
     title_literal: str | None = None  # 外掛不想提供字串表時，直接給文字
     max_qubits: int | None = None  # 位元數上限（None＝不限）；超過就用白話拒絕
-    # 這個後端用的 AerSimulator 參數（不含 noise_model）。執行、含雜訊前的整理、產生的腳本與執行紀錄
-    # 都讀這一份，才不會各寫各的。None＝不是單純的 AerSimulator（外掛），腳本沒辦法獨立重現它的計數
+    # 這個後端用的 AerSimulator 參數（不含 noise_model）。執行、含雜訊前的整理、記憶體估算、產生的腳本
+    # 與執行紀錄都讀這一份，才不會各寫各的。None＝不是單純的 AerSimulator（外掛），腳本沒辦法獨立重現
+    # 它的計數
     aer_options: AerOptions | None = None
 
     @property
@@ -52,14 +57,17 @@ class SamplingBackend:
         """Aer 的模擬方法。各方法內建的閘不同，含雜訊時哪些閘要先換成矩陣閘由它決定。"""
         return str(dict(self.aer_options or ()).get("method", "automatic"))
 
+    @property
+    def max_bond_dimension(self) -> int | None:
+        """MPS 的鍵維度上限。不是 MPS，或沒有公布上限，就是 None。"""
+        if self.aer_method != "matrix_product_state":
+            return None
+        return dict(self.aer_options or ()).get("matrix_product_state_max_bond_dimension")
+
     def may_truncate(self, num_qubits: int) -> bool:
         """MPS 的鍵維度上限可不可能丟掉東西：n 個位元切成兩半，Schmidt 係數最多 2^⌊n/2⌋ 個。"""
-        limit = dict(self.aer_options or ()).get("matrix_product_state_max_bond_dimension")
-        return (
-            self.aer_method == "matrix_product_state"
-            and limit is not None
-            and 2 ** (num_qubits // 2) > limit
-        )
+        limit = self.max_bond_dimension
+        return limit is not None and 2 ** (num_qubits // 2) > limit
 
 
 class BackendError(ValueError):
@@ -76,8 +84,11 @@ def mps_options(
         ("method", "matrix_product_state"),
         ("matrix_product_state_truncation_threshold", truncation_threshold),
     )
-    if max_bond_dimension is not None:
-        options += (("matrix_product_state_max_bond_dimension", max_bond_dimension),)
+    if max_bond_dimension is not None:  # 沒有上限時，用量可能真的很大，保留 Aer 的檢查
+        options += (
+            ("matrix_product_state_max_bond_dimension", max_bond_dimension),
+            ("max_memory_mb", MPS_MEMORY_LIMIT_MB),
+        )
     return options
 
 

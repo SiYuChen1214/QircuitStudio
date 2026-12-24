@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from qiskit import QuantumCircuit
+from qiskit.exceptions import QiskitError
 from qiskit.quantum_info import Pauli, Statevector
 
 from qcs.core.model.circuit import MAX_QUBITS as CANVAS_MAX_QUBITS
@@ -227,6 +230,28 @@ def test_mps_large_system_smoke_n40():
     assert np.all((result.magnetization_z >= -1.0 - 1e-9) & (result.magnetization_z <= 1.0 + 1e-9))
     assert result.magnetization_z[0] == pytest.approx(1.0, abs=1e-12)
     assert result.magnetization_z[-1] < result.magnetization_z[0]
+
+
+def test_aer_does_not_refuse_a_100_qubit_cluster():
+    """cluster 模型會用到 RXX。Aer 的記憶體檢查不看鍵維度上限，把這個電路估成 8.6×10¹¹ MB。"""
+    spec = HamiltonianSpec("cluster", qubits=100)
+    initial = "1" + "0" * 99
+    left = _exact_trotter_observables(
+        replace(spec, qubits=12), 0.1, initial=initial[:12], steps=30, order=2
+    )[2][:4]
+    # 時間很短，右端的影響還傳不到左端，所以左邊幾個位元和 12 個位元的精確值相同
+    evolved = evolve_mps(spec, [0.0, 0.1], initial=initial, steps=30)
+    assert np.max(np.abs(evolved.site_z[-1][:4] - left)) < 1e-6
+    circuit = trotter_mps_circuit(spec, 0.1, initial=initial, steps=30)
+    values = mps_expectation_values(circuit, [("Z", (q,), 1.0) for q in range(4)])
+    assert np.max(np.abs(values - left)) < 1e-6
+
+
+def test_aer_still_checks_memory_when_the_bond_dimension_is_unlimited():
+    """沒有上限時，用量可能真的和狀態向量一樣大。"""
+    spec = HamiltonianSpec("cluster", qubits=30)
+    with pytest.raises(QiskitError, match="Insufficient memory"):
+        evolve_mps(spec, [0.1], steps=20, options=MpsOptions(max_bond_dimension=None))
 
 
 @pytest.mark.slow

@@ -183,6 +183,13 @@ def trotter_mps_circuit(
     return qc
 
 
+def _run_once(sim: Any, qc: QuantumCircuit, options: MpsOptions) -> dict[str, Any]:
+    """跑一次電路，回傳存下來的期望值。"""
+    # 位元數可以到 256，Aer 估的記憶體會超過 MPS_MEMORY_LIMIT_MB。只跑一次時，官方的關閉方式（-1）有效
+    unchecked = {} if options.max_bond_dimension is None else {"max_memory_mb": -1}
+    return sim.run(qc, shots=1, **unchecked).result().data(0)
+
+
 def mps_expectation_values(
     qc: QuantumCircuit,
     terms: Sequence[tuple[str, tuple[int, ...], float]],
@@ -207,7 +214,7 @@ def mps_expectation_values(
         max_bond_dimension=options.max_bond_dimension,
         truncation_threshold=options.truncation_threshold,
     )
-    data = sim.run(probe, shots=1).result().data(0)
+    data = _run_once(sim, probe, options)
     return [1.0 if label is None else float(data[label]) for label in labels]
 
 
@@ -318,7 +325,7 @@ def evolve_mps(
                     append_trotter_step(qc, terms, dt, order=options.trotter_order)
             _save_snapshot(qc, s_idx, n, terms, Pauli)
             prev_t = float(target_t)
-        data = sim.run(qc, shots=1).result().data(0)
+        data = _run_once(sim, qc, options)
         for s_idx in range(num_samples):
             zs, e_val = _extract_snapshot(data, s_idx, n, terms)
             site_z[s_idx] = zs
@@ -336,7 +343,7 @@ def evolve_mps(
                 limit=MAX_MPS_QUBITS,
             )
             _save_snapshot(qc, 0, n, terms, Pauli)
-            data = sim.run(qc, shots=1).result().data(0)
+            data = _run_once(sim, qc, options)
             zs, e_val = _extract_snapshot(data, 0, n, terms)
             site_z[s_idx] = zs
             energy[s_idx] = e_val
