@@ -582,7 +582,8 @@ def record(app: App) -> None:
     numbers = pyperclip.paste()
     (app.out / "numbers.txt").write_text(numbers, encoding="utf-8")
 
-    app.click(app.find("OpenQASM 3", lambda b: b[0] > 880))  # 程式碼面板的語言選單
+    x, title = app.find("程式碼", lambda b: b[1] > 100)
+    app.click((x + 60, title + 39))  # 語言選單沒有名稱可以找，它在「程式碼」分頁的正下方
     time.sleep(0.6)
     pyautogui.press("end")
     pyautogui.press("enter")
