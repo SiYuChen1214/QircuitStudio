@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import json
 import os
 import sys
 
@@ -10,6 +11,7 @@ import sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -242,13 +244,20 @@ class Themed(NamedTuple):
     theme: ThemeEngine
 
 
-@pytest.fixture
-def themed(qapp, paths) -> Iterator[Themed]:
-    """只套用主題、不建主視窗（比 gui 快很多）。測完把樣式表清掉，不影響後面的測試。"""
+@contextmanager
+def themed_context(qapp, paths: AppPaths, **values) -> Iterator[Themed]:
+    """只套用主題、不建主視窗（比 gui 快很多）。測完把樣式表清掉，不影響後面的測試。
+
+    values：開程式之前就寫在設定檔裡的值，例如 {"ui.language": "en"}（語言要重開才會換）。"""
+    from qcs.app.settings import SETTINGS_FORMAT_VERSION
     from qcs.app.startup import load_user_data
     from qcs.gui.app import build_context
     from qcs.gui.theme.engine import ThemeEngine
 
+    if values:
+        paths.data.mkdir(parents=True, exist_ok=True)
+        content = {"format_version": SETTINGS_FORMAT_VERSION, "values": values}
+        paths.settings_file.write_text(json.dumps(content), encoding="utf-8")
     qapp.setStyle("Fusion")
     ctx, _host = build_context(paths, gui=True)
     load_user_data(ctx)
@@ -259,3 +268,9 @@ def themed(qapp, paths) -> Iterator[Themed]:
     finally:
         theme.shutdown()
         qapp.setStyleSheet("")
+
+
+@pytest.fixture
+def themed(qapp, paths) -> Iterator[Themed]:
+    with themed_context(qapp, paths) as context:
+        yield context

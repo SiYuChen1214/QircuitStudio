@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from functools import partial
-
 import numpy as np
 import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -35,7 +33,7 @@ def pixels(canvas) -> np.ndarray:
     return np.asarray(canvas.buffer_rgba()).copy()
 
 
-@pytest.mark.parametrize("make", [partial(histogram_dots_figure, legend=True), histogram_figure])
+@pytest.mark.parametrize("make", [histogram_dots_figure, histogram_figure])
 def test_the_chart_canvas_draws_exactly_what_matplotlib_draws(qtbot, make) -> None:
     def figure():
         fig = make(SERIES, 3, TOKENS, title="Z 基底", size=(6, 3.4))
@@ -55,7 +53,7 @@ def test_the_chart_canvas_draws_exactly_what_matplotlib_draws(qtbot, make) -> No
 def test_redrawing_a_chart_does_not_look_up_the_same_font_for_every_label(qtbot, monkeypatch):
     view = FigureView()
     qtbot.addWidget(view)
-    view.set_figure(histogram_dots_figure(SERIES, 3, TOKENS, size=(6, 3.4), legend=True))
+    view.set_figure(histogram_dots_figure(SERIES, 3, TOKENS, size=(6, 3.4)))
     view.canvas.draw()
     looked_up = []
     find = fontManager._find_fonts_by_props
@@ -165,7 +163,7 @@ class _Gliding:
         self.splitter = QSplitter(Qt.Orientation.Vertical)
         qtbot.addWidget(self.splitter)
         self.view = FigureView()
-        self.view.set_figure(histogram_dots_figure(SERIES, 3, TOKENS, legend=True))
+        self.view.set_figure(histogram_dots_figure(SERIES, 3, TOKENS))
         self.splitter.addWidget(QWidget())
         self.splitter.addWidget(self.view)
         self.splitter.resize(620, 700)

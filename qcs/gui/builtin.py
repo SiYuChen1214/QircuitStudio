@@ -927,6 +927,11 @@ def register(api: PluginAPI) -> None:
         handler=_service("toggle_canvas_max"), keywords=("canvas", "maximize", "畫布", "最大化", "還原"),
     ))  # fmt: skip
     c.register(Command(
+        id="view.toggle_results_max", title_key="cmd.view.toggle_results_max", category="cat.view",
+        handler=_service("toggle_results_max"),
+        keywords=("results", "histogram", "enlarge", "結果", "直方圖", "放大", "還原"),
+    ))  # fmt: skip
+    c.register(Command(
         id="view.toggle_code_max", title_key="cmd.view.toggle_code_max", category="cat.view",
         handler=_service("toggle_code_max"), keywords=("code", "maximize", "程式碼", "展開", "最大化"),
     ))  # fmt: skip

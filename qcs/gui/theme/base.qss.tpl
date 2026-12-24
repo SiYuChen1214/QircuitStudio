@@ -1244,10 +1244,9 @@ QWidget[qcsRole="figure"] {
     border-radius: {{radius.sm}}px;
 }
 
-/* 舊結果提示：浮在圖表框下緣，底色和視窗一樣，把框線蓋出一個缺口 */
-QLabel#StaleBanner {
-    background: {{color.bg}};
-    padding: 2px {{space.3}}px;
+/* 過期的圖表右下角的「上次執行結果」：和圖上的字一樣小，才放得進橫軸標籤下面的空白 */
+QLabel#StaleBadge {
+    font-size: {{font.size.xs}}px;
 }
 
 /* 滑過：外框深一階（中性色，不是強調色）。排除已選（分段按鈕維持強調色外框）與停用 */

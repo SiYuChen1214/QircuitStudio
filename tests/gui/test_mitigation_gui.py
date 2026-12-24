@@ -43,9 +43,8 @@ def wait_mitigation(gui, qtbot) -> None:
 
 
 def legend_labels(hist) -> list[str]:
-    ax = hist.figure.figure.axes[0]
-    legend = ax.get_legend()
-    return [t.get_text() for t in legend.get_texts()] if legend is not None else []
+    """圖上畫了哪幾組（點狀圖的圖例就是右側的欄標題）。"""
+    return [points.get_label() for points in hist.figure.figure.axes[0].collections]
 
 
 def test_the_setting_and_command_exist(gui) -> None:

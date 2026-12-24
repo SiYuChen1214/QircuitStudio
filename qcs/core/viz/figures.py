@@ -20,7 +20,9 @@ import numpy as np
 from matplotlib.artist import Artist
 from matplotlib.collections import PolyCollection
 from matplotlib.figure import Figure
-from matplotlib.layout_engine import ConstrainedLayoutEngine
+from matplotlib.layout_engine import ConstrainedLayoutEngine, TightLayoutEngine
+from matplotlib.lines import Line2D
+from matplotlib.offsetbox import AnnotationBbox, DrawingArea
 from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 
 from qcs.core import bitorder
@@ -150,6 +152,15 @@ class _FitValueLabels(Artist):
         self._sizes = sizes
 
     def draw(self, renderer) -> None:
+        self.fit(renderer)
+
+    def leave_layout(self) -> None:
+        """排版時不算這些數字：第一次畫還看得見、之後收起來，四周的留白就會前後不一樣。"""
+        for label in self._labels:
+            label.set_in_layout(False)
+
+    def fit(self, renderer) -> bool:
+        """放得下就留著（必要時縮小一號），放不下就整組不畫。回傳有沒有畫。"""
         gap = renderer.points_to_pixels(VALUE_LABEL_GAP)
         for size in self._sizes:
             for label in self._labels:
@@ -157,9 +168,136 @@ class _FitValueLabels(Artist):
                 label.set_fontsize(size)
             boxes = [label.get_window_extent(renderer) for label in self._labels]
             if not _boxes_collide(boxes, gap):
-                return
+                return True
         for label in self._labels:
             label.set_visible(False)
+        return False
+
+
+PANEL_TEXT = 8.5  # 面板裡的圖：標題那一排的字級（點）
+PANEL_PAD = 0.7  # 圖的四周留幾個字高；外面的圓角框自己也有留白
+HEADING_GAP = 7.0  # 標題那一排的基線離資料多高（點）
+STATE_LABEL_SIZES = (8.5, 7.5)  # 橫軸的基底態：放不下時先縮小一號，再放不下就隔幾個標一個
+DOT_SIZE = 90.0  # 點狀圖的點（面積，平方點）
+
+
+def _joined(title: str | Sequence[str]) -> str:
+    return title if isinstance(title, str) else " · ".join(t for t in title if t)
+
+
+class _PanelLayout(TightLayoutEngine):
+    """結果面板裡的圖：標題、圖例、欄標題併成一排，其餘高度都留給資料。
+
+    先照固定的字級排版，再看排好的寬高放得下什麼。每次都從同一個起點排，
+    同樣大小的圖永遠排成同一個樣子，不會重畫一次就差幾個像素。"""
+
+    def __init__(self, ax, title: str | Sequence[str], color: str) -> None:
+        super().__init__(pad=PANEL_PAD)
+        self._parts = [title] if isinstance(title, str) else [t for t in title if t]
+        self._title = ax.set_title(
+            _joined(title), loc="left", pad=HEADING_GAP, fontsize=PANEL_TEXT, color=color
+        )
+
+    def execute(self, fig: Figure) -> None:
+        ax = fig.axes[0]
+        self._reset(ax)
+        super().execute(fig)
+        renderer = fig._get_renderer()
+        self._fit(ax, renderer)
+        self._fit_title(ax, renderer)
+
+    def title_contains(self, x: float, y: float) -> bool:
+        return bool(self._title.get_text()) and self._title.get_window_extent().contains(x, y)
+
+    def _reset(self, ax) -> None:
+        """排版之前的樣子。"""
+
+    def _fit(self, ax, renderer) -> None:
+        """依排好的寬高調整內容；不能再改變四周要留多少。"""
+
+    def _fit_title(self, ax, renderer) -> None:
+        """放不下就從最前面的一段開始收：基底在圖上方的按鈕也看得到，後面的數字只有這裡有。"""
+        beside = [a for a in (ax.get_legend(), *ax.artists) if a is not None]
+        right = min((a.get_window_extent(renderer).x0 for a in beside), default=ax.bbox.x1)
+        room = right - ax.bbox.x0 - renderer.points_to_pixels(PANEL_TEXT)
+        for k in range(len(self._parts) + 1):
+            self._title.set_text(_joined(self._parts[k:]))
+            if self._title.get_window_extent(renderer).width <= room:
+                return
+
+
+class _BarLayout(_PanelLayout):
+    """長條圖：橫軸的基底態一律水平；長條上的數字不頂到標題。"""
+
+    def __init__(self, ax, title, color, states, top: float, values: _FitValueLabels | None):
+        super().__init__(ax, title, color)
+        self._states, self._top, self._values = states, top, values
+        if values is not None:
+            values.leave_layout()
+
+    def _reset(self, ax) -> None:
+        # 只標第一個：高度照算，左右不會因為標籤多寡而留得不一樣
+        ax.set_xticks([0], self._states[:1], fontsize=STATE_LABEL_SIZES[0])
+        ax.set_ylim(0, self._top * 1.04)
+
+    def _fit(self, ax, renderer) -> None:
+        self._label_states(ax, renderer)
+        if self._values is None:
+            return
+        height, room = ax.bbox.height, renderer.points_to_pixels(3 + 1.3 * VALUE_LABEL_SIZES[0])
+        ax.set_ylim(0, self._top * height / max(height - room, 1))
+        if not self._values.fit(renderer):
+            ax.set_ylim(0, self._top * 1.04)
+
+    def _label_states(self, ax, renderer) -> None:
+        states, slot = self._states, ax.bbox.width / len(self._states)
+        largest = STATE_LABEL_SIZES[0]
+        width = ax.get_xticklabels()[0].get_window_extent(renderer).width
+        needed = width * (1 + 0.5 / len(states[0]))  # 標籤之間至少空半個字
+        step, size = 1, None
+        while size is None:
+            size = next((s for s in STATE_LABEL_SIZES if needed * s / largest <= slot * step), None)
+            if size is None and step >= len(states):
+                size = STATE_LABEL_SIZES[-1]
+            elif size is None:
+                step *= 2
+        reach = ax.get_figure().bbox.x1 - ax.bbox.x0 - width * size / largest / 2
+        at = [i for i in range(0, len(states), step) if (i + 0.5) * slot <= reach]
+        ax.set_xticks(at, [states[i] for i in at], fontsize=size)
+
+
+class _DotLayout(_PanelLayout):
+    """點狀圖：一列很矮時點跟著縮小，不疊到上下兩列。"""
+
+    def _fit(self, ax, renderer) -> None:
+        low, high = ax.get_ylim()
+        row = ax.bbox.height / abs(high - low) / renderer.points_to_pixels(1)
+        for points in ax.collections:
+            points.set_sizes([min(DOT_SIZE, (0.85 * row) ** 2)])
+
+
+def histogram_bar_at(
+    fig: Figure, ax: Any, x: float | None, y: float | None
+) -> tuple[str, dict[str, float]] | None:
+    """滑鼠指著的長條：（基底態, {系列名稱: 數值}），不在長條上就是 None。"""
+    info = getattr(fig, "_qcs_bars", None)
+    if info is None or ax is not fig.axes[0] or x is None or y is None:
+        return None
+    states, data = info
+    k, scale = round(x), ax.get_ylim()[1]
+    if not 0 <= k < len(states):
+        return None
+    values = {name: column[k] for name, column in data.items()}
+    # 很矮的長條也要指得到：高度不到兩成的都當作兩成
+    if not -0.03 * scale <= y <= max(*values.values(), 0.2 * scale):
+        return None
+    return states[k], values
+
+
+def histogram_title_at(fig: Figure, x: float, y: float) -> bool:
+    """滑鼠（圖上的像素，原點在左下角）是不是指著面板裡那張圖的標題。"""
+    layout = fig.get_layout_engine()
+    return isinstance(layout, _PanelLayout) and layout.title_contains(x, y)
 
 
 def histogram_figure(
@@ -167,7 +305,7 @@ def histogram_figure(
     num_qubits: int,
     tokens: Mapping[str, Any],
     *,
-    title: str = "",
+    title: str | Sequence[str] = "",
     mode: str = "counts",
     size: tuple[float, float] = (6.0, 3.6),
     ylabel_counts: str | None = None,  # None＝依目前的語言
@@ -175,9 +313,14 @@ def histogram_figure(
     xlabel: str | None = None,
     value_labels: bool = True,
     slots: Sequence[int] | None = None,  # 每個系列用調色盤的第幾格（沒給＝依順序）
+    compact: bool = False,
 ) -> Figure:
     """直方圖。series：{圖例名稱: 計數}，例如 {"理想": …, "雜訊": …}，並排顯示，長條上標數值
     （繪製時數字擠在一起會自動縮小或不畫；完全不要數值可以用 value_labels=False）。
+
+    compact：放在面板裡用。標題和圖例併成一排、不寫軸名稱，高度留給長條；橫軸的標籤一律水平，
+    放不下就隔幾個標一個，其餘的用 histogram_bar_at 查。匯出或單獨看的圖不要用。
+    title 給好幾段時用「·」串起來，compact 的圖太窄就從前面的開始省略。
 
     計數的鍵是 Qiskit 慣例（最右邊是 q0）；橫軸依介面順序（最左邊是 q0）標示與排列。"""
     series = {name: bitorder.display_counts(c) for name, c in series.items()}
@@ -206,9 +349,11 @@ def histogram_figure(
         ax = fig.subplots()
         top = 0.0
         value_texts = []
+        data: dict[str, list[float]] = {}
         for k, (label, counts) in enumerate(series.items()):
             total = sum(counts.values()) or 1
             values = [counts.get(s, 0) / (total if mode == "prob" else 1) for s in states]
+            data[label] = values
             top = max(top, max(values, default=0.0))
             centers = x + (k - (n_series - 1) / 2) * width
             if dense:
@@ -254,31 +399,35 @@ def histogram_figure(
                             annotation_clip=False,  # 長條頂端一定在圖內，不必每次量字都查一遍
                         )
                     )
-        if value_texts:
-            ax.add_artist(_FitValueLabels(value_texts))
+        fig._qcs_bars = (states, data)  # type: ignore[attr-defined]  # 給 histogram_bar_at
+        fitted = _FitValueLabels(value_texts) if value_texts else None
+        if fitted is not None and not compact:
+            ax.add_artist(fitted)
         ax.tick_params(
             labelfontfamily="monospace", labelsize=8.5, length=0, pad=6
         )  # 座標刻度：等寬字型
-        if dense:
+        if dense or compact:
+            ax.set_xlim(-0.5, max(len(states), 1) - 0.5)
+        if dense and not compact:
             ticks = np.linspace(0, len(states) - 1, 8, dtype=int)
             ax.set_xticks(ticks, [states[i] for i in ticks], rotation=60)
-            ax.set_xlim(-0.5, len(states) - 0.5)
-        else:
+        elif not compact:
             ax.set_xticks(x, states, rotation=0 if len(states) <= 8 else 60)
-        ax.set_ylabel(ylabel_prob if mode == "prob" else ylabel_counts, color=muted, fontsize=9)
-        ax.set_xlabel(xlabel, color=muted, fontsize=9, labelpad=6)
-        ax.set_ylim(0, top * 1.15 if top > 0 else 1)
+        if not compact:
+            ax.set_ylabel(ylabel_prob if mode == "prob" else ylabel_counts, color=muted, fontsize=9)
+            ax.set_xlabel(xlabel, color=muted, fontsize=9, labelpad=6)
+            ax.set_ylim(0, top * 1.15 if top > 0 else 1)
         # 格線：很淡的虛線，只當高度的參考；y 軸的線拿掉，數字自己就夠了
         ax.grid(axis="y", alpha=0.45, linestyle=(0, (2, 4)), linewidth=0.8)
         ax.set_axisbelow(True)
         for side in ("top", "right", "left"):
             ax.spines[side].set_visible(False)
         ax.spines["bottom"].set_color(tokens["color.border"])
-        if title:
+        if title and not compact:
             # 標題靠左、圖例放在圖外的右上角同一列：圖很矮時，圖例在圖裡面會蓋住長條與數字、
             # 還會和置中的標題擠在一起（實測）
             ax.set_title(
-                title, loc="left" if n_series > 1 else "center", pad=10, fontsize=11,
+                _joined(title), loc="left" if n_series > 1 else "center", pad=10, fontsize=11,
                 fontweight="semibold",
             )  # fmt: skip
         if n_series > 1:
@@ -287,14 +436,19 @@ def histogram_figure(
                 loc="lower right",
                 bbox_to_anchor=(1.0, 1.0),
                 ncol=n_series,
-                borderaxespad=0.2,
-                fontsize=9,
+                borderaxespad=0.6 if compact else 0.2,
+                borderpad=0.0 if compact else 0.4,
+                fontsize=PANEL_TEXT if compact else 9,
                 handlelength=0.9,  # 色塊縮成小方塊（原本是一條粗扁的橫棒）
                 handleheight=0.9,
                 handletextpad=0.5,
                 columnspacing=1.4,
             )
-        fig.set_layout_engine("tight")  # 視窗改變大小時，每次繪製都會重新排版
+        # 視窗改變大小時，每次繪製都會重新排版
+        if compact and states:
+            fig.set_layout_engine(_BarLayout(ax, title, muted, states, top or 1.0, fitted))
+        else:
+            fig.set_layout_engine("tight")
     return fig
 
 
@@ -306,13 +460,9 @@ def histogram_dots_figure(
     num_qubits: int,
     tokens: Mapping[str, Any],
     *,
-    title: str = "",
+    title: str | Sequence[str] = "",
     mode: str = "counts",
     size: tuple[float, float] = (6.0, 3.6),
-    value_label: str | None = None,
-    state_label: str | None = None,
-    legend: bool = False,
-    summary: str = "",
     slots: Sequence[int] | None = None,
 ) -> Figure:
     """橫向點狀比較圖：每個測量結果一列，各系列（理想／含雜訊／緩解後）是同一列上的點，
@@ -320,15 +470,11 @@ def histogram_dots_figure(
 
     比雙柱圖更適合回答「雜訊讓哪個結果偏移了多少」：兩組高柱不再像兩堵牆，
     機率很小的結果（01、10）也不會貼在底線上看不見，而且 X 軸從 0 開始，不會誤導。
-    預設 legend=False。互動直方圖在系列超過一組時會傳 legend=True，讓圖內仍有圖例
-    （核取方塊繼續負責開關系列；圖表單獨看也看得懂）。
+    只用在結果面板裡：標題、圖例、欄標題併成一排，欄標題左邊的記號就是圖例，軸名稱不寫，
+    高度都留給每一列。title 給好幾段時用「·」串起來，太窄就從前面的開始省略。
 
     計數的鍵是 Qiskit 慣例（最右邊是 q0）；每一列的標籤依介面順序（最左邊是 q0）。"""
     series = {name: bitorder.display_counts(c) for name, c in series.items()}
-    state_label = state_label or lmsg("core.viz.figures.06")
-    value_label = value_label or (
-        lmsg("core.viz.figures.05") if mode == "prob" else lmsg("core.viz.figures.04")
-    )
     palette = [
         tokens["chart.ideal"],
         tokens["chart.noisy"],
@@ -358,65 +504,84 @@ def histogram_dots_figure(
             if len(ys) > 1 and max(ys) > min(ys):
                 ax.plot([min(ys), max(ys)], [row, row], color=muted, lw=3.6, alpha=0.7,
                         zorder=1, solid_capstyle="round")  # fmt: skip
-        for k, (label, values) in enumerate(zip(series, data, strict=True)):
+        fmt = _fmt_prob if mode == "prob" else (lambda v: f"{round(v):,}")
+        # 右側的欄：理想／含雜訊（各系列一欄）、變化（兩組時）。數字靠右對齊
+        columns = [
+            (label, palette[_slot(slots, k)], "osD^"[_slot(slots, k)], [fmt(v) for v in values])
+            for k, (label, values) in enumerate(zip(series, data, strict=True))
+        ]
+        for (label, color, marker, _cells), values in zip(columns, data, strict=True):
             # 點形也依系列身分固定（圓／方／菱）：顏色接近或色盲時仍分得出
             ax.scatter(
-                values, rows, s=90, color=palette[_slot(slots, k)], edgecolors=tokens["color.card"],
-                linewidths=1.6, zorder=3, label=label, marker="osD^"[_slot(slots, k)],
+                values, rows, s=DOT_SIZE, color=color, edgecolors=tokens["color.card"],
+                linewidths=1.6, zorder=3, label=label, marker=marker,
             )  # fmt: skip
-        fmt = _fmt_prob if mode == "prob" else (lambda v: f"{round(v):,}")
-        # 右側三欄：理想／含雜訊（各系列一欄）、變化（兩組時）。欄標題寫在最上面一列的上方，
-        # 數字靠右對齊，不必對照圖例就知道哪一欄是什麼
-        col_pt = 8.0 + 6.2 * max(len(fmt(top)), 5)  # 一欄的寬度（點）：最長的數字加空隙
-        offsets = [10 + col_pt * (k + 1) for k in range(len(data))]
         if len(data) == 2:
-            offsets.append(offsets[-1] + col_pt * 0.95)
-        names = [*series, lmsg("core.viz.figures.08")] if len(data) == 2 else list(series)
-        colors = [palette[_slot(slots, k)] for k in range(len(data))] + [muted]
-        for off, name, color in zip(offsets, names, colors, strict=False):
-            ax.annotate(
-                name, (1.0, -0.5), xycoords=ax.get_yaxis_transform(), xytext=(off, 6),
-                textcoords="offset points", ha="right", va="bottom", fontsize=8.5,
-                color=color, fontweight="semibold", annotation_clip=False,
-            )  # fmt: skip
-        for row in rows:
-            ys = [v[row] for v in data]
-            cells = [fmt(v) for v in ys]
-            if len(ys) == 2:
-                delta = ys[1] - ys[0]
-                sign = "+" if delta > 0 else "−" if delta < 0 else "±"
-                cells.append(f"{sign}{fmt(abs(delta))}")
-            for off, cell in zip(offsets, cells, strict=False):
-                ax.annotate(
-                    cell, (1.0, row), xycoords=ax.get_yaxis_transform(), xytext=(off, 0),
-                    textcoords="offset points", ha="right", va="center", fontsize=8.5,
-                    family="monospace", color=tokens["color.text"], annotation_clip=False,
-                )  # fmt: skip
+            changes = [b - a for a, b in zip(*data, strict=True)]
+            signs = ["+" if d > 0 else "−" if d < 0 else "±" for d in changes]
+            cells = [f"{sign}{fmt(abs(d))}" for sign, d in zip(signs, changes, strict=True)]
+            columns.append((lmsg("core.viz.figures.08"), muted, "", cells))
+        right = 2.0
+        for label, color, marker, cells in columns:
+            name = 10.0 + _text_width_pt(label, PANEL_TEXT, 600) + (9.0 if marker else 0.0)
+            right += max(name, 8.0 + 6.2 * max(5, *map(len, cells)))
+            # 系列的名稱用一般文字色：系列色的字在底色上對比不到 3.5，有記號就認得出來
+            ink = tokens["color.text"]
+            _column(ax, right, label, ink if marker else color, (marker, color), cells, ink)
         ax.set_yticks(rows, states)
-        ax.invert_yaxis()
         ax.set_ylim(len(states) - 0.5, -0.5)
         ax.set_xlim(-top * 0.035, top * 1.04)  # 左邊留出半個圓點，0 的點才不會被切掉
         ax.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(4))  # 格線只留 3～4 條
         ax.tick_params(labelfontfamily="monospace", labelsize=8.5, length=0, pad=6)
         ax.tick_params(axis="y", labelcolor=tokens["color.text"])
-        ax.set_xlabel(value_label, color=muted, fontsize=9, labelpad=6)
-        ax.set_ylabel(state_label, color=muted, fontsize=9)
         ax.grid(axis="x", alpha=0.16, linestyle=(0, (2, 4)), linewidth=0.7)
         ax.set_axisbelow(True)
         for side in ("top", "right", "left", "bottom"):
             ax.spines[side].set_visible(False)
-        with_legend = legend and len(series) > 1
-        # 有圖例時標題抬高一格：圖例放在標題下方、靠左，不和右邊的欄標題（理想／含雜訊／變化）擠在同一列
-        title_pad = 38 if with_legend else 22
-        if title:
-            ax.set_title(title, loc="left", pad=title_pad, fontsize=11, fontweight="semibold")
-        if summary:  # 小型摘要（例如總變差距離）：標題同一列的右側
-            ax.set_title(summary, loc="right", pad=title_pad, fontsize=9, color=muted)
-        if with_legend:
-            ax.legend(frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.0),
-                      ncol=len(series), borderaxespad=0.2, fontsize=9)  # fmt: skip
-        fig.set_layout_engine("tight")
+        fig.set_layout_engine(_DotLayout(ax, title, muted))
     return fig
+
+
+def _column(
+    ax, right: float, label: str, label_color: str, key: tuple[str, str], cells: Sequence[str],
+    ink: str,
+) -> None:  # fmt: skip
+    """點狀圖右側的一欄數字，右緣在繪圖區右邊 right 點。
+    欄標題左邊畫上同樣的點（key：點形與顏色；點形是空字串就不畫），就是圖例。"""
+    marker, color = key
+    place = {
+        "xycoords": ax.get_yaxis_transform(),
+        "textcoords": "offset points",
+        "ha": "right",
+        "fontsize": PANEL_TEXT,
+        "annotation_clip": False,
+    }
+    name = ax.annotate(
+        label, (1.0, -0.5), xytext=(right, HEADING_GAP), va="baseline", color=label_color,
+        fontweight="semibold", **place,
+    )  # fmt: skip
+    for row, cell in enumerate(cells):
+        ax.annotate(
+            cell,
+            (1.0, row),
+            xytext=(right, 0),
+            va="center_baseline",
+            family="monospace",
+            color=ink,
+            **place,
+        )
+    if not marker:
+        return
+    box = DrawingArea(6, 6)
+    box.add_artist(
+        Line2D([3], [3], marker=marker, markersize=5.6, color=color, markeredgewidth=0, ls="none")
+    )
+    ax.add_artist(
+        AnnotationBbox(
+            box, (0, 0.5), xycoords=name, xybox=(-3, 0), boxcoords="offset points",
+            box_alignment=(1, 0.5), frameon=False, pad=0,
+        )
+    )  # fmt: skip
 
 
 def phase_base(tokens: Mapping[str, Any]) -> str:

@@ -1,4 +1,5 @@
 """結果狀態列：顯示在結果圖表「上方」，告訴使用者眼前的圖表是不是對得上目前的電路與設定。
+自己占一排，或和圖表的控制項排在同一排（inline）。
 
 三種狀態（狀態判斷在 AppContext.result_state()，依「電路＋模擬設定」的雜湊，不依修改次數）：
 - 有效：綠色勾勾；
@@ -8,8 +9,15 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import QGraphicsOpacityEffect, QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtCore import QEvent, QObject, QSize, Qt
+from PySide6.QtWidgets import (
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QWidget,
+)
 
 from qcs.app.context import AppContext
 from qcs.gui.metrics import space
@@ -74,7 +82,7 @@ def set_stale_opacity(
 
 
 class StaleBadge(QLabel):
-    """過期的圖表右上角的小標籤（「上次執行結果」）：圖本身被壓淡之後，標籤留在圖「裡面」，
+    """過期的圖表右下角的小標籤（「上次執行結果」）：圖本身被壓淡之後，標籤留在圖「裡面」，
     使用者看圖的時候就知道這不是目前電路的結果，不必只靠上方的狀態列。
 
     它是圖表區「旁邊」的子元件（不是圖表區的子元件），所以不會跟著被壓淡；用事件過濾器跟著圖表區的位置。"""
@@ -97,8 +105,8 @@ class StaleBadge(QLabel):
     def _place(self) -> None:
         self.adjustSize()
         geo = self._target.geometry()
-        # 右下角：右上角是標題旁的摘要（總變差距離），不能蓋住
-        self.move(geo.right() - self.width() - 8, geo.bottom() - self.height() - 6)
+        # 貼著右下角：右上角是圖例。再往上移就會壓到橫軸的標籤，那下面只有約 15 像素的空白
+        self.move(geo.right() - self.width() - 8, geo.bottom() - self.height())
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         moved = event.type() in (QEvent.Type.Resize, QEvent.Type.Move)
@@ -108,10 +116,16 @@ class StaleBadge(QLabel):
 
 
 class ResultStatusBar(QWidget):
-    def __init__(self, ctx: AppContext) -> None:
+    """inline：和控制項同一排，靠右。整句放不下就換成短的，再放不下只留記號與「重新執行」，
+    完整的文字收進提示。占的寬度不隨狀態變，按執行、改電路時旁邊的控制項和圖都不會動。"""
+
+    RERUN_MARK = "↻"  # 連「重新執行」四個字都放不下時用
+
+    def __init__(self, ctx: AppContext, *, inline: bool = False) -> None:
         super().__init__()
         self.setObjectName("ResultStatusBar")
         self.ctx = ctx
+        self.inline = inline
         self.state = "none"
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -124,7 +138,7 @@ class ResultStatusBar(QWidget):
         self.spinner.hide()
         self.text = QLabel("")
         self.text.setObjectName("ResultStatusText")
-        self.text.setWordWrap(True)
+        self.text.setWordWrap(not inline)
         self.rerun = QPushButton(ctx.tr("results.state.rerun"))
         self.rerun.setObjectName("ResultRerunButton")
         self.rerun.clicked.connect(lambda: ctx.run_command("sim.run"))
@@ -132,6 +146,10 @@ class ResultStatusBar(QWidget):
         row.addWidget(self.spinner)
         row.addWidget(self.text, 1)
         row.addWidget(self.rerun)
+        if inline:
+            policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            policy.setRetainSizeWhenHidden(True)  # 還沒有結果時也占著位置，控制項才會靠左
+            self.setSizePolicy(policy)
         # 取樣完成也會通知 run_state_changed。只切換顯示的量子態不會改變取樣狀態。
         ctx.results.run_state_changed.connect(self.update_state)
         ctx.document.changed.connect(lambda _r: self.update_state())
@@ -152,14 +170,82 @@ class ResultStatusBar(QWidget):
             return
         if self.parentWidget() is not None:  # 還沒放進版面就 show 會變成獨立視窗
             self.show()
-        self.text.setText(tr(f"results.state.{self.state}"))
         self.rerun.setVisible(self.state == "stale")
+        if self.inline:
+            self._fit()
+        else:
+            self.text.setText(tr(f"results.state.{self.state}"))
         if running:
             return
         self.icon.setText("✓" if self.state == "valid" else "⚠")
         self.icon.setProperty("qcsRole", "success" if self.state == "valid" else "warning")
         self.icon.style().unpolish(self.icon)
         self.icon.style().polish(self.icon)
+
+    # ── 和控制項同一排 ──
+    def _button_width(self, label: str) -> int:
+        """按鈕寫這幾個字時多寬。量法要和 QPushButton 自己的一樣，才不會隨目前的字差一兩個像素。"""
+
+        def text(words: str) -> int:
+            return self.rerun.fontMetrics().size(Qt.TextFlag.TextShowMnemonic, words).width()
+
+        return self.rerun.sizeHint().width() + text(label) - text(self.rerun.text())
+
+    def _wording(self, state: str, room: int) -> tuple[str, str, int]:
+        """room 像素裡放得下的寫法：（文字, 按鈕, 需要的寬度）。"""
+        tr, gap = self.ctx.tr, self.layout().spacing()
+        rerun = tr("results.state.rerun")
+        choices = [(tr(f"results.state.{state}.short"), rerun), ("", rerun), ("", self.RERUN_MARK)]
+        if state != "running":  # 執行只有一瞬間，整句又比「有效」長：一律用短的
+            choices.insert(0, (tr(f"results.state.{state}"), rerun))
+        for words, button in choices:
+            width = self.icon.width() + gap + self.text.fontMetrics().horizontalAdvance(words) + 2
+            if state == "stale":
+                width += gap + self._button_width(button)
+            if width <= room:
+                break
+        return words, button, width
+
+    def _fit(self) -> None:
+        if self.state == "none":
+            return
+        room = self.width()
+        fitted = {state: self._wording(state, room) for state in ("valid", "running", "stale")}
+        words, button, width = fitted[self.state]
+        sentence = self.ctx.tr(f"results.state.{self.state}")
+        self.text.setText(words)
+        self.rerun.setText(button)
+        self.setToolTip("" if words == sentence else sentence)
+        self.rerun.setToolTip(
+            "" if button != self.RERUN_MARK else self.ctx.tr("results.state.rerun")
+        )
+        # 從同一個位置開始寫，記號才不會跟著狀態左右跳。只有「過期」的整句長很多，往左多占一些
+        if fitted["stale"][0] == self.ctx.tr("results.state.stale"):
+            del fitted["stale"]
+        widest = max(width, *(needed for *_, needed in fitted.values()))
+        self.layout().setContentsMargins(max(room - widest, 0), 0, 0, 0)
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        if self.inline:
+            hint.setWidth(
+                self.icon.width() + 2 * self.layout().spacing() + 2
+                + self._button_width(self.RERUN_MARK)
+            )  # fmt: skip
+        return hint
+
+    def sizeHint(self) -> QSize:
+        return self.minimumSizeHint() if self.inline else super().sizeHint()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.inline:
+            self._fit()
+
+    def event(self, event: QEvent) -> bool:
+        if self.inline and event.type() == QEvent.Type.LayoutRequest:
+            self._fit()  # 換了字級或主題，字的寬度變了
+        return super().event(event)
 
 
 def status_row(status: QWidget, banner: QWidget) -> QHBoxLayout:

@@ -65,9 +65,9 @@ def test_first_result_makes_room_for_the_histogram_after_the_window_was_resized(
 def test_dragging_the_divider_still_counts_as_the_users_choice(gui, qtbot) -> None:
     docking = gui.window.docking
     splitter, _index = docking._center_splitter()
-    assert docking._auto_ratio is not None
+    assert docking.ratio_is_automatic()
     splitter.splitterMoved.emit(200, 1)  # 使用者拖了分隔線
-    assert docking._auto_ratio is None
+    assert not docking.ratio_is_automatic()
     apply_bell_noise_preset(gui.ctx)
     before = docking.canvas_ratio()
     run_and_wait(gui, qtbot)

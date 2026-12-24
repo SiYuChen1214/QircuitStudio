@@ -44,11 +44,11 @@ def test_results_area_grows_once_on_first_result_but_respects_manual_resize(gui,
     docking = gui.window.docking
     start = docking.canvas_ratio()
     assert start > 0.7  # 還沒有結果：結果區小一點
-    assert docking.expand_results_once()
+    assert docking.expand_results()
     assert docking.canvas_ratio() == pytest.approx(docking.RESULT_RATIO, abs=0.04)
     # 使用者手動調過（或選了預設）之後，不再自動改
     docking.set_canvas_ratio(0.9)  # 非 auto：視為使用者的選擇
-    assert not docking.expand_results_once()
+    assert not docking.expand_results()
     assert docking.canvas_ratio() == pytest.approx(0.9, abs=0.04)
 
 
@@ -82,6 +82,90 @@ def test_maximize_works_after_the_size_was_changed_another_way(gui, qapp, change
     gui.ctx.run_command("view.toggle_canvas_max")  # 再按一次才是還原，回到剛剛的大小
     qapp.processEvents()
     assert docking.canvas_ratio() == pytest.approx(middle, abs=0.04)
+
+
+def test_results_first_is_one_press_away_and_another_press_goes_back(gui, qapp) -> None:
+    """直方圖右上角的放大鈕：切到「結果優先」，再按一次回到原本的比例。"""
+    _show(gui, qapp)
+    docking = gui.window.docking
+    docking.set_canvas_ratio(0.6)
+    assert docking.results_zoomed("results.histogram") is False
+    assert gui.ctx.run_command("view.toggle_results_max")
+    qapp.processEvents()
+    assert docking.canvas_ratio() == pytest.approx(docking.CANVAS_RATIOS["results"], abs=0.04)
+    assert docking.results_zoomed("results.histogram") is True
+    gui.ctx.run_command("view.toggle_results_max")
+    qapp.processEvents()
+    assert docking.canvas_ratio() == pytest.approx(0.6, abs=0.04)
+    assert docking.results_zoomed("results.histogram") is False
+
+
+@pytest.mark.parametrize("change", ["preset", "drag", "workspace"])
+def test_results_first_works_after_the_size_was_changed_another_way(gui, qapp, change) -> None:
+    _show(gui, qapp)
+    docking = gui.window.docking
+    docking.set_canvas_ratio(0.75)
+    gui.ctx.run_command("view.toggle_results_max")
+    qapp.processEvents()
+    if change == "preset":
+        gui.ctx.run_command("view.layout_balanced")
+    elif change == "drag":
+        splitter, _ = docking._center_splitter()
+        total = sum(splitter.sizes())
+        _drag(splitter, [total // 2, total - total // 2])
+    else:
+        gui.window.workspaces.switch("builtin.analysis")
+    qapp.processEvents()
+    middle = docking.canvas_ratio()
+    assert 0.35 < middle < 0.6 and docking.results_zoomed("results.histogram") is False
+    gui.ctx.run_command("view.toggle_results_max")
+    qapp.processEvents()
+    assert docking.canvas_ratio() < 0.33
+    gui.ctx.run_command("view.toggle_results_max")
+    qapp.processEvents()
+    assert docking.canvas_ratio() == pytest.approx(middle, abs=0.04)
+
+
+def test_a_layout_that_starts_with_results_first_can_be_undone(gui, qapp) -> None:
+    """自己選了「結果優先」或上次就停在這裡：沒有「原本的比例」，按了回到平均分配。"""
+    _show(gui, qapp)
+    docking = gui.window.docking
+    gui.ctx.run_command("view.layout_results")
+    qapp.processEvents()
+    assert docking.results_zoomed("results.histogram") is True
+    gui.ctx.run_command("view.toggle_results_max")
+    qapp.processEvents()
+    assert docking.canvas_ratio() == pytest.approx(docking.CANVAS_RATIOS["balanced"], abs=0.04)
+
+
+def test_results_first_counts_as_reached_when_the_canvas_cannot_shrink_further(gui, qapp) -> None:
+    """視窗矮、量子位元多：畫布有最小高度，到不了 0.28。再按一次一樣要能回去。"""
+    from qcs.app.edits import AddQubit
+
+    for _ in range(6):
+        gui.ctx.document.execute(AddQubit())
+    gui.window.resize(1280, 720)
+    gui.window.show()
+    qapp.processEvents()
+    docking = gui.window.docking
+    docking.set_canvas_ratio(0.6)
+    before = docking.canvas_ratio()
+    gui.ctx.run_command("view.toggle_results_max")
+    qapp.processEvents()
+    assert docking.results_zoomed("results.histogram") is True
+    gui.ctx.run_command("view.toggle_results_max")
+    qapp.processEvents()
+    assert docking.canvas_ratio() == pytest.approx(before, abs=0.02)
+
+
+def test_results_zoom_only_applies_to_panels_under_the_canvas(gui, qapp) -> None:
+    _show(gui, qapp)
+    docking = gui.window.docking
+    assert docking.results_zoomed("results.numbers") is False  # 同一格的其他分頁也算
+    assert docking.results_zoomed("code.view") is None
+    docking.docks["results.histogram"].setFloating()
+    qapp.processEvents()
+    assert docking.results_zoomed("results.histogram") is None
 
 
 @pytest.mark.parametrize("change", ["drag", "workspace"])

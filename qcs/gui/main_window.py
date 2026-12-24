@@ -534,7 +534,7 @@ class MainWindow(QMainWindow):
             self.notify_status(r.message_key)
         if not r.running and r.result is not None and not self._results_seen:
             self._results_seen = True
-            self.docking.expand_results_once()  # 第一次有結果：把結果區拉大
+            self.docking.expand_results()  # 第一次有結果：把結果區拉大
         self.actions.refresh_enabled()
 
     def notify_status(self, key: str, **params: Any) -> None:
@@ -561,6 +561,8 @@ class MainWindow(QMainWindow):
             self.docking.CANVAS_RATIOS[key], animate=True
         )
         s["toggle_canvas_max"] = self.docking.toggle_canvas_maximized
+        s["toggle_results_max"] = self.docking.toggle_results_zoom
+        s["results_zoomed"] = self.docking.results_zoomed
         s["toggle_code_max"] = lambda: self.docking.toggle_panel_maximized("code.view")
         s["open_data_folder"] = self.open_data_folder
         s["about"] = self.show_about

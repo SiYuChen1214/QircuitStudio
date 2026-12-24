@@ -99,6 +99,7 @@ BUILTINS: tuple[BuiltinWorkspace, ...] = (
         "builtin.report",
         "workspace.builtin.report",
         ("circuit.canvas", "results.histogram", "results.statevector"),
+        canvas_ratio=0.40,  # 主角是結果圖：原本只分到兩成，1280×720 時整張圖都在畫面外
         overrides={"appearance.theme": "paper"},  # 報告截圖用紙本主題：白底、黑字、無半透明
         keep_plugin_panels=False,
     ),
@@ -124,7 +125,7 @@ BUILTINS: tuple[BuiltinWorkspace, ...] = (
             "results.histogram",
             "results.bloch",
         ),
-        canvas_ratio=0.40,  # 切換時可能已跑過模擬，不會再觸發第一次結果的自動展開
+        canvas_ratio=0.40,  # 入門者先看結果，還沒執行就給結果區六成
     ),
 )
 

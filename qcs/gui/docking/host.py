@@ -1256,6 +1256,7 @@ class DockingHost:
         self._grips: list = []
         # 放大之前的大小，「還原」用。之後又用別的方式改了大小就作廢（見 _forget_maximized）
         self._ratio_before_max: float | None = None
+        self._ratio_before_zoom: float | None = None  # 結果區放大之前的比例
         self._saved_sizes: dict[str, list[int]] = {}
         self._watched_splitters: set[int] = set()
         self._dbl_filter = DoubleClickFilter(self.toggle_canvas_maximized)
@@ -1512,7 +1513,7 @@ class DockingHost:
         sizes(
             "circuit.canvas", [0.78, 0.22], height
         )  # 中央：畫布 / 下方結果（還沒有結果時，結果區小一點）
-        self._auto_ratio = 0.78
+        self._ratio_is_auto = True
         self.set_canvas_ratio(0.78, auto=True)  # 用實際高度再校正一次，之後才量得準
         sizes("code.view", [0.42, 0.58], height)  # 右邊：程式碼 / 實驗設定（設定卡片較高）
 
@@ -1542,10 +1543,13 @@ class DockingHost:
         dock = self.docks.get(panel_id)
         if dock is None:
             return False
+        had_results = self._results_shown()
         dock.toggleView(True)
         area = _area_of(dock)
         if area is not None:
             area.setCurrentDockWidget(dock)
+        if not had_results:
+            self.expand_results()  # 結果區剛打開只有兩成高，圖會被壓成一條
         return True
 
     def hide_panel(self, panel_id: str) -> None:
@@ -1662,9 +1666,7 @@ class DockingHost:
     }  # 畫布占中央欄高度的比例
     MAXIMIZED_RATIO = 0.94
     RESULT_RATIO = 0.48  # 第一次有結果時，畫布占的比例（結果圖要有足夠的高度才讀得清楚）
-    _auto_ratio: float | None = (
-        None  # 程式自己設的比例；使用者手動拖過、或選了預設，就是 None 或不同
-    )
+    _ratio_is_auto = False  # 目前的上下比例是程式設的；使用者拖過、或選了預設比例就不是
 
     def _center_splitter(self):
         """電路畫布和結果面板所在的上下分割器，以及畫布區域在其中的位置。"""
@@ -1698,49 +1700,71 @@ class DockingHost:
         """親手調過大小就不再是「放大中」（和作業系統的視窗一樣）。中央和右欄各管各的。"""
         center, _index = self._center_splitter()
         if center is not None and _cpp_id(center) == key:
-            self._auto_ratio = self._ratio_before_max = None
+            self._ratio_is_auto = False
+            self._ratio_before_max = self._ratio_before_zoom = None
         else:
             self._saved_sizes.clear()
 
     def _forget_maximized(self) -> None:
         """換了版面：放大之前的大小是上一個版面的，下一次按「最大化」要放大，不是跳回那個大小。"""
-        self._ratio_before_max = None
+        self._ratio_before_max = self._ratio_before_zoom = None
         self._saved_sizes.clear()
 
-    def _results_needed_height(self, splitter, index: int) -> int:
-        """結果區要多高，目前顯示的結果面板才不用捲動（面板本身的最小高度＋分頁列等外框）。"""
+    def _results_heights(self, splitter, index: int) -> tuple[int, int]:
+        """目前顯示的結果面板需要的高度（含分頁列等外框）：（無論如何都要有的, 有空間時想要的）。
+
+        面板可以用 wanted_heights() 自己說；沒有的話，想要的是最小高度（不用捲動），沒有硬性的下限。"""
         other = splitter.widget(1 - index)
         current = getattr(other, "currentDockWidget", lambda: None)()
         content = current.widget() if current is not None else None
         if content is None or current.height() <= 0:
-            return 0
-        need = max(content.minimumHeight(), content.minimumSizeHint().height())
+            return 0, 0
         # QtAds 把面板包在捲動區裡，四周還有留白：外框＝停靠元件高度 − 捲動區可見高度。
         # 面板比可見範圍高時不能用面板本身的高度量（那樣外框會算成 0，結果區少 24 px）
         shown = content.parentWidget()
         inner = current.height() - (shown.height() if shown is not None else content.height())
-        return need + max(other.height() - current.height(), 0) + max(inner, 0)
+        frame = max(other.height() - current.height(), 0) + max(inner, 0)
+        ask = getattr(content, "wanted_heights", None)
+        if callable(ask):
+            least, wanted = ask()
+            return least + frame, wanted + frame
+        return 0, max(content.minimumHeight(), content.minimumSizeHint().height()) + frame
 
-    def expand_results_once(self) -> bool:
-        """第一次有結果時把結果區拉大。使用者親手拖過分隔線（或選了預設比例）就不動，手動優先。
+    def _results_shown(self) -> bool:
+        splitter, index = self._center_splitter()
+        return (
+            splitter is not None
+            and splitter.count() == 2
+            and not splitter.widget(1 - index).isHidden()
+        )
+
+    def ratio_is_automatic(self) -> bool:
+        """目前的上下比例是程式設的（不是使用者拖過或選過的）：之後還可以自動調整。"""
+        return self._ratio_is_auto
+
+    def expand_results(self) -> bool:
+        """有結果了：把結果區拉大。使用者親手拖過分隔線（或選了預設比例）就不動，手動優先。
+        只會拉大，不會縮小；已經夠大、或目前沒有顯示結果就回傳 False。
 
         視窗矮的時候（例如 1280×720），RESULT_RATIO 給結果的高度不夠直方圖用，就再讓畫布讓出來，
-        但畫布不會小於它自己的最小高度（每條量子線都要看得到）。"""
-        splitter, index = self._center_splitter()
-        if self._auto_ratio is None or splitter is None or splitter.count() != 2:
+        但先保住畫布的最小高度（每條量子線都要看得到）。量子位元多到兩邊放不下時，圖要整張看得到，
+        畫布可以捲動。"""
+        if not self.ratio_is_automatic() or not self._results_shown():
             return False
+        splitter, index = self._center_splitter()
+        splitter.refresh()  # 結果區可能剛打開，還沒有排到高度
         total = sum(splitter.sizes())
         if total <= 0:
             return False
-        fraction = self.RESULT_RATIO
-        need = self._results_needed_height(splitter, index)
+        least, wanted = self._results_heights(splitter, index)
         canvas_min = splitter.widget(index).minimumSizeHint().height()
         dock = self.docks.get(CENTER_PANEL_ID)
         if dock is not None and dock.widget() is not None:
             canvas_min = max(canvas_min, dock.widget().minimumSizeHint().height())
-        if need and total - int(total * fraction) < need:
-            fraction = max(total - need, canvas_min) / total
-        return self.set_canvas_ratio(min(fraction, self.RESULT_RATIO), auto=True)
+        canvas = min(int(total * self.RESULT_RATIO), max(total - wanted, canvas_min), total - least)
+        if splitter.sizes()[index] <= canvas:
+            return False
+        return self.set_canvas_ratio(canvas / total, auto=True)
 
     def glide_sizes(self, splitter, sizes: list[int], animate: bool = False) -> None:
         """把分割器的各區塊設成 sizes；animate=True 用彈簧滑過去（動態不是「開」就直接設定）。"""
@@ -1773,12 +1797,12 @@ class DockingHost:
         total = sum(splitter.sizes())
         if total <= 0:
             return False
-        self._ratio_before_max = None
+        self._ratio_before_max = self._ratio_before_zoom = None
         self._watch_drag(splitter)
         top = round(total * min(max(fraction, 0.1), 0.95))
         sizes = [total - top, top] if index == 1 else [top, total - top]
         self.glide_sizes(splitter, sizes, animate)
-        self._auto_ratio = fraction if auto else None
+        self._ratio_is_auto = auto
         return True
 
     def canvas_ratio(self) -> float | None:
@@ -1884,6 +1908,41 @@ class DockingHost:
             return
         self.set_canvas_ratio(self.MAXIMIZED_RATIO, animate=True)
         self._ratio_before_max = current  # 要在設定之後：設定比例會讓舊的記錄作廢
+
+    def _results_come_first(self, splitter, index: int) -> bool:
+        """結果區已經是「結果優先」的大小，或畫布已經縮到最小（視窗矮、量子位元多時到不了）。"""
+        total = sum(splitter.sizes())
+        smallest = splitter.widget(index).minimumSizeHint().height() / max(total, 1)
+        first = max(self.CANVAS_RATIOS["results"], smallest)
+        return splitter.sizes()[index] / max(total, 1) <= first + 0.01
+
+    def results_zoomed(self, panel_id: str) -> bool | None:
+        """結果區是不是已經放大了。這個面板不在畫布下方那一格（拖到別處、變成獨立視窗）時是 None：
+        畫布和結果的比例和它無關。"""
+        splitter, index = self._center_splitter()
+        area = _area_of(self.docks.get(panel_id))
+        if splitter is None or splitter.count() != 2 or area is None:
+            return None
+        below = splitter.widget(1 - index)
+        if _cpp_id(below) != _cpp_id(area) and not below.isAncestorOf(area):
+            return None
+        return self._ratio_before_zoom is not None or self._results_come_first(splitter, index)
+
+    def toggle_results_zoom(self) -> None:
+        """結果區放大到「結果優先」／還原（直方圖右上角的按鈕，或用命令）。
+        和畫布最大化不同，它是三種版面比例之一：工作區會記住，不算暫時的。"""
+        splitter, index = self._center_splitter()
+        if splitter is None or splitter.count() != 2:
+            return
+        back = self._ratio_before_zoom
+        if back is None and self._results_come_first(splitter, index):
+            back = self.CANVAS_RATIOS["balanced"]  # 自己選的，或上次就停在這裡：按了要有反應
+        if back is not None:
+            self.set_canvas_ratio(back, animate=True)
+            return
+        current = self.canvas_ratio()
+        self.set_canvas_ratio(self.CANVAS_RATIOS["results"], animate=True)
+        self._ratio_before_zoom = current  # 要在設定之後：設定比例會讓舊的記錄作廢
 
     def refresh_toolbar_outline(self) -> None:
         """功能區換了分頁：外框的凸起跟著移（FolderOutline 只認得 QtAds 自己的分頁切換）。"""
@@ -2106,6 +2165,7 @@ class DockingHost:
             "geometry": base64.b64encode(bytes(self.window.saveGeometry())).decode("ascii"),
             "open_panels": self.open_panel_ids(),
             "all_panels": sorted(self.docks),  # 還原時用來偵測「程式多了或少了面板」
+            "canvas_ratio_auto": self.ratio_is_automatic(),
         }
 
     def _restore_in_place(self, state: QByteArray) -> bool:
@@ -2144,7 +2204,6 @@ class DockingHost:
                 splitter.setSizes(list(sizes))
             if layout.focused in layout.selected:
                 self.manager.setDockWidgetFocused(self.docks[layout.focused])
-            self._auto_ratio = None
             return True
         except (AttributeError, RuntimeError, TypeError):
             return False  # 區域被重建或綁定不支援，交給 QtAds 原本的完整流程
@@ -2173,6 +2232,9 @@ class DockingHost:
                 self.window.restoreGeometry(QByteArray(base64.b64decode(geometry)))
             self.restore_panel_states(data.get("panel_states", {}))
             self.tidy_title_bars()
+            if ok:
+                # 舊版沒有記是誰設的：上次關閉時的版面當作程式設的，自己另存的工作區當作使用者要的
+                self._ratio_is_auto = bool(data.get("canvas_ratio_auto", restore_window_geometry))
             # last.json 常只改了欄寬或開著的頁籤；結構相同就不用在第一次切換重建全部面板。
             self._pristine = (
                 ok

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from matplotlib.artist import Artist
+from matplotlib.backend_bases import MouseEvent
 from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
@@ -15,7 +17,7 @@ from matplotlib.font_manager import FontProperties, fontManager, get_font
 from mpl_toolkits.mplot3d import proj3d
 from mpl_toolkits.mplot3d.axes3d import _Quaternion
 from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QGuiApplication, QImage, QPainter, QResizeEvent
+from PySide6.QtGui import QCursor, QGuiApplication, QImage, QPainter, QResizeEvent
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
 from qcs.app.spring import Spring1D
@@ -28,6 +30,7 @@ from qcs.core.viz import (
 )
 from qcs.gui.metrics import space
 from qcs.gui.motion import Ticker, _transition_active, gliding, workspace_layout_pending
+from qcs.gui.widgets.rounded_tip import hide_tip, show_tip
 
 MIN_DEG_PER_PX, MAX_DEG_PER_PX = 0.15, 1.5  # 球很小或很大時，每像素轉的角度不要太極端
 
@@ -339,6 +342,23 @@ class FigureView(QWidget):
 
             self.canvas.mpl_connect("resize_event", on_resize)
         self.canvas.draw_idle()
+
+    def set_tips(
+        self, tip_for: Callable[[MouseEvent], tuple[str, str] | None], tokens: Mapping[str, Any]
+    ) -> None:
+        """滑鼠指著圖上的東西時顯示 tip_for(event) 給的（標題, 內文），給 None 就收起來。
+
+        換了圖要再設一次。"""
+
+        def follow(event) -> None:
+            tip = tip_for(event)
+            if tip is None:
+                hide_tip()
+            else:
+                show_tip(tip[1], QCursor.pos(), tokens, title=tip[0])
+
+        self.canvas.mpl_connect("motion_notify_event", follow)
+        self.canvas.mpl_connect("figure_leave_event", lambda _event: hide_tip())
 
     # ── 3D 球的視角：多顆球同步、重設 ──────────────────────
     DEFAULT_VIEW = BLOCH_DEFAULT_VIEW  # （仰角, 方位角）

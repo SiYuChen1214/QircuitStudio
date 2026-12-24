@@ -148,7 +148,10 @@ class WorkspaceManager:
 
         不存整個 QtAds 版面（restoreState 要 0.8 秒，切換工作區會變慢）；面板開哪些是工作區本身決定的，
         使用者調的是比例與分頁，這些才需要記。"""
-        entry: dict[str, Any] = {"canvas_ratio": self.docking.canvas_ratio()}
+        entry: dict[str, Any] = {
+            "canvas_ratio": self.docking.canvas_ratio(),
+            "canvas_ratio_auto": self.docking.ratio_is_automatic(),
+        }
         columns = self.docking._find_column_splitter(self.docking.manager.rootSplitter())
         if columns is not None:
             sizes = [int(v) for v in columns.sizes()]
@@ -226,14 +229,15 @@ class WorkspaceManager:
         except OSError:
             log.warning("清不掉工作區的記憶檔", exc_info=True)
 
-    def _apply_remembered(self, entry: dict[str, Any]) -> None:
-        """切過去之後，把記下的比例、分頁、步進位置放回去。每一項都獨立：壞掉的資料略過那一項。"""
+    def _apply_remembered(self, entry: dict[str, Any], default_ratio: float | None) -> None:
+        """切過去之後，把記下的比例、分頁、步進位置放回去。每一項都獨立：壞掉的資料略過那一項。
+        default_ratio：這個工作區預設的比例；舊版沒有記比例是誰設的，不會比預設給結果更少。"""
         docking = self.docking
         ratio = entry.get("canvas_ratio")
         if isinstance(ratio, float) and 0.1 < ratio < 0.95:
-            docking.set_canvas_ratio(
-                ratio
-            )  # 使用者的比例，不是程式自己設的（之後第一次有結果不會再改它）
+            if "canvas_ratio_auto" not in entry and default_ratio is not None:
+                ratio = min(ratio, default_ratio)
+            docking.set_canvas_ratio(ratio, auto=entry.get("canvas_ratio_auto") is not False)
         fractions = entry.get("columns")
         columns = docking._find_column_splitter(docking.manager.rootSplitter())
         if (
@@ -280,7 +284,7 @@ class WorkspaceManager:
                     self._panels_for(workspace), results_tab=tab if isinstance(tab, str) else None
                 )
                 if recalled is not None:
-                    self._apply_remembered(recalled)
+                    self._apply_remembered(recalled, workspace.canvas_ratio)
                 elif workspace.canvas_ratio is not None:
                     self.docking.set_canvas_ratio(workspace.canvas_ratio, auto=True)
             else:
@@ -291,6 +295,8 @@ class WorkspaceManager:
                 if not restored:
                     self.docking.reset_layout()
             self._apply_overrides(workspace.overrides)
+            if self.ctx.results.result is not None:
+                self.docking.expand_results()  # 結果可能是在沒有結果區的工作區跑出來的
         finally:
             self.window.setUpdatesEnabled(was_enabled)
         if not restored:
