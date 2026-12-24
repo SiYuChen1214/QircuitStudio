@@ -28,6 +28,10 @@ DEFAULT_BACKEND = "aer"
 MPS_BACKEND = "aer_mps"
 DEFAULT_MPS_MAX_BOND_DIMENSION = 64
 DEFAULT_MPS_TRUNCATION_THRESHOLD = 1e-12
+# 交給 Aer 的記憶體上限（MB），大到它自己的檢查擋不下畫布上的任何電路。那道檢查不看鍵維度上限，RXX
+# 之類的閘多套用幾次就會誤擋。官方的關閉方式（-1）在平行跑雜訊軌跡時無效；設到 2³² 以上則會讓 Aer
+# 內部的 32 位元整數溢位，小電路一次都不取樣。見 ARCHITECTURE.md 5.3
+MPS_MEMORY_LIMIT_MB = 10**9
 
 # run_counts(電路, shots, seed, 雜訊模型或 None) → 原始計數
 RunCounts = Callable[[Any, int, int, Any], dict[str, int]]
@@ -80,8 +84,11 @@ def mps_options(
         ("method", "matrix_product_state"),
         ("matrix_product_state_truncation_threshold", truncation_threshold),
     )
-    if max_bond_dimension is not None:
-        options += (("matrix_product_state_max_bond_dimension", max_bond_dimension),)
+    if max_bond_dimension is not None:  # 沒有上限時，用量可能真的很大，保留 Aer 的檢查
+        options += (
+            ("matrix_product_state_max_bond_dimension", max_bond_dimension),
+            ("max_memory_mb", MPS_MEMORY_LIMIT_MB),
+        )
     return options
 
 
