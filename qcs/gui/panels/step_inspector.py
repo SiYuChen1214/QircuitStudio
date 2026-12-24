@@ -77,6 +77,7 @@ from qcs.core.viz import (
     bloch_figure,
     bloch_moving_artists,
     bloch_relayout,
+    histogram_bar_at,
     histogram_figure,
     name_bloch_spheres,
     phase_base,
@@ -222,9 +223,7 @@ class _Pages(MotionStackedLayout):
     _room: int | None = None  # 還沒量之前不限制
 
     def set_room(self, height: int) -> None:
-        """看得到的高度。左邊的球加上「↺」可能更高，右邊不必跟著變高：最後幾列會在畫面外。
-
-        直方圖除外：圖裡固定的字就占一百多像素，壓矮之後繪圖區只剩一條線，寧可往下捲。"""
+        """看得到的高度。左邊的球加上「↺」可能更高，右邊不必跟著變高：最後幾列會在畫面外。"""
         if height != self._room:
             self._room = height
             self.update()
@@ -243,7 +242,7 @@ class _Pages(MotionStackedLayout):
         return max(needed, self.minimumSize().height())
 
     def setGeometry(self, rect: QRect) -> None:
-        if self._room is not None and not isinstance(self.currentWidget(), FigureView):
+        if self._room is not None:
             height = max(self._room, self.heightForWidth(rect.width()))
             rect = QRect(rect.x(), rect.y(), rect.width(), min(rect.height(), height))
         super().setGeometry(rect)
@@ -284,6 +283,7 @@ class StepInspectorPanel(QWidget):
         self._spring_timer.timeout.connect(self._spring_tick)
         self._phase_row = 0  # 相位轉盤正在看哪一列（基底態的索引）
         self._phase_basis: list[int] = []
+        self._prob_samples: tuple[dict[str, int], int] | None = None  # 機率圖上畫的取樣結果
         # 目前的曲線圖是哪份資料（CurveData 本身）、哪種量畫的；主題改了就清掉
         self._curve_fig_key: tuple | None = None
 
@@ -465,6 +465,7 @@ class StepInspectorPanel(QWidget):
             insp.curve_changed.connect(self._on_curve_changed),
             insp.checks_changed.connect(self._on_checks_changed),
             ctx.document.changed.connect(self._on_document_for_hints),
+            ctx.results.sample_result_changed.connect(self._on_samples_changed),
             ctx.settings.changed.connect(self._on_setting),
         ]
         self.destroyed.connect(lambda *_a, d=disconnectors, i=insp: _teardown(d, i))
@@ -664,6 +665,8 @@ class StepInspectorPanel(QWidget):
             self._invalidate_all()
             if self.isVisible():
                 self.refresh()
+        elif key.startswith("sim."):
+            self._on_samples_changed()
 
     def _invalidate_all(self) -> None:
         self._dirty = True
@@ -1231,11 +1234,11 @@ class StepInspectorPanel(QWidget):
                 }
         if not series:
             return
-        sampled = self._sampled_counts(pair)
+        sampled = self._prob_samples = self._sampled_counts(pair)
         if sampled is not None:
             counts, shots = sampled
             total = sum(counts.values()) or 1
-            series[tr("inspect.prob.sampled", shots=f"{shots:,}")] = {
+            series[tr("inspect.prob.sampled.short", shots=f"{shots:,}")] = {
                 k: v / total for k, v in counts.items()
             }
         fig = histogram_figure(
@@ -1245,17 +1248,31 @@ class StepInspectorPanel(QWidget):
             mode="prob",
             size=(5.0, 3.0),
             title=tr("inspect.prob.title"),
-            ylabel_prob=tr("results.mode.prob"),
-            xlabel=tr("inspect.prob.axis"),
             value_labels=n <= 3,
+            compact=True,
         )
         self.prob_view.set_figure(fig)
+        self.prob_view.set_tips(self.prob_tip, current_tokens(self.ctx))
+
+    def prob_tip(self, event) -> tuple[str, str] | None:
+        """滑鼠指著的長條：（基底態, 每一組的機率）。位元多時長條上標不下數字。"""
+        fig = self.prob_view.figure
+        found = histogram_bar_at(fig, event.inaxes, event.xdata, event.ydata)
+        if found is None:
+            return None
+        state, values = found
+        tr, names = self.ctx.tr, list(values)
+        if self._prob_samples is not None:  # 圖例放不下「估計值」，在這裡說
+            names[-1] = tr("inspect.prob.sampled", shots=f"{self._prob_samples[1]:,}")
+        rows = zip(names, values.values(), strict=True)
+        return state, "\n".join(tr("inspect.prob.tip", name=n, prob=f"{p:.4f}") for n, p in rows)
 
     def _sampled_counts(self, pair: PairView) -> tuple[dict[str, int], int] | None:
         """最後一步才附上「取樣的計數」：那是有限 shots 的估計（有 √(p(1−p)/N) 的波動），
         和旁邊用狀態算出的解析機率是兩回事，圖例明確標示。中間的步驟沒有取樣結果。
 
-        只在結果有效（電路與設定都沒改過）、沒有測量元件（計數是古典位元，和基底態對不上）時附上。"""
+        只在結果沒有過期（電路與設定都沒改過）、沒有測量元件（計數是古典位元，和基底態對不上）時附上。
+        重新執行的途中，原本的結果仍然對得上這個電路。"""
         ctx = self.ctx
         result = ctx.results.result
         tl = self.insp.timeline
@@ -1263,9 +1280,9 @@ class StepInspectorPanel(QWidget):
             result is None
             or tl is None
             or pair.step != tl.num_steps
-            or ctx.result_state() != "valid"
             or result.measure_bits
             or "Z" not in result.bases
+            or ctx.results.is_stale(ctx.current_config_hash())
         ):
             return None
         br = result.bases["Z"]
@@ -1397,6 +1414,17 @@ class StepInspectorPanel(QWidget):
         self._page_dirty["entangle"] = True
         if self.isVisible() and self.page_control.value == "entangle":
             self._render_page("entangle")
+
+    def _on_samples_changed(self) -> None:
+        """有新的取樣結果，或設定改了讓結果過期（或恢復有效）：最後一步的機率圖多一組或少一組。"""
+        pair = self.insp.pair()
+        if pair is None or self._sampled_counts(pair) == self._prob_samples:
+            return
+        self._page_dirty["prob"] = True
+        if not self.isVisible():
+            self._dirty = True
+        elif self.page_control.value == "prob":
+            self._render_page("prob")
 
     def _partition_text(self) -> str:
         model = self.ctx.document.model

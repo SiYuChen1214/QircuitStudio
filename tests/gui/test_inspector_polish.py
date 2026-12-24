@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from matplotlib.colors import to_hex
-from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QFontMetricsF, QMouseEvent
 from PySide6.QtWidgets import QApplication
 
@@ -23,6 +23,8 @@ from qcs.gui.metrics import (
 )
 from qcs.gui.panels.step_inspector import PAGES, StepInspectorPanel
 from qcs.gui.widgets import rounded_tip
+from tests.gui.conftest import themed_context
+from tests.gui.test_histogram_panel import accept
 
 pytestmark = pytest.mark.gui
 
@@ -269,7 +271,8 @@ def show_curve(panel, qtbot) -> None:
 
 @pytest.mark.parametrize("window", [(1280, 720), (1280, 1100)])
 def test_the_curve_and_the_tables_end_inside_the_visible_part(gui, qtbot, window) -> None:
-    """糾纏曲線被「檢查」頁撐到五百多像素高，橫軸在畫面外；表格和左邊「球＋↺」一樣高，最後幾列也是。"""
+    """糾纏曲線被「檢查」頁撐到五百多像素高，橫軸在畫面外；表格和機率圖跟左邊「球＋↺」一樣高，
+    最後幾列、橫軸的標籤也是。"""
     gui.window.resize(*window)
     panel = ready_panel(gui, qtbot)
     docking = gui.window.docking
@@ -277,7 +280,8 @@ def test_the_curve_and_the_tables_end_inside_the_visible_part(gui, qtbot, window
     show_curve(panel, qtbot)
     area = panel.parentWidget().height()
     assert bottom_in(panel, panel.curve_view) <= area
-    for page, widget in (("metrics", panel.metrics), ("phase", panel.phase_table)):
+    pages = {"metrics": panel.metrics, "prob": panel.prob_view, "phase": panel.phase_table}
+    for page, widget in pages.items():
         show_page(panel, page)
         assert bottom_in(panel, widget) <= area, page
 
@@ -291,6 +295,109 @@ def test_charts_keep_a_readable_height_when_there_is_little_room(gui, qtbot) -> 
     assert panel.curve_view.height() == INSPECTOR_CURVE_MIN_HEIGHT
     show_page(panel, "prob")
     assert panel.prob_view.height() == INSPECTOR_PAGE_MIN_HEIGHT
+
+
+def probability_chart(ctx, qtbot, gates=(("x", (0,)), ("h", (1,)))):
+    """停靠大小的面板，停在最後一步、打開「機率」頁。"""
+    for gate, qubits in gates:
+        ctx.document.execute(AddOperation(gate, qubits))
+    panel = StepInspectorPanel(ctx)
+    qtbot.addWidget(panel)
+    panel.resize(DOCKED_WIDTH, 453)
+    panel.show()
+    qtbot.waitUntil(lambda: panel.insp.status == READY, timeout=60000)
+    panel.insp.set_step(len(gates))
+    show_page(panel, "prob")
+    panel.prob_view.canvas.draw()
+    return panel
+
+
+def test_the_probability_chart_leaves_the_height_to_the_bars(themed, qtbot) -> None:
+    """軸名稱和直式的標籤占掉一半的高度，1280×720 時橫軸就在畫面外。"""
+    panel = probability_chart(themed.ctx, qtbot)
+    ax = panel.prob_view.figure.axes[0]
+    assert not ax.get_xlabel() and not ax.get_ylabel()
+    assert {label.get_rotation() for label in ax.get_xticklabels()} == {0.0}
+    assert ax.bbox.height >= panel.prob_view.canvas.height() - 62
+
+
+@pytest.mark.usefixtures("layout_font")
+@pytest.mark.parametrize("pinned", [False, True], ids=["before_after", "pinned"])
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_the_names_on_the_probability_chart_fit_in_one_row(
+    qapp, qtbot, paths, language, pinned
+) -> None:
+    """固定基準又有取樣結果時圖例最長：第一組的名稱原本被切掉，標題還疊在圖例上。"""
+    with themed_context(qapp, paths, **{"ui.language": language}) as (ctx, _):
+        panel = probability_chart(ctx, qtbot)
+        accept(ctx, 2)
+        if pinned:
+            panel.insp.pin_base(1)
+        show_page(panel, "prob")
+        panel.prob_view.canvas.draw()
+        ax = panel.prob_view.figure.axes[0]
+        names = ax.get_legend()
+        assert len(names.get_texts()) == 3
+        assert names.get_window_extent().x0 >= 0
+        heading = ax._left_title
+        assert not heading.get_text() or (
+            heading.get_window_extent().x1 < names.get_window_extent().x0
+        )
+        if language == "zh_TW" and not pinned:  # 最常見的情況：標題放得下就要在
+            assert heading.get_text() == ctx.tr("inspect.prob.title")
+
+
+def test_the_sampled_result_appears_when_a_run_finishes_and_leaves_when_it_is_outdated(
+    themed, qtbot
+) -> None:
+    """停在最後一步按執行：「取樣結果」原本要換一步再換回來才看得到。"""
+    ctx = themed.ctx
+    panel = probability_chart(ctx, qtbot)
+
+    def names() -> list[str]:
+        QApplication.processEvents()
+        return [t.get_text() for t in panel.prob_view.figure.axes[0].get_legend().get_texts()]
+
+    assert names() == ["作用前", "作用後"]
+    accept(ctx, 2)
+    assert len(names()) == 3 and "4,096" in names()[2]
+    ctx.settings.set("sim.shots", 512)  # 結果過期：不能再和目前的電路放在一起比
+    assert names() == ["作用前", "作用後"]
+    ctx.settings.set("sim.shots", 4096)
+    assert len(names()) == 3
+
+
+def test_pointing_at_a_probability_shows_every_value(themed, qtbot) -> None:
+    """X 作用在 q0：內部是 01，介面上是 10。之後 H 作用在 q1，兩個結果各一半。"""
+    panel = probability_chart(themed.ctx, qtbot)
+    ax = panel.prob_view.figure.axes[0]
+    at = SimpleNamespace(inaxes=ax, xdata=0b10, ydata=0.01)
+    assert panel.prob_tip(at) == ("10", "作用前：1.0000\n作用後：0.5000")
+    at.xdata = 0b11
+    assert panel.prob_tip(at) == ("11", "作用前：0.0000\n作用後：0.5000")
+    at.xdata, at.ydata = 0b11, 0.95  # 長條上方的空白
+    assert panel.prob_tip(at) is None
+    accept(themed.ctx, 2)  # 有取樣結果時也列出來
+    panel._render_page("prob")
+    panel.prob_view.canvas.draw()
+    at = SimpleNamespace(inaxes=panel.prob_view.figure.axes[0], xdata=0b11, ydata=0.01)
+    sampled = themed.ctx.results.result.bases["Z"].ideal_counts["11"] / 4096
+    assert (
+        panel.prob_tip(at)[1].splitlines()[2] == f"取樣結果（4,096 shots，估計值）：{sampled:.4f}"
+    )
+
+
+def test_a_tip_does_not_outlive_the_chart_it_describes(themed, qtbot) -> None:
+    """滑鼠停在長條上時按下一步（或重新執行），提示不能留著上一張圖的數字。"""
+    panel = probability_chart(themed.ctx, qtbot)
+    ax = panel.prob_view.figure.axes[0]
+    x, y = ax.transData.transform((0b10, 0.1)) / panel.prob_view.canvas.devicePixelRatioF()
+    canvas = panel.prob_view.canvas
+    qtbot.mouseMove(canvas, QPoint(round(x), round(canvas.height() - y)))
+    assert rounded_tip.tip_visible() and "0.5000" in rounded_tip._tip.body_label.text()
+    panel.insp.set_step(1)
+    show_page(panel, "prob")
+    assert not rounded_tip.tip_visible() or "0.5000" not in rounded_tip._tip.body_label.text()
 
 
 @pytest.mark.parametrize("language", ["zh_TW", "en"])
