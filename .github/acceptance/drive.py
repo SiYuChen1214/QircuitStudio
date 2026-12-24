@@ -287,8 +287,24 @@ class App:
             "途中最多落後（像素）": max(behind[5:]),
         }
 
-    def close(self, button: tuple[int, int] | None = None) -> None:
-        """關閉視窗：有給位置就用滑鼠按右上角的 ✕，否則送關閉訊息。"""
+    def answer(self, name: str) -> bool:
+        """按下對話框裡叫這個名字的按鈕；還沒出現就回傳 False。"""
+        for hwnd in self._windows():
+            if hwnd == self.hwnd:
+                continue
+            with uiautomation.UIAutomationInitializerInThread():
+                root = uiautomation.ControlFromHandle(hwnd)
+                for control, _depth in uiautomation.WalkControl(root, maxDepth=12):
+                    if control.Name == name:
+                        r = control.BoundingRectangle
+                        pyautogui.click((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+                        return True
+        return False
+
+    def close(self, button: tuple[int, int] | None = None, reply: str | None = None) -> None:
+        """關閉視窗：有給位置就用滑鼠按右上角的 ✕，否則送關閉訊息。
+
+        reply：程式會問要不要儲存時，要按的按鈕。"""
         if self.closed:
             return
         self.closed, kids = True, self.children()
@@ -296,6 +312,10 @@ class App:
             user32.PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
         else:
             self.click(button)
+        if reply is not None:
+            time.sleep(1.5)
+            self.shot("close-asks")
+            say(f"按「{reply}」", wait(lambda: self.answer(reply), 15, 0.3))
         took = wait(lambda: self.process.poll() is not None, 40)
         time.sleep(1)
         self.data["關閉花的時間（秒）"] = took and round(took, 2)
@@ -476,6 +496,24 @@ def close_mitigating(app: App) -> None:
     close_now(app, panel)
 
 
+def kill_sampling(app: App) -> None:
+    """取樣到一半強制結束主程式（等同工作管理員的「結束工作」）：工作行程要跟著消失。"""
+    panel = Panel(app)
+    panel.run()
+    time.sleep(3)
+    kids = app.children()
+    app.data["強制結束時還在算"] = app.loaded()
+    app.data["強制結束時的工作行程數"] = len(kids)
+    app.shot("5-before-kill")
+    panel.probe.stopped = app.closed = True
+    app.main.kill()
+    took = wait(lambda: not any(p.is_running() for p in kids), 15, 0.01)
+    app.data["工作行程全部消失花的時間（秒）"] = None if took is None else round(took, 2)
+    for p in kids:
+        with contextlib.suppress(psutil.Error):
+            p.kill()
+
+
 def close_now(app: App, panel: Panel) -> None:
     app.data["按關閉時還在算"] = app.loaded(0.3)  # 緩解只用一個核心
     app.data["按關閉時的工作行程數"] = len(app.children())
@@ -556,6 +594,13 @@ def model(app: App) -> None:
     app.data["視窗最長沒有回應（秒）"] = round(probe.longest(begin, now()), 2)
     probe.stopped = True
     app.shot("8-result")
+    app.move(beside)
+    for _ in range(4):  # 滑鼠停在圖上，用滾輪看圖表的下半部
+        pyautogui.scroll(-120)
+        time.sleep(0.1)
+    time.sleep(0.6)
+    app.shot("9-result-lower")
+    app.close(center(app.locate()["✕"]), "不儲存")  # 模型參數算專案的一部分，改過就會問
 
 
 def record(app: App) -> None:
@@ -663,6 +708,7 @@ ITEMS = {  # 名稱：（操作, 設定, 專案檔）
     "record": (record, {}, "record"),
     "close-sampling": (close_sampling, {}, "respond"),
     "close-mitigating": (close_mitigating, MITIGATE, "mitigate"),
+    "kill-sampling": (kill_sampling, {}, "respond"),
 }
 
 

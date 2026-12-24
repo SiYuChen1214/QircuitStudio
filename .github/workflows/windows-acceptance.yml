@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [source]
+        target: [packaged-1, packaged-2]
     env:
       PYTHONIOENCODING: utf-8
     steps:
@@ -34,13 +34,14 @@ jobs:
         if: matrix.target != 'v1.0.3'
         run: python -m pip install -q -r requirements.txt
       - name: 打包，並跑打包版的冒煙測試
-        if: matrix.target == 'packaged'
+        if: startsWith(matrix.target, 'packaged')
+        shell: bash
         env:
           QT_QPA_PLATFORM: offscreen
           QT_QPA_FONTDIR: C:/Windows/Fonts
         run: |
           python tools/build_exe.py --smoke
-          python -m pytest -m packaged -q
+          if [ "${{ matrix.target }}" = packaged-1 ]; then python -m pytest -m packaged -q; fi
       - name: 下載已發佈的版本
         if: matrix.target == 'v1.0.3'
         shell: pwsh
@@ -62,7 +63,8 @@ jobs:
           check=".github/acceptance/drive.py out"
           case "${{ matrix.target }}" in
             source) python $check . record,model python main.py ;;
-            packaged) python $check dist/QircuitStudio close-mitigating,mps-dark dist/QircuitStudio/QircuitStudio.exe ;;
+            packaged-1) python $check dist/QircuitStudio record,model,model-dark dist/QircuitStudio/QircuitStudio.exe ;;
+            packaged-2) python $check dist/QircuitStudio respond,mitigate,close-mitigating,kill-sampling,mps,mps-dark dist/QircuitStudio/QircuitStudio.exe ;;
             *) python $check old/QircuitStudio respond,mitigate old/QircuitStudio/QircuitStudio.exe ;;
           esac
       - uses: actions/upload-artifact@v4
