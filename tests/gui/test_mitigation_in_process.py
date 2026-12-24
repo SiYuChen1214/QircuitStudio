@@ -86,6 +86,7 @@ def test_running_again_during_mitigation_gives_both_their_results(ctx, jobs, qtb
     first = ctx.results.result
     assert ctx.results.mitigation_running
     request = load(ctx, ghz(10), replace(NOISY, seed=7))
+    qtbot.waitUntil(lambda: not jobs.job.isRunning())  # 上一次的執行緒完全結束前，不接受再執行
     assert jobs.run_experiment()
     finish(ctx, qtbot)
     qtbot.waitUntil(lambda: mitigated(ctx), timeout=60000)
@@ -160,6 +161,7 @@ def test_a_new_run_does_not_wait_for_the_mitigation(ctx, jobs, held, qtbot) -> N
     finish(ctx, qtbot)
     first = ctx.results.result
     ctx.settings.set("sim.seed", 7)
+    qtbot.waitUntil(lambda: not jobs.job.isRunning())  # 上一次的執行緒完全結束前，不接受再執行
     assert jobs.run_experiment()
     finish(ctx, qtbot)
     second = ctx.results.result

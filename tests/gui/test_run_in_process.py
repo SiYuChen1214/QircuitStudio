@@ -74,6 +74,7 @@ def test_cancel_stops_a_run_in_the_middle_of_sampling(ctx, jobs, qtbot) -> None:
     assert ctx.results.result is None and ctx.results.message_key == "status.run_cancelled"
 
     load(ctx, random_circuit(4, 1), MPS)
+    qtbot.waitUntil(lambda: not jobs.job.isRunning())  # 上一次的執行緒完全結束前，不接受再執行
     assert jobs.run_experiment()
     finish(ctx, qtbot)
     assert sum(ctx.results.result.bases["Z"].noisy_counts.values()) == NOISY.shots
@@ -180,7 +181,9 @@ def test_cancel_gets_a_fresh_process_ready(ctx, jobs, fake, qtbot, monkeypatch) 
     jobs.cancel()
     finish(ctx, qtbot)
     assert ctx.results.message_key == "status.run_cancelled"
-    assert jobs.worker.alive and jobs.worker.starts == 2
+    # 補開在 finished 訊號的處理裡做，比 running 變 False 晚一步
+    qtbot.waitUntil(lambda: jobs.worker.starts == 2)
+    assert jobs.worker.alive
 
 
 def test_closing_the_window_stops_every_process(ctx, jobs, fake, qtbot) -> None:
