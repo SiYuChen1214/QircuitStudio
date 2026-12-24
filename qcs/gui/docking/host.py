@@ -627,28 +627,40 @@ class FolderOutline(QWidget):
                 fade(solid, end, solid_on_right=False)
 
 
-class TabOverflowWatcher(QObject):
+class AreaHelper(QObject):
+    """跟著一個面板區域的小幫手：區域被刪掉就一起消失。"""
+
+    _held = None  # Python 端被回收後，事件回呼會拿到沒有屬性的空殼：給預設值，不要丟例外
+
+    def __init__(self, area) -> None:
+        super().__init__(area)
+        self._held = area
+
+    @property
+    def _area(self):
+        """現在這個物件所在的面板區域。C++ 的區域還在，包裝物件也可能被標成「已刪除」（原因見
+        _title_bar），那時向父元件重新拿。平常留著同一個，動畫用到的捲動列才不會中途失效。"""
+        if self._held is None or not _alive(self._held):
+            self._held = self.parent()
+        return self._held
+
+
+class TabOverflowWatcher(AreaHelper):
     """結果區常駐「開啟已關閉面板」選單；其他區域僅在分頁放不下時顯示。"""
+
+    _menu: QMenu | None = None
 
     def __init__(self, area, host=None) -> None:
         super().__init__(area)
-        self._area = area
         self._host = host
-        self._menu: QMenu | None = None
-        self._bar = None
-        self._targets: list[QWidget] = []
-        bar = _title_bar(area)
         tab_bar = _tab_strip(area)
-        if bar is None or tab_bar is None:
+        if tab_bar is None:
             return  # 還原版面時區域可能只是普通的 QWidget 包裝
         try:
-            self._targets = [
-                w for w in (tab_bar, tab_bar.findChild(QWidget, "tabsContainerWidget")) if w
-            ]
+            targets = [w for w in (tab_bar, tab_bar.findChild(QWidget, "tabsContainerWidget")) if w]
         except (RuntimeError, AttributeError):
             return
-        self._bar = bar
-        for w in self._targets:
+        for w in targets:
             w.installEventFilter(self)
         self._install_closed_panels_menu()
         QTimer.singleShot(0, self.update)
@@ -660,15 +672,16 @@ class TabOverflowWatcher(QObject):
         所以不管面板是在哪裡被開關的，清單都是最新的。"""
         if self._host is None:
             return
+        area = self._area  # 留著用到最後（見 _title_bar）
         try:
-            button = self._bar.button(ads.TitleBarButtonTabsMenu)
+            button = _title_bar(area).button(ads.TitleBarButtonTabsMenu)
             if button is None:
                 return
             menu = QMenu(button)
             menu.aboutToShow.connect(lambda m=menu: self._fill_closed_menu(m))
             button.setMenu(menu)
             self._menu = menu
-        except RuntimeError:
+        except (RuntimeError, AttributeError):
             return
 
     def _fill_closed_menu(self, menu: QMenu) -> None:
@@ -688,15 +701,15 @@ class TabOverflowWatcher(QObject):
         return False
 
     def update(self) -> None:
-        bar = getattr(self, "_bar", None)
-        if bar is None or not _alive(bar):
+        if not _alive(self):
             return
-        tab_bar = _tab_strip(self._area)
-        if tab_bar is None:
+        area = self._area  # 留著用到最後（見 _title_bar）
+        bar, tab_bar = _title_bar(area), _tab_strip(area)
+        if bar is None or tab_bar is None:
             return
         try:
             container = tab_bar.findChild(QWidget, "tabsContainerWidget")
-            button = self._bar.button(ads.TitleBarButtonTabsMenu)
+            button = bar.button(ads.TitleBarButtonTabsMenu)
             if container is None or button is None:
                 return
             overflow = container.sizeHint().width() > tab_bar.width() + 1
@@ -709,7 +722,7 @@ class TabOverflowWatcher(QObject):
                     for tab in container.findChildren(ads.CDockWidgetTab)
                 )
             )
-            if button.isVisibleTo(self._bar) != visible:
+            if button.isVisibleTo(bar) != visible:
                 button.setVisible(visible)
         except RuntimeError:  # 面板區域正在被 QtAds 銷毀
             return
@@ -770,7 +783,7 @@ def snap_tab_scroll(
     return target
 
 
-class TabScrollSnap(QObject):
+class TabScrollSnap(AreaHelper):
     """分頁多到一列放不下、要左右捲動時，捲動位置一律停在分頁的左緣。
 
     QtAds 自己捲動時停的位置是任意的（滾輪一格 60 px；切換分頁時捲到「剛好看得到」），最左邊的分頁
@@ -783,7 +796,6 @@ class TabScrollSnap(QObject):
 
     def __init__(self, area, settings) -> None:
         super().__init__(area)
-        self._area = area
         self._settings = settings
         self._moving_bar = None
         self._animation = QVariantAnimation(self)
@@ -800,7 +812,6 @@ class TabScrollSnap(QObject):
         self._reveal_pending = False
         self._last_peek: tuple | None = None
         self._last = 0
-        area = self._area  # 留著用到最後（見 _title_bar）
         strip = _tab_strip(area)
         if strip is None:
             return  # 還原版面時區域可能只是普通的 QWidget 包裝
@@ -914,8 +925,9 @@ class TabScrollSnap(QObject):
         self._animation.stop()
         if _alive(bar):
             bar.setProperty("qcsTabPeeking", None)
-        if _alive(self._area):
-            self._area.update()
+        area = self._area
+        if area is not None:
+            area.update()
 
     def _set_scroll(self, bar, value: int) -> None:
         # 每一幀都須略過 valueChanged 的吸附，只在終點貼齊分頁左緣。
@@ -930,7 +942,7 @@ class TabScrollSnap(QObject):
         bar = self._moving_bar
         if bar is None:
             return
-        if not _alive(bar) or not _alive(self._area):
+        if not _alive(bar):
             self._stop()
             return
         if self._settings.get("appearance.motion") != "on":
