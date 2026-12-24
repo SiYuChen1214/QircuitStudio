@@ -4,6 +4,10 @@
 1. 把 CURRENT_VERSION 加 1；
 2. 在 MIGRATIONS 加一個「從舊版升到新版」的函式（輸入輸出都是 dict）；
 3. 把舊版的範例檔放進 tests/data/projects/，並確認它還能開啟。
+
+例外：第 8 版後來多了選填的 `hamiltonian_full`（超過 16 個位元的模型，見 `project._hamiltonian_to_dict`），
+沒有升版。版本一加，舊版程式就會拒絕開啟所有新存的檔案；這一欄舊版會忽略，檔案照樣打得開。
+之後的升級函式如果要改 `hamiltonian`，`hamiltonian_full` 也要一起改。
 """
 
 from __future__ import annotations

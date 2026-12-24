@@ -378,7 +378,7 @@ class ModelPanel(QWidget):
         self.preview.setPlainText(
             "\n".join(f"{coeff:+.8g}  {bitorder.pauli_to_display(word)}" for word, coeff in terms)
         )
-        if commit and spec.qubits <= MAX_QUBITS:
+        if commit:
             self._committing = True
             try:
                 self.store.set(spec)
