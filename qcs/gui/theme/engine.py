@@ -313,6 +313,15 @@ def _brand_overrides_without_customized(spec: ThemeSpec, s) -> tuple[dict[str, A
     return overrides, accent_custom
 
 
+def _cjk_fallback(ui: str | None) -> str:
+    """手選字型若能顯示繁中就照用，否則沿用 Clay 的中文後備順序。"""
+    from PySide6.QtGui import QFontDatabase
+
+    if ui and QFontDatabase.WritingSystem.TraditionalChinese in QFontDatabase.writingSystems(ui):
+        return ui
+    return resolve_family(UI_FONTS)
+
+
 def _crisp_cjk(ctx: AppContext) -> str | None:
     """螢幕縮放不到 125% 時改用的中文字型；不需要換，或系統沒有，就是 None。
 
@@ -322,15 +331,6 @@ def _crisp_cjk(ctx: AppContext) -> str | None:
         screen = QGuiApplication.primaryScreen()
         scale = screen.devicePixelRatio() if screen is not None else 1.0
     return first_installed(", ".join(CRISP_CJK_FONTS)) if scale < CRISP_BELOW_SCALE else None
-
-
-def _cjk_fallback(ui: str | None, crisp: str | None) -> str:
-    """手選字型若能顯示繁中就照用，否則沿用 Clay 的中文後備順序（低縮放時先用調過筆畫的）。"""
-    from PySide6.QtGui import QFontDatabase
-
-    if ui and QFontDatabase.WritingSystem.TraditionalChinese in QFontDatabase.writingSystems(ui):
-        return ui
-    return crisp or resolve_family(UI_FONTS)
 
 
 def tokens_from_settings(
@@ -372,7 +372,9 @@ def tokens_from_settings(
         DEFAULT_RADIUS if s.get("appearance.radius_mode") == "theme" else s.get("appearance.radius")
     )
     overrides = {**theme_overrides, **(snippet_tokens or {})}
-    cjk = _cjk_fallback(ui, crisp)
+    cjk = _cjk_fallback(ui)
+    if crisp and cjk != ui:  # 手選的中文字型照用
+        cjk = crisp
     tokens = build_tokens(
         mode=spec.mode,
         accent=s.get("appearance.accent"),
