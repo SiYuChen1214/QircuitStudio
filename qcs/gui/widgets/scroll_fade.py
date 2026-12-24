@@ -43,7 +43,7 @@ class ScrollFade(QWidget):
     # 那時實例屬性還沒設，paintEvent 會一直丟 AttributeError、重畫不停（畫面看起來卡死）
     _sampling = False
     _sampled: QColor | None = None
-    _sample_key: object = None
+    _sample_key: tuple | None = None
 
     def __init__(
         self,
@@ -61,7 +61,7 @@ class ScrollFade(QWidget):
         self.destroyed.connect(lambda *_a, k=key: _forget(k))
         self.match_background = match_background
         self._sampled: QColor | None = None
-        self._sample_key: object = None
+        self._sample_key: tuple | None = None
         self._sampling = False
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
@@ -119,13 +119,20 @@ class ScrollFade(QWidget):
     def _resample(self) -> None:
         """取樣框底部邊緣的實際底色。大小或主題變了才重取（取樣要把整個視窗畫一次，不能每次捲動都做）。"""
         theme = self._theme()
-        if getattr(theme, "applying", False):
-            return  # 樣式換到一半，取到的是還沒上好的底色；換完會收到 changed 再取
+        if self._sampling or getattr(theme, "applying", False):
+            # 拍底色時 Qt 會補送搬移與大小事件，事件又會要求取樣：不擋就會一直拍到遞迴過深。
+            # 樣式換到一半，取到的是還沒上好的底色；換完會收到 changed 再取
+            return
         key = (self.area.size().toTuple(), hash(getattr(theme, "stylesheet", "")))
         if key == self._sample_key:
             return
-        self._sample_key = key
-        self._sampled = self._grab_background()
+        color = self._grab_background()
+        if color is not None:
+            self._sample_key, self._sampled = key, color
+            self.update()
+        elif self._sample_key is not None and self._sample_key[1] != key[1]:
+            self._sample_key = self._sampled = None  # 換了主題，上一個主題的顏色不能再用
+        # 取不到（文字區還沒排好、視窗還沒顯示）就不記，下一次再取；記下來會一直停在替代色
 
     def _grab_background(self) -> QColor | None:
         view = self.area.viewport().geometry()
@@ -139,9 +146,9 @@ class ScrollFade(QWidget):
             local = QPoint(view.center().x(), band_top + band // 2)
         if band < _MIN_BAND:  # 沒有內距：邊緣就是內容，取樣會取到文字
             return None
+        if not self.area.visibleRegion().contains(local):
+            return None  # 還沒切到的分頁、還沒捲到的下緣：拍到的是蓋在那裡的別的東西
         window = self.area.window()
-        if window is None or not window.isVisible():
-            return None
         point = self.area.mapTo(window, local)
         self._sampling = True  # 取樣時把這條淡出自己排除在外
         try:
@@ -162,6 +169,8 @@ class ScrollFade(QWidget):
     def paintEvent(self, _event) -> None:
         if self._sampling:
             return
+        if self.match_background and self._sampled is None:
+            QTimer.singleShot(0, self.sync)  # 剛捲進畫面，現在才拍得到底色（重畫途中不能拍）
         base = self.fade_color()
         clear = QColor(base)
         clear.setAlpha(0)
