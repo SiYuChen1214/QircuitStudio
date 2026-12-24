@@ -112,8 +112,12 @@ def no_worker_processes_by_default(monkeypatch) -> Iterator[None]:
 @pytest.fixture
 def jobs(ctx, qapp) -> Iterator[JobRunner]:
     """只有背景工作、沒有主視窗。電路改了不會自動算狀態向量，要測的自己呼叫 `_start_state_job`。"""
+    from qcs.gui import garbage
     from qcs.gui.jobs.runner import JobRunner
 
+    # 和正式程式啟動完成時一樣。測試行程會累積上百萬個前面測試留下的物件，不先凍結的話，
+    # 剛好在計算途中輪到的完整回收要停一秒以上，會被誤認成計算卡住了介面。
+    garbage.install(qapp).settle()
     runner = JobRunner(ctx)
     runner._timer.stop()
     yield runner
