@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import gc
+import math
+import time
 import tracemalloc
 
 import pytest
@@ -56,7 +58,7 @@ def test_animation_objects_do_not_pile_up(gui, qtbot) -> None:
 
 @pytest.mark.parametrize("speed", ["1", "2", "4"])
 def test_the_phase_dial_finishes_before_the_next_step_while_playing(gui, qtbot, speed) -> None:
-    """播放 4× 時每步只有 200 毫秒：指針的動畫要在下一步來之前走完，不然每一步都跳一下。"""
+    """播放 4× 時每步只有 200 毫秒：指針要在下一步來之前轉到，不然每一步都跳一下。"""
     small_circuit(gui)
     gui.ctx.settings.set("appearance.motion", "on")
     gui.ctx.settings.set("inspect.speed", speed)
@@ -68,9 +70,16 @@ def test_the_phase_dial_finishes_before_the_next_step_while_playing(gui, qtbot, 
     QApplication.processEvents()
     panel.phase_table.selectRow(panel._phase_basis.index(0b11))  # |00⟩ 是量相位的基準，不會動
     insp.set_playing(True)
+    panel._play_timer.stop()  # 下一格由測試自己走，不靠機器多快
     insp.tick()  # 播放的下一格是 T 閘：|11⟩ 的相位轉 45°
-    qtbot.waitUntil(lambda: panel._phase_anim is not None, timeout=2000)
-    assert panel._phase_anim.duration() < insp.interval_ms
+    qtbot.waitUntil(lambda: panel._needle is not None, timeout=2000)
+    target = panel._needle.target
+    panel._needle.angle, panel._needle.velocity = target - math.radians(45), 0.0  # 從頭量一次
+    for _ in range(insp.interval_ms // 16):
+        panel._spring_clock = time.perf_counter() - 0.016
+        panel._spring_tick()
+        panel._spring_timer.stop()
+    assert abs(math.degrees(panel.dial.shown_after() - target)) < 0.45  # 45° 的 1%
     insp.set_playing(False)
 
 
