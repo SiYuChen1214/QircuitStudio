@@ -68,7 +68,6 @@ def test_selected_row_is_rounded_only_at_its_two_ends(gui) -> None:
     table.selectRow(1)
     QApplication.processEvents()
     top = table.rowViewportPosition(1)
-    height = table.rowHeight(1)
     accent = QColor(gui.theme.tokens["color.accent"])
     right = table.viewport().width() - 1
     # 中間的格子：頂邊中間是強調色
@@ -77,8 +76,9 @@ def test_selected_row_is_rounded_only_at_its_two_ends(gui) -> None:
     # 整列最左、最右的上角是圓的：角落那一點不是強調色
     assert pixel(table, 0, top).rgb() != accent.rgb()
     assert pixel(table, right, top).rgb() != accent.rgb()
-    # 但同一個位置再往內一點就是強調色（確認真的有畫，不是整列都沒畫）
-    assert pixel(table, 14, top + height // 2).rgb() == accent.rgb()
+    # 但同一個位置再往內一點就是強調色（確認真的有畫，不是整列都沒畫）。取在字的上方：
+    # 字從第幾個像素開始隨字型不同，取在列的中間會碰到筆畫
+    assert pixel(table, 14, top + 4).rgb() == accent.rgb()
     # 格子之間的接縫不能有缺口：第一、二欄交界處的上緣是強調色
     seam = table.columnViewportPosition(1)
     assert pixel(table, seam + 1, top + 4).rgb() == accent.rgb()

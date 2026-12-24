@@ -9,7 +9,8 @@ from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation
 from qcs.core.model import NoiseProfile
-from qcs.gui.panels.compare_panel import CompareJob, ComparePanel
+from qcs.gui.panels import compare_panel
+from qcs.gui.panels.compare_panel import ComparePanel
 from tests.preset import apply_bell_noise_preset
 
 pytestmark = pytest.mark.gui
@@ -125,13 +126,13 @@ def test_changing_the_shots_while_comparing_marks_the_result_as_old(
     gui, qtbot, monkeypatch
 ) -> None:
     """結果送到時執行緒常常還沒結束，要等它真的結束才能把說明換成「舊的結果」。"""
-    compute, delivered = CompareJob.run, threading.Event()
+    compute, delivered = compare_panel.CompareJob.run, threading.Event()
 
     def finish_after_delivery(job) -> None:
         compute(job)
         delivered.wait(60)
 
-    monkeypatch.setattr(CompareJob, "run", finish_after_delivery)
+    monkeypatch.setattr(compare_panel.CompareJob, "run", finish_after_delivery)
     bell(gui)
     panel = panel_of(gui)
     assert panel.run()
@@ -208,10 +209,9 @@ def test_cancelling_kills_the_worker_and_the_next_run_starts_a_new_one(
     assert panel.run()
     qtbot.waitUntil(lambda: panel.cancel_button.isVisibleTo(panel), timeout=5000)
     panel.cancel()
-    # 執行緒結束時「已取消」的訊號可能還在佇列裡：等到說明換掉為止
-    cancelled = gui.ctx.tr("compare.cancelled")
-    qtbot.waitUntil(lambda: not panel.running and panel.note.text() == cancelled, timeout=30000)
-    assert panel._result is None
+    # 執行緒結束時，它送出的訊號可能還沒處理，文字還是舊的；要等訊號都處理完
+    qtbot.waitUntil(lambda: not compare_panel._JOBS, timeout=30000)
+    assert panel.note.text() == gui.ctx.tr("compare.cancelled") and panel._result is None
     panel.set_checked({"current"})
     run_and_wait(panel, qtbot)  # 行程被結束後，下一次自動重開
     assert panel._result is not None

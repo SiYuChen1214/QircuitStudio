@@ -9,8 +9,8 @@ from itertools import pairwise
 
 import pytest
 from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QApplication, QCheckBox, QPushButton
+from PySide6.QtGui import QImage, QMouseEvent
+from PySide6.QtWidgets import QApplication, QCheckBox, QPushButton, QWidget
 
 from qcs.gui.widgets import hold_confirm
 from qcs.gui.widgets.anim import SpringValue
@@ -301,6 +301,25 @@ def test_the_busy_ring_turns_a_little_at_a_time(gui, qtbot, monkeypatch) -> None
     steps = [(b - a) % 1 for a, b in pairwise(turned)]
     assert all(0.02 < step < 0.05 for step in steps), steps  # 7°～18°
     assert all(a != b for a, b in pairwise(images))  # 每一格真的畫得不一樣
+
+
+def test_the_busy_ring_stays_round_in_a_wider_cell(gui, qtbot) -> None:
+    """結果狀態那一格要放得下最寬的記號，可能比環寬：環仍是圓的，在正中間。"""
+    ring = BusyIndicator(gui.ctx, style="ring")
+    qtbot.addWidget(ring)
+    ring.setFixedWidth(ring.height() + 6)
+    image = QImage(ring.size(), QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    ring.render(image, renderFlags=QWidget.RenderFlag.DrawChildren)  # 不畫底色，只留下環
+    inked = [
+        (x, y)
+        for x in range(image.width())
+        for y in range(image.height())
+        if image.pixelColor(x, y).alpha() > 0
+    ]
+    (left, right), (top, bottom) = ((min(v), max(v)) for v in zip(*inked, strict=True))
+    assert right - left == bottom - top
+    assert left == image.width() - 1 - right
 
 
 class _SixtyHertzClock:

@@ -958,6 +958,9 @@ QToolButton#ToolbarButton[qcsVariant="primary"], QToolButton#ToolbarButton[qcsVa
 QToolButton#ToolbarButton[qcsVariant="primary"]:pressed {
     background: {{color.accent-pressed}};
 }
+QLabel[qcsRole="success"] {
+    color: {{color.success}};
+}
 QLabel[qcsRole="warning"] {
     color: {{color.warning}};
 }

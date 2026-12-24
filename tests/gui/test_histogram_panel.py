@@ -161,6 +161,23 @@ def test_the_controls_and_the_run_state_share_one_row(
 
 
 @pytest.mark.usefixtures("layout_font")
+@pytest.mark.parametrize("size", [14, 20])
+def test_the_state_mark_is_not_cut_off_by_a_wider_font(qapp, qtbot, paths, size) -> None:
+    """記號由字型畫，寬度隨字型不同：Windows 的 ⚠ 比轉圈的環寬，格子固定和環一樣寬就會切掉兩側。"""
+    with themed_context(qapp, paths, **{"appearance.font_size": size}) as (ctx, _):
+        accept(ctx, 2)
+        bar = shown_panel(ctx, qtbot, 1600).status_bar  # 夠寬：每種狀態後面都有字
+        text_at = []
+        for state in STATES:
+            put_in_state(ctx, state)
+            if state != "running":
+                assert bar.icon.contentsRect().width() >= text_width(bar.icon), bar.icon.text()
+            assert bar.text.text()
+            text_at.append(bar.text.x() - bar.layout().contentsMargins().left())
+        assert len(set(text_at)) == 1, text_at  # 三種記號一樣寬，後面的字才不會左右跳
+
+
+@pytest.mark.usefixtures("layout_font")
 @pytest.mark.parametrize("mitigated", [False, True], ids=["plain", "mitigated"])
 @pytest.mark.parametrize("language", ["zh_TW", "en"])
 def test_only_the_state_changes_when_the_state_changes(

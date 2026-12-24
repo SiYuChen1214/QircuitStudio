@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from PySide6.QtCore import QEvent, QObject, QSize, Qt
 from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
@@ -22,7 +24,7 @@ from PySide6.QtWidgets import (
 from qcs.app.context import AppContext
 from qcs.gui.metrics import space
 from qcs.gui.widgets.anim import SpringValue, animation_allowed
-from qcs.gui.widgets.busy import BusyIndicator
+from qcs.gui.widgets.busy import RING_SIZE, BusyIndicator
 
 STALE_OPACITY = (
     0.6  # 要明顯看得出是舊的，但座標、刻度、數值、圖例還讀得到；右上角另有「上次執行結果」標籤
@@ -119,6 +121,7 @@ class ResultStatusBar(QWidget):
     """inline：和控制項同一排，靠右。整句放不下就換成短的，再放不下只留記號與「重新執行」，
     完整的文字收進提示。占的寬度不隨狀態變，按執行、改電路時旁邊的控制項和圖都不會動。"""
 
+    MARKS: ClassVar[dict[str, str]] = {"valid": "✓", "stale": "⚠"}
     RERUN_MARK = "↻"  # 連「重新執行」四個字都放不下時用
 
     def __init__(self, ctx: AppContext, *, inline: bool = False) -> None:
@@ -134,7 +137,7 @@ class ResultStatusBar(QWidget):
         self.icon.setObjectName("ResultStatusIcon")
         self.icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.spinner = BusyIndicator(ctx, style="ring")  # 執行中：取代記號，位置一樣
-        self.icon.setFixedWidth(self.spinner.width())  # 一樣寬，切換時後面的字不會左右跳
+        self._fit_marks()
         self.spinner.hide()
         self.text = QLabel("")
         self.text.setObjectName("ResultStatusText")
@@ -177,10 +180,19 @@ class ResultStatusBar(QWidget):
             self.text.setText(tr(f"results.state.{self.state}"))
         if running:
             return
-        self.icon.setText("✓" if self.state == "valid" else "⚠")
+        self.icon.setText(self.MARKS[self.state])
         self.icon.setProperty("qcsRole", "success" if self.state == "valid" else "warning")
         self.icon.style().unpolish(self.icon)
         self.icon.style().polish(self.icon)
+
+    def _fit_marks(self) -> None:
+        """轉圈的環和記號一樣寬，切換時後面的字才不會左右跳。記號由字型畫，寬度隨字型不同，
+        要量過才知道：Windows 的 ⚠ 比環寬，格子只有環的寬度就會切掉兩側。"""
+        text = self.icon.fontMetrics()
+        width = max(RING_SIZE, *map(text.horizontalAdvance, self.MARKS.values()))
+        if width != self.icon.width():
+            self.icon.setFixedWidth(width)
+            self.spinner.setFixedWidth(width)
 
     # ── 和控制項同一排 ──
     def _button_width(self, label: str) -> int:
@@ -243,8 +255,10 @@ class ResultStatusBar(QWidget):
             self._fit()
 
     def event(self, event: QEvent) -> bool:
-        if self.inline and event.type() == QEvent.Type.LayoutRequest:
-            self._fit()  # 換了字級或主題，字的寬度變了
+        if event.type() == QEvent.Type.LayoutRequest:  # 換了字級或主題，字的寬度變了
+            self._fit_marks()
+            if self.inline:
+                self._fit()
         return super().event(event)
 
 

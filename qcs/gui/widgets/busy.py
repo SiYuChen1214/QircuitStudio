@@ -94,8 +94,9 @@ class BusyIndicator(QWidget):
         return ((time.monotonic() - self._t0) / PERIOD) % 1.0
 
     def _paint_ring(self, p: QPainter, track: QColor, color: QColor) -> None:
-        inset = RING_WIDTH / 2 + 0.5
-        rect = QRectF(self.rect()).adjusted(inset, inset, -inset, -inset)
+        side = RING_SIZE - RING_WIDTH - 1
+        rect = QRectF(0, 0, side, side)
+        rect.moveCenter(QRectF(self.rect()).center())  # 格子可以比環寬，環仍是圓的
         p.setPen(QPen(track, RING_WIDTH))
         p.drawEllipse(rect)
         if self._active:

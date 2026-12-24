@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from PySide6.QtGui import QColor
 
 from qcs.gui.canvas.view import CircuitView
 from qcs.gui.panels.code_panel import qasm2_code, qasm_code
@@ -68,6 +69,17 @@ def test_changing_only_shots_makes_result_stale(ran) -> None:
     assert ran.ctx.result_state() == "stale" and faded(hist._fade_target)
     ran.ctx.settings.set("sim.shots", shots)
     assert ran.ctx.result_state() == "valid"
+
+
+def test_the_mark_is_green_for_a_current_result_and_orange_for_an_old_one(ran) -> None:
+    tokens, icon = ran.theme.tokens, panel(ran, "results.histogram").status_bar.icon
+
+    def color() -> QColor:
+        return icon.palette().color(icon.foregroundRole())
+
+    assert icon.text() == "✓" and color() == QColor(tokens["color.success"])
+    canvas(ran).drop_gate("z", 3, 0)
+    assert icon.text() == "⚠" and color() == QColor(tokens["color.warning"])
 
 
 def test_run_button_is_disabled_while_running(gui) -> None:

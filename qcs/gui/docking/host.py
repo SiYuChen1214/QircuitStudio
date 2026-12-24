@@ -1776,6 +1776,7 @@ class DockingHost:
         content = current.widget() if current is not None else None
         if content is None or current.height() <= 0:
             return 0, 0
+        other.layout().activate()  # 剛打開時分頁列還沒長到字要的高度，照那時候量，圖會少幾個像素
         # QtAds 把面板包在捲動區裡，四周還有留白：外框＝停靠元件高度 − 捲動區可見高度。
         # 面板比可見範圍高時不能用面板本身的高度量（那樣外框會算成 0，結果區少 24 px）
         shown = content.parentWidget()

@@ -91,8 +91,13 @@ def test_a_first_run_where_no_results_are_shown_still_makes_room_later(gui) -> N
     assert_the_chart_has_room(gui)
 
 
-def test_opening_the_histogram_by_hand_makes_room_too(gui) -> None:
-    """「編輯」工作區沒有結果區：執行後自己從選單打開直方圖。"""
+@pytest.mark.parametrize("font_size", [14, 17])
+def test_opening_the_histogram_by_hand_makes_room_too(gui, font_size) -> None:
+    """「編輯」工作區沒有結果區：執行後自己從選單打開直方圖。
+
+    剛打開時分頁列還沒長到字要的高度。字比較高時（大字級，或 Windows 的字型）照那時候量，
+    圖會少幾個像素。"""
+    gui.ctx.settings.set("appearance.font_size", font_size)
     ws, _docking = small(gui)
     ws.switch("builtin.edit")
     settle()
