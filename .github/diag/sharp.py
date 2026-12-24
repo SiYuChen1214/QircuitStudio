@@ -23,6 +23,8 @@ VARIANTS = {
     "after": {},
     "after-dark": {"theme": "studio-dark"},
     "after-125": {"scale": "1.25"},
+    "after-beginner": {"mode": "beginner"},
+    "after-en": {"language": "en", "theme": "studio-dark"},
 }
 # 邏輯座標：功能區、左欄、結果區、右欄
 CROPS = [(0, 0, 480, 104), (0, 118, 280, 130), (280, 360, 480, 130), (905, 118, 370, 130)]
@@ -103,10 +105,15 @@ def child(name: str) -> None:
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             time.sleep(0.005)
 
-    ctx, _ = build_context(resolve_paths(Path(tempfile.mkdtemp())), gui=True)
+    home = Path(tempfile.mkdtemp())
+    language = spec.get("language", "zh_TW")
+    first, _ = build_context(resolve_paths(home), gui=True)  # 語言要重新開啟才生效
+    first.settings.set("ui.language", language)
+    first.settings.save()
+    ctx, _ = build_context(resolve_paths(home), gui=True)
     for key, value in {
-        "ui.mode": "research",
-        "ui.language": "zh_TW",
+        "ui.mode": spec.get("mode", "research"),
+        "ui.language": language,
         "appearance.motion": "off",
         "appearance.theme": spec.get("theme", "studio-light"),
     }.items():
