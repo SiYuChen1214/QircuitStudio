@@ -1,4 +1,4 @@
-"""分頁的關閉鈕只能有文字 ×：換主題後 QtAds 會把它的圖示裝回來，變成「‹ ×」。"""
+"""分頁的關閉鈕只能有文字 ✕：換主題後 QtAds 會把它的圖示裝回來，變成「‹ ✕」。"""
 
 from __future__ import annotations
 
@@ -18,13 +18,13 @@ def close_buttons(gui) -> list[QPushButton]:
 
 def test_close_buttons_keep_text_only_after_theme_changes(gui, qtbot) -> None:
     buttons = close_buttons(gui)
-    assert buttons and all(b.icon().isNull() and b.text() == "×" for b in buttons)
+    assert buttons and all(b.icon().isNull() and b.text() == "✕" for b in buttons)
     for theme in ("dark", "light", "dark"):
         gui.ctx.settings.set("appearance.theme", theme)
         qtbot.wait(100)
         QApplication.processEvents()
         assert all(b.icon().isNull() for b in close_buttons(gui)), theme
-        assert all(b.text() == "×" for b in close_buttons(gui)), theme
+        assert all(b.text() == "✕" for b in close_buttons(gui)), theme
 
 
 def test_close_button_stays_text_only_after_changing_tab_order_and_accent(gui, qtbot) -> None:

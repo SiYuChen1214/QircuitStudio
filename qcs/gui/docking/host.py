@@ -1241,8 +1241,8 @@ class _ClearManagerStyle(QObject):
     """QtAds 的管理員只要樣式表不是空的，就清掉（見 DockingHost.__init__ 的說明）。
 
     清掉之後還要補一件事：那份預設樣式表用 `qproperty-icon` 把關閉鈕的圖示裝回去了，
-    圖示不會因為樣式表被清掉而消失，結果關閉鈕變成「圖示＋文字 ×」兩個東西並排，
-    看起來像「‹ ×」，× 的位置也跟著偏。所以清掉樣式表之後，叫 on_cleared 把關閉鈕重新整理一遍。"""
+    圖示不會因為樣式表被清掉而消失，結果關閉鈕變成「圖示＋文字 ✕」兩個東西並排，
+    看起來像「‹ ✕」，✕ 的位置也跟著偏。所以清掉樣式表之後，叫 on_cleared 把關閉鈕重新整理一遍。"""
 
     def __init__(self, manager, on_cleared=None) -> None:
         super().__init__(manager)
@@ -1525,7 +1525,9 @@ class DockingHost:
 
     @staticmethod
     def _style_tab_close(dock: ads.CDockWidget) -> None:
-        """分頁的關閉鈕：把方框 X 圖示換成文字 ×，樣式表才能把它畫成圓形小按鈕。"""
+        """分頁的關閉鈕：把方框 X 圖示換成文字 ✕，樣式表才能把它畫成圓形小按鈕。
+
+        不用乘號 ×：它由中文字型畫，換字型大小就跟著變（微軟正黑體的比 Noto Sans TC 的小三成）。"""
         from PySide6.QtGui import QIcon
         from PySide6.QtWidgets import QPushButton
 
@@ -1536,7 +1538,7 @@ class DockingHost:
         button = tab.findChild(QPushButton, "tabCloseButton")
         if button is not None:
             button.setIcon(QIcon())
-            button.setText("×")
+            button.setText("✕")
 
     def apply_default_sizes(self) -> None:
         """依視窗大小分配預設比例：左窄、中寬、右中等；上面的畫布高、下面的結果矮。"""

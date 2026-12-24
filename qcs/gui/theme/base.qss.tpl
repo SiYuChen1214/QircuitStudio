@@ -1141,9 +1141,12 @@ QToolButton#TitleButton:hover {
 QToolButton#TitleButton:pressed {
     background: {{glass.pressed}};
 }
+/* 圖形是畫的（qcs/gui/title_bar.py），滑過時的顏色要用屬性給，:hover 裡的 color 對它沒有作用 */
+QToolButton#TitleButton[qcsTitleButton="close"] {
+    qproperty-glyphHover: {{color.on-error}};
+}
 QToolButton#TitleButton[qcsTitleButton="close"]:hover {
     background: {{color.error}};
-    color: {{color.on-error}};
 }
 
 /* 標題列右邊那排方形小按鈕（選單、浮動、關閉）藏起來：分頁上自己有 ×。
