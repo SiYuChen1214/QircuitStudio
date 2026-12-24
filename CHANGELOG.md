@@ -81,6 +81,18 @@
 
 - `docs/ARCHITECTURE.md` 的「記憶體估算」改成和程式一致：超過可用記憶體的 40% 先詢問，超過 100% 擋下來（原本寫 50% 與 90%），並列出 MPS 係數的實測依據。
 
+## 2026-12-23（修正截圖工具，未發佈）
+
+### 新增
+
+- `tests/test_tools.py`：檢查 `tools/` 各腳本直接寫出來的設定與命令代號都註冊過。改名時漏改工具，測試會列出檔名與行號。另外檢查 `tools/screenshot.py` 直接執行時找得到專案。這些檢查不開視窗，約 2 秒。
+
+### 修正
+
+- `tools/screenshot.py` 改用 `appearance.theme` 切換 Studio 淺色與深色，並關掉「跟隨系統」。以前用的是已改名的 `appearance.mode`，切換時就出現 `KeyError`，視窗截圖都存不下來。輸出檔名不變。
+- `tools/screenshot.py` 照說明直接執行時找得到專案。以前沒有自己設定 `PYTHONPATH`，會先停在 `No module named 'qcs'`。
+- `tools/screenshot.py` 截圖時關閉動態效果。過場動畫會讓深色圖的程式碼框底緣多出一段白色漸淡。
+
 ## 2026-12-23（主程式意外結束時不留下工作行程，未發佈）
 
 ### 修正
