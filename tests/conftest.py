@@ -11,8 +11,10 @@ from pathlib import Path
 
 import pytest
 
-# 測試行程也一樣：OpenBLAS 的每個執行緒在 Windows 上多提交約 0.17 GB（見 main.py）。要在 numpy 載入之前設定
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+# 測試行程也一樣：OpenBLAS 的每個執行緒在 Windows 上多提交約 0.17 GB（見 main.py）。要在 numpy 載入之前設定。
+# 同樣記下這是預設值，測試裡開的工作行程才會和正式程式一樣用 1 個。
+if "OPENBLAS_NUM_THREADS" not in os.environ:
+    os.environ["OPENBLAS_NUM_THREADS"] = os.environ["QCS_OPENBLAS_DEFAULT"] = "2"
 
 # 平行跑（pytest-xdist，CI 用 -n auto）時，每個行程用自己的暫存資料夾：
 # 主題圖示快取在 %TEMP%\qcs-icons（qcs/gui/theme/engine.py），兩個行程同時寫同一張 PNG
