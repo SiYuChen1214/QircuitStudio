@@ -27,6 +27,7 @@ from PIL import ImageGrab
 
 HERE = Path(__file__).resolve().parent
 PLUGIN = "com.qcircuitstudio.window-test"
+MARK = "window-test.txt"  # 有這個檔案的 data 資料夾才是測試建立的，可以刪掉重來
 now = time.perf_counter
 # 用到的按鍵：Windows 的虛擬鍵碼、X11 的名稱
 VIRTUAL_KEYS = {"f5": 0x74, "enter": 0x0D, "ctrl": 0x11, "o": 0x4F, "s": 0x53, ".": 0xBE}
@@ -233,6 +234,7 @@ class App:
         self.folder, self.out = folder, out
         self.screen = Windows() if sys.platform == "win32" else X11()
         self.log = out / "events.jsonl"
+        self.log.unlink(missing_ok=True)
         self.events: list[dict] = []
         self._read = 0
         self.pings: list[tuple[float, float]] = []  # （送出, 收到回覆）
@@ -527,10 +529,17 @@ class App:
 # ── 測試流程 ─────────────────────────────────────────────
 def prepare(folder: Path) -> Path:
     """在這份程式旁邊建立測試專用的設定：打開緩解、關掉更新檢查，並啟用記錄外掛。"""
+    if not any((folder / name).is_file() for name in ("QircuitStudio.exe", "main.py")):
+        raise SystemExit(f"{folder} 裡沒有 QircuitStudio.exe 或 main.py，請確認路徑。")
     data = folder / "data"
+    if (data / MARK).is_file():  # 上次測試自己建立的，重來一次就好
+        shutil.rmtree(data)
     if data.exists():
         raise SystemExit(f"{data} 已經存在。請換一份沒有用過的程式資料夾，測試不會動到既有的設定。")
     (data / "plugins").mkdir(parents=True)
+    (data / MARK).write_text(
+        "tools/window_test/drive.py 建立的測試設定，可以刪除。\n", encoding="utf-8"
+    )
     shutil.copytree(HERE / "recorder", data / "plugins" / "window_test")
     values = {
         "sim.mitigate_readout": True,

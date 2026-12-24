@@ -53,19 +53,18 @@ jobs:
           print("改解析度的結果（0 是成功）", user.ChangeDisplaySettingsW(ctypes.byref(mode), 0))
           print("拖曳設定", user.SystemParametersInfoW(0x25, 1, None, 0))
           print("現在", user.GetSystemMetrics(0), "x", user.GetSystemMetrics(1))
-      - name: 準備乾淨的副本
+      - name: 使用者要執行的那一行（縮放 ${{ matrix.scale }}）
         shell: powershell
         run: |
-          git fetch origin claude/nifty-feynman-lykk50
-          New-Item -ItemType Directory -Force output\window-test | Out-Null
-          git archive --format=zip -o output\window-test\app.zip FETCH_HEAD main.py qcs plugins tools/window_test
-          Expand-Archive output\window-test\app.zip output\window-test\app
+          git fetch origin claude/nifty-feynman-lykk50; New-Item -ItemType Directory -Force output\window-test | Out-Null; git archive --format=zip -o output\window-test\app.zip FETCH_HEAD main.py qcs plugins tools/window_test; Expand-Archive -Force output\window-test\app.zip output\window-test\app; .\.venv\Scripts\python.exe output\window-test\app\tools\window_test\drive.py --app output\window-test\app --out output\window-test\result --scale ${{ matrix.scale }}
+      - name: 同一行再執行一次
+        if: matrix.scale == '1'
+        shell: powershell
+        run: |
+          Copy-Item -Recurse output\window-test\result output\window-test\first
+          git fetch origin claude/nifty-feynman-lykk50; New-Item -ItemType Directory -Force output\window-test | Out-Null; git archive --format=zip -o output\window-test\app.zip FETCH_HEAD main.py qcs plugins tools/window_test; Expand-Archive -Force output\window-test\app.zip output\window-test\app; .\.venv\Scripts\python.exe output\window-test\app\tools\window_test\drive.py --app output\window-test\app --out output\window-test\result
           git status --short
-      - name: 操作視窗（縮放 ${{ matrix.scale }}）
-        shell: powershell
-        run: |
-          $env:PYTHONIOENCODING = 'utf-8'
-          .\.venv\Scripts\python.exe output\window-test\app\tools\window_test\drive.py --app output\window-test\app --out output\window-test\result --scale ${{ matrix.scale }}
+          Move-Item output\window-test\first output\window-test\result\first
       - uses: actions/upload-artifact@v4
         if: always()
         with:
