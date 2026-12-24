@@ -47,6 +47,17 @@ def _reserve_offscreen_font_streams(system: str, qpa: str) -> None:
         pytest.fail("無法增加 Windows 離屏測試的 C 檔案串流上限")
 
 
+@pytest.fixture(scope="session", autouse=True)
+def load_qiskit_on_main_thread() -> None:
+    """和正式啟動一樣，先在主執行緒載入 Qiskit（見 docs/CONVENTIONS.md「冷啟動與原生模組」）。
+
+    只跑一個測試時，第一次載入可能落在背景的 QThread，它結束後再建立電路就會當掉。跑整套時看不出來，
+    因為別的測試檔在收集時就載入了。test_early_start.py 檢查載入順序時另開行程或攔截匯入，不受影響。"""
+    from qcs.gui.startup import load_qiskit
+
+    load_qiskit()
+
+
 @pytest.fixture(autouse=True)
 def flush_widget_deletions() -> Iterator[None]:
     yield

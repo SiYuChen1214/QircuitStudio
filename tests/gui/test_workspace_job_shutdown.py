@@ -77,12 +77,18 @@ def test_closing_with_active_jobs_waits_without_blocking_and_never_restarts(
         QTimer.singleShot(50, window, release.set)
         qtbot.waitUntil(lambda: not window.isVisible(), timeout=4000)
         assert release.is_set() and not any(job.isRunning() for job in jobs)
+        # 關窗只看執行緒停了沒。等排隊的訊號都處理完（工作移出 _JOBS），才知道遲到的錯誤有沒有跳出來
+        qtbot.waitUntil(
+            lambda: (
+                not any(job in quantum_info._JOBS or job in transpile_panel._JOBS for job in jobs)
+            ),
+            timeout=4000,
+        )
         assert not errors and prompts == [True]
         assert not transpile._timer.isActive() and not info._debounce.isActive()
         assert not transpile.run()
         info._start_channel_job()
         assert jobs == (info._job, transpile._job)
-        assert not any(job in quantum_info._JOBS or job in transpile_panel._JOBS for job in jobs)
     finally:
         release.set()
         for job in jobs:

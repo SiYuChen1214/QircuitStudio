@@ -153,13 +153,16 @@ def test_bad_input_is_explained_on_the_panel(gui, qtbot) -> None:
     assert panel.run() is False and "不能是空的" in panel.note.text()
     panel.stop.setText("1.5")  # 機率不能超過 1：在工作裡檢查，白話說明寫在面板上
     assert panel.run() is True
+    # running 在執行緒結束時就變 False，這時說明文字的訊號可能還在排隊，所以要再等文字本身
     qtbot.waitUntil(lambda: not panel.running, timeout=60000)
-    assert "必須介於 0 到 1" in panel.note.text() and panel._result is None
+    qtbot.waitUntil(lambda: "必須介於 0 到 1" in panel.note.text(), timeout=5000)
+    assert panel._result is None
     panel.stop.setText("0.2")
     panel.pauli.setText("ZZZ")  # 位元數不對
     assert panel.run() is True
     qtbot.waitUntil(lambda: not panel.running, timeout=60000)
-    assert panel.note.text() and panel._result is None
+    qtbot.waitUntil(lambda: "「ZZZ」有 3 個字" in panel.note.text(), timeout=5000)
+    assert panel._result is None
 
 
 def test_probability_and_expectation_curves_for_a_parameter(gui, qtbot) -> None:
@@ -232,7 +235,8 @@ def test_the_scan_runs_in_the_worker_process_and_can_be_cancelled(gui, qtbot, mo
     qtbot.waitUntil(lambda: panel.cancel_button.isVisibleTo(panel), timeout=5000)
     panel.cancel()
     qtbot.waitUntil(lambda: not panel.running, timeout=30000)
-    assert panel.note.text() == gui.ctx.tr("scan.cancelled") and panel._result is None
+    qtbot.waitUntil(lambda: panel.note.text() == gui.ctx.tr("scan.cancelled"), timeout=5000)
+    assert panel._result is None
     panel.points.setValue(5)
     run_and_wait(panel, qtbot)  # 行程被結束後，下一次自動重開
     assert panel._result is not None
