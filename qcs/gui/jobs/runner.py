@@ -27,6 +27,7 @@ from qcs.core.resources import available_memory, check_memory, format_bytes
 from qcs.core.sim import SimCancelled, SimRequest, compute_statevector, run_simulation
 from qcs.core.sim.backends import BackendError, check_supported, resolve_backend
 from qcs.core.sim.dispatch import mitigation_takes_long, takes_long, worker_can_run
+from qcs.core.sim.service import MAX_FIDELITY_QUBITS, MAX_STATEVECTOR_QUBITS
 from qcs.core.sim.worker import WorkerError, WorkerProcess
 
 if TYPE_CHECKING:
@@ -308,17 +309,26 @@ class JobRunner(QObject):
             experiment = replace(experiment, seed=random.SystemRandom().randrange(2**31))
         n = ctx.document.model.num_qubits
         try:  # 選的取樣後端能不能處理這個實驗（例如不支援雜訊）：工作開始前就用白話說明
+            backend = resolve_backend(experiment.backend)
             check_supported(
                 experiment.backend,
                 noise_enabled=experiment.noise.enabled,
                 num_qubits=n,
-                title=ctx.backend_title(resolve_backend(experiment.backend)),
+                title=ctx.backend_title(backend),
             )
         except BackendError as exc:
             self._notify("sim.backend.title", str(exc))
             return False
-        method = "density_matrix" if experiment.noise.enabled and n <= 10 else "statevector"
-        verdict = check_memory(n, method, available_memory())
+        # 看最耗記憶體的那一步：保真度的密度矩陣、精確狀態向量（這兩項和取樣後端無關），或取樣
+        if experiment.noise.enabled and n <= MAX_FIDELITY_QUBITS:
+            method = "density_matrix"
+        elif n > MAX_STATEVECTOR_QUBITS and backend.max_bond_dimension is not None:
+            method = "matrix_product_state"
+        else:
+            method = "statevector"
+        verdict = check_memory(
+            n, method, available_memory(), bond_dimension=backend.max_bond_dimension
+        )
         if verdict.level == "block":
             self._notify(
                 "memory.title",

@@ -20,7 +20,12 @@ import numpy as np
 from matplotlib.artist import Artist
 from matplotlib.collections import PolyCollection
 from matplotlib.figure import Figure
-from matplotlib.layout_engine import ConstrainedLayoutEngine
+from matplotlib.font_manager import FontProperties
+from matplotlib.layout_engine import ConstrainedLayoutEngine, TightLayoutEngine
+from matplotlib.legend import Legend
+from matplotlib.text import Text
+from matplotlib.textpath import text_to_path
+from matplotlib.transforms import ScaledTranslation
 from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 
 from qcs.core import bitorder
@@ -159,6 +164,67 @@ class _FitValueLabels(Artist):
             label.set_visible(False)
 
 
+# 直方圖上緣的標題、摘要與圖例。距離都用點，和字級同一個單位，不隨圖的大小縮放
+HEADER_GAP = 6.0  # 同一列的兩段文字之間至少留這麼寬
+HEADER_ROW_GAP = 4.0  # 標題、圖例、繪圖區上下之間的空隙
+HEADER_MARGIN = 5.0  # 排得很滿時，文字離圖的邊緣至少這麼遠
+TITLE_PAD = 10.0  # 標題與圖例同一列時，標題離繪圖區這麼遠
+LEGEND_STYLE = {  # 兩種直方圖的圖例共用
+    "frameon": False,
+    "borderaxespad": 0.2,
+    "fontsize": 9,
+    "handlelength": 0.9,  # 色塊縮成小方塊（原本是一條粗扁的橫棒）
+    "handleheight": 0.9,
+    "handletextpad": 0.5,
+    "columnspacing": 1.4,
+}
+
+
+def _above_axes(ax: Any, x: float, y: float) -> Any:
+    """上緣文字的定位：從繪圖區的上緣往右 x 點、往上 y 點。"""
+    return ax.transAxes + ScaledTranslation(x / 72, y / 72, ax.figure.dpi_scale_trans)
+
+
+class _BarHeaderLayout(TightLayoutEngine):
+    """長條圖的標題與圖例：同一列放得下就標題靠左、圖例靠右；放不下時圖例移到標題下方，
+    比圖還寬的圖例再分成幾列。
+
+    圖會跟著面板改變大小，放不放得下要到繪製時才知道，所以每次排版都重新判斷，放大後會回到同一列。
+    圖例不參與邊界的計算（set_in_layout(False)）：圖例比繪圖區寬時，長條才不會被擠窄。"""
+
+    def __init__(self, title: Text, legend: Callable[..., Legend]) -> None:
+        super().__init__()
+        self._title = title
+        self._legend = legend  # 依排法重做圖例：matplotlib 的圖例建好之後不能改欄數
+
+    def execute(self, fig: Figure) -> None:
+        ax = fig.axes[0]
+        px = fig.dpi / 72  # 一點是幾個像素
+        self._title.set_transform(_above_axes(ax, 0, TITLE_PAD))
+        legend = self._legend()
+        legend.set_in_layout(False)
+        super().execute(fig)
+        title = self._title.get_window_extent()
+        if title.x1 + HEADER_GAP * px <= legend.get_window_extent().x0:
+            return
+        room = fig.bbox.width / px - 2 * HEADER_MARGIN
+        for columns in range(len(legend.get_texts()), 0, -1):
+            legend = self._legend(ncols=columns, loc="lower left", borderpad=0, borderaxespad=0)
+            legend.set_in_layout(False)
+            width, height = legend.get_window_extent().size / px
+            if width <= room:
+                break
+        # 標題與圖例都從繪圖區的左緣開始；右邊會超出時一起往左移，最多移到圖的左緣
+        left = ax.bbox.x0 / px - HEADER_MARGIN
+        shift = -min(max(0, left + max(width, title.width / px) - room), left)
+        legend.set_bbox_to_anchor((0, 1), _above_axes(ax, shift, HEADER_ROW_GAP))
+        base = height + 2 * HEADER_ROW_GAP  # 標題的字底離繪圖區這麼高
+        descent = TITLE_PAD - (title.y0 - ax.bbox.y1) / px
+        self._title.set_transform(_above_axes(ax, shift, base + descent))
+        # 上緣只留 HEADER_MARGIN：多出來的這一列大多由原本的留白吸收，長條幾乎不會變矮
+        fig.subplots_adjust(top=1 - ((base + HEADER_MARGIN) * px + title.height) / fig.bbox.height)
+
+
 def histogram_figure(
     series: Mapping[str, Mapping[str, int]],
     num_qubits: int,
@@ -272,26 +338,71 @@ def histogram_figure(
         ax.spines["bottom"].set_color(tokens["color.border"])
         if title:
             # 標題靠左、圖例放在圖外的右上角同一列：圖很矮時，圖例在圖裡面會蓋住長條與數字、
-            # 還會和置中的標題擠在一起（實測）
-            ax.set_title(
-                title, loc="left" if n_series > 1 else "center", pad=10, fontsize=11,
+            # 還會和置中的標題擠在一起（實測）。同一列放不下時由 _BarHeaderLayout 改排
+            heading = ax.set_title(
+                title, loc="left" if n_series > 1 else "center", pad=TITLE_PAD, fontsize=11,
                 fontweight="semibold",
             )  # fmt: skip
+
+        def legend(**place) -> Legend:
+            style = {
+                **LEGEND_STYLE,
+                "loc": "lower right",
+                "bbox_to_anchor": (1.0, 1.0),
+                "ncols": n_series,
+                "labelcolor": tokens["color.text"],  # 繪製時會重做圖例，那時 rc_context 已經失效
+            }
+            return ax.legend(**(style | place))
+
         if n_series > 1:
-            ax.legend(
-                frameon=False,
-                loc="lower right",
-                bbox_to_anchor=(1.0, 1.0),
-                ncol=n_series,
-                borderaxespad=0.2,
-                fontsize=9,
-                handlelength=0.9,  # 色塊縮成小方塊（原本是一條粗扁的橫棒）
-                handleheight=0.9,
-                handletextpad=0.5,
-                columnspacing=1.4,
-            )
-        fig.set_layout_engine("tight")  # 視窗改變大小時，每次繪製都會重新排版
+            legend()
+        # 視窗改變大小時，每次繪製都會重新排版
+        fig.set_layout_engine(
+            _BarHeaderLayout(heading, legend) if title and n_series > 1 else "tight"
+        )
     return fig
+
+
+class _DotsHeaderLayout(TightLayoutEngine):
+    """點狀圖的標題列：標題靠左、摘要（總變差距離）靠右，都對齊繪圖區。
+
+    兩者會碰在一起時，摘要先往右讓，最多到最後一欄數字（數字上方本來是空的）；再來是標題和下方的
+    圖例一起往左移，最多移到圖的左緣；還是放不下就把這一列縮小。每次排版都從原本的排法開始。
+    摘要不能藏起來，畫面上只有這裡看得到總變差距離；也不能一律放到最右邊，入門模式的圖比面板寬，
+    右側要捲動才看得到。"""
+
+    def __init__(
+        self, title: Text, summary: Text, legend: Legend | None, *, pad: float, reach: float
+    ) -> None:
+        super().__init__()
+        self._title, self._summary, self._legend = title, summary, legend
+        self._pad = pad  # 標題列離繪圖區幾點
+        self._reach = reach  # 最後一欄數字的右緣離繪圖區幾點
+        self._sizes = [(text, text.get_fontsize()) for text in (title, summary)]
+
+    def _place(self, ax: Any, left: float, right: float) -> None:
+        """標題與圖例往左 left 點，摘要往右 right 點。"""
+        self._title.set_transform(_above_axes(ax, -left, self._pad))
+        self._summary.set_transform(_above_axes(ax, right, self._pad))
+        if self._legend is not None:
+            self._legend.set_bbox_to_anchor((0, 1), _above_axes(ax, -left, 0))
+
+    def execute(self, fig: Figure) -> None:
+        ax = fig.axes[0]
+        px = fig.dpi / 72  # 一點是幾個像素
+        for text, size in self._sizes:
+            text.set_fontsize(size)
+        self._place(ax, 0, 0)
+        super().execute(fig)
+        title, summary = self._title.get_window_extent(), self._summary.get_window_extent()
+        short = max(0, (title.x1 - summary.x0) / px + HEADER_GAP)  # 還差幾點才放得下
+        right = min(short, self._reach)
+        left = min(short - right, ax.bbox.x0 / px - HEADER_MARGIN)
+        self._place(ax, left, right)
+        if short > left + right:
+            room = summary.x1 / px + right - HEADER_MARGIN - HEADER_GAP
+            for text, size in self._sizes:
+                text.set_fontsize(size * room * px / (title.width + summary.width))
 
 
 MAX_DOT_STATES = 8  # 橫向點狀比較圖最多列幾個結果（每個結果一列）；再多就退回長條圖
@@ -364,16 +475,23 @@ def histogram_dots_figure(
         # 右側三欄：理想／含雜訊（各系列一欄）、變化（兩組時）。欄標題寫在最上面一列的上方，
         # 數字靠右對齊，不必對照圖例就知道哪一欄是什麼
         col_pt = 8.0 + 6.2 * max(len(fmt(top)), 5)  # 一欄的寬度（點）：最長的數字加空隙
-        offsets = [10 + col_pt * (k + 1) for k in range(len(data))]
+        widths = [col_pt] * len(data)
+        names = list(series)
         if len(data) == 2:
-            offsets.append(offsets[-1] + col_pt * 0.95)
-        names = [*series, lmsg("core.viz.figures.08")] if len(data) == 2 else list(series)
+            names.append(lmsg("core.viz.figures.08"))
+            widths.append(col_pt * 0.95)
+        font = FontProperties(size=8.5, weight="semibold")
+        offsets: list[float] = []
+        for name, width in zip(names, widths, strict=True):
+            # 欄標題比數字寬時（英文的 Mitigated）以標題為準，才不會和左邊一欄的標題疊在一起
+            needed = text_to_path.get_text_width_height_descent(name, font, False)[0] + HEADER_GAP
+            offsets.append((offsets[-1] if offsets else 10) + max(width, needed))
         colors = [palette[_slot(slots, k)] for k in range(len(data))] + [muted]
         for off, name, color in zip(offsets, names, colors, strict=False):
             ax.annotate(
                 name, (1.0, -0.5), xycoords=ax.get_yaxis_transform(), xytext=(off, 6),
-                textcoords="offset points", ha="right", va="bottom", fontsize=8.5,
-                color=color, fontweight="semibold", annotation_clip=False,
+                textcoords="offset points", ha="right", va="bottom", fontproperties=font,
+                color=color, annotation_clip=False,
             )  # fmt: skip
         for row in rows:
             ys = [v[row] for v in data]
@@ -404,14 +522,20 @@ def histogram_dots_figure(
         with_legend = legend and len(series) > 1
         # 有圖例時標題抬高一格：圖例放在標題下方、靠左，不和右邊的欄標題（理想／含雜訊／變化）擠在同一列
         title_pad = 38 if with_legend else 22
-        if title:
-            ax.set_title(title, loc="left", pad=title_pad, fontsize=11, fontweight="semibold")
-        if summary:  # 小型摘要（例如總變差距離）：標題同一列的右側
-            ax.set_title(summary, loc="right", pad=title_pad, fontsize=9, color=muted)
+        heading = ax.set_title(title, loc="left", pad=title_pad, fontsize=11, fontweight="semibold")
+        # 小型摘要（例如總變差距離）：標題同一列的右側
+        note = ax.set_title(summary, loc="right", pad=title_pad, fontsize=9, color=muted)
+        keys = None
         if with_legend:
-            ax.legend(frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.0),
-                      ncol=len(series), borderaxespad=0.2, fontsize=9)  # fmt: skip
-        fig.set_layout_engine("tight")
+            # 圓點與菱形比色塊寬，離文字要再遠一點
+            style = LEGEND_STYLE | {"handletextpad": 0.7}
+            keys = ax.legend(
+                loc="lower left", bbox_to_anchor=(0.0, 1.0), ncols=len(series), **style
+            )
+        # 視窗改變大小時，每次繪製都會重新排版
+        fig.set_layout_engine(
+            _DotsHeaderLayout(heading, note, keys, pad=title_pad, reach=offsets[-1])
+        )
     return fig
 
 
