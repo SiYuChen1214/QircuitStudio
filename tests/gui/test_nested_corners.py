@@ -10,7 +10,9 @@ from qcs.gui.corners import (
     CANVAS_CORNER_GAP,
     DOCK_MARGIN,
     DOCK_STROKE_INSET,
+    align_line,
     corner_arc,
+    device_width,
     inset_radius,
 )
 from qcs.gui.motion import blank_card
@@ -28,6 +30,32 @@ def test_outer_corner_is_a_true_circular_quadrant():
     # The old quadratic missed the ideal diagonal of this radius by 1.52 px.
     mid = path.pointAtPercent(0.5)
     assert math.hypot(mid.x() - 75, mid.y() - 25) == pytest.approx(25, abs=0.03)
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.25, 1.5, 1.75, 2.0, 2.5])
+@pytest.mark.parametrize("origin", [0, 2, 7, 13, 281])
+def test_lines_cover_whole_device_pixels_inside_the_widget(scale, origin):
+    """直線的兩緣都要剛好落在實際像素的邊界上，不然旁邊會多一列淡色。也不能超出元件：縮放 125% 時
+    元件本身可能從小數像素開始，Qt 把裁切範圍四捨五入，超出的那一欄會被切掉，整條線就不見了。"""
+    extent = 237
+    first, last = (math.floor(v * scale + 0.5) for v in (origin, origin + extent))
+    for wanted in (1.0, 1.25):
+        width = device_width(wanted, scale)
+        assert width * scale == pytest.approx(max(1, round(wanted * scale)))
+        for nominal in (0.75, 1.0, 20.0, 41.25):
+            near = align_line(nominal, width, scale, origin=origin)
+            far = align_line(extent - nominal, width, scale, origin=origin, extent=extent)
+            for center, asked in ((near, nominal), (far, extent - nominal)):
+                edges = [(origin + center + side * width / 2) * scale for side in (-1, 1)]
+                assert edges == pytest.approx([round(e) for e in edges], abs=1e-6)
+                assert first <= round(edges[0]) and round(edges[1]) <= last
+                assert abs(center - asked) <= 1 / scale
+
+
+def test_both_sides_of_a_card_move_outwards_by_the_same_amount():
+    left = align_line(0.75, 1.0, 1.0)
+    right = align_line(100 - 0.75, 1.0, 1.0, extent=100)
+    assert left == 100 - right == 0.5
 
 
 @pytest.mark.parametrize("dpr", [1.0, 1.75])

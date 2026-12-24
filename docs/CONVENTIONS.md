@@ -39,6 +39,8 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 - 對話框繼承 `qcs.gui.motion.MotionDialog`，訊息視窗用 `release_when_closed`，臨時選單用完呼叫 `deleteLater()`。有父物件的視窗關掉後不會自己釋放，之後每次換主題都要替它重新套樣式。
 - 表格一律用 `qcs.gui.widgets.data_table.DataTable`，不直接用 `QTableWidget`（有測試檢查）。字型、對齊、欄寬、列高與鍵盤操作的規則都在那裡，各面板只填內容。數字欄填鍵盤上的 `-`，由繪製器換成等寬的 −。
 - 面板裡的圖要設最小高度（`metrics.RESULTS_FIGURE_MIN_HEIGHT`），否則矮的版面會把它壓到只剩刻度。旁邊的欄位比看得到的範圍高時，用 `qcs.gui.widgets.visible_height.VisibleHeight` 限制圖的高度，否則圖會跟著變高，橫軸就在畫面外。第一次有結果時，結果區會依面板的 `wanted_heights()` 決定拉多高（回傳「整張圖看得到的高度」和「有空間時想要的高度」）；沒有這個方法就用最小高度。
+- 自己畫的直線要對齊實際像素，否則一條線會攤成一深一淡兩列，100% 縮放時看起來糊。線寬用 `qcs.gui.corners.device_width()`，位置用 `align_line()`；畫布上的閘由 `scene._to_pixels()` 處理。SVG、PDF 沒有像素，不要對齊。
+- 依螢幕縮放畫好、存起來重複用的圖，要在 `QEvent.Type.DevicePixelRatioChange` 重畫，否則視窗搬到縮放不同的螢幕後會糊。中文字型也跟著縮放選（`fonts.CRISP_CJK_FONTS`），由主視窗更新。
 - 循環垃圾只在介面執行緒回收（`qcs/gui/garbage.py`）。背景執行緒刪到 Qt 物件會讓程式當掉，所以不要自己呼叫 `gc.enable()`。完整回收會停幾十毫秒，等動畫播完才做，動畫裡也不要自己呼叫 `gc.collect()`。它靠「間隔 50 毫秒以內、還在跑的計時器」認出動畫，所以動畫的計時器要掛在元件底下，到位就停。
 
 ## 測試

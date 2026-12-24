@@ -12,7 +12,16 @@ from typing import Any
 
 import shiboken6
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainterPath, QPen
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QFontMetricsF,
+    QPaintEngine,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QGraphicsEllipseItem,
     QGraphicsItem,
@@ -26,6 +35,7 @@ from PySide6.QtWidgets import (
 from qcs.core.expr import pretty
 from qcs.core.model import CircuitModel, Operation
 from qcs.core.model.layout import compute_columns
+from qcs.gui.corners import device_width
 
 # 版面尺寸（標準密度）。ROW_H、COL_W、TILE 會依外觀設定的「密度」縮放（見 apply_density），
 # 所以讀取時一律在函式裡查模組變數，不要在別處複製這幾個值
@@ -43,7 +53,7 @@ HOVER_ALPHA = 170  # 滑鼠移到閘上時外框的不透明度（0～255）
 HOVER_GAP = 2  # 滑過外框和閘之間的間隙（px）
 HOVER_WIDTH = 1.5  # 滑過外框的線寬
 TARGET_R = 15  # ⊕ 目標的半徑
-TARGET_PEN = 3  # ⊕ 目標的線寬（SWAP 的 × 也是）
+TARGET_PEN = 3  # ⊕ 目標的線寬（連接線、SWAP 的 × 也是）
 DOT_R = 6  # 控制點的半徑
 CROSS_R = 9  # SWAP 的 × 半邊長
 MIN_COLS = 8  # 空電路也畫出這麼多欄寬的線，才看得出「可以放在哪」
@@ -83,6 +93,61 @@ def qubit_at(y: float, num_qubits: int) -> int:
 
 def column_at(x: float) -> int:
     return max(int((x - LEFT) // COL_W), 0)
+
+
+def _to_pixels(painter: QPainter, center: QPointF) -> float:
+    """把閘的中心移到實際像素上，讓直線的兩緣剛好落在像素邊界；回傳這個縮放下的線寬。
+
+    中心在整數座標、線寬 3 px 的線，兩緣落在像素的正中間，左右就各多一欄半透明的顏色，100% 縮放時
+    看起來糊。同一個閘的連接線、控制點、⊕ 用同樣的算法，位移一樣（不到一個像素），線才會對準圓心。
+    SVG、PDF 沒有像素，照原樣畫。"""
+    to_device = painter.deviceTransform()
+    scale = to_device.m11()
+    if scale <= 0 or painter.paintEngine().type() != QPaintEngine.Type.Raster:
+        return TARGET_PEN
+    width = device_width(TARGET_PEN, scale)
+    at = to_device.map(center)
+    half = width * scale / 2
+    x, y = (math.floor(v - half + 0.5 + 1e-6) + half for v in (at.x(), at.y()))
+    painter.translate((x - at.x()) / scale, (y - at.y()) / scale)
+    return width
+
+
+class _Connector(QGraphicsLineItem):
+    """多位元閘的連接線。"""
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        line, pen = self.line(), self.pen()
+        pen.setWidthF(_to_pixels(painter, line.p1()))
+        painter.setPen(pen)
+        painter.drawLine(line)
+
+
+class _Dot(QGraphicsEllipseItem):
+    """控制點。"""
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        _to_pixels(painter, self.rect().center())
+        super().paint(painter, option, widget)
+
+
+class _Mark(QGraphicsPathItem):
+    """⊕ 與 ×。"""
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        path, pen = self.path(), self.pen()
+        pen.setWidthF(_to_pixels(painter, path.boundingRect().center()))
+        painter.setPen(pen)
+        painter.setBrush(self.brush())
+        painter.drawPath(path)
+
+
+class _Halo(QGraphicsPathItem):
+    """控制點、⊕、× 的滑過外框：跟著它圈住的圖形移，四周的間隙才會一樣寬。"""
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        _to_pixels(painter, self.path().boundingRect().center())
+        super().paint(painter, option, widget)
 
 
 class CircuitScene(QGraphicsScene):
@@ -315,13 +380,14 @@ class CircuitScene(QGraphicsScene):
                 center, r = item.boundingRect().center(), outer + grow
                 path = QPainterPath()
                 path.addEllipse(center, r, r)
+                ring = _Halo(path)
             else:
                 radius = float(self._tokens["radius.md"]) + grow
                 path = QPainterPath()
                 path.addRoundedRect(
                     item.path().boundingRect().adjusted(-grow, -grow, grow, grow), radius, radius
                 )
-            ring = QGraphicsPathItem(path)
+                ring = QGraphicsPathItem(path)
             ring.setPen(pen)
             ring.setBrush(QBrush(Qt.BrushStyle.NoBrush))
             ring.setData(ROLE, "hover")
@@ -402,8 +468,8 @@ class CircuitScene(QGraphicsScene):
 
         if len(qubits) > 1:  # 連接線畫在最底下，被方塊蓋住
             top, bottom = min(qubits), max(qubits)
-            connector = QGraphicsLineItem(x, wire_y(top), x, wire_y(bottom))
-            connector.setPen(QPen(fill, 3))
+            connector = _Connector(x, wire_y(top), x, wire_y(bottom))
+            connector.setPen(QPen(fill, TARGET_PEN))
             self.addItem(connector)
             items.append(connector)
             if selected:  # 選取框：包住整個閘
@@ -526,7 +592,7 @@ class CircuitScene(QGraphicsScene):
         return item
 
     def _dot(self, x: float, y: float, color: QColor) -> QGraphicsEllipseItem:
-        dot = QGraphicsEllipseItem(x - DOT_R, y - DOT_R, 2 * DOT_R, 2 * DOT_R)
+        dot = _Dot(x - DOT_R, y - DOT_R, 2 * DOT_R, 2 * DOT_R)
         dot.setBrush(QBrush(color))
         dot.setPen(QPen(Qt.PenStyle.NoPen))
         dot.setData(ROLE, "dot")  # 滑過外框要找得到它
@@ -543,7 +609,7 @@ class CircuitScene(QGraphicsScene):
         path.lineTo(x + r, y)
         path.moveTo(x, y - r)
         path.lineTo(x, y + r)
-        item = QGraphicsPathItem(path)
+        item = _Mark(path)
         item.setPen(QPen(color, TARGET_PEN))
         item.setBrush(QBrush(QColor(tokens["color.card"])))
         item.setData(ROLE, "target")  # 滑過外框要找得到它
@@ -557,7 +623,7 @@ class CircuitScene(QGraphicsScene):
         path.lineTo(x + r, y + r)
         path.moveTo(x - r, y + r)
         path.lineTo(x + r, y - r)
-        item = QGraphicsPathItem(path)
+        item = _Mark(path)
         item.setPen(QPen(color, TARGET_PEN))
         item.setData(ROLE, "cross")  # 滑過外框要找得到它
         self.addItem(item)

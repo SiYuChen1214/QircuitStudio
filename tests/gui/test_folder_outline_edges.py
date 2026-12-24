@@ -76,7 +76,7 @@ def test_outline_never_doubles_back_along_the_card_top_edge(gui) -> None:
         path, _focused = outline._outline()
         assert path is not None
         current = area.currentDockWidget()
-        top = current.mapTo(area, current.rect().topLeft()).y() + 0.75
+        top = current.mapTo(area, current.rect().topLeft()).y() + 0.5  # 線中心在像素正中間
         xs = top_edge_xs(path, top)
         assert xs == sorted(xs), (dock.objectName(), xs)
         right = path.boundingRect().right()

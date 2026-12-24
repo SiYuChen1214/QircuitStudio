@@ -25,7 +25,14 @@ from qcs.app.context import AppContext
 from qcs.app.panels import PanelSpec
 from qcs.app.settings import write_json
 from qcs.app.workspaces import ALL_PANELS
-from qcs.gui.corners import CANVAS_DOCK_MARGIN, DOCK_MARGIN, DOCK_STROKE_INSET, corner_arc
+from qcs.gui.corners import (
+    CANVAS_DOCK_MARGIN,
+    DOCK_MARGIN,
+    DOCK_STROKE_INSET,
+    align_line,
+    corner_arc,
+    device_width,
+)
 from qcs.gui.docking.saved_layout import matching_layout, splitters_for
 from qcs.gui.docking.tab_drag import TabDragPreview
 from qcs.gui.motion import _transition_active, install_content_reveal, switch
@@ -364,7 +371,7 @@ class FolderOutline(QWidget):
             pass
 
     def _outline(self):
-        from PySide6.QtCore import QRectF
+        from PySide6.QtCore import QPoint, QPointF, QRectF
         from PySide6.QtGui import QPainterPath
 
         dock = self.area.currentDockWidget()
@@ -377,21 +384,42 @@ class FolderOutline(QWidget):
         ribbon = self._ribbon_geometry(dock)  # 功能區：卡片是展開區，分頁在卡片上面
         if ribbon is not None:
             card = QRectF(ribbon[0])
+        tab = dock.tabWidget()
+        # 功能區選中的分頁一律用主色外框（和面板被點到時一樣）
+        focused = ribbon is not None or tab.property("focused") in (True, "true")
+        # 直線對齊實際像素：不對齊的話每條線都攤成一深一淡兩列，100% 縮放時看起來糊
+        origin = self.mapTo(self.window(), QPoint(0, 0))
+        width, height = self.area.width(), self.area.height()
+        pen = {"width": self._stroke_width(focused), "scale": self.devicePixelRatioF()}
         inset = DOCK_STROKE_INSET
-        card.adjust(inset, inset, -inset, -inset)
+        card = QRectF(
+            QPointF(
+                align_line(card.left() + inset, **pen, origin=origin.x()),
+                align_line(card.top() + inset, **pen, origin=origin.y()),
+            ),
+            QPointF(
+                align_line(card.right() - inset, **pen, origin=origin.x(), extent=width),
+                align_line(card.bottom() - inset, **pen, origin=origin.y(), extent=height),
+            ),
+        )
         t = self.ctx.services["theme"].tokens
         rc = min(float(t["radius.lg"]), card.height() / 2, card.width() / 2)
-        tab = dock.tabWidget()
         has_tab = tab.isVisible() or (ribbon is not None and ribbon[1] is not None)
         path = QPainterPath()
         path.moveTo(card.left(), card.bottom() - rc)
         tab_geom = None
         if ribbon is not None and ribbon[1] is not None:
-            x0, x1, y0 = ribbon[1]
-            tab_geom = (x0 + 1.0, x1 - 1.0, y0 + 0.75)
+            tab_geom = ribbon[1]
         elif has_tab:
             tl = tab.mapTo(self.area, tab.rect().topLeft())
-            tab_geom = (tl.x() + 1.0, tl.x() + tab.width() - 1.0, tl.y() + 0.75)
+            tab_geom = (tl.x(), tl.x() + tab.width(), tl.y())
+        if tab_geom is not None:
+            x0, x1, y0 = tab_geom
+            tab_geom = (
+                align_line(x0 + 1.0, **pen, origin=origin.x()),
+                align_line(x1 - 1.0, **pen, origin=origin.x(), extent=width),
+                align_line(y0 + inset, **pen, origin=origin.y()),
+            )
         radius = max(0.0, float(t["radius.tab"]))
         rise = card.top() - tab_geom[2] if tab_geom is not None else 0.0
         if rise <= 0:
@@ -442,10 +470,11 @@ class FolderOutline(QWidget):
         path.lineTo(card.left() + rc, card.bottom())
         corner_arc(path, card, rc, "bottom-left")
         path.closeSubpath()
-        focused = tab.property("focused") in (True, "true")
-        if ribbon is not None:
-            focused = True  # 功能區選中的分頁一律用主色外框（和面板被點到時一樣）
         return path, focused
+
+    def _stroke_width(self, focused: bool) -> float:
+        """外框的線寬：整數個實際像素。被點到的面板在高縮放時粗一點，100% 時兩種都是一個像素。"""
+        return device_width(1.25 if focused else 1.0, self.devicePixelRatioF())
 
     def paintEvent(self, _event) -> None:
         theme = self.ctx.services.get("theme")
@@ -469,7 +498,7 @@ class FolderOutline(QWidget):
         color = t["color.accent"] if focused else t["color.border"]
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QPen(parse_css_color(color), 1.25 if focused else 1.0))
+        p.setPen(QPen(parse_css_color(color), self._stroke_width(focused)))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(path)
         self._paint_tab_fades(p, t)

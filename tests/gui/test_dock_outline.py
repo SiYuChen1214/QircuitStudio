@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from qcs.gui.docking.host import FolderOutline, _cpp_id
+from qcs.gui.docking.host import FolderOutline, _cpp_id, parse_css_color
 
 pytestmark = pytest.mark.gui
 
@@ -92,6 +92,31 @@ def test_every_panel_draws_its_outline(gui, qtbot) -> None:
         assert drawn > 20, outline.area.currentDockWidget().objectName()
 
 
+def test_card_lines_are_one_solid_pixel_at_100_percent(gui, qtbot) -> None:
+    """線寬 1.25、或畫在小數座標上，100% 縮放時會攤成一深一淡兩列像素，看起來糊。"""
+    qtbot.wait(200)
+    outlines = all_outlines(gui)
+    assert len(outlines) >= 7
+    for outline in outlines:
+        image = outline.grab().toImage()
+        assert image.devicePixelRatio() == 1.0
+        path, focused = outline._outline()
+        card = path.boundingRect()
+        name = outline.area.currentDockWidget().objectName()
+        across, down = round(card.center().x()), round(card.bottom() - card.height() / 4)
+        near = range(-3, 4)
+        sides = {
+            "下緣": [(across, round(card.bottom()) + i) for i in near],
+            "左緣": [(round(card.left()) + i, down) for i in near],
+            "右緣": [(round(card.right()) + i, down) for i in near],
+        }
+        color = gui.theme.tokens["color.accent" if focused else "color.border"]
+        for side, points in sides.items():
+            inside = [p for p in points if image.rect().contains(*p)]
+            drawn = [alpha for p in inside if (alpha := image.pixelColor(*p).alpha())]
+            assert drawn == [parse_css_color(color).alpha()], (name, side)
+
+
 def test_the_outline_never_touches_the_qtads_title_bar(gui, monkeypatch) -> None:
     """回歸：QtAds 刪掉舊的面板區域時連標題列一起刪掉，新物件剛好用到同一個記憶體位址，PySide 就把
     舊的、已失效的包裝物件交給新物件，碰它（連 isVisible()）都丟「already deleted」。外框的每次重畫都碰了
@@ -164,7 +189,7 @@ def test_the_active_results_tab_geometry_obeys_the_tab_radius_token(
             assert path is not None
             bounds = path.boundingRect()
             tab = bloch.tabWidget()
-            tab_top = tab.mapTo(area, tab.rect().topLeft()).y() + 0.75
+            tab_top = tab.mapTo(area, tab.rect().topLeft()).y() + 0.5  # 線中心在像素正中間
             assert bounds.top() == pytest.approx(tab_top)  # 不能因為圓角太大把頁籤整個畫掉
             y = tab_top + 0.5
             return next(x + 0.5 for x in range(area.width()) if path.contains(QPointF(x + 0.5, y)))
@@ -201,7 +226,7 @@ def test_bloch_tab_is_drawn_when_following_theme_or_at_maximum_manual_radius(gui
         path, _focused = outline._outline()
         assert path is not None
         tab = bloch.tabWidget()
-        top = tab.mapTo(area, tab.rect().topLeft()).y() + 0.75
+        top = tab.mapTo(area, tab.rect().topLeft()).y() + 0.5
         assert path.boundingRect().top() == pytest.approx(top)
 
     settings.set("appearance.theme", "emerald-dark")
