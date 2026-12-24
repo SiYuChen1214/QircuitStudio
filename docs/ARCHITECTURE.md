@@ -493,7 +493,7 @@ GUI 主執行緒 ── JobRunner(QObject) ─┬─ SimJob(QThread) ───�
 - **用 `multiprocessing.connection.wait` 同時等請求與主程式，等到就 `return`**：要用到 `Queue` 的私有屬性。而且 Python 正常結束前會等佇列把結果送完，這時已經沒有人收，結果比管線的緩衝區大就永遠卡住。
 - **只等目前這件工作算完**：最簡單，但大電路可能要算好幾分鐘，有些 MPS 電路還永遠算不完，這段時間照樣占著 CPU 與記憶體，所以只當成底線。
 
-Linux 上有自動測試，也離屏執行主視窗驗證過，還沒有人工驗收。Windows 的部分在 Linux 的 Wine 相容層上檢查過（Qiskit 換成空殼，沒有真的跑 Aer），CI 也會在 Windows 上跑 `tests/core/test_worker_orphan.py`；Windows 實際操作與打包版還沒有驗收。
+Linux 上有自動測試，也離屏執行主視窗驗證過，還沒有人工驗收。Windows 的部分在 Linux 的 Wine 相容層上檢查過（Qiskit 換成空殼，沒有真的跑 Aer），CI 也會在 Windows 上跑 `tests/core/test_worker_orphan.py`。2026-12-24 在 GitHub 的 Windows Server 2025 上操作打包版，取樣到一半強制結束主程式，工作行程 0.1 秒內消失。
 
 ---
 
