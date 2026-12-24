@@ -19,15 +19,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(os.environ.get("DIAG_OUT", ROOT / "output" / "diag"))
 VARIANTS = {
-    "now": {},
-    "nohint": {"hint": "PreferNoHinting"},
-    "vertical": {"hint": "PreferVerticalHinting"},
-    "jhenghei": {"ui": "Microsoft JhengHei UI"},
-    "native": {"ui": "Segoe UI", "cjk": "Microsoft JhengHei UI"},
-    "native-nohint": {"ui": "Segoe UI", "cjk": "Microsoft JhengHei UI", "hint": "PreferNoHinting"},
-    "gdi": {"platform": "windows:fontengine=gdi"},
-    "scale125": {"scale": "1.25"},
-    "scale150": {"scale": "1.5"},
+    "noto": {},
+    "noto-nohint": {"hint": "PreferNoHinting"},
+    "noto-vertical": {"hint": "PreferVerticalHinting"},
+    "noto-gdi": {"platform": "windows:fontengine=gdi"},
+    "noto-freetype": {"platform": "windows:fontengine=freetype"},
+    "jhenghei": {"cjk": "Microsoft JhengHei UI"},
+    "segoe-jhenghei": {"ui": "Segoe UI", "cjk": "Microsoft JhengHei UI"},
+    "noto-125": {"scale": "1.25"},
+    "noto-150": {"scale": "1.5"},
 }
 # 邏輯座標：功能區、左欄、結果區、右欄
 CROPS = [(0, 0, 480, 104), (0, 118, 280, 130), (280, 360, 480, 130), (905, 118, 370, 130)]
@@ -231,8 +231,38 @@ def set_resolution(width: int, height: int) -> None:
     print("改解析度（0 是成功）", user.ChangeDisplaySettingsW(ctypes.byref(mode), 0))
 
 
+def install_noto() -> None:
+    """這台機器沒有 Noto Sans TC：裝 Google Fonts 官方提供的同一套字。"""
+    import re
+    import urllib.request
+    import winreg
+
+    def fetch(url: str) -> bytes:
+        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/4.0"})
+        with urllib.request.urlopen(request, timeout=60) as reply:
+            return reply.read()
+
+    css = fetch(
+        "https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700"
+    ).decode()
+    found = re.findall(
+        r"font-weight: (\d+);\s+src: url\((https://fonts\.gstatic\.com/[^)]+)\)", css
+    )
+    where = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"
+    gdi = ctypes.WinDLL("gdi32")
+    for weight, url in found:
+        path = Path(r"C:\Windows\Fonts", f"NotoSansTC-{weight}.ttf")
+        path.write_bytes(fetch(url))
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, where, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, f"Noto Sans TC {weight} (TrueType)", 0, winreg.REG_SZ, path.name)
+        print("裝字型 Noto Sans TC", weight, gdi.AddFontResourceW(str(path)))
+    subprocess.run(["net", "stop", "FontCache"], capture_output=True)
+    subprocess.run(["net", "start", "FontCache"], capture_output=True)
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
+    install_noto()
     set_resolution(1920, 1080)
     system_info()
     names = os.environ.get("DIAG_ONLY", "").split() or list(VARIANTS)
