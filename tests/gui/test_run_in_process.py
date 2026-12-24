@@ -180,8 +180,9 @@ def test_cancel_gets_a_fresh_process_ready(ctx, jobs, fake, qtbot, monkeypatch) 
     jobs.cancel()
     finish(ctx, qtbot)
     assert ctx.results.message_key == "status.run_cancelled"
-    qtbot.waitUntil(lambda: jobs.worker.alive)  # 執行緒結束之後才補開
-    assert jobs.worker.starts == 2
+    # 補開在 finished 訊號的處理裡做，比 running 變 False 晚一步
+    qtbot.waitUntil(lambda: jobs.worker.starts == 2)
+    assert jobs.worker.alive
 
 
 def test_running_again_right_after_a_run_is_never_ignored(ctx, jobs, fake, qtbot, monkeypatch):

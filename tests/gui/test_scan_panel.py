@@ -174,6 +174,7 @@ def test_bad_input_is_explained_on_the_panel(gui, qtbot) -> None:
     assert panel.run() is True
     qtbot.waitUntil(lambda: not scan_panel._JOBS, timeout=60000)
     assert panel.note.text() and panel._result is None
+    assert "「ZZZ」有 3 個字" in panel.note.text()  # 光看有沒有文字，讀到「掃描中…」也會過
 
 
 def test_probability_and_expectation_curves_for_a_parameter(gui, qtbot) -> None:
