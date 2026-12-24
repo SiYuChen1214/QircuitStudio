@@ -1,0 +1,39 @@
+# 暫時的：在真的 Windows 桌面上比較 100% 縮放時的文字清晰度。只在這個開發分支上跑，看完就移除，不併入 main。
+name: Sharpness check (temporary)
+
+on:
+  push:
+    branches: [claude/nifty-carson-76itv6]
+    paths: [".github/diag/**", ".github/workflows/sharpness-check.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sharpness-check
+  cancel-in-progress: true
+
+jobs:
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: python -m pip install -q -r requirements.txt
+      - name: 比較
+        run: python .github/diag/sharp.py
+        env:
+          DIAG_OUT: ${{ github.workspace }}/out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sharpness
+          path: out
+          retention-days: 7
