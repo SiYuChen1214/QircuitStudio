@@ -38,7 +38,9 @@ def child(name: str) -> None:
     app.setStyle("Fusion")
     from qcs.app.edits import AddOperation, AddRegister, CreateCompositeGate, LoadTemplate
     from qcs.app.paths import AppPaths
+    from qcs.app.startup import load_user_data
     from qcs.gui.app import build_context
+    from qcs.gui.dialogs.appearance_dialog import AppearanceDialog
     from qcs.gui.dialogs.export_dialog import ExportDialog
     from qcs.gui.main_window import MainWindow
     from qcs.gui.theme.engine import ThemeEngine
@@ -61,10 +63,11 @@ def child(name: str) -> None:
 
     paths = AppPaths(ROOT, Path(tempfile.mkdtemp()) / "data", used_fallback=False)
     paths.ensure_dirs()
-    first, _ = build_context(paths, gui=True)  # 語言要重新開啟才生效
+    first, _ = build_context(paths, gui=True)  # 語言在載入設定時才套用
     first.settings.set("ui.language", spec["language"])
     first.settings.save()
     ctx, _ = build_context(paths, gui=True)
+    load_user_data(ctx)
     for key, value in {
         "ui.mode": "research",
         "ui.language": spec["language"],
@@ -78,6 +81,7 @@ def child(name: str) -> None:
     win.resize(1280, 720)
     win.move(0, 0)
     win.show()
+    win.show_engine_versions()
     settle(0.8)
     print(name, app.platformName(), "dpr", win.devicePixelRatioF(), app.font().families()[:3])
     print("字型", engine.tokens["font.ui"], engine.tokens["font.cjk"], engine.tokens["font.mono"])
@@ -150,7 +154,19 @@ def child(name: str) -> None:
     def info() -> None:
         panel("results.info")
 
-    steps = (canvas, histogram, compare, scan, vqe, model, seven, info)
+    def numbers() -> None:
+        panel("results.numbers")
+
+    def bloch() -> None:
+        panel("results.bloch")
+
+    def inspect() -> None:
+        panel("results.steps")
+        ctx.run_command("inspect.mode_before_after")
+        ctx.run_command("inspect.step_end")
+        settle(1.5)
+
+    steps = (canvas, histogram, numbers, bloch, inspect, compare, scan, vqe, model, seven, info)
     for step in steps:
         try:
             step()
@@ -158,12 +174,15 @@ def child(name: str) -> None:
         except Exception:
             print("失敗", name, step.__name__)
             traceback.print_exc()
-    dialog = ExportDialog(ctx, win)
-    dialog.folder.setText("C:\\")
-    dialog.show()
-    settle(0.6)
-    shot("export")
-    dialog.close()
+    for step, make in (("export", ExportDialog), ("appearance", AppearanceDialog)):
+        dialog = make(ctx, win)
+        if step == "export":
+            dialog.folder.setText("C:\\")
+        dialog.show()
+        settle(0.8)
+        shot(step)
+        dialog.close()
+        settle(0.3)
     sys.stdout.flush()
     os._exit(0)
 
