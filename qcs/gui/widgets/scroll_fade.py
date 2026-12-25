@@ -7,7 +7,7 @@
 - `edge="right"`：右邊還有內容時淡出右緣（例如逐步檢視的數值表：各欄依內容撐開，窄的時候
   要左右捲動，最右邊那欄整個在外面時，看起來像表格只有那幾欄）。
 - 有自己底色的框（程式碼編輯框，底色是半透明的玻璃色，每個主題都不一樣）：`match_background=True`，
-  淡出的顏色是「框底部那條沒有文字的邊緣實際畫出來的顏色」，不用猜主題怎麼疊色。
+  淡出的顏色是「框的邊緣實際畫出來的底色」，不用猜主題怎麼疊色。
   漸層只蓋在可捲動的內容區（viewport）內，不會蓋住框的圓角與邊線。
 
 QtAds 把每個停靠面板包在一個外層捲動區裡（`dockWidgetScrollArea`），`install_dock_fades` 讓它們全部自動有這個提示，
@@ -17,14 +17,14 @@ QtAds 把每個停靠面板包在一個外層捲動區裡（`dockWidgetScrollAre
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QThread, QTimer
-from PySide6.QtGui import QColor, QLinearGradient, QPainter
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QRegion
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QScrollArea, QWidget
 
 from qcs.app.context import AppContext
 
 FADE_HEIGHT = 36
 DOCK_SCROLL_AREA = "dockWidgetScrollArea"  # QtAds 外層捲動區的 objectName
-_MIN_BAND = 3  # 取樣用的邊緣至少要有這麼多像素（框的下內距），不然取到的可能是文字
+_OWN_LOOK = QWidget.RenderFlag(0)  # 只畫元件自己，不畫子元件
 
 
 # 活著的淡出元件。從事件過濾器裡建立時，傳進來的 QScrollArea 是 C++（QtAds）建的，
@@ -42,7 +42,7 @@ class ScrollFade(QWidget):
     # 那時實例屬性還沒設，paintEvent 會一直丟 AttributeError、重畫不停（畫面看起來卡死）
     _sampling = False
     _sampled: QColor | None = None
-    _sample_key: object = None
+    _sampled_at: QPoint | None = None
 
     def __init__(
         self,
@@ -60,7 +60,7 @@ class ScrollFade(QWidget):
         self.destroyed.connect(lambda *_a, k=key: _forget(k))
         self.match_background = match_background
         self._sampled: QColor | None = None
-        self._sample_key: object = None
+        self._sampled_at: QPoint | None = None
         self._sampling = False
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
@@ -72,6 +72,9 @@ class ScrollFade(QWidget):
         area.viewport().installEventFilter(
             watcher
         )  # 內容區自己的大小變了（捲軸出現／消失）也要跟著
+        theme = self._theme()
+        if match_background and theme is not None:
+            theme.changed.connect(self._on_theme_changed)
         self.sync()
 
     def _bar(self):
@@ -112,41 +115,59 @@ class ScrollFade(QWidget):
         theme = self._theme()
         return QColor(theme.tokens["color.bg"]) if theme and theme.tokens else QColor("#000000")
 
-    def _resample(self) -> None:
-        """取樣框底部邊緣的實際底色。大小或主題變了才重取（取樣要把整個視窗畫一次，不能每次捲動都做）。"""
-        theme = self._theme()
-        key = (self.area.size().toTuple(), hash(getattr(theme, "stylesheet", "")))
-        if key == self._sample_key:
-            return
-        self._sample_key = key
-        self._sampled = self._grab_background()
+    def _on_theme_changed(self, *_args) -> None:
+        """新主題已經全部套用。套用途中也會取樣，那時可能是換到一半的顏色，一律重取。"""
+        self._sampled = self._sampled_at = None
+        self.sync()
 
-    def _grab_background(self) -> QColor | None:
-        view = self.area.viewport().geometry()
+    def _resample(self) -> None:
+        """取樣淡出最濃的那一端底下的顏色。位置或主題變了才重取（底下每一層都要畫一次，不能每次捲動都做）。"""
+        band = self.geometry()
+        spot = band.center()
         if self.edge == "right":
-            band_left = view.right() + 1
-            band = self.area.width() - band_left
-            local = QPoint(band_left + band // 2, view.center().y())
+            spot.setX(band.right())
         else:
-            band_top = view.bottom() + 1
-            band = self.area.height() - band_top
-            local = QPoint(view.center().x(), band_top + band // 2)
-        if band < _MIN_BAND:  # 沒有內距：邊緣就是內容，取樣會取到文字
-            return None
-        window = self.area.window()
-        if window is None or not window.isVisible():
-            return None
-        point = self.area.mapTo(window, local)
-        self._sampling = True  # 取樣時把這條淡出自己排除在外
+            spot.setY(band.bottom())
+        if self._sampling or spot == self._sampled_at:
+            return
+        # render 會先補送還沒送出的移動、縮放事件，事件過濾器又會回到這裡；不擋就會一直遞迴
+        self._sampling = True
         try:
-            image = window.grab(QRect(point, QSize(1, 1))).toImage()
+            color = self._sample_background(spot)
         finally:
             self._sampling = False
-        if image.isNull():
+        if color is None:
+            return  # 還沒取到就不能記成取過了，顯示時再取
+        self._sampled_at = spot
+        if color != self._sampled:
+            self._sampled = color
+            self.update()
+
+    def _sample_background(self, spot: QPoint) -> QColor | None:
+        """從視窗往下，只畫捲動區的各層父元件和它自己，取 spot（捲動區座標）那一點的顏色。
+
+        不能拍視窗現在的樣子：換主題、切換工作區時，最上層還蓋著舊畫面；面板剛打開時，內容還是透明的。
+        過場結束後位置與主題都沒有再變，取錯就會一直留著。文字和這條淡出是捲動區的子元件，不會畫進來。"""
+        if not self.area.isVisible():
             return None
-        color = image.pixelColor(0, 0)
-        color.setAlpha(255)
-        return color
+        layers: list[QWidget] = [self.area]
+        while not layers[-1].isWindow():
+            layers.append(layers[-1].parentWidget())
+        image = QImage(1, 1, QImage.Format.Format_RGB32)
+        image.fill(self._token_color())
+        for layer in reversed(layers):
+            pixel = QRegion(QRect(self.area.mapTo(layer, spot), QSize(1, 1)))
+            flags = QWidget.RenderFlag.DrawWindowBackground if layer.isWindow() else _OWN_LOOK
+            effect = layer.graphicsEffect()
+            fading = effect is not None and effect.isEnabled()
+            if fading:
+                effect.setEnabled(False)  # 要的是淡入結束後的樣子
+            try:
+                layer.render(image, QPoint(), pixel, flags)
+            finally:
+                if fading:
+                    effect.setEnabled(True)
+        return image.pixelColor(0, 0)
 
     def fade_color(self) -> QColor:
         if self.match_background and self._sampled is not None:
@@ -154,8 +175,6 @@ class ScrollFade(QWidget):
         return self._token_color()
 
     def paintEvent(self, _event) -> None:
-        if self._sampling:
-            return
         base = self.fade_color()
         clear = QColor(base)
         clear.setAlpha(0)

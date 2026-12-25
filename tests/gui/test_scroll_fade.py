@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRect, QSize
-from PySide6.QtWidgets import QApplication, QScrollArea
+import pytest
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QApplication,
+    QMainWindow,
+    QPlainTextEdit,
+    QScrollArea,
+    QTableWidget,
+)
 
+from qcs.gui import motion
 from qcs.gui.widgets.scroll_fade import DOCK_SCROLL_AREA, FADE_HEIGHT, ScrollFade
 
 
@@ -19,6 +28,67 @@ def panel_of(gui, panel_id: str):
 def fill(edit, lines: int) -> None:
     edit.setPlainText("\n".join(f"h q[{i}];" for i in range(lines)))
     QApplication.processEvents()
+
+
+def real_color(fade: ScrollFade) -> QColor:
+    """框的內距在畫面上實際的顏色。那裡沒有文字，淡出也蓋不到；過場結束後才量得準。"""
+    area, view = fade.area, fade.area.viewport().geometry()
+    if fade.edge == "right":
+        start, stop = view.right() + 1, area.width()
+        point = QPoint((start + stop) // 2, view.center().y())
+    else:
+        start, stop = view.bottom() + 1, area.height()
+        point = QPoint(view.center().x(), (start + stop) // 2)
+    assert stop - start >= 3, "這個測試要有內距可以取樣"
+    window = area.window()
+    spot = QRect(area.mapTo(window, point), QSize(1, 1))
+    return window.grab(spot).toImage().pixelColor(0, 0)
+
+
+def close_to(got: QColor, want: QColor) -> bool:
+    return all(abs(a - b) <= 4 for a, b in zip(got.getRgb()[:3], want.getRgb()[:3], strict=True))
+
+
+def settle(window, qtbot) -> None:
+    qtbot.waitUntil(lambda: not motion._transition_active(window), timeout=7000)
+
+
+def use_motion(ctx, mode: str, theme: str) -> None:
+    """conftest 預設關掉動態效果，過場的測試要自己打開。"""
+    ctx.settings.set_many(
+        {
+            "appearance.motion": mode,
+            "appearance.theme": theme,
+            "appearance.follow_system": False,
+        }
+    )
+
+
+def long_program(gui, qtbot, mode: str, theme: str = "studio-light"):
+    """動態效果開著，編輯框裡的程式碼長到要捲動，之前的過場都結束了。"""
+    use_motion(gui.ctx, mode, theme)
+    edit = panel_of(gui, "code.view").qasm_edit
+    fill(edit, 400)
+    settle(gui.window, qtbot)
+    assert edit.fade.isVisible()
+    return edit
+
+
+def assert_right_from_the_first_frame(fade: ScrollFade, qtbot) -> None:
+    """過場從頭到尾，淡出用的都是最後該有的顏色。等過場結束才更正的話，最後會看到顏色跳一下。"""
+    shown = set()
+
+    def ended() -> bool:
+        shown.add(fade.fade_color().name())
+        layer = fade.area
+        while layer is not None and layer.graphicsEffect() is None:
+            layer = layer.parentWidget()
+        return layer is None and not motion._transition_active(fade.area.window())
+
+    qtbot.waitUntil(ended, timeout=7000)
+    assert fade.isVisible()
+    want = real_color(fade)
+    assert all(close_to(QColor(name), want) for name in shown), (shown, want.name())
 
 
 def test_a_long_program_fades_at_the_bottom_and_a_short_one_does_not(gui) -> None:
@@ -53,28 +123,189 @@ def test_the_fade_covers_only_the_text_area_not_the_frame_or_rounded_corners(gui
 
 def test_the_fade_color_is_the_color_the_editor_really_shows(gui) -> None:
     """編輯框的底色是半透明的玻璃色，每個主題都不一樣：淡出的顏色要和實際畫出來的一樣，
-    不然框底會多出一條不同顏色的帶子。取樣框下緣（下內距，沒有文字）一個點，和淡出隱藏時同一點的實際顏色比。"""
+    不然框底會多出一條不同顏色的帶子。"""
     edit = panel_of(gui, "code.view").qasm_edit
     fill(edit, 400)
-    fade = edit.fade
-    sampled = fade.fade_color()
-    view = edit.viewport().geometry()
-    band_top = view.bottom() + 1
-    band = edit.height() - band_top
-    assert band >= 3, "這個測試要有下內距可以取樣"
-    window = edit.window()
-    point = edit.mapTo(window, QPoint(view.center().x(), band_top + band // 2))
-    fade.hide()
-    try:
-        actual = window.grab(QRect(point, QSize(1, 1))).toImage().pixelColor(0, 0)
-    finally:
-        fade.show()
-    for got, want in zip(
-        (sampled.red(), sampled.green(), sampled.blue()),
-        (actual.red(), actual.green(), actual.blue()),
-        strict=True,
-    ):
-        assert abs(got - want) <= 4, (sampled.name(), actual.name())
+    sampled, actual = edit.fade.fade_color(), real_color(edit.fade)
+    assert close_to(sampled, actual), (sampled.name(), actual.name())
+
+
+@pytest.mark.parametrize("mode", ["on", "reduced"])
+def test_the_fade_takes_the_new_theme_under_the_old_frame(gui, qtbot, mode) -> None:
+    """換主題時，舊畫面蓋在最上層慢慢淡出。取到它的顏色，框底就會留下一段舊主題的底色。"""
+    fade = long_program(gui, qtbot, mode).fade
+    for theme in ("studio-dark", "studio-light"):
+        gui.ctx.run_command("view.toggle_theme")
+        assert gui.ctx.settings.get("appearance.theme") == theme
+        assert motion._transition_active(gui.window)
+        assert_right_from_the_first_frame(fade, qtbot)
+
+
+@pytest.mark.parametrize("mode", ["on", "reduced"])
+def test_toggling_again_during_the_transition_ends_on_the_last_theme(gui, qtbot, mode) -> None:
+    """上一張舊畫面淡到一半又換一次：畫面上是兩個主題的混色，也不能取到。"""
+    fade = long_program(gui, qtbot, mode).fade
+    for presses in (2, 3):  # 從淺色開始，最後分別停在淺色與深色
+        for press in range(presses):
+            if press:
+                old_frame = gui.window.findChild(
+                    motion._Ghost, options=Qt.FindChildOption.FindDirectChildrenOnly
+                )
+                qtbot.waitUntil(lambda ghost=old_frame: ghost.graphicsEffect().opacity < 0.9)
+                assert motion._transition_active(gui.window)
+            gui.ctx.run_command("view.toggle_theme")
+        assert_right_from_the_first_frame(fade, qtbot)
+
+
+@pytest.mark.parametrize("mode", ["on", "reduced"])
+def test_the_fade_ignores_the_old_frame_of_a_workspace_switch(gui, qtbot, mode) -> None:
+    """「報告」工作區固定用白底的紙本主題。切回來排版時，整個視窗還蓋著那張舊畫面。"""
+    fade = long_program(gui, qtbot, mode, "studio-dark").fade
+    assert gui.window.workspaces.switch("builtin.report")
+    settle(gui.window, qtbot)
+    assert gui.window.workspaces.switch("builtin.code")
+    assert gui.window.findChild(motion._WorkspaceCover) is not None
+    assert_right_from_the_first_frame(fade, qtbot)
+
+
+@pytest.mark.parametrize("mode", ["on", "reduced"])
+def test_the_fade_ignores_that_a_reopened_panel_is_still_transparent(gui, qtbot, mode) -> None:
+    """面板打開時內容從透明慢慢浮現，這時畫面上看到的是底下的視窗背景。"""
+    fade = long_program(gui, qtbot, mode, "studio-dark").fade
+    dock = gui.window.docking.docks["code.view"]
+    dock.toggleView(False)
+    QApplication.processEvents()
+    dock.toggleView(True)
+    assert dock.widget().graphicsEffect().opacity == 0
+    assert_right_from_the_first_frame(fade, qtbot)
+
+
+@pytest.mark.parametrize("mode", ["on", "reduced"])
+def test_a_theme_change_that_never_moves_the_editor_is_noticed_too(gui, qtbot, mode) -> None:
+    """Clay 的字型和 Studio 不同，樣式表是原地換掉的，編輯框的位置和大小從頭到尾都沒有變。"""
+    fade = long_program(gui, qtbot, mode).fade
+    gui.ctx.settings.set("appearance.theme", "clay-light")
+    assert_right_from_the_first_frame(fade, qtbot)
+
+
+@pytest.mark.parametrize("seen", [False, True])
+def test_a_language_tab_hidden_during_a_theme_change_opens_in_the_new_color(
+    gui, qtbot, seen
+) -> None:
+    """換主題時收在後面的分頁沒有畫出來，切過去才取得到；不能把「取不到」當成取過了。"""
+    first = long_program(gui, qtbot, "on")
+    tabs = gui.window.docking.docks["code.view"].widget().tabs
+    other = tabs.widget(1)
+    fill(other, 400)
+    if seen:  # 以前打開過的分頁，再打開時位置和大小都不會變
+        tabs.setCurrentWidget(other)
+        assert_right_from_the_first_frame(other.fade, qtbot)
+        tabs.setCurrentWidget(first)
+    gui.ctx.settings.set("appearance.theme", "clay-light")
+    settle(gui.window, qtbot)
+    tabs.setCurrentWidget(other)
+    assert_right_from_the_first_frame(other.fade, qtbot)
+
+
+def test_a_theme_change_while_the_editor_itself_is_fading_in(gui, qtbot) -> None:
+    """剛切到別的語言分頁就換主題：編輯框自己還是透明的，要的是淡入結束後的底色。"""
+    long_program(gui, qtbot, "on")
+    tabs = gui.window.docking.docks["code.view"].widget().tabs
+    edit = tabs.widget(1)
+    fill(edit, 400)
+    tabs.setCurrentWidget(edit)
+    gui.ctx.run_command("view.toggle_theme")
+    assert edit.graphicsEffect().opacity < 1
+    assert_right_from_the_first_frame(edit.fade, qtbot)
+
+
+@pytest.mark.parametrize("mode", ["on", "reduced"])
+def test_a_table_that_scrolls_sideways_takes_the_new_theme_too(themed, qtbot, mode) -> None:
+    """逐步檢視的數值表在右緣用同一種淡出。"""
+    use_motion(themed.ctx, mode, "studio-light")
+    window = QMainWindow()
+    qtbot.addWidget(window)
+    table = QTableWidget(3, 30)
+    window.setCentralWidget(table)
+    fade = ScrollFade(table, themed.ctx, match_background=True, edge="right")
+    window.resize(480, 320)
+    window.show()
+    qtbot.waitUntil(fade.isVisible)
+    for _toggle in range(2):
+        themed.ctx.run_command("view.toggle_theme")
+        assert motion._transition_active(window)
+        assert_right_from_the_first_frame(fade, qtbot)
+
+
+@pytest.mark.parametrize(("edge", "end"), [("bottom", "x2: 0, y2: 1"), ("right", "x2: 1, y2: 0")])
+def test_a_gradient_background_is_matched_at_the_faded_edge(themed, qtbot, edge, end) -> None:
+    """自訂樣式片段可以把編輯框設成漸層底色：要取淡出最濃的那一端，不是框的中央。"""
+    window = QMainWindow()
+    qtbot.addWidget(window)
+    edit = QPlainTextEdit("\n".join(["h q[0]; " * 60] * 200))
+    edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+    edit.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    edit.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    edit.setStyleSheet(
+        "QPlainTextEdit { padding: 8px; background: qlineargradient("
+        f"x1: 0, y1: 0, {end}, stop: 0 #ffffff, stop: 1 #808080); }}"
+    )
+    window.setCentralWidget(edit)
+    fade = ScrollFade(edit, themed.ctx, match_background=True, edge=edge)
+    window.show()
+    for size in (QSize(480, 320), QSize(700, 460), QSize(400, 240)):
+        window.resize(size)
+        QApplication.processEvents()
+        assert fade.isVisible()
+        sampled, actual = fade.fade_color(), real_color(fade)
+        assert close_to(sampled, actual), (size, sampled.name(), actual.name())
+
+
+def test_scrolling_does_not_sample_the_background_again(gui, qtbot, monkeypatch) -> None:
+    """取樣要重畫底下每一層元件；換主題後取過一次，捲動時就不能再取。"""
+    edit = long_program(gui, qtbot, "on")
+    gui.ctx.run_command("view.toggle_theme")
+    settle(gui.window, qtbot)
+    samples = []
+    sample = ScrollFade._sample_background
+    monkeypatch.setattr(
+        ScrollFade,
+        "_sample_background",
+        lambda fade, spot: samples.append(spot) or sample(fade, spot),
+    )
+    bar = edit.verticalScrollBar()
+    for value in range(1, 60):
+        bar.setValue(value)
+        QApplication.processEvents()
+    assert edit.fade.isVisible() and bar.value() == 59
+    assert not samples
+
+
+def test_sampling_does_not_restart_inside_itself(gui, qtbot, monkeypatch) -> None:
+    """分頁第一次顯示時，還有移動、縮放事件沒送出。取樣時 Qt 會先補送，又回到這條淡出：
+    再取一次就會一路遞迴下去，而 RecursionError 也是 RuntimeError，會被當成「捲動區已刪除」吞掉。"""
+    long_program(gui, qtbot, "on")
+    tabs = gui.window.docking.docks["code.view"].widget().tabs
+    active: list[ScrollFade] = []
+    deepest = 0
+    sample = ScrollFade._sample_background
+
+    def watched(fade, spot):
+        nonlocal deepest
+        active.append(fade)
+        deepest = max(deepest, active.count(fade))
+        try:
+            return sample(fade, spot)
+        finally:
+            active.pop()
+
+    monkeypatch.setattr(ScrollFade, "_sample_background", watched)
+    for index in range(1, tabs.count()):
+        fill(tabs.widget(index), 400)
+        tabs.setCurrentIndex(index)
+        QApplication.processEvents()
+        assert tabs.widget(index).fade.isVisible()
+    assert deepest == 1
 
 
 def test_every_panel_scroll_area_with_too_much_content_gets_a_fade(gui) -> None:
