@@ -296,6 +296,82 @@ def test_pretty_display_is_compact() -> None:
     assert pretty("sqrt(2)") == "sqrt(2)"
 
 
+ANGLES = {"theta": 0.7, "phi": 0.3, "e": 1.7, "e1": 2.3, "x1": 1.1}
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        (r"\frac{\pi}{3+3}", "π/(3+3)"),
+        (r"\frac{\pi+1}{2}", "(π+1)/2"),
+        (r"\frac{2}{3\phi}", "2/(3phi)"),
+        (r"\frac{\pi}{2\theta}", "π/(2theta)"),
+        (r"2-\frac{1+\theta}{2}", "2-(1+theta)/2"),
+        (r"\theta/\frac{1}{2}", "theta/(1/2)"),
+        (r"\frac{\pi}{2}^2", "(π/2)^2"),
+        (r"2^\frac{1}{2}", "2^(1/2)"),
+        (r"-\frac{\pi+1}{2}", "-(π+1)/2"),
+        (r"\frac{\pi}{-\frac{3}{2}}", "π/(-3/2)"),
+        # 少了乘號會併成另一個數字：2e1 是 20，0x1 是十六進位的 1
+        ("2*e1", "2*e1"),
+        ("2*e+1", "2*e+1"),
+        ("0*x1", "0*x1"),
+    ],
+)
+def test_brackets_and_signs_that_change_the_angle_are_shown(text, shown) -> None:
+    from qcs.core.expr import pretty
+
+    assert pretty(text) == shown
+    assert evaluate(shown, ANGLES) == pytest.approx(evaluate(text, ANGLES))
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        (r"\frac{\pi}{4}", "π/4"),
+        (r"\frac{2\pi}{3}", "2π/3"),
+        (r"\frac{-\theta}{2}", "-theta/2"),
+        (r"\pi-\frac{\pi}{4}", "π-π/4"),
+        (r"\left(\frac{\pi}{2}\right)^2", "(π/2)^2"),
+        (r"\sqrt{\frac{10}{2}}", "sqrt(10/2)"),
+        # 語法樹和原式不同，數值卻相同，所以也不用括號
+        (r"-\frac{3\pi}{4}", "-3π/4"),
+        (r"2\frac{\pi}{4}", "2π/4"),
+        (r"\frac{\pi}{2}\frac{2\theta}{3}", "π/2*2theta/3"),
+        (r"2-\frac{-\pi}{4}", "2--π/4"),
+        # 數字照使用者打的寫，不換成 0.001、1000.0
+        (r"\frac{1e-3\pi}{.5}", "1e-3π/.5"),
+        (r"\frac{\pi}{1e3}", "π/1e3"),
+    ],
+)
+def test_brackets_that_do_not_change_the_angle_are_left_out(text, shown) -> None:
+    from qcs.core.expr import pretty
+
+    assert pretty(text) == shown
+    assert evaluate(shown, ANGLES) == pytest.approx(evaluate(text, ANGLES))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        r"\foo",
+        r"\frac{1}{",
+        "pi +",
+        "theta max",
+        "log2(8)",
+        "[1, 2][0]",
+        "1 if 1 else 2",
+        "True",
+        "1" * 300,
+        "\ud800",  # 半個字元，ast 讀不了
+    ],
+)
+def test_text_we_cannot_read_is_shown_as_typed(text) -> None:
+    from qcs.core.expr import pretty
+
+    assert pretty(f" {text} ") == text
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -320,6 +396,42 @@ def test_the_text_shown_on_a_gate_can_be_typed_back(text) -> None:
 
     values = {"theta1": 0.7, "phi": 0.3}
     assert evaluate(pretty(text), values) == pytest.approx(evaluate(text, values))
+
+
+# 隨機組出算式，一般寫法和 LaTeX 混用。不替使用者補括號，打成什麼樣子就是什麼樣子
+PLAIN_SHAPES = ["%s+%s", "%s-%s", "%s*%s", "%s/%s", "-%s", "(%s)", "%s^2", "sqrt(%s)"]
+LATEX_SHAPES = [r"\frac{%s}{%s}", r"2\frac{%s}{%s}", r"%s^\frac{%s}{2}", r"%s^{-%s}"]
+FORMULAS = st.recursive(
+    st.sampled_from(["2", "3.", ".5", "1e-3", "0", r"\pi", "theta", r"\phi", "e", "e1", "x1"]),
+    lambda part: st.sampled_from(PLAIN_SHAPES + LATEX_SHAPES).flatmap(
+        lambda shape: st.tuples(*[part] * shape.count("%s")).map(lambda parts: shape % parts)
+    ),
+    max_leaves=8,
+)
+
+
+@settings(max_examples=300, deadline=None)
+@given(FORMULAS)
+def test_any_angle_shown_on_a_gate_can_be_typed_back(text) -> None:
+    from qcs.core.expr import pretty
+
+    def value(formula: str) -> float | None:
+        try:
+            return evaluate(formula, ANGLES)
+        except ExprError:  # 除以 0、負數開根號：顯示的字也要一樣算不出來
+            return None
+
+    assert value(pretty(text)) == pytest.approx(value(text))
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    st.lists(st.sampled_from([*r"\{}()+-*/^.,=2eπ '", "\n", r"\frac", "sqrt", "if "])).map("".join)
+)
+def test_random_text_can_always_be_shown(text) -> None:
+    from qcs.core.expr import pretty
+
+    pretty(text)
 
 
 @pytest.mark.parametrize("text", ["theta1a*2", r"\frac{theta1a}{0.5}"])

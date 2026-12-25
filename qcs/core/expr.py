@@ -224,23 +224,75 @@ def to_plain(text: TracedText) -> TracedText:
     return _plain_symbols(text.rebuild([*pieces, (text.text[done:], done)]))
 
 
+# ── 畫在閘上的字 ──────────────────────────────────────
+# 一段算式結合得多緊，數字越大越緊。比旁邊的運算需要的鬆，就要加括號，照著打才會是同一個數值
+_SUM, _PRODUCT, _SIGN, _POWER, _ATOM = range(5)
+_SHOWN: dict[type[ast.operator], tuple[str, int, int, int]] = {
+    # 運算：符號、整段多緊、左邊至少要多緊、右邊至少要多緊
+    ast.Add: ("+", _SUM, _SUM, _PRODUCT),  # 1+(1e20-1e20) 的括號要留，拿掉會算成 0
+    ast.Sub: ("-", _SUM, _SUM, _PRODUCT),
+    ast.Mult: ("*", _PRODUCT, _PRODUCT, _PRODUCT),  # 2*(π/4) 和 2*π/4 是同一個數值
+    ast.Div: ("/", _PRODUCT, _PRODUCT, _SIGN),
+    ast.Pow: ("^", _POWER, _ATOM, _SIGN),
+}
+_SHOWN_NAMES = {"pi": "π", "tau": "τ"}
+_SHOWN_TIMES = re.compile(r"(?<![\w.])(\d+\.?\d*)\*(?=[πτA-Za-z])")
+
+
+def _bracket(part: tuple[str, int], needed: int) -> str:
+    text, tight = part
+    return text if tight >= needed else f"({text})"
+
+
+def _show(node: ast.expr, lines: list[bytes]) -> tuple[str, int]:
+    """語法樹 → 閘上的字，以及它結合得多緊。lines 是解析前的算式：數字照抄，1e-3 才不會變成 0.001。"""
+    if isinstance(node, ast.BinOp) and type(node.op) in _SHOWN:
+        sign, tight, left, right = _SHOWN[type(node.op)]
+        a, b = _show(node.left, lines), _show(node.right, lines)
+        return _bracket(a, left) + sign + _bracket(b, right), tight
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub | ast.UAdd):
+        part = _show(node.operand, lines)
+        sign = "-" if isinstance(node.op, ast.USub) else "+"
+        # -(π/4) 和 -π/4 是同一個數值，不加括號；這樣寫的整段就和 π/4 一樣鬆
+        tight = _PRODUCT if part[1] == _PRODUCT else _SIGN
+        return sign + _bracket(part, _PRODUCT), tight
+    if isinstance(node, ast.Name):
+        return _SHOWN_NAMES.get(node.id, node.id), _ATOM
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return lines[node.lineno - 1][node.col_offset : node.end_col_offset].decode(), _ATOM
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in FUNCTIONS
+        and len(node.args) == 1
+        and not node.keywords
+    ):
+        return f"{node.func.id}({_show(node.args[0], lines)[0]})", _ATOM
+    raise ExprError(lmsg("core.expr.13"))
+
+
 def pretty(text: str) -> str:
-    """畫在閘上的樣子：π/4、2π/3、theta^2（看不懂的算式就原樣回傳）。"""
+    """畫在閘上的樣子：π/4、2π/3、theta^2（看不懂的算式就原樣回傳）。
+
+    照著打回輸入框，`evaluate` 會算出同一個數值，所以 (π+1)/2 不能寫成 π+1/2。
+    """
     try:
         plain = _normalize(text)
-    except ExprError:
+        shown, _tight = _show(_parse_plain(plain), plain.encode().splitlines())
+    except ValueError:  # ExprError，或 ast 讀不了的字元
         return text.strip()
-    plain = re.sub(r"\bpi\b", "π", plain).replace("**", "^").replace(" ", "")
-    plain = re.sub(r"\btau\b", "τ", plain)
-    plain = re.sub(r"\(\(([^()]+)\)/\(([^()]+)\)\)", r"\1/\2", plain)  # ((a)/(b)) → a/b
-    plain = re.sub(r"(?<![A-Za-z])\(([\w.πτ]+)\)", r"\1", plain)  # (π) → π（函式的括號保留）
     # 2*π → 2π；數字是名稱的一部分時不能省（theta1*phi 省了會變成另一個名稱 theta1phi）
-    return re.sub(r"(?<![\w.])(\d+\.?\d*)\*(?=[πτA-Za-z])", r"\1", plain)
+    short = _SHOWN_TIMES.sub(r"\1", shown)
+    # 輸入框補不回來的乘號也不能省：2*e1 省了是 2e1（20），0*x1 省了是 0x1（十六進位）
+    return short if _OMITTED_TIMES.sub(r"\1*", short) == shown else shown
 
 
 # ── 解析與計算 ────────────────────────────────────────
 def _parse(text: str) -> ast.expr:
-    text = _normalize(text)
+    return _parse_plain(_normalize(text))
+
+
+def _parse_plain(text: str) -> ast.expr:
     if not text:
         raise ExprError(lmsg("core.expr.05"))
     if len(text) > MAX_LENGTH:
