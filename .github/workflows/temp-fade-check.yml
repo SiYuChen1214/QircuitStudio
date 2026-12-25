@@ -31,4 +31,4 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
       - run: python -m pip install -q -r requirements.txt
-      - run: python .github/diag/fade_check.py
+      - run: python .github/diag/exit_check.py
