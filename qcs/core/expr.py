@@ -17,6 +17,7 @@ import re
 from collections.abc import Callable, Mapping
 
 from qcs.core.messages import lmsg
+from qcs.core.traced_text import TracedText
 
 MAX_LENGTH = 200
 MAX_EXPONENT = 64  # 擋掉 9**9**9 這類會算很久的式子
@@ -71,6 +72,11 @@ GREEK = {
     "omega": "omega",
 }
 _SPACING = frozenset(",;:! ")
+_COMMAND = re.compile(r"\\([A-Za-z]+|.)")
+_SPECIAL = re.compile(r"[\\^{}]")
+# LaTeX 習慣省略乘號：2\pi → 2*pi、\frac{1}{2}\pi → (1/2)*pi
+# 科學記號 1e-3、2E5 的 e 是數字的一部分，不能當成「乘上變數 e」（實測 1e-3\pi 會噴錯）
+_IMPLICIT_MUL = re.compile(r"(?<=[0-9)])(?![eE][+-]?\d)\s*(?=[A-Za-z(])")
 
 
 class ExprError(ValueError):
@@ -78,90 +84,113 @@ class ExprError(ValueError):
 
 
 # ── LaTeX → 一般算式 ──────────────────────────────────
-def _group(text: str, i: int) -> tuple[str, int]:
-    """讀 text[i] 開頭的 {...}（可以巢狀），回傳（裡面的內容, 下一個位置）。"""
-    while i < len(text) and text[i] == " ":
+def _group(text: str, i: int, end: int) -> tuple[int, int]:
+    """讀 text[i] 開頭的 {...}（可以巢狀，不超過 end），回傳裡面內容的（起點, 終點）。"""
+    while i < end and text[i] == " ":
         i += 1
-    if i >= len(text) or text[i] != "{":
+    if i >= end or text[i] != "{":
         raise ExprError(lmsg("core.expr.01"))
     depth = 0
-    for j in range(i, len(text)):
+    for j in range(i, end):
         if text[j] == "{":
             depth += 1
         elif text[j] == "}":
             depth -= 1
             if depth == 0:
-                return text[i + 1 : j], j + 1
+                return i + 1, j
     raise ExprError(lmsg("core.expr.02"))
 
 
-def _latex_to_plain(text: str) -> str:
-    """LaTeX → 一般算式。只認得少數指令，其他一律拒絕（不會被當成程式執行）。"""
-    out: list[str] = []
-    i = 0
-    while i < len(text):
+def _latex_pieces(text: str, i: int, end: int) -> list[tuple[str, int]]:
+    """把 text[i:end] 的 LaTeX 換成一般算式，切成一段段的（文字, 它來自 text 的第幾個字）。
+
+    只認得少數指令，其他一律拒絕（不會被當成程式執行）。
+    """
+    out: list[tuple[str, int]] = []
+    while i < end:
+        start = i
         c = text[i]
         if c == "\\":
-            m = re.match(r"\\([A-Za-z]+|.)", text[i:])
+            m = _COMMAND.match(text, i, end)
             if m is None:
                 raise ExprError(lmsg("core.expr.03"))
             cmd = m.group(1)
-            i += len(m.group(0))
+            i = m.end()
             if cmd in ("frac", "dfrac", "tfrac"):
-                a, i = _group(text, i)
-                b, i = _group(text, i)
-                out.append(f"(({_latex_to_plain(a)})/({_latex_to_plain(b)}))")
+                a, a_end = _group(text, i, end)
+                b, b_end = _group(text, a_end + 1, end)
+                out += [("((", start), *_latex_pieces(text, a, a_end)]
+                out += [(")/(", a_end), *_latex_pieces(text, b, b_end), ("))", b_end)]
+                i = b_end + 1
             elif cmd == "sqrt":
-                a, i = _group(text, i)
-                out.append(f"sqrt({_latex_to_plain(a)})")
+                a, a_end = _group(text, i, end)
+                out += [("sqrt(", start), *_latex_pieces(text, a, a_end), (")", a_end)]
+                i = a_end + 1
             elif cmd in ("left", "right") or cmd in _SPACING:
                 continue
             elif cmd in ("cdot", "times"):
-                out.append("*")
+                out.append(("*", start))
             elif cmd == "div":
-                out.append("/")
+                out.append(("/", start))
             elif cmd in ("mathrm", "text", "operatorname", "mathit"):
-                a, i = _group(text, i)
-                out.append(_latex_to_plain(a))  # \mathrm{i} → i
+                a, a_end = _group(text, i, end)
+                out += _latex_pieces(text, a, a_end) or [("", start)]  # \mathrm{i} → i
+                i = a_end + 1
             elif cmd in CONSTANTS or cmd in FUNCTIONS or cmd in GREEK:
-                if out and out[-1][-1:].isalpha():
-                    out.append("*")  # i\pi → i*pi（否則會變成名稱 ipi）
-                out.append(GREEK.get(cmd, cmd))
+                if out and out[-1][0][-1:].isalpha():
+                    out.append(("*", start))  # i\pi → i*pi（否則會變成名稱 ipi）
+                out.append((GREEK.get(cmd, cmd), start))
             else:
                 raise ExprError(lmsg("core.expr.04", cmd=cmd))
         elif c == "^":
             j = i + 1
-            while j < len(text) and text[j] == " ":
+            while j < end and text[j] == " ":
                 j += 1
-            if j < len(text) and text[j] == "{":
-                a, i = _group(text, j)
-                out.append(f"**({_latex_to_plain(a)})")
+            if j < end and text[j] == "{":
+                a, a_end = _group(text, j, end)
+                out += [("**(", start), *_latex_pieces(text, a, a_end), (")", a_end)]
+                i = a_end + 1
             else:
-                out.append("**")
+                out.append(("**", start))
                 i += 1
         elif c == "{":
-            a, i = _group(text, i)
-            out.append(f"({_latex_to_plain(a)})")
+            a, a_end = _group(text, i, end)
+            out += [("(", start), *_latex_pieces(text, a, a_end), (")", a_end)]
+            i = a_end + 1
         elif c == "}":
             raise ExprError(lmsg("core.expr.02"))
         else:
-            out.append(c)
-            i += 1
-    return "".join(out)
+            m = _SPECIAL.search(text, i, end)
+            i = m.start() if m else end
+            out.append((text[start:i], start))
+    return [piece for piece in out if piece[0]]
 
 
 def _is_latex(text: str) -> bool:
     return "\\" in text or "{" in text or "}" in text
 
 
+def _plain_symbols[T: (str, TracedText)](text: T) -> T:
+    return text.replace("π", "pi").replace("^", "**").replace("×", "*").replace("÷", "/")
+
+
 def _normalize(text: str) -> str:
     text = text.strip()
     if _is_latex(text):
-        text = _latex_to_plain(text)
-        # LaTeX 習慣省略乘號：2\pi → 2*pi、\frac{1}{2}\pi → (1/2)*pi
-        # 科學記號 1e-3、2E5 的 e 是數字的一部分，不能當成「乘上變數 e」（實測 1e-3\pi 會噴錯）
-        text = re.sub(r"(?<=[0-9)])(?![eE][+-]?\d)\s*(?=[A-Za-z(])", "*", text)
-    return text.replace("π", "pi").replace("^", "**").replace("×", "*").replace("÷", "/")
+        text = "".join([piece for piece, _start in _latex_pieces(text, 0, len(text))])
+        text = _IMPLICIT_MUL.sub("*", text)
+    return _plain_symbols(text)
+
+
+def to_plain(text: TracedText) -> TracedText:
+    """和 `_normalize` 一樣只換寫法，不檢查長度與語法，另外查得到每個字原本的位置。
+
+    給接著會自己解析、出錯時要指回原文的呼叫端用。參數算式很常算，仍走 `_normalize`。
+    """
+    text = text.strip()
+    if _is_latex(text.text):
+        text = text.rebuild(_latex_pieces(text.text, 0, len(text.text))).sub(_IMPLICIT_MUL, "*")
+    return _plain_symbols(text)
 
 
 def pretty(text: str) -> str:
@@ -236,7 +265,6 @@ _CFUNCS: dict[str, Callable[[complex], complex]] = {
     "exp": cmath.exp,
     "log": cmath.log,
 }
-_IMPLICIT_MUL = re.compile(r"(?<=[0-9)])(?![eE][+-]?\d)\s*(?=[A-Za-z(])")
 
 
 def _principal_input(z: complex) -> complex:
@@ -391,11 +419,6 @@ def free_names(text: str) -> set[str]:
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
     }
     return names - set(CONSTANTS) - funcs
-
-
-def to_plain(text: str) -> str:
-    """只把 LaTeX、π、^ 等寫法換成一般算式，不檢查長度與語法。給接著會自己解析的呼叫端用。"""
-    return _normalize(text)
 
 
 def to_python(text: str) -> str:
