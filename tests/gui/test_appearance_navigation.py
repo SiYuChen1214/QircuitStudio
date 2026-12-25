@@ -561,6 +561,68 @@ def test_reset_defers_every_setting(dialog, monkeypatch, accept) -> None:
     assert (d.ctx.settings.get("appearance.font_size") != 20) == accept
 
 
+def test_accent_follows_selected_theme_and_keeps_manual_color(dialog, qtbot) -> None:
+    d = dialog
+    settings = d.ctx.settings
+    settings.set("appearance.accent", "#13579b")
+    d.pages._buttons["colors"].click()
+    follow = d.accent_follow_theme
+    controls = (d.accent_orbit, d.accent_hex, d.accent_pick, *d.accent_swatches.values())
+    assert follow.isVisible() and not follow.isChecked()
+    assert all(widget.isEnabled() for widget in controls)
+    qtbot.mouseClick(follow, Qt.MouseButton.LeftButton)
+    assert all(not widget.isEnabled() for widget in controls)
+    qtbot.mouseClick(d.accent_orbit, Qt.MouseButton.LeftButton, pos=QPoint(20, 70))
+    qtbot.keyClick(d.accent_orbit, Qt.Key.Key_Left)
+    assert d.draft.get("appearance.accent") == "#13579b"
+    d.pages._buttons["theme"].click()
+    for theme in ("clay-dark", "emerald-light"):
+        card = d.theme_cards[theme]
+        card.click()
+        assert d.accent_hex.text() == card.spec.overrides["color.accent"].lower()
+    assert settings.get("appearance.accent_mode") == "legacy"
+    d.confirm_button.click()
+    assert d.engine.tokens["color.accent"] == card.spec.overrides["color.accent"]
+    saved = json.loads(d.ctx.paths.settings_file.read_text(encoding="utf-8"))["values"]
+    assert saved["appearance.accent_mode"] == "theme"
+    assert saved["appearance.accent"] == "#13579b"
+
+    reopened = AppearanceDialog(d.ctx)
+    qtbot.addWidget(reopened)
+    reopened.show()
+    reopened.pages._buttons["colors"].click()
+    assert reopened.accent_follow_theme.isChecked() and not reopened.accent_orbit.isEnabled()
+    qtbot.keyClick(reopened.accent_follow_theme, Qt.Key.Key_Space)
+    assert reopened.accent_orbit.isEnabled() and reopened.accent_hex.text() == "#13579b"
+    assert reopened.accent_orbit.color() == "#13579b"
+    reopened.confirm_button.click()
+    assert settings.get("appearance.accent_mode") == "manual"
+    assert d.engine.tokens["color.accent"] == "#13579b"
+
+
+def test_accent_follow_discards_invalid_input_and_can_be_cancelled(dialog) -> None:
+    d = dialog
+    d.pages._buttons["colors"].click()
+    d.accent_hex.setText("#abc")
+    d.accent_hex.editingFinished.emit()
+    assert d.accent_note.text()
+    d.accent_follow_theme.click()
+    assert not d.accent_note.text()
+    d.reject()
+    assert not d.accent_follow_theme.isChecked() and d.accent_orbit.isEnabled()
+    assert d.ctx.settings.get("appearance.accent_mode") == "legacy"
+
+
+def test_manual_default_blue_can_override_a_brand_theme(dialog) -> None:
+    d = dialog
+    d.theme_cards["clay-dark"].click()
+    d.pages._buttons["colors"].click()
+    d.accent_follow_theme.click()
+    d.accent_follow_theme.click()
+    d.confirm_button.click()
+    assert d.engine.tokens["color.accent"] == "#0066cc"
+
+
 def test_enter_on_an_editor_or_color_swatch_does_not_dismiss_the_dialog(dialog, qtbot) -> None:
     d = dialog
     d.pages._buttons["colors"].click()

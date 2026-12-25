@@ -169,6 +169,8 @@
   "appearance.import.failed": "無法匯入這個主題",
   "appearance.import.done": "「{name}」等待匯入。",
   "appearance.section.color": "顏色",
+  "appearance.accent.follow": "跟隨主題",
+  "appearance.accent.follow.tip": "使用主題的強調色。取消勾選即可恢復自訂顏色。",
   "appearance.accent.pick": "其他顏色…",
   "appearance.accent.hex": "色碼",
   "appearance.accent.invalid": "請輸入 #rrggbb 格式，例如 #b48cff。",

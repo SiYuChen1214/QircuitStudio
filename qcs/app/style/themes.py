@@ -44,6 +44,16 @@ Surface = Literal["glass", "flat"]
 
 THEME_FORMAT_VERSION = 1
 DEFAULT_THEME = "studio-light"
+DEFAULT_ACCENT = "#0066cc"
+ACCENT_TOKENS = (
+    "color.accent",
+    "color.on-accent",
+    "color.accent-text",
+    "color.accent-container",
+    "color.on-accent-container",
+    "color.focus-ring",
+    "color.accent-pressed",
+)
 _ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 
 
@@ -67,6 +77,18 @@ class ThemeSpec:
     # 使用者主題的權杖覆寫（最後才套上，優先於其他所有設定）
     overrides: dict[str, Any] = field(default_factory=dict, compare=False, hash=False)
     source: Path | None = None
+
+
+def resolve_accent(spec: ThemeSpec, accent: str, mode: str) -> tuple[str, dict[str, Any], bool]:
+    """啟動畫面與主視窗共用的基底色、主題覆寫及手動配色判斷。"""
+    if mode == "theme":
+        accent = DEFAULT_ACCENT
+    custom = spec.builtin and (mode == "manual" or accent != DEFAULT_ACCENT)
+    overrides = dict(spec.overrides)
+    if custom:
+        for key in ACCENT_TOKENS:
+            overrides.pop(key, None)
+    return accent, overrides, custom
 
 
 # 使用者主題的 `base` 只能選這五個基本款（品牌款帶著自己的權杖覆寫，不是「底」）
