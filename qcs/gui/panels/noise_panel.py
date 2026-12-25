@@ -60,6 +60,7 @@ from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets import hold_confirm
 from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.data_table import MARK, TEXT, DataTable
+from qcs.gui.widgets.elided_combo import ElidedCombo
 from qcs.gui.widgets.field_state import set_field_state, show_value
 from qcs.gui.widgets.flow_layout import FlowLayout
 from qcs.gui.widgets.inline_notice import InlineNotice
@@ -748,7 +749,7 @@ class NoisePanel(QWidget):
 
         # ── 設定檔 ──
         body.addWidget(self._title("noise.section.profiles"))
-        self.profiles = QComboBox()
+        self.profiles = ElidedCombo()
         self.profiles.setObjectName("NoiseProfiles")
         # 依「最少字數」決定寬度，不依最長的名稱：設定檔名稱很長時，面板最小寬度不會被撐大
         self.profiles.setSizeAdjustPolicy(

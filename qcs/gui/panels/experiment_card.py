@@ -27,6 +27,7 @@ from qcs.core.sim.backends import SAMPLING_BACKENDS, effective_backend_id
 from qcs.gui.metrics import space
 from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.elided_combo import ElidedCombo
 from qcs.gui.widgets.field_state import set_field_state, show_value
 from qcs.gui.widgets.inline_notice import InlineNotice
 from qcs.gui.widgets.scroll_fade import ScrollFade
@@ -91,7 +92,7 @@ class ExperimentCard(QWidget):
         form.addRow("", self.random_seed)
 
         # 取樣後端：只有外掛加了別的後端時才出現（內建只有 Aer，沒有可選的）
-        self.backend = QComboBox()
+        self.backend = ElidedCombo()
         self.backend.setObjectName("SamplingBackend")
         # 依「最少字數」決定寬度，不依最長的後端名稱（和雜訊面板的設定檔選單同一個做法）：
         # 外掛的後端名稱很長（「BasicSimulator（範例外掛）」）時，曾把面板最小寬度撐到 324 px，

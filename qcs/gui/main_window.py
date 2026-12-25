@@ -29,6 +29,7 @@ from qcs.app.context import AppContext
 from qcs.app.errors import ErrorInfo
 from qcs.app.update_check import PackageUpdate, find_updates, is_due, upgrade_command
 from qcs.app.whats_new import has_unseen, load_notes
+from qcs.core.gates.custom import custom_name, is_custom
 from qcs.core.messages import lmsg
 from qcs.gui.autosave import AutosaveController
 from qcs.gui.commands.actions import CommandActions
@@ -507,7 +508,11 @@ class MainWindow(QMainWindow):
         self.qubits_label.setText(self.ctx.tr("status.qubits", qubits=model.num_qubits))
         self.depth_label.setText(self.ctx.tr("status.depth", depth=model.depth()))
         counts = model.gate_counts()
-        parts = [f"{g.upper()}×{n}" for g, n in sorted(counts.items())]
+        # 自訂閘的代號是「custom:名稱」，顯示使用者取的名稱就好
+        parts = [
+            f"{custom_name(g) if is_custom(g) else g.upper()}×{n}"
+            for g, n in sorted(counts.items())
+        ]
         sep = lmsg("gui.dialogs.template_dialog.01")
         # 狀態列很窄：只列前 3 種，其餘用「…」帶過，完整清單放在提示裡（不會被切成半截）
         shown = sep.join(parts[: self.STATUS_GATE_KINDS]) + (

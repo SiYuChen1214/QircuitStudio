@@ -82,6 +82,19 @@ def test_the_axis_list_follows_the_circuit_and_the_noise(gui) -> None:
     assert not any(kind == "noise" for kind, _ in panel._axes)
 
 
+def test_the_full_name_of_the_target_is_in_the_tooltip(gui) -> None:
+    """變數名稱可以很長，選單放不下時會縮略，完整的名稱要讀得到。"""
+    gui.ctx.document.execute(SetVariable("rotation_angle_of_the_first_layer", 0.5))
+    gui.ctx.document.execute(
+        AddOperation("rx", (0,), params=("rotation_angle_of_the_first_layer",))
+    )
+    box = panel_of(gui).axis_box
+    assert box.count() > 1 and "rotation_angle" in box.itemText(0)
+    for index in (0, 1, 0):
+        box.setCurrentIndex(index)
+        assert box.toolTip() == box.currentText()
+
+
 def test_a_noise_sweep_draws_the_analytic_fidelity_curve(gui, qtbot) -> None:
     bell(gui)
     gui.ctx.settings.set("sim.p1", 0.01)

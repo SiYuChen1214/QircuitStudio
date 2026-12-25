@@ -15,7 +15,6 @@ from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -53,6 +52,7 @@ from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.elided_combo import ElidedCombo
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.result_status import set_stale_opacity
 from qcs.gui.widgets.visible_height import VisibleHeight
@@ -147,9 +147,10 @@ class ScanPanel(QWidget):
         columns.addLayout(right, 1)
 
         # ── 左：選項 ──
-        self.axis_box = QComboBox()
+        self.axis_box = ElidedCombo()
         self.axis_box.setObjectName("ScanAxis")
         self.axis_box.setMinimumContentsLength(16)
+        self.axis_box.currentTextChanged.connect(self.axis_box.setToolTip)
         self.axis_box.currentIndexChanged.connect(lambda _i: self._axis_changed())
         left.addWidget(QLabel(tr("scan.axis")))
         left.addWidget(self.axis_box)
@@ -283,6 +284,7 @@ class ScanPanel(QWidget):
         if self._axes:
             self.axis_box.setCurrentIndex(keep)
         self.axis_box.blockSignals(False)
+        self.axis_box.setToolTip(self.axis_box.currentText())
         if current not in self._axes:
             self._axis_changed()
         else:

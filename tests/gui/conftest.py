@@ -17,8 +17,9 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QStandardPaths
+from PySide6.QtCore import QCoreApplication, QEvent, QRect, QStandardPaths
 from PySide6.QtGui import QFontDatabase
+from PySide6.QtWidgets import QComboBox, QStyle, QStyleOptionComboBox
 
 from qcs.app.context import AppContext
 from qcs.app.paths import AppPaths
@@ -255,6 +256,15 @@ def layout_font(qapp) -> Iterator[None]:
                 QFontDatabase.removeApplicationFont(font_id)
             return
     pytest.fail("Qt 找不到可用字型，無法測量停靠區寬度")
+
+
+def combo_text_rect(box: QComboBox) -> QRect:
+    """下拉選單裡可以寫字的範圍（不含內距和右邊的箭頭）。"""
+    option = QStyleOptionComboBox()
+    box.initStyleOption(option)
+    return box.style().subControlRect(
+        QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, box
+    )
 
 
 class Themed(NamedTuple):

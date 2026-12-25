@@ -53,6 +53,7 @@ from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import _ResultPanel, _unavailable_text
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.elided_combo import ElidedCombo
 from qcs.gui.widgets.result_status import status_row
 from qcs.gui.widgets.step_banner import StepBanner
 
@@ -164,7 +165,7 @@ class QuantumInfoPanel(_ResultPanel):
         self.source.changed.connect(lambda _k: self.refresh())
         options.addWidget(self.source)
         options.addWidget(QLabel(tr("info.reference")))
-        self.reference_box = QComboBox()
+        self.reference_box = ElidedCombo()
         self.reference_box.setObjectName("InfoReference")
         # 依「最少字數」決定寬度：照最長的範本名稱算的話，整個面板跟著變寬，右邊連箭頭都被切掉。
         # 展開的清單照樣顯示完整名稱，提示也讀得到

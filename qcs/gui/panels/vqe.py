@@ -33,6 +33,7 @@ from qcs.gui.metrics import (
     space,
 )
 from qcs.gui.widgets.column_scroll import ColumnScroll
+from qcs.gui.widgets.elided_combo import ElidedCombo
 from qcs.gui.widgets.scroll_fade import ScrollFade
 
 if TYPE_CHECKING:
@@ -130,7 +131,7 @@ class VqePanel(QWidget):
         self.project = QCheckBox(ctx.tr("vqe.project"))
         self.project.setObjectName("VqeProject")
         form.addRow(self.project)
-        self.kind = QComboBox()
+        self.kind = ElidedCombo()
         self.kind.currentTextChanged.connect(self.kind.setToolTip)
         for option in ("hva", "hea"):
             self.kind.addItem(ctx.tr(f"vqe.{option}"), option)

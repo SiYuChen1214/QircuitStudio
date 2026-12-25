@@ -15,7 +15,7 @@ from qcs.core.vqe.solver import VqeRequest, VqeResult, run_vqe
 from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, VQE_PLOT_MIN_WIDTH
 from qcs.gui.panels.vqe import VqeJob, VqePanel
 from qcs.gui.widgets.column_scroll import ColumnScroll
-from tests.gui.conftest import make_gui, themed_context
+from tests.gui.conftest import combo_text_rect, make_gui, themed_context
 
 pytestmark = pytest.mark.gui
 
@@ -269,6 +269,20 @@ def test_the_options_keep_their_width_when_the_numbers_arrive(
         value = panel.values["error"]
         assert value.width() >= value.fontMetrics().horizontalAdvance(value.text())  # 沒有被切掉
         assert top_of(panel, panel._figure) < top_of(panel, panel.run_button)  # 圖還是在右邊
+
+
+@pytest.mark.usefixtures("layout_font")
+def test_the_ansatz_names_fit_beside_the_plot(themed, qtbot) -> None:
+    """1280×720 左右兩欄時，中文的名稱要整個看得到；以前 Windows 上最後的「）」被切掉。"""
+    panel = VqePanel(themed.ctx)
+    qtbot.addWidget(panel)
+    panel.resize(553, 300)
+    panel.show()
+    QApplication.processEvents()
+    assert panel._columns.direction() == QBoxLayout.Direction.LeftToRight
+    metrics, room = panel.kind.fontMetrics(), combo_text_rect(panel.kind).width()
+    for index in range(panel.kind.count()):
+        assert metrics.horizontalAdvance(panel.kind.itemText(index)) <= room
 
 
 @pytest.mark.usefixtures("layout_font")

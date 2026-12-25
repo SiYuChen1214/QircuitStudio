@@ -5,15 +5,15 @@ from __future__ import annotations
 import json
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QScrollArea
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtWidgets import QApplication, QComboBox, QScrollArea
 
 from qcs.app.edits import AddOperation, AddQubit, SetVariable
 from qcs.app.settings import SETTINGS_FORMAT_VERSION
 from qcs.core.templates import TEMPLATES
 from qcs.core.templates.user import refresh_user_templates, save_user_template
 from qcs.gui.panels.noise_panel import current_noise
-from tests.gui.conftest import make_gui
+from tests.gui.conftest import combo_text_rect, make_gui
 
 pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("layout_font")]
 
@@ -36,6 +36,28 @@ def _overflow(content) -> list[str]:
             and inner.width() > area.viewport().width()
         ):
             found.append(f"{area.objectName()} {inner.width()} > {area.viewport().width()}")
+    return found
+
+
+def _cut_names(content) -> list[str]:
+    """選單裡最長的名稱放不下，而且右緣還有筆畫：被切在字的中間，沒有縮略成「…」。"""
+    found = []
+    for box in content.findChildren(QComboBox):
+        if not box.isVisibleTo(content) or box.count() == 0:
+            continue
+        metrics, field = box.fontMetrics(), combo_text_rect(box)
+        longest = max(range(box.count()), key=lambda i: metrics.horizontalAdvance(box.itemText(i)))
+        name = box.itemText(longest)
+        if metrics.boundingRect(name).width() <= field.width():
+            continue
+        before = box.currentIndex()
+        with QSignalBlocker(box):
+            box.setCurrentIndex(longest)
+            image = box.grab().toImage()
+            box.setCurrentIndex(before)
+        edge = range(field.top(), field.bottom() + 1)
+        if len({image.pixel(field.right(), y) for y in edge}) > 1:
+            found.append(f"{box.objectName()}：{name}")
     return found
 
 
@@ -69,7 +91,7 @@ def test_every_panel_fits_the_smallest_window(qapp, qtbot, paths, language) -> N
                 continue
             assert ctx.run_command(f"view.show_panel.{name}")
             QApplication.processEvents()
-            if found := _overflow(dock.widget()):
+            if found := _overflow(dock.widget()) + _cut_names(dock.widget()):
                 problems[name] = found
         assert problems == {}
     finally:
