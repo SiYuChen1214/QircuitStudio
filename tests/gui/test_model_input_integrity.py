@@ -8,6 +8,7 @@ from PySide6.QtTest import QTest
 from qcs.app.physics_model import model_of
 from qcs.app.project import new_project, open_project_from, save_project_to
 from qcs.core.analysis.pauli_expr import MAX_TEXT
+from qcs.core.messages import set_language
 from qcs.core.physics import hamiltonian
 from qcs.core.physics.hamiltonian import HamiltonianSpec, preview_terms
 from qcs.gui.panels.model_panel import ModelPanel, PhysicsJob
@@ -144,6 +145,28 @@ def test_one_key_press_parses_the_expression_once(model_panel, monkeypatch):
     assert model_of(panel.ctx).spec.expression.endswith("X_19")
     assert panel.preview.toPlainText().splitlines()[-1] == "+1  " + "I" * 19 + "X" + "I" * 236
     assert len(parsed) == 1
+    QTest.keyClicks(panel.expr, "+")  # 打到一半不成立時也一樣，不會為了找出位置再解析一次
+    assert not panel.preview.toPlainText()
+    assert len(parsed) == 2
+
+
+@pytest.mark.parametrize(
+    ("language", "where"), [("zh_TW", "（第 {} 個字附近）"), ("en", " (near character {})")]
+)
+@pytest.mark.parametrize(
+    "typed", ["Z_0 Z_1 + ab", r"\frac{1}{2} Z_0 \cdot Z_{99} + ab"], ids=["sites", "latex"]
+)
+def test_error_position_is_where_it_is_in_the_input_box(model_panel, typed, language, where):
+    """以前數的是展開後的字：100 個位元的 `Z_0 Z_1 + ab`，把第 11 個字說成第 104 個字。"""
+    panel = model_panel
+    panel.ctx.catalog.load(language)
+    set_language(language)
+    panel.qubits.setValue(100)
+    panel.kind.setCurrentIndex(panel.kind.findData("custom"))
+    panel.expr.selectAll()
+    QTest.keyClicks(panel.expr, typed)
+    position = panel.expr.text().index("ab") + 1
+    assert where.format(position) in panel.status.text()
 
 
 def test_long_paste_does_not_commit_a_valid_but_different_prefix(model_panel):

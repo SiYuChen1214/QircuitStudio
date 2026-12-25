@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from qcs.core.analysis.pauli_expr import MAX_TEXT, Term, parse_terms
 from qcs.core.expr import to_plain
 from qcs.core.messages import lmsg
+from qcs.core.traced_text import TracedText
 
 if TYPE_CHECKING:
     from qiskit.quantum_info import SparsePauliOp
@@ -39,14 +40,18 @@ class HamiltonianSpec:
 
 def expand_sites(expression: str, qubits: int) -> str:
     """把 `Z_0 Z_2` 換成每個位元一個字母的 `ZIZ…`（最左邊是 q0）。LaTeX 係數維持原樣。"""
+    return _expand_sites(expression, qubits).text
+
+
+def _expand_sites(expression: str, qubits: int) -> TracedText:
     if len(expression) > MAX_TEXT:
         raise ValueError(lmsg("core.analysis.pauli_expr.17", MAX_TEXT=MAX_TEXT))
-    text = expression.strip().replace("−", "-")
+    text = TracedText(expression).strip().replace("−", "-")
     indexed = r"([IXYZ])_(?:\{(\d+)\}|(\d+))"
     pattern = re.compile(indexed)
     # 先合併站點算符，再使用共用的 LaTeX 算式轉換。
     # index 位置的花括號不是係數括號，順序不能反過來。
-    if pattern.search(text):
+    if pattern.search(text.text):
         text = text.replace(r"\,", " ").replace(r"\cdot", "*").replace(r"\times", "*")
 
         def convert_word(match: re.Match[str]) -> str:
@@ -60,22 +65,24 @@ def expand_sites(expression: str, qubits: int) -> str:
             return "".join(sites.get(i, "I") for i in range(qubits))
 
         word = rf"{indexed}(?:\s*(?:\*\s*)?{indexed})*"
-        text = re.sub(word, convert_word, text)
-        text = re.sub(r"(?<=[\d.)])\s*(?=[IXYZ])", "*", text)
-        text = re.sub(r"(?<=pi)\s*(?=[IXYZ])", "*", text)
+        text = text.sub(word, convert_word)
+        text = text.sub(r"(?<=[\d.)])\s*(?=[IXYZ])", "*")
+        text = text.sub(r"(?<=pi)\s*(?=[IXYZ])", "*")
     return text
 
 
 @lru_cache(maxsize=1)  # 每按一個鍵，預覽和存進模型各要一次同樣的結果
 def _custom_terms(expression: str, qubits: int) -> tuple[Term, ...]:
-    text = expand_sites(expression, qubits)
-    if any(symbol in text for symbol in "\\{}"):
+    text = _expand_sites(expression, qubits)
+    if any(symbol in text.text for symbol in "\\{}"):
         try:
             text = to_plain(text)
         except RecursionError as exc:
             raise ValueError(lmsg("core.analysis.pauli_expr.23")) from exc
-    # 展開後每一項都有 qubits 個字母，不能再用同一個上限量。使用者打的字在 expand_sites 檢查過了
-    return tuple(parse_terms(text, qubits, max_text=None))
+    text = text.strip()
+    # 展開後每一項都有 qubits 個字母：不能再用同一個上限量（使用者打的字在 _expand_sites 檢查過了），
+    # 錯誤的位置也要換回使用者打的第幾個字
+    return tuple(parse_terms(text.text, qubits, max_text=None, locate=text.source))
 
 
 def validate_spec(spec: HamiltonianSpec, *, parse: bool = True, limit: int = MAX_QUBITS) -> None:

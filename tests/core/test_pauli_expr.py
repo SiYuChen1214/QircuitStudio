@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 import pytest
@@ -142,10 +143,32 @@ def test_a_caller_that_checked_the_typed_text_can_lift_the_length_limit() -> Non
 
 
 @pytest.mark.parametrize(
+    ("text", "message"),
+    [("ZZ + $", "第 106 個字「$」不能用"), ("ZZ + ab", "（第 106 個字附近）")],
+    ids=["character", "token"],
+)
+def test_a_caller_that_rewrote_the_text_can_translate_positions(text, message) -> None:
+    with pytest.raises(PauliExprError, match=re.escape(message)):
+        parse_terms(text, 2, locate=lambda i: i + 100)
+
+
+READERS = pytest.mark.parametrize(
     "read",
     [parse_pauli_expression, lambda text, n: pauli_expectation(np.array([1, 0, 0, 0]), text, n)],
     ids=["operator", "expectation"],
 )
+
+
+@READERS
+@pytest.mark.parametrize(
+    ("text", "where"), [("ZZ + $", "第 6 個字「$」"), ("0.5*ZZ + ab", "（第 10 個字附近）")]
+)
+def test_other_callers_keep_counting_the_text_they_pass_in(read, text, where) -> None:
+    with pytest.raises(PauliExprError, match=re.escape(where)):
+        read(text, 2)
+
+
+@READERS
 def test_other_callers_keep_the_length_limit(read) -> None:
     fits = "+".join(["ZZ"] * 667)
     assert len(fits) == MAX_TEXT
