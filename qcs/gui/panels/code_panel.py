@@ -14,6 +14,7 @@ from PySide6.QtGui import QColor, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -274,13 +275,26 @@ class CodePanel(QWidget):
                         extras.append(sel)
                         first = first if first is not None else cursor
             edit.setExtraSelections(extras)
-            if first is not None:
+            if first is not None and not self._keeps_cursor(edit, extras):
                 self._syncing = True
                 try:
                     edit.setTextCursor(first)
                     edit.ensureCursorVisible()
                 finally:
                     self._syncing = False
+
+    def _keeps_cursor(self, edit: QPlainTextEdit, marked: list[QTextEdit.ExtraSelection]) -> bool:
+        """正在用的編輯器，游標本來就在那個閘的行上時不移動，不然接下來打的字會插到行首。"""
+        focus = QApplication.focusWidget()
+        if focus is None or isinstance(focus.window(), QDialog):
+            # 暫時切到別的程式，或開著命令面板、設定：回來時焦點會在這個視窗原本的地方，接著打
+            focus = edit.window().focusWidget()
+        if focus is not edit:
+            return False
+        if self._applying and edit is self._source:
+            return True  # 剛套用的就是他打的字：貼上好幾行或刪掉一行之後，選取的閘可能在別的行
+        line = edit.textCursor().blockNumber()
+        return any(sel.cursor.blockNumber() == line for sel in marked)
 
     def _select_from_cursor(self, edit: QPlainTextEdit) -> None:
         """在程式碼裡點到某一行，電路上對應的閘跟著被選取。"""
