@@ -79,7 +79,8 @@ def _renamed_parameters(model: CircuitModel) -> dict[str, str]:
 
 def _parameter_code(text: str, model: CircuitModel) -> str:
     renamed = _renamed_parameters(model)
-    return re.sub(r"(?<![\w.])[^\W\d]\w*", lambda m: renamed.get(m[0], m[0]), to_python(text))
+    code = to_python(text, model.variables)
+    return re.sub(r"(?<![\w.])[^\W\d]\w*", lambda m: renamed.get(m[0], m[0]), code)
 
 
 def _variable_lines(model: CircuitModel) -> str:
