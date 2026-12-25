@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -42,7 +43,7 @@ class Term:
 
 
 # ── 詞彙 ───────────────────────────────────────────────
-def _tokenize(text: str) -> list[tuple[str, str, int]]:
+def _tokenize(text: str, locate: Callable[[int], int]) -> list[tuple[str, str, int]]:
     """（種類, 內容, 位置）。種類：num、pauli、name、op、lparen、rparen。"""
     tokens: list[tuple[str, str, int]] = []
     i, n = 0, len(text)
@@ -86,7 +87,7 @@ def _tokenize(text: str) -> list[tuple[str, str, int]]:
             tokens.append(("rparen", ch, i))
             i += 1
         else:
-            raise PauliExprError(lmsg("core.analysis.pauli_expr.01", v=i + 1, ch=ch))
+            raise PauliExprError(lmsg("core.analysis.pauli_expr.01", v=locate(i) + 1, ch=ch))
     return tokens
 
 
@@ -102,10 +103,11 @@ class _Op:
 
 
 class _Parser:
-    def __init__(self, text: str, num_qubits: int) -> None:
+    def __init__(self, text: str, num_qubits: int, locate: Callable[[int], int]) -> None:
         self.text = text
         self.n = num_qubits
-        self.tokens = _tokenize(text)
+        self.locate = locate
+        self.tokens = _tokenize(text, locate)
         self.pos = 0
 
     # 基本操作
@@ -118,7 +120,9 @@ class _Parser:
         return token
 
     def fail(self, message: str, token=None):
-        where = lmsg("core.analysis.pauli_expr.02", v=token[2] + 1) if token is not None else ""
+        where = ""
+        if token is not None:
+            where = lmsg("core.analysis.pauli_expr.02", v=self.locate(token[2]) + 1)
         raise PauliExprError(f"{message}{where}")
 
     # 文法
@@ -228,16 +232,27 @@ class _Parser:
         return a / b if isinstance(a, float) else a.scaled(1.0 / b)
 
 
-def parse_terms(text: str, num_qubits: int) -> list[Term]:
-    """把算式展開成（係數, Pauli 字串）的清單，相同的 Pauli 字串係數會合併。"""
+def parse_terms(
+    text: str,
+    num_qubits: int,
+    *,
+    max_text: int | None = MAX_TEXT,
+    locate: Callable[[int], int] = lambda i: i,
+) -> list[Term]:
+    """把算式展開成（係數, Pauli 字串）的清單，相同的 Pauli 字串係數會合併。
+
+    `max_text` 限制的是使用者打的字。傳進來的不是原文、而且原文已經檢查過長度時，用 None。
+    `locate` 用在傳進來的不是原文時：把去掉頭尾空白後的第幾個字（從 0 數）換成原文的第幾個字，
+    錯誤訊息才會指對地方。
+    """
     text = text.strip()
     if not text:
         raise PauliExprError(lmsg("core.analysis.pauli_expr.16"))
-    if len(text) > MAX_TEXT:
-        raise PauliExprError(lmsg("core.analysis.pauli_expr.17", MAX_TEXT=MAX_TEXT))
+    if max_text is not None and len(text) > max_text:
+        raise PauliExprError(lmsg("core.analysis.pauli_expr.17", MAX_TEXT=max_text))
     if num_qubits < 1:
         raise PauliExprError(lmsg("core.analysis.pauli_expr.18"))
-    parser = _Parser(text, num_qubits)
+    parser = _Parser(text, num_qubits, locate)
     try:
         value = parser.expression()
     except RecursionError as exc:

@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 from qiskit import transpile
-from qiskit.circuit.library import QFTGate
+from qiskit.circuit.library import HalfAdderGate, QFTGate
 from qiskit.quantum_info import Operator, Statevector
 from qiskit_aer import AerSimulator
 
@@ -54,6 +54,27 @@ def test_w_state_is_equal_superposition_of_single_excitations(n: int) -> None:
     expected = {format(1 << i, f"0{n}b") for i in range(n)}
     assert set(p) == expected
     assert all(v == pytest.approx(1 / n) for v in p.values())
+
+
+@pytest.mark.parametrize("n", range(2, 9))
+def test_w_state_has_no_relative_phases(n: int) -> None:
+    state = Statevector(to_qiskit(TEMPLATES.get("w").build({"n": n})))
+    expected = np.zeros(2**n)
+    expected[[1 << i for i in range(n)]] = 1 / math.sqrt(n)
+    assert np.abs(state.data - expected).max() < 1e-12
+
+
+@pytest.mark.parametrize(
+    ("template_id", "n", "depth"), [("ghz", 10, 6), ("ghz", 5, 4), ("w", 8, 9)]
+)
+def test_entanglement_spreads_from_the_middle_to_both_sides(
+    template_id: str, n: int, depth: int
+) -> None:
+    """只連相鄰的位元，兩邊同時進行：層數約為一路接到底的一半，含雜訊時保真度較高。"""
+    model = TEMPLATES.get(template_id).build({"n": n})
+    pairs = [op.qubits for op in model.operations if len(op.qubits) == 2]
+    assert all(abs(a - b) == 1 for a, b in pairs)
+    assert to_qiskit(model).depth() == depth
 
 
 @pytest.mark.parametrize("message", [0, 1, 2, 3])
@@ -113,6 +134,13 @@ def test_qpe_reads_out_the_exact_phase(m: int, phase: int) -> None:
     assert counts("qpe", m=m, phase=phase) == {format(phase, f"0{m}b"): SHOTS}
 
 
+def test_qpe_does_not_swap_the_counting_qubits() -> None:
+    """受控閘反過來接，逆 QFT 就不必先交換位元；每個交換閘要三個 CNOT。"""
+    gates = [op.gate for op in TEMPLATES.get("qpe").build({"m": 6, "phase": 45}).operations]
+    assert "swap" not in gates
+    assert gates.count("cp") == 6 + 15
+
+
 @pytest.mark.parametrize(("n", "target"), [(2, 0), (2, 3), (3, 5), (4, 9), (5, 17), (6, 40)])
 def test_grover_finds_the_target_with_high_probability(n: int, target: int) -> None:
     p = probs("grover", n=n, target=target)
@@ -140,6 +168,14 @@ def test_adder_adds_every_pair(n: int) -> None:
     for a, b in ((0, 0), (1, 1), (3, 3), (2, 3)):
         if a < 2**n and b < 2**n:
             assert counts("adder", n=n, a=a, b=b) == {format(a + b, f"0{n + 1}b"): SHOTS}
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 4])
+def test_adder_is_the_one_qiskit_builds(n: int) -> None:
+    """不需要另外的進位位元；整個矩陣都和 Qiskit 相同，所以疊加態的輸入也加得對。"""
+    model = TEMPLATES.get("adder").build({"n": n, "a": 0, "b": 0})
+    assert model.num_qubits == 2 * n + 1
+    assert Operator(to_qiskit(model, for_state=True)).equiv(Operator(HalfAdderGate(n)))
 
 
 def test_adder_with_four_bits() -> None:

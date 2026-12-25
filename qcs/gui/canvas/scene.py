@@ -12,7 +12,16 @@ from typing import Any
 
 import shiboken6
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainterPath, QPen
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QFontMetricsF,
+    QPaintEngine,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QGraphicsEllipseItem,
     QGraphicsItem,
@@ -26,6 +35,7 @@ from PySide6.QtWidgets import (
 from qcs.core.expr import pretty
 from qcs.core.model import CircuitModel, Operation
 from qcs.core.model.layout import compute_columns
+from qcs.gui.corners import device_width
 
 # 版面尺寸（標準密度）。ROW_H、COL_W、TILE 會依外觀設定的「密度」縮放（見 apply_density），
 # 所以讀取時一律在函式裡查模組變數，不要在別處複製這幾個值
@@ -36,17 +46,23 @@ BASE_TILE = 40  # 單位元閘方塊大小
 CANVAS_DENSITY = {"compact": 0.85, "standard": 1.0, "comfortable": 1.15}
 ROW_H = BASE_ROW_H
 COL_W = BASE_COL_W
-LEFT = 78  # 左邊留給 q[i] 標籤
+LEFT = 78  # 左邊留給 q[i] 標籤；名稱更長時，場景再往左延伸（見 populate）
+WIRE_LEAD = 8  # 量子線從第一欄往左多畫的長度
+LABEL_LEFT = 10  # 量子位元的名稱離畫布左緣的距離
+LABEL_GAP = 8  # 名稱和量子線之間至少留的空隙
 TOP = 32
 TILE = BASE_TILE
 HOVER_ALPHA = 170  # 滑鼠移到閘上時外框的不透明度（0～255）
 HOVER_GAP = 2  # 滑過外框和閘之間的間隙（px）
 HOVER_WIDTH = 1.5  # 滑過外框的線寬
 TARGET_R = 15  # ⊕ 目標的半徑
-TARGET_PEN = 3  # ⊕ 目標的線寬（SWAP 的 × 也是）
+TARGET_PEN = 3  # ⊕ 目標的線寬（連接線、SWAP 的 × 也是）
 DOT_R = 6  # 控制點的半徑
 CROSS_R = 9  # SWAP 的 × 半邊長
 MIN_COLS = 8  # 空電路也畫出這麼多欄寬的線，才看得出「可以放在哪」
+MIN_TEXT = 12  # 閘上的字再小也有這麼大（px）
+TILE_PAD = 2  # 方塊裡的字離左右邊緣至少這麼遠
+SUB_DROP = 4  # 參數小字的上緣在量子線下面多少
 
 OP_ID = 0  # QGraphicsItem.data 的鍵：這個圖形屬於哪個閘
 ROLE = 1  # QGraphicsItem.data 的鍵：和「選取」有關的圖形（tile／frame／barrier），只改選取時用
@@ -83,6 +99,78 @@ def qubit_at(y: float, num_qubits: int) -> int:
 
 def column_at(x: float) -> int:
     return max(int((x - LEFT) // COL_W), 0)
+
+
+def _font_that_fits(family: str, size: int, chars: int, height: float) -> QFont:
+    """不超過 size 的最大字級：chars 個字放得進方塊的寬度，也不比 height 高。
+
+    字跟著介面字級變大，方塊和行距卻只跟著密度變。不限制的話，字級 17 的角度會凸出方塊，
+    「-3π/4」也只剩「-3…」，看不出是幾度。"""
+    font = QFont(family)
+    font.setWeight(QFont.Weight.Medium)
+    for pixels in range(max(size, MIN_TEXT), MIN_TEXT - 1, -1):
+        font.setPixelSize(pixels)
+        metrics = QFontMetricsF(font)
+        if metrics.horizontalAdvance("0" * chars) <= TILE - 2 * TILE_PAD and (
+            metrics.height() <= height
+        ):
+            break
+    return font
+
+
+def _to_pixels(painter: QPainter, center: QPointF) -> float:
+    """把閘的中心移到實際像素上，讓直線的兩緣剛好落在像素邊界；回傳這個縮放下的線寬。
+
+    中心在整數座標、線寬 3 px 的線，兩緣落在像素的正中間，左右就各多一欄半透明的顏色，100% 縮放時
+    看起來糊。同一個閘的連接線、控制點、⊕ 用同樣的算法，位移一樣（不到一個像素），線才會對準圓心。
+    SVG、PDF 沒有像素，照原樣畫。"""
+    to_device = painter.deviceTransform()
+    scale = to_device.m11()
+    if scale <= 0 or painter.paintEngine().type() != QPaintEngine.Type.Raster:
+        return TARGET_PEN
+    width = device_width(TARGET_PEN, scale)
+    at = to_device.map(center)
+    half = width * scale / 2
+    x, y = (math.floor(v - half + 0.5 + 1e-6) + half for v in (at.x(), at.y()))
+    painter.translate((x - at.x()) / scale, (y - at.y()) / scale)
+    return width
+
+
+class _Connector(QGraphicsLineItem):
+    """多位元閘的連接線。"""
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        line, pen = self.line(), self.pen()
+        pen.setWidthF(_to_pixels(painter, line.p1()))
+        painter.setPen(pen)
+        painter.drawLine(line)
+
+
+class _Dot(QGraphicsEllipseItem):
+    """控制點。"""
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        _to_pixels(painter, self.rect().center())
+        super().paint(painter, option, widget)
+
+
+class _Mark(QGraphicsPathItem):
+    """⊕ 與 ×。"""
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        path, pen = self.path(), self.pen()
+        pen.setWidthF(_to_pixels(painter, path.boundingRect().center()))
+        painter.setPen(pen)
+        painter.setBrush(self.brush())
+        painter.drawPath(path)
+
+
+class _Halo(QGraphicsPathItem):
+    """控制點、⊕、× 的滑過外框：跟著它圈住的圖形移，四周的間隙才會一樣寬。"""
+
+    def paint(self, painter: QPainter, option, widget=None) -> None:
+        _to_pixels(painter, self.path().boundingRect().center())
+        super().paint(painter, option, widget)
 
 
 class CircuitScene(QGraphicsScene):
@@ -132,24 +220,39 @@ class CircuitScene(QGraphicsScene):
         ncols = max(max(columns, default=-1) + 1, MIN_COLS)
         width = LEFT + ncols * COL_W + COL_W
         height = TOP * 2 + model.num_qubits * ROW_H
-        self.setSceneRect(QRectF(0, 0, width, height))
+        base_size = int(tokens["font.size.base"])
+        label_font = QFont(tokens["font.mono"])
+        label_font.setPixelSize(base_size)
+        label_font.setWeight(QFont.Weight.Medium)
+        labels = [
+            model.qubit_label(q) if label_prefix == "q" else f"{label_prefix}[{q}]"
+            for q in range(model.num_qubits)
+        ]
+        # 名稱（例如 ancilla[0]）比左邊留的空間寬時，往左延伸，場景的左緣變成負的；
+        # 閘與欄的座標不變。取整數，場景才不會停在半個像素上，讓整張圖變糊
+        metrics = QFontMetricsF(label_font)
+        widest = max((metrics.horizontalAdvance(text) for text in labels), default=0.0)
+        label_x = min(LABEL_LEFT, math.floor(LEFT - WIRE_LEAD - LABEL_GAP - widest))
+        left = label_x - LABEL_LEFT
+        self.setSceneRect(QRectF(left, 0, width - left, height))
+        # 名稱以三個字（ECR、iSW）為準。小字以「-3π/4」為準，高度要放得進方塊的下半部，
+        # 也要放得進兩排方塊之間的空隙（條件標籤在那裡）
+        self._name_font = _font_that_fits(tokens["font.mono"], base_size + 1, 3, TILE)
+        self._small_font = _font_that_fits(
+            tokens["font.mono"], base_size - 2, 5, min(TILE / 2 - SUB_DROP, ROW_H - TILE)
+        )
 
         wire_pen = QPen(QColor(tokens["color.border-strong"]), 1.5)
         self._base_wire_right = width - COL_W / 2
-        self._base_width = width
-        label_font = QFont(tokens["font.mono"])
-        label_font.setPixelSize(int(tokens["font.size.base"]))
-        label_font.setWeight(QFont.Weight.Medium)
-        for q in range(model.num_qubits):
-            line = self.addLine(LEFT - 8, wire_y(q), width - COL_W / 2, wire_y(q), wire_pen)
+        self._base_width = width - left
+        for q, text in enumerate(labels):
+            line = self.addLine(LEFT - WIRE_LEAD, wire_y(q), width - COL_W / 2, wire_y(q), wire_pen)
             self._wires.append(line)
             line.setZValue(0)
-            label = QGraphicsSimpleTextItem(
-                model.qubit_label(q) if label_prefix == "q" else f"{label_prefix}[{q}]"
-            )
+            label = QGraphicsSimpleTextItem(text)
             label.setFont(label_font)
             label.setBrush(QBrush(QColor(tokens["color.text-muted"])))
-            label.setPos(10, wire_y(q) - label.boundingRect().height() / 2)
+            label.setPos(label_x, wire_y(q) - label.boundingRect().height() / 2)
             self.addItem(label)
 
         for op, col in zip(model.operations, columns, strict=True):
@@ -167,11 +270,11 @@ class CircuitScene(QGraphicsScene):
         rect = self.sceneRect()
         width = max(self._base_width, view_width)
         if rect.width() != width:
-            self.setSceneRect(QRectF(0, 0, width, rect.height()))
+            self.setSceneRect(QRectF(rect.left(), 0, width, rect.height()))
 
     def set_visible_wire_end(self, right: float) -> None:
         """Adjust just the live wire strokes, never the gates or scroll range."""
-        right = max(LEFT - 8, right)
+        right = max(LEFT - WIRE_LEAD, right)
         for line in self._wires:
             if not shiboken6.isValid(line):
                 continue
@@ -315,13 +418,14 @@ class CircuitScene(QGraphicsScene):
                 center, r = item.boundingRect().center(), outer + grow
                 path = QPainterPath()
                 path.addEllipse(center, r, r)
+                ring = _Halo(path)
             else:
                 radius = float(self._tokens["radius.md"]) + grow
                 path = QPainterPath()
                 path.addRoundedRect(
                     item.path().boundingRect().adjusted(-grow, -grow, grow, grow), radius, radius
                 )
-            ring = QGraphicsPathItem(path)
+                ring = QGraphicsPathItem(path)
             ring.setPen(pen)
             ring.setBrush(QBrush(Qt.BrushStyle.NoBrush))
             ring.setData(ROLE, "hover")
@@ -402,8 +506,8 @@ class CircuitScene(QGraphicsScene):
 
         if len(qubits) > 1:  # 連接線畫在最底下，被方塊蓋住
             top, bottom = min(qubits), max(qubits)
-            connector = QGraphicsLineItem(x, wire_y(top), x, wire_y(bottom))
-            connector.setPen(QPen(fill, 3))
+            connector = _Connector(x, wire_y(top), x, wire_y(bottom))
+            connector.setPen(QPen(fill, TARGET_PEN))
             self.addItem(connector)
             items.append(connector)
             if selected:  # 選取框：包住整個閘
@@ -453,10 +557,7 @@ class CircuitScene(QGraphicsScene):
             return
         bit, value = op.condition
         badge = QGraphicsSimpleTextItem(f"if {self._model.clbit_label(bit)}={value}")
-        font = QFont(tokens["font.mono"])
-        font.setPixelSize(max(12, int(tokens["font.size.base"]) - 2))  # 條件標籤：12–13 px Medium
-        font.setWeight(QFont.Weight.Medium)
-        badge.setFont(font)
+        badge.setFont(self._small_font)
         badge.setBrush(QBrush(QColor(tokens["color.accent-text"])))  # 有通過對比度檢查的主色文字
         box = badge.boundingRect()
         left = x - box.width() / 2  # 水平置中在閘的正上方，和閘本體對齊
@@ -493,31 +594,32 @@ class CircuitScene(QGraphicsScene):
         self.addItem(tile)
         items: list[QGraphicsItem] = [tile]
         if sub:  # 有參數（或測量的古典位元）：文字上移，下面用小字顯示
-            items.append(self._tile_text(text, x, y - 6, on, tokens))
-            font = QFont(tokens["font.mono"])
-            font.setPixelSize(max(12, int(tokens["font.size.base"]) - 2))
-            font.setWeight(QFont.Weight.Medium)
+            items.append(self._tile_text(text, x, y - 6, on))
             # 依實際像素寬度省略（等寬字型 6 個字也會超出 40 px 的方塊；實測 -theta 凸出方塊）
-            sub = QFontMetricsF(font).elidedText(sub, Qt.TextElideMode.ElideRight, TILE - 4)
-            small = QGraphicsSimpleTextItem(sub)
-            small.setFont(font)
+            small = QGraphicsSimpleTextItem(self._elided(sub))
+            small.setFont(self._small_font)
             small.setBrush(QBrush(on))
             box = small.boundingRect()
-            small.setPos(x - box.width() / 2, y + 4)
+            # 「緊湊」的方塊矮，照原本的位置放，字的下緣會凸出去
+            small.setPos(x - box.width() / 2, y + min(SUB_DROP, TILE / 2 - box.height()))
             self.addItem(small)
             items.append(small)
         else:
-            items.append(self._tile_text(text, x, y, on, tokens))
+            items.append(self._tile_text(text, x, y, on))
         return items
 
     # ── 小元件 ─────────────────────────────────────────
-    def _tile_text(
-        self, text: str, x: float, y: float, color: QColor, tokens: Mapping[str, Any]
-    ) -> QGraphicsSimpleTextItem:
+    def _elided(self, text: str) -> str:
+        """小字放得進方塊寬度的部分，放不下就在後面加「…」（完整內容在提示裡）。"""
+        return QFontMetricsF(self._small_font).elidedText(
+            text, Qt.TextElideMode.ElideRight, TILE - 2 * TILE_PAD
+        )
+
+    def _tile_text(self, text: str, x: float, y: float, color: QColor) -> QGraphicsSimpleTextItem:
+        font = self._name_font
+        if QFontMetricsF(font).horizontalAdvance(text) > TILE - 2 * TILE_PAD:
+            font, text = self._small_font, self._elided(text)  # 自訂閘的名稱最長 32 個字
         item = QGraphicsSimpleTextItem(text)
-        font = QFont(tokens["font.mono"])
-        font.setPixelSize(int(tokens["font.size.base"]) + 1)  # 閘文字：15 px Medium
-        font.setWeight(QFont.Weight.Medium)
         item.setFont(font)
         item.setBrush(QBrush(color))
         box = item.boundingRect()
@@ -526,7 +628,7 @@ class CircuitScene(QGraphicsScene):
         return item
 
     def _dot(self, x: float, y: float, color: QColor) -> QGraphicsEllipseItem:
-        dot = QGraphicsEllipseItem(x - DOT_R, y - DOT_R, 2 * DOT_R, 2 * DOT_R)
+        dot = _Dot(x - DOT_R, y - DOT_R, 2 * DOT_R, 2 * DOT_R)
         dot.setBrush(QBrush(color))
         dot.setPen(QPen(Qt.PenStyle.NoPen))
         dot.setData(ROLE, "dot")  # 滑過外框要找得到它
@@ -543,7 +645,7 @@ class CircuitScene(QGraphicsScene):
         path.lineTo(x + r, y)
         path.moveTo(x, y - r)
         path.lineTo(x, y + r)
-        item = QGraphicsPathItem(path)
+        item = _Mark(path)
         item.setPen(QPen(color, TARGET_PEN))
         item.setBrush(QBrush(QColor(tokens["color.card"])))
         item.setData(ROLE, "target")  # 滑過外框要找得到它
@@ -557,7 +659,7 @@ class CircuitScene(QGraphicsScene):
         path.lineTo(x + r, y + r)
         path.moveTo(x - r, y + r)
         path.lineTo(x + r, y - r)
-        item = QGraphicsPathItem(path)
+        item = _Mark(path)
         item.setPen(QPen(color, TARGET_PEN))
         item.setData(ROLE, "cross")  # 滑過外框要找得到它
         self.addItem(item)

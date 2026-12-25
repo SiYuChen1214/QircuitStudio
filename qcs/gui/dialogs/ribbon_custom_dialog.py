@@ -79,7 +79,8 @@ class RibbonCustomDialog(MotionDialog):
         self.chosen.itemDoubleClicked.connect(lambda _i: self.remove_selected())
         right.addWidget(self.chosen, 1)
 
-        for cid in ctx.settings.get("ribbon.custom"):
+        self._saved = list(ctx.settings.get("ribbon.custom"))
+        for cid in self._saved:
             if cid in self._titles:
                 self._add_chosen(cid)
         self._fill_available()
@@ -138,6 +139,14 @@ class RibbonCustomDialog(MotionDialog):
         self.chosen.insertItem(target, item)
         self.chosen.setCurrentRow(target)
 
+    def _with_unlisted(self, ids: list[str]) -> list[str]:
+        """清單上看不到的命令（外掛暫時停用、安全模式）也要留著：放回原本前一個按鈕的後面。"""
+        for i, cid in enumerate(self._saved):
+            if cid not in self._titles:
+                before = next((c for c in reversed(self._saved[:i]) if c in ids), None)
+                ids.insert(0 if before is None else ids.index(before) + 1, cid)
+        return ids
+
     def accept(self) -> None:
-        self.ctx.settings.set("ribbon.custom", self.chosen_ids())
+        self.ctx.settings.set("ribbon.custom", self._with_unlisted(self.chosen_ids()))
         super().accept()

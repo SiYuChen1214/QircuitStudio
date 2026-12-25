@@ -23,7 +23,7 @@ from qcs.app.context import AppContext
 from qcs.core.messages import lmsg
 from qcs.core.templates import TEMPLATES, Template
 from qcs.core.templates.user import USER_OWNER, delete_user_template
-from qcs.gui.metrics import TEMPLATE_LIST_MIN_WIDTH
+from qcs.gui.metrics import TEMPLATE_LIST_MAX_WIDTH, TEMPLATE_LIST_MIN_WIDTH
 from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets import hold_confirm
 
@@ -120,6 +120,12 @@ class TemplateDialog(MotionDialog):
                 if t.id == select:
                     chosen = item
         self.list.blockSignals(False)
+        # 放得下最長的名稱：名稱比清單寬時，選取框右邊的圓角會被切掉
+        self.list.ensurePolished()
+        needed = self.list.sizeHintForColumn(0) + 2 * self.list.frameWidth()
+        self.list.setMinimumWidth(
+            max(TEMPLATE_LIST_MIN_WIDTH, min(needed, TEMPLATE_LIST_MAX_WIDTH))
+        )
         self.list.setCurrentItem(chosen or first)
         self._show_current()
 

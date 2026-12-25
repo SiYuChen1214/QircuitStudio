@@ -29,10 +29,12 @@ from qcs.app.context import AppContext
 from qcs.app.errors import ErrorInfo
 from qcs.app.update_check import PackageUpdate, find_updates, is_due, upgrade_command
 from qcs.app.whats_new import has_unseen, load_notes
+from qcs.core.gates.custom import custom_name, is_custom
 from qcs.core.messages import lmsg
 from qcs.gui.autosave import AutosaveController
 from qcs.gui.commands.actions import CommandActions
 from qcs.gui.commands.palette import CommandPalette
+from qcs.gui.dialogs import release_when_closed
 from qcs.gui.docking.host import DockingHost
 from qcs.gui.file_actions import FileController
 from qcs.gui.jobs.runner import JobRunner
@@ -50,6 +52,7 @@ log = logging.getLogger(__name__)
 
 LAST_LAYOUT_NAME = "last.json"  # 關閉程式時自動存的「上次的版面」
 TOOLBAR_COMMANDS = ("edit.undo", "edit.redo", "sim.run", "sim.cancel")  # 工具列也只放命令
+RESCALE_SETTLE_MS = 400  # 視窗停下來這麼久，才依新螢幕的縮放換字型
 MIN_WINDOW_SIZE = (1024, 640)  # 視窗不能再縮小（再小，面板只能互相疊著捲動）
 
 
@@ -59,6 +62,10 @@ class MainWindow(QMainWindow):
     def __init__(self, ctx: AppContext, *, restore_layout: bool = True) -> None:
         super().__init__()
         self.ctx = ctx
+        self._rescale_timer = QTimer(self)  # 建立視窗的途中就可能收到縮放改變的事件
+        self._rescale_timer.setSingleShot(True)
+        self._rescale_timer.setInterval(RESCALE_SETTLE_MS)
+        self._rescale_timer.timeout.connect(self._follow_screen_scale)
         self.setObjectName("MainWindow")
         self.setWindowTitle(ctx.tr("app.name"))
         # 無邊框＋自製標題列：選單放在原本標題文字的位置，右邊是視窗按鈕
@@ -99,6 +106,7 @@ class MainWindow(QMainWindow):
         # 浮在右上角的視窗按鈕要重新對位；不然它們會停在舊的位置（偏高或偏低）
         self.toolbar.height_changed.connect(self._replace_title_bar_soon)
         self.toolbar.outline_changed.connect(self._replace_title_bar_soon)
+        self.docking.docks["app.toolbar"].visibilityChanged.connect(self._replace_title_bar_soon)
         self.toolbar.height_changed.connect(
             lambda: self.isVisible() and QTimer.singleShot(0, self, self._fit_toolbar)
         )
@@ -228,11 +236,7 @@ class MainWindow(QMainWindow):
         copy = box.addButton(self.ctx.tr("update.copy"), QMessageBox.ButtonRole.ActionRole)
         box.addButton(QMessageBox.StandardButton.Close)
         copy.clicked.connect(lambda _c=False: QGuiApplication.clipboard().setText(command))
-        box.open()
-        self._error_boxes.append(box)
-        box.finished.connect(
-            lambda _r, b=box: self._error_boxes.remove(b) if b in self._error_boxes else None
-        )
+        self._show_box(box)
 
     # ── 填滿螢幕（取代系統最大化）─────────────────────────
     filled = False
@@ -278,15 +282,19 @@ class MainWindow(QMainWindow):
             self.fill_screen()
 
     def _title_bar_y(self, bar) -> int:
-        """視窗按鈕的 y：讓按鈕的垂直中線對齊功能區分頁列（分頁、模式切換、展開鈕）的中線。
-        以前寫死 14，比分頁列低了約 7 px。分頁列還沒排好版面時退回 14。"""
-        ribbon = getattr(getattr(self, "toolbar", None), "ribbon", None)
+        """視窗按鈕的 y：讓按鈕的垂直中線對齊功能區分頁列（分頁、模式切換、展開鈕）的中線；
+        功能區藏起來時（「報告」工作區）對齊最上面那排面板的分頁，不然會壓在面板的框線上。
+        以前寫死 14，比分頁列低了約 7 px。版面還沒排好時退回 14。"""
+        toolbar = getattr(self, "toolbar", None)
+        ribbon = getattr(toolbar, "ribbon", None)
         row = getattr(ribbon, "tab_row", None)
-        if row is None or not row.isVisible() or row.height() <= 0:
-            return 14
-        # 左右兩邊的東西比分頁抬高一點（見 Ribbon._lift），視窗按鈕和它們同一條中線
-        center = row.mapTo(self, row.rect().center()).y() + ribbon.item_center_offset()
-        return center - bar.buttons["min"].geometry().center().y()
+        center = None
+        if row is not None and row.isVisible() and row.height() > 0:
+            # 左右兩邊的東西比分頁抬高一點（見 Ribbon._lift），視窗按鈕和它們同一條中線
+            center = row.mapTo(self, row.rect().center()).y() + ribbon.item_center_offset()
+        elif toolbar is not None and not toolbar.isVisible():
+            center = self.docking.top_tabs_center()
+        return 14 if center is None else center - bar.buttons["min"].geometry().center().y()
 
     def _fit_toolbar(self) -> None:
         self.docking.fit_toolbar_height()
@@ -311,6 +319,26 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._place_title_bar()
+
+    # ── 螢幕縮放 ───────────────────────────────────────
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.DevicePixelRatioChange:
+            self._rescale_timer.start()
+        return super().event(event)
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        if self._rescale_timer.isActive():
+            self._rescale_timer.start()  # 還在拖：換字型要重排整個介面，視窗會卡在半路
+
+    def _follow_screen_scale(self) -> None:
+        """搬到縮放不同的螢幕，或在系統設定改了縮放：小字用的字型可能要換（見 `CRISP_CJK_FONTS`）。"""
+        scale = self.devicePixelRatioF()
+        theme = self.ctx.services.get("theme")
+        if theme is None or scale == self.ctx.services.get("screen_scale"):
+            return
+        self.ctx.services["screen_scale"] = scale
+        theme.apply()
 
     def menuBar(self) -> QMenuBar:
         return self._menubar
@@ -480,7 +508,11 @@ class MainWindow(QMainWindow):
         self.qubits_label.setText(self.ctx.tr("status.qubits", qubits=model.num_qubits))
         self.depth_label.setText(self.ctx.tr("status.depth", depth=model.depth()))
         counts = model.gate_counts()
-        parts = [f"{g.upper()}×{n}" for g, n in sorted(counts.items())]
+        # 自訂閘的代號是「custom:名稱」，顯示使用者取的名稱就好
+        parts = [
+            f"{custom_name(g) if is_custom(g) else g.upper()}×{n}"
+            for g, n in sorted(counts.items())
+        ]
         sep = lmsg("gui.dialogs.template_dialog.01")
         # 狀態列很窄：只列前 3 種，其餘用「…」帶過，完整清單放在提示裡（不會被切成半截）
         shown = sep.join(parts[: self.STATUS_GATE_KINDS]) + (
@@ -537,7 +569,7 @@ class MainWindow(QMainWindow):
             self.notify_status(r.message_key)
         if not r.running and r.result is not None and not self._results_seen:
             self._results_seen = True
-            self.docking.expand_results_once()  # 第一次有結果：把結果區拉大
+            self.docking.expand_results()  # 第一次有結果：把結果區拉大
         self.actions.refresh_enabled()
 
     def notify_status(self, key: str, **params: Any) -> None:
@@ -561,9 +593,11 @@ class MainWindow(QMainWindow):
         s["reset_layout"] = self.workspaces.reset_to_default
         s["show_panel"] = self.docking.show_panel
         s["set_layout_preset"] = lambda key: self.docking.set_canvas_ratio(
-            self.docking.CANVAS_RATIOS[key]
+            self.docking.CANVAS_RATIOS[key], animate=True
         )
         s["toggle_canvas_max"] = self.docking.toggle_canvas_maximized
+        s["toggle_results_max"] = self.docking.toggle_results_zoom
+        s["results_zoomed"] = self.docking.results_zoomed
         s["toggle_code_max"] = lambda: self.docking.toggle_panel_maximized("code.view")
         s["open_data_folder"] = self.open_data_folder
         s["about"] = self.show_about
@@ -600,8 +634,7 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self)
         box.setWindowTitle(self.ctx.tr("dialog.about.title"))
         box.setText(self.ctx.tr("dialog.about.body", version=__version__))
-        box.open()
-        self._error_boxes.append(box)
+        self._show_box(box)
 
     def show_error(self, info: ErrorInfo) -> None:
         """白話錯誤：標題＋原因＋解法；技術細節收在「顯示詳細資料」。不阻塞（open 而不是 exec）。"""
@@ -613,8 +646,13 @@ class MainWindow(QMainWindow):
         lines += [self.ctx.tr(info.cause_key), self.ctx.tr(info.fix_key)]
         box.setInformativeText("\n".join(lines))
         box.setDetailedText(info.detail)
-        box.open()
+        self._show_box(box)
+
+    def _show_box(self, box: QMessageBox) -> None:
+        """顯示訊息但不阻塞；關掉就從清單拿掉並釋放。"""
+        release_when_closed(box)
         self._error_boxes.append(box)
         box.finished.connect(
-            lambda _r, b=box: self._error_boxes.remove(b) if b in self._error_boxes else None
+            lambda _r: self._error_boxes.remove(box) if box in self._error_boxes else None
         )
+        box.open()

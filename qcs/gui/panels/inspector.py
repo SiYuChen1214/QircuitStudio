@@ -43,7 +43,9 @@ from qcs.core.model.circuit import MAX_CLBITS
 from qcs.gui.metrics import INSPECTOR_SLIDER_MIN_WIDTH, space
 from qcs.gui.motion import enter
 from qcs.gui.widgets.cards import Card
+from qcs.gui.widgets.elided_label import ElidedLabel
 from qcs.gui.widgets.field_state import set_field_state
+from qcs.gui.widgets.flow_layout import FlowLayout
 from qcs.gui.widgets.notch_slider import NotchSlider, angle_domain
 from qcs.gui.widgets.scroll_fade import ScrollFade
 
@@ -74,7 +76,7 @@ class _VariableRow(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(space(panel.ctx, 1))
         heading = QHBoxLayout()
-        label = QLabel(name)
+        label = ElidedLabel(name)  # 名稱很長時縮略：照全名排的話，下面的滑桿和輸入框也跟著被切掉
         label.setObjectName("InspectorVariableName")
         self.edit = QLineEdit(format_value(value))
         self.edit.setObjectName(f"VariableEdit_{name}")
@@ -86,8 +88,7 @@ class _VariableRow(QWidget):
         self.edit.setToolTip(panel.ctx.tr("inspector.value.hint"))
         remove = QPushButton(panel.ctx.tr("inspector.remove_variable"))
         remove.setObjectName("InspectorRemoveVariable")
-        heading.addWidget(label)
-        heading.addStretch(1)
+        heading.addWidget(label, 1)
         heading.addWidget(remove)
         values = QHBoxLayout()
         values.setSpacing(space(panel.ctx, 2))
@@ -234,8 +235,7 @@ class InspectorPanel(QWidget):
         variables_layout = QVBoxLayout(variables_section)
         variables_layout.setContentsMargins(0, space(self.ctx, 4), 0, 0)
         variables_layout.setSpacing(space(self.ctx, 2.5))
-        header = QHBoxLayout()
-        header.setSpacing(space(self.ctx, 2))
+        header = FlowLayout(spacing=space(self.ctx, 2))  # 英文的標題加按鈕比這一欄寬：放不下就換行
         title = QLabel(ctx.tr("inspector.variables"))
         title.setObjectName("InspectorVariablesTitle")
         title.setProperty("qcsRole", "heading")
@@ -251,8 +251,8 @@ class InspectorPanel(QWidget):
         add.clicked.connect(self.add_variable)
         self.add_button = add
         header.addWidget(title)
-        header.addStretch(1)
         header.addWidget(add)
+        header.setAlignment(add, Qt.AlignmentFlag.AlignRight)
         variables_layout.addLayout(header)
         variables_layout.addWidget(hint)
         variables_layout.addLayout(self.var_box)
@@ -418,7 +418,9 @@ class InspectorPanel(QWidget):
 
     def _row(self, caption: str, widget: QWidget) -> QHBoxLayout:
         row = QHBoxLayout()
-        row.addWidget(QLabel(caption))
+        label = QLabel(caption)
+        label.setWordWrap(True)  # 欄位窄時說明折成兩行，不要把整欄撐寬
+        row.addWidget(label)
         row.addWidget(widget, 1)
         return row
 

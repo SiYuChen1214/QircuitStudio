@@ -9,7 +9,7 @@ from qiskit.quantum_info import Pauli, Statevector
 from qcs.core.analysis import analytic_parity
 
 
-@pytest.mark.parametrize("n", [1, 2, 3, 4])
+@pytest.mark.parametrize("n", [1, 2, 3, 4, 9])
 @pytest.mark.parametrize("basis", ["Z", "X"])
 def test_analytic_parity_matches_qiskit_pauli_expectation(n: int, basis: str) -> None:
     rng = np.random.default_rng(7 + n)

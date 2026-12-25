@@ -9,7 +9,7 @@ from qcs.gui import motion
 pytestmark = pytest.mark.gui
 
 
-@pytest.mark.parametrize(("full", "scale"), [(True, 1.56), (False, 1.3)])
+@pytest.mark.parametrize(("full", "scale"), [(True, 2.34), (False, 1.3)])
 def test_only_full_motion_slows_down_without_delaying_the_first_phase(qapp, full, scale):
     rect = QRect(10, 10, 120, 100)
     prof = motion.Profile(

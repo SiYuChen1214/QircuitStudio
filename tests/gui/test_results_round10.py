@@ -343,14 +343,32 @@ def test_filter_and_sort_are_saved_with_the_workspace(gui) -> None:
 
 
 # ── 狀態向量：表格 ─────────────────────────────────────────
-def test_table_numbers_use_a_monospace_font(gui) -> None:
-    """正負號與小數點要上下對齊：數字欄用等寬字型。"""
-    from PySide6.QtGui import QFont
+def test_table_numbers_line_up_at_the_sign_and_the_decimal_point(gui) -> None:
+    """正負號與小數點要上下對齊：數字靠右，而且每個數字、加號、畫出來的負號都一樣寬。"""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QFontMetricsF
 
     give_statevector(gui, [S, 1j * S, 0, 0])
-    item = sv_panel(gui).table.item(0, 1)
-    assert item.font().styleHint() == QFont.StyleHint.Monospace
-    assert item.font().families()[0] == "SF Mono" or "Mono" in " ".join(item.font().families())
+    table = sv_panel(gui).table
+    metrics = QFontMetricsF(table.font())
+    assert len({round(metrics.horizontalAdvance(c), 2) for c in "0123456789"}) == 1
+    assert metrics.horizontalAdvance("+") == pytest.approx(metrics.horizontalAdvance("−"))
+    for column in (1, 2, 3):
+        assert table.item(0, column).textAlignment() & Qt.AlignmentFlag.AlignRight
+        assert table.horizontalHeaderItem(column).textAlignment() & Qt.AlignmentFlag.AlignRight
+
+
+def test_amplitudes_are_written_like_in_a_textbook(gui) -> None:
+    from qcs.gui.panels.results import format_amplitude
+
+    assert format_amplitude(0.4674 - 0.3197j) == "0.4674 - 0.3197i"
+    assert format_amplitude(-0.5 + 0.5j) == "-0.5000 + 0.5000i"
+    assert format_amplitude(complex(-1e-17, -1e-17)) == "0.0000 + 0.0000i"  # 不寫 −0.0000
+    give_statevector(gui, [0.6, 0, -0.8j, 0])
+    table = sv_panel(gui).table
+    rows = {table.item(r, 0).text(): table.item(r, 1).text() for r in range(4)}
+    assert rows["00"] == "0.6000 + 0.0000i"
+    assert rows["01"] == "0.0000 - 0.8000i"  # 內部索引 2 是 q1 = 1，介面寫成 01
 
 
 def test_zero_amplitude_keeps_a_dash_for_its_phase(gui) -> None:

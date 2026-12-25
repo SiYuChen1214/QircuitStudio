@@ -11,7 +11,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from qcs.core.expr import evaluate, free_names, validate_variable_name
+from qcs.core.expr import evaluate, for_old_versions, free_names, validate_variable_name
 from qcs.core.gates import GATES, GateSpec
 from qcs.core.gates.custom import custom_name, custom_spec, is_custom
 from qcs.core.messages import lmsg
@@ -286,7 +286,7 @@ class CircuitModel:
             counts[op.gate] = counts.get(op.gate, 0) + 1
         return counts
 
-    # ── 快照（Undo 比對、跨行程傳遞、存檔）──────────────
+    # ── 快照（Undo 比對、跨行程傳遞；寫進檔案用 file_snapshot）──────────────
     def snapshot(self) -> dict[str, Any]:
         snap: dict[str, Any] = {
             "num_qubits": self.num_qubits,
@@ -300,6 +300,14 @@ class CircuitModel:
             snap["qregs"] = [[n, s] for n, s in self.qregs]
         if self.cregs:  # An explicit c register can contain unused bits.
             snap["cregs"] = [[n, s] for n, s in self.cregs]
+        return snap
+
+    def file_snapshot(self) -> dict[str, Any]:
+        """寫進檔案的快照：角度換成 v1.0.3 和更早的程式也讀得懂的寫法（見 `for_old_versions`）。"""
+        snap = self.snapshot()
+        for op in snap["operations"]:
+            if "params" in op:
+                op["params"] = [for_old_versions(text) for text in op["params"]]
         return snap
 
     def restore(self, snap: dict[str, Any]) -> None:

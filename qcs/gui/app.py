@@ -13,6 +13,7 @@ from qcs.app.paths import AppPaths
 from qcs.app.plugins import PluginHost
 from qcs.app.startup import load_user_data
 from qcs.gui import builtin as gui_builtin
+from qcs.gui import garbage
 from qcs.gui.early import (  # noqa: F401
     EarlyStart,
     begin,
@@ -91,6 +92,9 @@ def run(argv: list[str] | None = None, early: EarlyStart | None = None) -> int:
     ctx.services["ui_scale_at_launch"] = _scale_in_effect()  # 外觀視窗用它判斷「要不要重新啟動」
     warnings = load_user_data(ctx)  # 載入設定與快捷鍵，並接上「設定一改就存」
 
+    if early.splash_screen is not None:
+        # 主視窗會開在上次的螢幕：字型依它的縮放選，開好之後才不用整個介面重套一次
+        ctx.services["screen_scale"] = early.splash_screen.devicePixelRatio()
     theme = ThemeEngine(app, ctx, safe_mode=safe_mode)
     theme.apply()
     warnings += theme.warnings  # 壞掉的主題檔、找不到的主題：和設定的警告一起顯示在狀態列
@@ -137,6 +141,7 @@ def run(argv: list[str] | None = None, early: EarlyStart | None = None) -> int:
         ctx.settings.set("whatsnew.seen", __version__)
     window.offer_whats_new()  # 升級後第一次開：狀態列提示看更新內容
     window.start_update_check()  # 獨立的套件版本檢查，與模擬引擎載入無關。
+    garbage.install(app).settle()  # 趁啟動畫面還在：之後的完整回收才不會讓動畫頓一下
     splash.set_stage("done")
     splash.finish(window)
     # 上次沒有正常結束就會留著復原檔：在使用者開始操作之前問要不要復原（安全模式也一樣，電路是使用者的）

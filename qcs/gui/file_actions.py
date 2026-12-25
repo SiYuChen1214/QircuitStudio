@@ -23,6 +23,8 @@ from qcs.core.exporters import EXPORTERS
 from qcs.core.io.latex import LatexError, to_latex
 from qcs.core.io.qasm import QasmError, to_qasm2, to_qasm3
 from qcs.core.messages import lmsg
+from qcs.gui.dialogs import release_when_closed
+from qcs.gui.widgets.field_state import finish_typing
 
 SAVE, DISCARD, CANCEL = "save", "discard", "cancel"
 
@@ -47,6 +49,7 @@ class FileController:
     # ── 對話框（測試時會被換掉）─────────────────────────
     def prompt_unsaved(self) -> str:
         box = QMessageBox(self.window)
+        release_when_closed(box)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle(self.ctx.tr("file.unsaved.title"))
         # 和 Word 一樣：直接寫出是哪個檔案，預設按鈕是「儲存」，Esc ＝ 取消
@@ -104,6 +107,7 @@ class FileController:
 
     # ── 未存檔的處理：回傳 True 表示可以繼續 ────────────
     def confirm_discard(self) -> bool:
+        finish_typing()  # 剛打的字也算未存檔的變更，不然關閉視窗時不會問就不見了
         if not self.ctx.document.dirty:
             return True
         answer = self.prompt_unsaved()

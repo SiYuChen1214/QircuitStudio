@@ -251,6 +251,7 @@ class GatePalette(QWidget):
         action = menu.addAction(self.ctx.tr("gate.custom.delete", name=name))
         action.triggered.connect(lambda: self.delete_custom(name))
         menu.exec(tile.mapToGlobal(pos))
+        menu.deleteLater()
 
     def delete_custom(self, name: str) -> None:
         try:

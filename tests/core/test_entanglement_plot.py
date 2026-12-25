@@ -13,6 +13,7 @@ from qcs.core.inspector import IDEAL, NOISY, build_timeline
 from qcs.core.inspector.entanglement import ENTROPY, NEGATIVITY, entanglement_curve
 from qcs.core.model import CircuitModel, NoiseProfile
 from qcs.core.viz.entanglement_plot import (
+    curve_relayout,
     curve_step_at,
     entanglement_figure,
     set_curve_cursor,
@@ -77,3 +78,44 @@ def test_pure_only_curve_has_no_mixed_legend() -> None:
         ideal, None, ENTROPY, 2, tokens_for("light"), labels={"ideal": "ideal", "mixed": "mixed"}
     )
     assert "mixed" not in fig.axes[0].get_legend_handles_labels()[1]
+
+
+# ── 圖很矮的時候 ───────────────────────────────────────
+LABELS = {
+    "ideal": "理想", "noisy": "含雜訊", "x": "步驟", "y": "S(ρ_A)（位元）", "mixed": "空心點＝混態",
+}  # fmt: skip
+
+
+def drawn_at(width: float, height: float, fig=None):
+    """圖畫成這個大小（吋；100 dpi，和螢幕上的畫布一樣）。"""
+    if fig is None:
+        ideal, noisy = bell_curves(noisy=True)
+        fig = entanglement_figure(
+            ideal, noisy, ENTROPY, 2, tokens_for("light"), cursor=1, labels=LABELS
+        )
+    fig.set_size_inches(width, height)
+    curve_relayout(fig)
+    FigureCanvasAgg(fig).draw()
+    return fig
+
+
+@pytest.mark.parametrize("width", [4.2, 5.3])
+def test_a_short_chart_gives_its_height_to_the_curve(width: float) -> None:
+    """1280×720 的逐步檢視只看得到約 90 px 高的曲線。軸名稱與三排圖例照放，繪圖區只剩 16 px，
+    縱軸名稱還會超出圖外。"""
+    fig = drawn_at(width, 0.92)
+    ax = fig.axes[0]
+    assert ax.bbox.height >= 45
+    legend = ax.get_legend().get_window_extent()
+    assert legend.y0 >= ax.bbox.y1 - 1  # 不蓋在曲線上
+    for box in (legend, ax.get_tightbbox()):
+        assert box.x0 >= -1 and box.y0 >= -1
+        assert box.x1 <= fig.bbox.x1 + 1 and box.y1 <= fig.bbox.y1 + 1
+
+
+def test_axis_names_return_when_the_chart_is_tall_again() -> None:
+    fig = drawn_at(5.3, 3.0, drawn_at(5.3, 0.92))
+    ax = fig.axes[0]
+    assert ax.xaxis.label.get_visible() and ax.yaxis.label.get_visible()
+    legend = ax.get_legend().get_window_extent()
+    assert legend.y1 <= ax.bbox.y1 and legend.height > legend.width / 3  # 回到圖裡，一項一行

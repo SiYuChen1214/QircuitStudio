@@ -38,6 +38,20 @@ def test_dialog_lists_every_template_with_a_description(gui) -> None:
             assert dialog.title.text(), template.id
 
 
+@pytest.mark.usefixtures("layout_font")
+def test_the_list_is_wide_enough_for_the_longest_name(gui, monkeypatch) -> None:
+    """名稱比清單寬時，選取框右邊的圓角會被切掉（英文的 Quantum Fourier transform (QFT)）。"""
+    from qcs.gui.dialogs import template_dialog
+
+    monkeypatch.setattr(
+        template_dialog, "template_title", lambda _ctx, t: "Quantum Fourier transform (QFT) inverse"
+    )
+    dialog = TemplateDialog(gui.ctx, gui.window)
+    dialog.show()
+    assert dialog.list.sizeHintForColumn(0) <= dialog.list.viewport().width()
+    dialog.reject()
+
+
 def test_loading_a_parameterised_template_and_undo(gui) -> None:
     dialog = TemplateDialog(gui.ctx, gui.window)
     select(dialog, "grover")

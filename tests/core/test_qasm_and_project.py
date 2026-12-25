@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import math
+import re
+from dataclasses import asdict, replace
+from itertools import combinations, permutations, zip_longest
 from pathlib import Path
 
 import numpy as np
@@ -17,10 +20,11 @@ from qcs.core.convert import to_qiskit
 from qcs.core.convert.from_qiskit import angle_to_expression, from_qiskit
 from qcs.core.gates import GATES
 from qcs.core.io.migrations import CURRENT_VERSION, FormatError, migrate
-from qcs.core.io.project import Project, load_project, save_project
+from qcs.core.io.project import Project, from_dict, load_project, save_project, to_dict
 from qcs.core.io.qasm import QasmError, from_qasm, qasm_version, to_qasm2, to_qasm3
 from qcs.core.model import CircuitModel
 from qcs.core.model.experiment import Experiment, NoiseProfile
+from qcs.core.physics.hamiltonian import HamiltonianSpec, spec_from_dict
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "projects"
 PARAM_VALUES = ("0.7", "-0.4", "1.3")
@@ -99,6 +103,77 @@ def test_each_gate_alone_roundtrips(spec, version) -> None:
     assert_same_operator(model, back)
 
 
+# ── QASM 往返：c3x 和 4 個位元的 mcx 在同一個電路 ────
+# 兩者在 Qiskit 都叫 mcx，卻是不同的類別，匯出器會把其中一個改名，本程式就讀不回來。
+# 每個閘的目標都是另外兩個的控制，先後對調 Operator 就不同。
+C3X = ("c3x", (3, 1, 0, 2))
+MCX4 = ("mcx", (0, 2, 3, 1))
+MCX5 = ("mcx", (4, 0, 2, 1, 3))
+
+
+def model_of(gates, conditions=()) -> CircuitModel:
+    model = CircuitModel(num_qubits=5)
+    for (gate, qubits), condition in zip_longest(gates, conditions):
+        model.operations.append(model.new_operation(gate, qubits, condition=condition))
+    return model
+
+
+def read_back(model: CircuitModel, export) -> CircuitModel:
+    """匯出再讀回來。順便確認每次匯出的文字相同，使用者的電路也沒有被改到。"""
+    before = model.snapshot()
+    text = export(model)
+    assert export(model) == text
+    # 兩次匯出的記憶體位址可能剛好一樣，只比文字不一定抓得到
+    assert not re.search(r"mcx\w*_\d{6,}", text)
+    assert model.snapshot() == before
+    return from_qasm(text).model
+
+
+def executed(model: CircuitModel, c0: int) -> CircuitModel:
+    """古典位元 c0 是這個值時會執行的閘。Operator 不收條件區塊，所以兩種值分開比對。"""
+    return model_of(
+        [(o.gate, o.qubits) for o in model.operations if o.condition in (None, (0, c0))]
+    )
+
+
+@pytest.mark.parametrize("export", [to_qasm2, to_qasm3])
+@pytest.mark.parametrize(
+    "gates",
+    [*permutations((C3X, MCX4)), *permutations((C3X, MCX4, MCX5))],
+    ids=lambda gates: "-".join(f"{gate}{len(qubits)}" for gate, qubits in gates),
+)
+def test_c3x_and_four_qubit_mcx_in_one_circuit_can_be_read_back(gates, export) -> None:
+    model = model_of(gates)
+    back = read_back(model, export)
+    assert [(o.gate, o.qubits) for o in back.operations] == [
+        ("c3x" if len(qubits) == 4 else "mcx", qubits) for _, qubits in gates
+    ]
+    assert_same_operator(model, back)
+
+
+@pytest.mark.parametrize("conditions", [((0, 1), None), (None, (0, 1)), ((0, 1), (0, 0))])
+@pytest.mark.parametrize("gates", [(C3X, MCX4), (MCX4, C3X)], ids=["c3x-mcx", "mcx-c3x"])
+def test_conditional_c3x_and_four_qubit_mcx_can_be_read_back(gates, conditions) -> None:
+    model = model_of(gates, conditions)
+    back = read_back(model, to_qasm3)
+    assert tuple(o.condition for o in back.operations) == conditions
+    for c0 in (0, 1):
+        assert_same_operator(executed(model, c0), executed(back, c0))
+    with pytest.raises(QasmError, match="OpenQASM 2"):  # 單一位元的條件，OpenQASM 2 本來就寫不出來
+        to_qasm2(model)
+
+
+@pytest.mark.parametrize("export", [to_qasm2, to_qasm3])
+def test_mcx_without_a_c3x_keeps_its_names(export) -> None:
+    """沒有 c3x 就沒有衝突，不必換閘：只有一種大小時叫 mcx，大小不同才帶位元數。"""
+    for gates, names in (
+        ([MCX4], ["mcx"]),
+        ([MCX5], ["mcx"]),
+        ([MCX4, MCX5], ["mcx_4", "mcx_5"]),
+    ):
+        assert re.findall(r"^gate (\w+)", export(model_of(gates)), flags=re.M) == names
+
+
 # ── 隨機電路：模型 → Qiskit → 模型 → Qiskit，Operator 相等 ──
 GATE_POOL = [s for s in UNITARY if s.id != "mcx"]  # mcx 另有測試
 
@@ -157,6 +232,34 @@ def test_unsupported_gate_is_reported_by_name_not_silently_dropped() -> None:
     text = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[3];\nh q[0];\nrccx q[0],q[1],q[2];\n'
     with pytest.raises(QasmError, match="rccx"):
         from_qasm(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'OPENQASM 2.0;\ninclude "qelib1.inc";\ngate iswap a,b { h a; }\n'
+        "qreg q[2];\niswap q[0],q[1];\n",
+        'OPENQASM 2.0;\ninclude "qelib1.inc";\ngate ryy(t) a,b { rx(t) a; }\n'
+        "qreg q[2];\nryy(0.3) q[0],q[1];\n",
+        'OPENQASM 3.0;\ninclude "stdgates.inc";\ngate iswap a,b { h a; }\n'
+        "qubit[2] q;\niswap q[0],q[1];\n",
+        'OPENQASM 3.0;\ninclude "stdgates.inc";\ninput float amount;\n'
+        "gate ryy(w) a,b { rx(w) a; }\nqubit[2] q;\nryy(amount) q[0],q[1];\n",
+    ],
+)
+def test_a_gate_defined_in_the_file_is_not_swapped_for_a_builtin_with_the_same_name(text) -> None:
+    """同名不同內容：照名稱換成內建的閘，電路的物理會默默變掉。"""
+    with pytest.raises(QasmError, match="自己定義"):
+        from_qasm(text)
+
+
+def test_a_file_definition_equal_to_the_builtin_gate_is_accepted() -> None:
+    text = (
+        'OPENQASM 2.0;\ninclude "qelib1.inc";\n'
+        "gate iswap a,b { s a; s b; h a; cx a,b; cx b,a; h b; }\n"
+        "qreg q[2];\niswap q[0],q[1];\n"
+    )
+    assert [o.gate for o in from_qasm(text).model.operations] == ["iswap"]
 
 
 @pytest.mark.parametrize(
@@ -261,6 +364,145 @@ def test_save_overwrites_atomically_and_keeps_old_file_if_write_fails(
     assert path.read_text(encoding="utf-8") == before  # 舊檔完好
 
 
+def project_with(spec: HamiltonianSpec) -> Project:
+    return Project(CircuitModel(num_qubits=2), Experiment(), hamiltonian=spec)
+
+
+LARGE_MODELS = [
+    HamiltonianSpec("transverse", 17, J=0.3, h=1.7, periodic=True),
+    HamiltonianSpec("cluster", 40, J=0.5, h=0.25, g=-2.0),
+    HamiltonianSpec("longitudinal", 256, J=1.5, h=0.7, g=0.1),
+    HamiltonianSpec("custom", 40, expression="-Z_0 Z_1 - 0.5 X_2"),
+    HamiltonianSpec("custom", 20, expression="-Z_0 Z_1 - 0.5 X_19"),
+    HamiltonianSpec("custom", 17, expression="X" + "I" * 16),
+]
+
+
+@pytest.mark.parametrize("spec", LARGE_MODELS, ids=lambda s: f"{s.kind}-{s.qubits}")
+def test_model_above_16_qubits_survives_save_and_open(tmp_path, spec) -> None:
+    path = tmp_path / "large.qcs"
+    save_project(path, project_with(spec))
+    assert load_project(path).hamiltonian == spec
+
+
+@pytest.mark.parametrize("spec", LARGE_MODELS, ids=lambda s: f"{s.kind}-{s.qubits}")
+def test_older_versions_can_still_open_a_file_with_a_large_model(spec) -> None:
+    """v1.0.3 和更早的程式讀到 `hamiltonian` 超過 16 個位元，或格式版本較新，就拒絕開啟整個專案。"""
+    data = to_dict(project_with(spec))
+    assert data["format_version"] == 8
+    if "hamiltonian" in data:  # 舊版會用 16 個位元的上限驗證這一欄
+        assert spec_from_dict(data["hamiltonian"]) == replace(spec, qubits=16)
+    else:  # 放不進 16 個位元的自訂式子：舊版當成沒有模型
+        assert spec.kind == "custom"
+        with pytest.raises(ValueError):
+            spec_from_dict(asdict(replace(spec, qubits=16)))
+
+
+def test_model_up_to_16_qubits_is_stored_as_before() -> None:
+    spec = HamiltonianSpec("transverse", 16, J=0.3)
+    data = to_dict(project_with(spec))
+    assert data["hamiltonian"] == asdict(spec)
+    assert set(data) == {
+        "format_version", "app", "app_version", "circuit", "experiment", "hamiltonian",
+    }  # fmt: skip
+
+
+ALL_PAIRS = " + ".join(f"0.5 X_{i} X_{j}" for i, j in combinations(range(16), 2))
+CHAIN = " + ".join(f"0.5 Z_{i} Z_{i + 1}" for i in range(99))
+LATEX_CHAIN = " + ".join(rf"\frac{{1}}{{2}} X_{i} Y_{i + 1}" for i in range(15))
+# v1.0.3 量的是每一項都寫成完整 Pauli 字串之後的長度：最多 2000 個字，係數用 LaTeX 時最多 200 個字
+UNREADABLE_BEFORE = [
+    HamiltonianSpec("custom", 16, expression=ALL_PAIRS),
+    HamiltonianSpec("custom", 17, expression=ALL_PAIRS),  # 只把位元數改成 16 還是太長
+    HamiltonianSpec("custom", 100, expression=CHAIN),
+    HamiltonianSpec("custom", 16, expression=LATEX_CHAIN),
+    HamiltonianSpec("custom", 40, expression=LATEX_CHAIN),
+]
+UNREADABLE_IDS = ["pairs-16", "pairs-17", "chain-100", "latex-16", "latex-40"]
+
+
+def length_in_v1_0_3(expression: str, qubits: int) -> int:
+    """v1.0.3 檢查的長度（不含 LaTeX）：相鄰的 X_0 Y_1 合成一個字串，每個位元一個字母。"""
+    return len(re.sub(r"[IXYZ]_\d+(?: [IXYZ]_\d+)*", "I" * qubits, expression))
+
+
+@pytest.mark.parametrize("spec", UNREADABLE_BEFORE, ids=UNREADABLE_IDS)
+def test_sum_too_long_for_older_versions_survives_save_and_open(tmp_path, spec) -> None:
+    path = tmp_path / "long.qcs"
+    save_project(path, project_with(spec))
+    assert load_project(path).hamiltonian == spec
+
+
+@pytest.mark.parametrize("spec", UNREADABLE_BEFORE, ids=UNREADABLE_IDS)
+def test_sum_too_long_for_older_versions_is_kept_out_of_the_field_they_read(spec) -> None:
+    """這種式子放在 `hamiltonian`，v1.0.3 會拒絕開啟整個專案。它會忽略 `hamiltonian_full`，當成沒有模型。"""
+    data = to_dict(project_with(spec))
+    assert data["format_version"] == 8
+    assert "hamiltonian" not in data
+    assert data["hamiltonian_full"] == asdict(spec)
+
+
+@pytest.mark.parametrize("qubits", [16, 17])
+def test_field_for_older_versions_follows_their_length_limit_exactly(qubits) -> None:
+    fits = "X_0" + " " * 12 + "+X_0" * 116
+    assert length_in_v1_0_3(fits, 16) == 2000 and len(fits) < 500
+    for expression, readable in ((fits, True), (fits.replace(" ", "  ", 1), False)):
+        spec = HamiltonianSpec("custom", qubits, expression=expression)
+        data = to_dict(project_with(spec))
+        assert ("hamiltonian" in data) is readable
+        assert ("hamiltonian_full" in data) is (not readable or qubits > 16)
+        assert from_dict(data).hamiltonian == spec
+
+
+def test_field_for_older_versions_follows_their_shorter_limit_for_latex() -> None:
+    fits = r"\pi*XX" + "+XX" * 65  # 換成 pi*XX+XX… 之後剛好 200 個字
+    for expression, readable in ((fits, True), (fits + " +XX", False), (r"\pi*05*XX", False)):
+        # 05 這種寫法，v1.0.3 只在用到 LaTeX 時不接受
+        spec = HamiltonianSpec("custom", 2, expression=expression)
+        data = to_dict(project_with(spec))
+        used, unused = ["hamiltonian", "hamiltonian_full"][:: 1 if readable else -1]
+        assert data[used] == asdict(spec) and unused not in data
+        assert from_dict(data).hamiltonian == spec
+
+
+@pytest.mark.parametrize("expression", [r"3.\pi Z_0", r"\frac{3.\pi}{2} ZZ", r"\frac{2π}{3} ZZ"])
+def test_sum_with_times_older_versions_miss_is_kept_out_of_the_field_they_read(expression) -> None:
+    """用到 LaTeX 時，v1.0.3 不會在 `3.` 後面和 `π` 前面補乘號。"""
+    spec = HamiltonianSpec("custom", 2, expression=expression)
+    data = to_dict(project_with(spec))
+    assert "hamiltonian" not in data and data["hamiltonian_full"] == asdict(spec)
+    assert from_dict(data).hamiltonian == spec
+
+
+def test_older_versions_can_open_a_file_with_omitted_times_in_the_angles() -> None:
+    """v1.0.3 和更早的程式讀到看不懂的角度，就拒絕開啟整個專案。"""
+    model = CircuitModel(num_qubits=1)
+    model.set_variable("theta", 0.5)
+    typed = ("2pi/3", r"\frac{\pi}{2}", "2(theta+pi)")
+    model.operations.append(model.new_operation("u", (0,), typed))
+    data = to_dict(Project(model, Experiment()))
+    (saved,) = data["circuit"]["operations"]
+    assert saved["params"] == ["2*pi/3", r"\frac{\pi}{2}", "2*(theta+pi)"]
+    assert model.operations[0].params == typed  # 正在編輯的電路照使用者打的
+    opened = from_dict(data).model
+    assert opened.param_values(opened.operations[0]) == model.param_values(model.operations[0])
+
+
+def test_unused_long_sum_does_not_hide_a_builtin_model_from_older_versions() -> None:
+    """選內建模型時，舊版不會展開留在欄位裡的自訂式子。"""
+    spec = HamiltonianSpec("transverse", 16, J=0.3, expression=ALL_PAIRS)
+    data = to_dict(project_with(spec))
+    assert data["hamiltonian"] == asdict(spec) and "hamiltonian_full" not in data
+
+
+@pytest.mark.parametrize("qubits", [0, 257, 40.0, True, "40"])
+def test_invalid_large_model_is_rejected_with_explanation(qubits) -> None:
+    data = to_dict(project_with(HamiltonianSpec("transverse", 40)))
+    data["hamiltonian_full"]["qubits"] = qubits
+    with pytest.raises(FormatError, match="256"):
+        from_dict(data)
+
+
 def test_historical_v1_file_still_opens() -> None:
     project = load_project(DATA / "v1_bell_noise.qcs")
     assert [o.gate for o in project.model.operations] == ["h", "cx", "ry"]
@@ -362,3 +604,16 @@ def test_bad_variable_does_not_replace_previous_value(value):
     with pytest.raises(ValueError):
         model.set_variable("theta", value)
     assert model.variables["theta"] == 0.25
+
+
+def test_files_starting_with_a_byte_order_mark_still_open(tmp_path) -> None:
+    """記事本（「具有 BOM 的 UTF-8」）和舊版 PowerShell 存的檔案，開頭有一個看不見的 U+FEFF。
+    以前匯入 QASM 會說「找不到檔頭」，但檔頭明明就在第一行。"""
+    model = CircuitModel(2)
+    model.operations.append(model.new_operation("h", (0,)))
+    qasm = "\ufeff" + to_qasm3(model)
+    assert [op.gate for op in from_qasm(qasm).model.operations] == ["h"]
+    path = tmp_path / "bom.qcs"
+    save_project(path, Project(model, Experiment()), "0")
+    path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8-sig")
+    assert [op.gate for op in load_project(path).model.operations] == ["h"]

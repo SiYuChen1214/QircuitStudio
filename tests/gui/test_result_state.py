@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from PySide6.QtGui import QColor
 
 from qcs.gui.canvas.view import CircuitView
 from qcs.gui.panels.code_panel import qasm2_code, qasm_code
@@ -70,6 +71,17 @@ def test_changing_only_shots_makes_result_stale(ran) -> None:
     assert ran.ctx.result_state() == "valid"
 
 
+def test_the_mark_is_green_for_a_current_result_and_orange_for_an_old_one(ran) -> None:
+    tokens, icon = ran.theme.tokens, panel(ran, "results.histogram").status_bar.icon
+
+    def color() -> QColor:
+        return icon.palette().color(icon.foregroundRole())
+
+    assert icon.text() == "✓" and color() == QColor(tokens["color.success"])
+    canvas(ran).drop_gate("z", 3, 0)
+    assert icon.text() == "⚠" and color() == QColor(tokens["color.warning"])
+
+
 def test_run_button_is_disabled_while_running(gui) -> None:
     gui.ctx.results.set_running(True)
     assert gui.ctx.result_state() == "running"
@@ -97,6 +109,28 @@ def test_switching_basis_in_chart_does_not_rerun(ran) -> None:
     hist._set_basis("X")
     hist._set_basis("Z")
     assert ctx.results.result is result_before and not ctx.results.running and runs == []
+
+
+def test_the_running_mark_spins_smoothly_and_the_text_stays_put(ran) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    ran.ctx.settings.set("appearance.motion", "on")
+    ran.window.show()
+    bar = panel(ran, "results.histogram").status_bar
+    QApplication.processEvents()
+    assert bar.state == "valid" and not bar.spinner.isVisible() and not bar.spinner.animating()
+    text_at = bar.text.x()
+
+    ran.ctx.results.set_running(True)
+    QApplication.processEvents()
+    assert bar.state == "running" and not bar.icon.isVisible()
+    assert bar.spinner.isVisible() and bar.spinner.animating()
+    assert bar.spinner._timer.interval() <= 34  # 一秒三十格；以前一秒十格，看起來一頓一頓
+    assert bar.text.x() == text_at  # 記號換了，後面的字不能左右跳
+
+    ran.ctx.results.set_running(False)
+    QApplication.processEvents()
+    assert bar.icon.isVisible() and not bar.spinner.isVisible() and not bar.spinner.animating()
 
 
 # (e) X 基底測量：H 只加在模擬用的電路複本上，使用者的電路與 QASM 不會多出 H

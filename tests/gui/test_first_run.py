@@ -101,6 +101,27 @@ def test_beginner_setting_without_saved_layout_opens_the_right_panels(qapp, qtbo
     assert again.ctx.settings.get("ui.mode") == "beginner"
 
 
+def test_starting_in_beginner_mode_without_a_layout_leaves_no_blank_column(qapp, qtbot, paths):
+    """上次的版面還原失敗，或選完模式還沒存版面就當掉：下次啟動時右邊三分之一是空白。"""
+    paths.settings_file.write_text(
+        json.dumps({"format_version": 1, "values": {"ui.mode": "beginner"}}), encoding="utf-8"
+    )
+    gui = make_gui(qapp, qtbot, paths)
+    gui.window.resize(1280, 720)
+    canvas = gui.window.docking.docks["circuit.canvas"]
+    toolbar = gui.window.docking.docks["app.toolbar"]  # 橫跨整個視窗，拿來比右緣
+
+    def right_edge(widget) -> int:
+        return widget.mapTo(gui.window, widget.rect().topRight()).x()
+
+    qtbot.waitUntil(lambda: right_edge(toolbar) > 1200)
+    assert right_edge(canvas) >= right_edge(toolbar) - 2
+    # 切回完整模式，右邊的程式碼與實驗設定要回來
+    gui.ctx.run_command("ui.mode.research")
+    code = gui.window.docking.docks["code.view"]
+    assert code.isVisible() and code.width() > 200
+
+
 def test_switching_back_after_restart_uses_the_previous_full_workspace(qapp, qtbot, paths):
     gui = make_gui(qapp, qtbot, paths)
     gui.window.workspaces.switch("builtin.edit")

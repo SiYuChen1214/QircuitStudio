@@ -13,12 +13,13 @@
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QBrush, QPainter, QPixmap
-from PySide6.QtWidgets import QGraphicsItem, QLabel
+from PySide6.QtWidgets import QGraphicsItem, QWidget
 
 from qcs.app.spring import Spring1D
 from qcs.gui import motion
@@ -31,6 +32,13 @@ POP_FROM = 0.5  # 新閘從一半大小長到 1
 DROP_DAMPING = 0.8  # 拖放帶著動量：一點點彈跳
 PENDING_TTL = 1.0  # 「這次是拖放／點擊」的標記幾秒內有效（加閘失敗時不會留到之後的重畫）
 PAD = 4.0
+# 飛行的響應時間（秒，約等於走完 99% 的時間）：近的短、遠的長一點，看起來才是差不多的速度
+FLIGHT_NEAR, FLIGHT_FAR = 0.30, 0.45
+FLIGHT_SPAN = 900.0  # 這麼遠（像素）以上就用最長的時間
+
+
+def flight_response(distance: float) -> float:
+    return FLIGHT_NEAR + (FLIGHT_FAR - FLIGHT_NEAR) * min(1.0, distance / FLIGHT_SPAN)
 
 
 def position(op, col: int) -> tuple[float, float]:
@@ -64,15 +72,40 @@ class _OpAnim:
         return all(s.settled for s in (self.dx, self.dy, self.scale, self.opacity))
 
 
-class _FlightTile(QLabel):
-    """從按鈕飛向落點的閘（蓋在整個視窗上，不吃滑鼠）。"""
+class _FlightTile(QWidget):
+    """從按鈕飛向落點的閘（蓋在整個視窗上，不吃滑鼠）。
 
-    def __init__(self, parent, pixmap: QPixmap) -> None:
+    元件只能放在整數座標上，接近落點、速度很慢的時候會一格一格地跳。所以大小多留一格，
+    把位置的小數部分留給 paintEvent：圖在元件裡面移動不到一格的距離。"""
+
+    def __init__(self, parent: QWidget, pixmap: QPixmap) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.setStyleSheet("background: transparent; border: none;")
-        self.setPixmap(pixmap)
-        self.adjustSize()
+        self._pixmap = pixmap
+        self._shift = QPointF()
+        size = pixmap.deviceIndependentSize()
+        self.resize(math.ceil(size.width()) + 1, math.ceil(size.height()) + 1)
+
+    def pixmap(self) -> QPixmap:
+        return self._pixmap
+
+    def place(self, x: float, y: float) -> None:
+        """把圖的左上角放到（x, y），可以是小數。"""
+        corner = QPoint(math.floor(x), math.floor(y))
+        self._shift = QPointF(x - corner.x(), y - corner.y())
+        self.move(corner)
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        if not self._shift.isNull():
+            painter.setRenderHints(
+                QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.Antialiasing
+            )
+            painter.translate(self._shift)
+            # 只有位移時 Qt 會把圖對齊到整數像素；放大一點點（看不出來）才會照小數位置畫
+            painter.scale(1.0001, 1.0001)
+        painter.drawPixmap(0, 0, self._pixmap)
 
 
 class CanvasAnimator:
@@ -161,24 +194,29 @@ class CanvasAnimator:
         window = view.window()
         if not items or window is None or not view.isVisible():
             return False
+        # 拍的是「新閘最後的樣子」：先把動畫狀態還原成靜止再量、再畫，飛到時才會和真正的閘一模一樣
+        anim = self.anims[op_id]
+        anim.hidden = False
+        self._rest(anim)
         rect = items[0].sceneBoundingRect()
         for item in items[1:]:
             rect = rect.united(item.sceneBoundingRect())
         rect = rect.adjusted(-PAD, -PAD, PAD, PAD)
-        point = view.mapFromScene(rect.center())
-        if not view.viewport().rect().contains(point):
+        viewport = view.viewport()
+        if not viewport.rect().contains(view.mapFromScene(rect.center())):
             return False  # 落點不在畫面內（被捲走了）：維持原地浮現
         zoom = view.zoom
         dpr = view.devicePixelRatioF()
-        pixmap = QPixmap(int(rect.width() * zoom * dpr), int(rect.height() * zoom * dpr))
+        # 落點通常不在整數座標上。小數部分先畫進圖裡，飛到時圖剛好對齊像素，和真正的閘一模一樣
+        corner = view.viewportTransform().map(rect.topLeft()) + viewport.mapTo(window, QPointF())
+        end = QPointF(math.floor(corner.x()), math.floor(corner.y()))
+        image = QRectF(corner - end, rect.size() * zoom)
+        size = QSize(math.ceil(image.right()), math.ceil(image.bottom()))
+        pixmap = QPixmap(size * dpr)
         pixmap.setDevicePixelRatio(dpr)
         pixmap.fill(Qt.GlobalColor.transparent)
-        anim = self.anims[op_id]
-        anim.hidden = False
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        # 拍的是「新閘最後的樣子」：先把動畫狀態還原成靜止再畫，飛到時才會和真正的閘一模一樣
-        self._rest(anim)
         # 只拍這個閘。直接裁切場景會把它左右的量子線和場景底色一起拍進飛行圖。
         scene = view.scene_
         hidden = [item for item in scene.items(rect) if item not in items and item.isVisible()]
@@ -187,21 +225,24 @@ class CanvasAnimator:
             for item in hidden:
                 item.setVisible(False)
             scene.setBackgroundBrush(QBrush(Qt.BrushStyle.NoBrush))
-            scene.render(painter, QRectF(0, 0, rect.width() * zoom, rect.height() * zoom), rect)
+            scene.render(painter, image, rect)
         finally:
             painter.end()
             scene.setBackgroundBrush(background)
             for item in hidden:
                 item.setVisible(True)
         tile = _FlightTile(window, pixmap)
-        target = view.viewport().mapTo(window, point)
-        start = window.mapFromGlobal(source_global)
-        kw = {"damping": prof.damping, "response": prof.response}
-        x = Spring1D(float(start.x()), eps=0.3, **kw)  # X、Y 各一根彈簧
-        y = Spring1D(float(start.y()), eps=0.3, **kw)
-        x.retarget(float(target.x()))
-        y.retarget(float(target.y()))
-        tile.move(int(start.x() - tile.width() / 2), int(start.y() - tile.height() / 2))
+        start = QPointF(window.mapFromGlobal(source_global)) - image.center()
+        path = end - start
+        kw = {
+            "damping": prof.damping,
+            "response": flight_response(math.hypot(path.x(), path.y())),
+        }
+        x = Spring1D(start.x(), eps=0.3, **kw)  # 圖的左上角；X、Y 各一根彈簧
+        y = Spring1D(start.y(), eps=0.3, **kw)
+        x.retarget(end.x())
+        y.retarget(end.y())
+        tile.place(x.value, y.value)
         tile.show()
         tile.raise_()
         anim.hidden = True  # 飛到之前，真正的閘先不顯示
@@ -217,6 +258,18 @@ class CanvasAnimator:
             tile.deleteLater()
             self.flight = None
 
+    def land(self) -> None:
+        """飛到了，或畫布縮放、捲動了（落點是起飛時量的，再飛就會停在錯的位置）：真正的閘接手。"""
+        if self.flight is None:
+            return
+        anim = self.anims.get(self.flight["op"])
+        if anim is not None:
+            anim.hidden = False
+            anim.opacity.snap()
+            anim.scale.snap()
+        self._cancel_flight()
+        self._apply()
+
     # ── 每一拍 ──────────────────────────────────────────
     def _tick(self, dt: float) -> bool:
         for anim in self.anims.values():
@@ -226,18 +279,9 @@ class CanvasAnimator:
         if flight is not None:
             flight["x"].step(dt)
             flight["y"].step(dt)
-            tile = flight["tile"]
-            tile.move(
-                int(flight["x"].value - tile.width() / 2),
-                int(flight["y"].value - tile.height() / 2),
-            )
+            flight["tile"].place(flight["x"].value, flight["y"].value)
             if flight["x"].settled and flight["y"].settled:
-                anim = self.anims.get(flight["op"])
-                if anim is not None:
-                    anim.hidden = False  # 到了：真正的閘在同一個位置接手
-                    anim.opacity.snap()
-                    anim.scale.snap()
-                self._cancel_flight()
+                self.land()
         self._apply()
         for op_id in [i for i, a in self.anims.items() if a.settled and not a.hidden]:
             self._rest(self.anims[op_id])

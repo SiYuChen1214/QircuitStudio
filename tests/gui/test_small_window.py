@@ -67,7 +67,7 @@ def test_histogram_title_row_is_readable_in_a_small_window(gui, qtbot) -> None:
     import matplotlib
 
     from qcs.gui.panels.results import HistogramPanel
-    from tests.core.test_viz import header_outside, header_overlaps
+    from tests.core.test_viz import header_boxes, header_outside, header_overlaps
     from tests.gui.test_mitigation_in_process import ghz
 
     ctx = gui.ctx
@@ -92,7 +92,8 @@ def test_histogram_title_row_is_readable_in_a_small_window(gui, qtbot) -> None:
             settle(qtbot)
             panel.figure.canvas.draw()
             fig = panel.figure.figure
-            assert len(fig.axes[0].get_legend().get_texts()) == 3
+            shown = {item.get_text() for item, _ in header_boxes(fig) if hasattr(item, "get_text")}
+            assert shown >= {ctx.tr(f"results.{k}") for k in ("ideal", "noisy", "mitigated")}
             assert header_overlaps(fig) == [], qubits
             assert header_outside(fig) == [], qubits
 
@@ -100,9 +101,9 @@ def test_histogram_title_row_is_readable_in_a_small_window(gui, qtbot) -> None:
 def test_dragging_the_divider_still_counts_as_the_users_choice(gui, qtbot) -> None:
     docking = gui.window.docking
     splitter, _index = docking._center_splitter()
-    assert docking._auto_ratio is not None
+    assert docking.ratio_is_automatic()
     splitter.splitterMoved.emit(200, 1)  # 使用者拖了分隔線
-    assert docking._auto_ratio is None
+    assert not docking.ratio_is_automatic()
     apply_bell_noise_preset(gui.ctx)
     before = docking.canvas_ratio()
     run_and_wait(gui, qtbot)
@@ -126,8 +127,8 @@ def test_transpile_two_qubit_header_is_not_truncated(gui, qtbot) -> None:
     settle(qtbot)
     table = dock.widget().table
     header = table.horizontalHeader()
-    item = table.horizontalHeaderItem(2)
-    assert header.sectionSize(2) >= header.fontMetrics().horizontalAdvance(item.text())
+    item = table.horizontalHeaderItem(3)
+    assert header.sectionSize(3) >= header.fontMetrics().horizontalAdvance(item.text())
     assert item.toolTip() == gui.ctx.tr("transpile.col.two_qubit.tip")
 
 

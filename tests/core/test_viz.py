@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import itertools
+import os
+import subprocess
+import sys
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -15,8 +19,8 @@ from matplotlib.text import Text
 from qcs.app.style.tokens import build_tokens
 from qcs.core import bitorder, messages
 from qcs.core.viz import histogram_figure, save_figure, statevector_figure
-from qcs.core.viz.figures import HEADER_GAP
 
+ROOT = Path(__file__).resolve().parents[2]
 TOKENS = build_tokens("light")
 COUNTS = {"00": 1852, "11": 1917, "01": 160, "10": 167}
 
@@ -37,6 +41,43 @@ def test_histogram_with_chinese_labels_draws_without_missing_glyph_warnings() ->
         ylabel_counts="計數",
     )
     draw_without_warnings(fig)
+
+
+LOOK = """
+import sys
+sys.path.insert(0, {root!r})
+from qcs.app.style.tokens import build_tokens
+from qcs.core.viz import histogram_figure
+fig = histogram_figure({{"理想": {{"00": 3, "11": 5}}}}, 2, build_tokens("light"))
+ax = fig.axes[0]
+ax.figure.canvas.draw()
+tick = ax.yaxis.get_major_ticks()[0]
+print(fig.dpi, ax.spines["left"].get_linewidth(), tick.label1.get_fontsize(), tick.tick1line.get_markersize())
+"""
+
+
+def test_charts_ignore_the_matplotlib_settings_of_the_computer(tmp_path) -> None:
+    """很多人為了自己的論文圖改過 matplotlibrc（解析度、字級、線寬），程式裡的圖不能跟著變。"""
+    mine, plain = tmp_path / "mine.rc", tmp_path / "plain.rc"
+    mine.write_text(
+        "figure.dpi: 200\nfont.size: 22\naxes.linewidth: 6\nytick.major.size: 20\n", "utf-8"
+    )
+    plain.write_text("", "utf-8")
+    script = LOOK.format(root=str(ROOT))
+    looks = [
+        subprocess.run(
+            [sys.executable, "-c", script],
+            env={**os.environ, "MATPLOTLIBRC": str(rc), "PYTHONIOENCODING": "utf-8"},
+            cwd=tmp_path,  # 目前資料夾裡的 matplotlibrc 會優先：這裡沒有
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
+        for rc in (plain, mine)
+    ]
+    assert looks[0].startswith("100.0 ")
+    assert looks[1] == looks[0]
 
 
 def test_statevector_figure_draws_without_warnings() -> None:
@@ -264,6 +305,152 @@ def test_tiny_probabilities_do_not_read_as_zero() -> None:
     assert _fmt_prob(0.0123) == "0.012"
 
 
+def test_every_probability_curve_of_a_scan_looks_different() -> None:
+    """三、四個位元有 8、16 條機率曲線，主題只有四種曲線色：同色的線要用標記分開，圖例才對得起來。"""
+    from qcs.core.sim.scan import ScanAxis, ScanResult
+    from qcs.core.viz.scan_plot import scan_figure
+
+    x = np.linspace(0, 1, 21)
+    states = [format(i, "04b") for i in range(16)]
+    axis = ScanAxis("parameter", "theta", 0.0, 1.0, 21)
+    result = ScanResult(axis, x, "theta", 4)
+    result.series = {f"{kind}:{s}": x for kind in ("p", "p_ideal") for s in states}
+    figure = scan_figure(result, build_tokens("dark"), "prob")
+    noisy = [line for line in figure.axes[0].lines if line.get_linestyle() == "-"]
+    assert len(noisy) == 16
+    assert len({(line.get_color(), line.get_marker()) for line in noisy}) == 16
+    names = [text.get_text() for text in figure.axes[0].get_legend().get_texts()]
+    assert names == [f"|{s}〉" for s in states]
+
+
+SCAN_TEXT = {
+    "zh_TW": {
+        "x": "p1（單位元閘去極化）", "note": "虛線：理想",
+        "ideal": "理想", "noisy": "含雜訊", "fidelity": "保真度", "prob": "機率",
+    },
+    "en": {
+        "x": "p1 (single-qubit depolarizing)", "note": "Dashed: ideal",
+        "ideal": "Ideal", "noisy": "Noisy", "fidelity": "Fidelity", "prob": "Probability",
+    },
+}  # fmt: skip
+
+
+def scan_chart(metric: str, qubits: int = 2, size: tuple[float, float] = (6.0, 3.6), lang="zh_TW"):
+    """掃描 p₁ 的曲線圖，文字和「掃描」面板相同。"""
+    from qcs.core.sim.scan import ScanAxis, ScanResult
+    from qcs.core.viz.scan_plot import scan_figure
+
+    x = np.linspace(0, 0.2, 41)
+    result = ScanResult(ScanAxis("noise", "p1", 0.0, 0.2, 41), x, "p1", qubits)
+    if metric == "fidelity":
+        result.series = {"fidelity": 1 - x}
+    elif metric == "expval":
+        result.pauli = "ZZ"
+        result.series = {"expval_ideal": 1 - 0 * x, "expval": 1 - x}
+    else:
+        states = [format(i, f"0{qubits}b") for i in range(2**qubits)]
+        result.series = {f"{kind}:{s}": x for kind in ("p", "p_ideal") for s in states}
+    text = SCAN_TEXT[lang]
+    note = text["note"] if metric == "prob" else ""
+    figure = scan_figure(
+        result, TOKENS, metric, title=note, x_label=text["x"], labels=text, size=size
+    )
+    draw_without_warnings(figure)
+    return figure
+
+
+def inside(box, figure) -> bool:
+    edge = figure.bbox
+    return edge.x0 <= box.x0 and box.x1 <= edge.x1 and edge.y0 <= box.y0 and box.y1 <= edge.y1
+
+
+@pytest.mark.parametrize(
+    "lang,size",
+    [
+        ("zh_TW", (2.14, 2.43)),  # 面板拖到最窄；英文的切換鈕比較長，圖至少有 290 像素寬
+        ("en", (2.9, 2.43)),
+        *itertools.product(("zh_TW", "en"), [(2.9, 1.5), (4.0, 3.0), (6.0, 3.6)]),
+    ],
+)
+@pytest.mark.parametrize("metric", ["fidelity", "expval", "prob"])
+def test_the_curves_of_a_scan_keep_most_of_the_room(metric, lang, size) -> None:
+    """「掃描」面板在 1280×720 時，圖只有兩百多像素寬：圖例放在右邊，保真度只剩 26 像素寬，期望值的
+    圖例整個跑出圖外。"""
+    figure = scan_chart(metric, 2, size, lang)
+    ax = figure.axes[0]
+    assert ax.bbox.width > 0.55 * figure.bbox.width
+    assert ax.bbox.height > 0.35 * figure.bbox.height
+    assert header_outside(figure) == [] and header_overlaps(figure) == []
+    assert inside(ax.xaxis.label.get_window_extent(), figure)
+
+
+@pytest.mark.parametrize("lang", ["zh_TW", "en"])
+@pytest.mark.parametrize("size", [(2.7, 1.5), (2.7, 2.43), (4.0, 3.0), (6.0, 3.6), (9.0, 4.2)])
+@pytest.mark.parametrize("qubits", [3, 4])
+def test_eight_or_sixteen_scan_curves_have_their_legend_beside_them(qubits, size, lang) -> None:
+    """四個位元有 16 條機率曲線：圖有 600×360 時，圖例仍上下都超出，還把曲線壓扁。"""
+    figure = scan_chart("prob", qubits, size, lang)
+    canvas, ax = FigureCanvasAgg(figure), figure.axes[0]
+    before = ax.bbox.bounds
+    canvas.draw()
+    assert ax.bbox.bounds == pytest.approx(before)  # 重畫一次（例如切換分頁）大小不變
+    legend, label = ax.get_legend().get_window_extent(), ax.xaxis.label.get_window_extent()
+    assert len(ax.get_legend().get_texts()) == 2**qubits
+    assert inside(legend, figure) and inside(label, figure)
+    assert ax.bbox.x1 < legend.x0 and label.y1 <= legend.y0
+    assert header_overlaps(figure) == []
+    assert ax.bbox.width > 0.25 * figure.bbox.width
+    assert ax.bbox.height > 0.45 * figure.bbox.height
+
+
+def test_dots_summary_stays_over_the_plot_when_there_is_room() -> None:
+    """入門模式的圖比面板寬，右側的數字要捲動才看得到。總變差距離排到那邊的話，結尾就會被切掉。"""
+    from qcs.core.viz import histogram_dots_figure
+
+    title, summary = "Z-basis measurement · 4,096 shots", "TVD 8.0%  Mitigated: 2.4%"
+    counts = {"00": 2048, "11": 2048}
+    series = {name: counts for name in ("Ideal", "Noisy", "Mitigated")}
+    fig = histogram_dots_figure(series, 2, TOKENS, title=(title, summary), size=(9.0, 1.92))
+    FigureCanvasAgg(fig).draw()
+    note = next(box for text, box in header_boxes(fig) if summary in text.get_text())
+    assert fig.axes[0].bbox.x0 <= note.x0 and note.x1 <= fig.axes[0].bbox.x1
+
+
+@pytest.mark.parametrize("size", [(5.5, 1.3), (3.0, 1.5), (6.0, 3.6)])
+@pytest.mark.parametrize(
+    "name,curves",
+    [
+        ("Subsystem entropy (bits)", ["Subsystem entropy (bits)"]),
+        ("Energy", ["E0", "E1", "E2", "E3"]),
+        ("Energy", [f"E{i}" for i in range(12)]),
+        ("局域觀測量", ["平均磁化 〈Z(t)〉", "能量密度 〈H(t)〉/n"]),
+    ],
+)
+def test_the_curves_of_the_model_panel_show_their_names_in_full(name, curves, size) -> None:
+    """「模型」面板的圖只有 140 像素高：直寫的縱軸名稱比圖還高，頭尾被切掉；圖例蓋住一大塊曲線。"""
+    from qcs.core.viz.scan_plot import line_figure
+
+    x = np.linspace(0, 2, 9)
+    figure = line_figure(x, [x + i for i in range(len(curves))], TOKENS, "g", name, curves)
+    figure.set_size_inches(*size)
+    draw_without_warnings(figure)
+    ax = figure.axes[0]
+    legend = ax.get_legend()
+    assert name in [text.get_text() for text, _box in header_boxes(figure)]
+    assert header_outside(figure) == [] and header_overlaps(figure) == []
+    assert (legend is None) is (len(curves) == 1)
+    if legend is not None:
+        assert [t.get_text() for t in legend.get_texts()] == curves
+        assert not ax.bbox.overlaps(legend.get_window_extent())
+    assert ax.bbox.height > 0.35 * figure.bbox.height
+
+
+def test_a_single_scan_curve_needs_no_legend() -> None:
+    """保真度只有一條線，縱軸已經寫了是什麼。"""
+    assert scan_chart("fidelity").axes[0].get_legend() is None
+    assert scan_chart("expval").axes[0].get_legend() is not None
+
+
 # ── 圖上緣的標題、摘要與圖例 ────────────────────────────
 SMALL_PANEL = (5.81, 1.92)  # 1280×720 的主視窗裡，直方圖那張圖的大小（吋）
 FIVE_QUBITS = {f"{i:05b}": 100 + i for i in range(32)}
@@ -274,6 +461,7 @@ def header_boxes(fig) -> list:
     ax = fig.axes[0]
     legend = ax.get_legend()
     names = {t.get_text() for t in legend.get_texts()} if legend is not None else set()
+    names |= {t.get_text() for t in ax.texts if t.get_fontweight() == "semibold"}
     titles = {ax.get_title(loc) for loc in ("left", "center", "right")} - {""}
     items = [t for t in ax.findobj(Text) if t.get_text() in titles | names and t.get_visible()]
     if legend is not None:
@@ -401,43 +589,16 @@ def test_dots_title_and_summary_do_not_overlap_in_the_small_window(
     """兩、三個位元的點狀圖（Bell、GHZ）：右側三欄數字占掉寬度，標題和總變差距離疊了約 40～150 像素。"""
     from qcs.core.viz import histogram_dots_figure
 
-    title = title.format(shots)
     states = [format(i, f"0{qubits}b") for i in range(2**qubits)]
     counts = {s: shots // 2 if s in (states[0], states[-1]) else 0 for s in states}
     fig = histogram_dots_figure(
-        dict.fromkeys(labels, counts), qubits, TOKENS, title=title, summary=summary, legend=True,
+        dict.fromkeys(labels, counts), qubits, TOKENS, title=(title.format(shots), summary),
         size=SMALL_PANEL,
     )  # fmt: skip
     FigureCanvasAgg(fig).draw()
     assert header_overlaps(fig) == []
     assert header_outside(fig) == []
-    heading, note = (
-        next(box for text, box in header_boxes(fig) if text.get_text() == wanted)
-        for wanted in (title, summary)
-    )
-    ax, near = fig.axes[0], 2 * fig.dpi / 100
-    # 摘要只往右讓到放得下為止；讓到最後一欄數字還不夠，標題才往左移
-    beside_title = heading.x1 + HEADER_GAP * fig.dpi / 72 + note.width
-    assert note.x1 == pytest.approx(max(ax.bbox.x1, beside_title), abs=near)
-    last_number = max(text.get_window_extent().x1 for text in ax.texts)
-    assert heading.x0 == pytest.approx(ax.bbox.x0, abs=near) or note.x1 == pytest.approx(
-        last_number, abs=near
-    )
-
-
-def test_dots_summary_stays_over_the_plot_when_there_is_room() -> None:
-    """入門模式的圖比面板寬，右側的數字要捲動才看得到。摘要若一律對齊最後一欄數字，結尾就會被切掉。"""
-    from qcs.core.viz import histogram_dots_figure
-
-    title, summary = "Z-basis measurement · 4,096 shots", "TVD 8.0%  Mitigated: 2.4%"
-    counts = {"00": 2048, "11": 2048}
-    series = {name: counts for name in ("Ideal", "Noisy", "Mitigated")}
-    fig = histogram_dots_figure(
-        series, 2, TOKENS, title=title, summary=summary, legend=True, size=(9.0, 1.92)
-    )
-    FigureCanvasAgg(fig).draw()
-    note = next(box for text, box in header_boxes(fig) if text.get_text() == summary)
-    assert note.x1 == pytest.approx(fig.axes[0].bbox.x1, abs=2 * fig.dpi / 100)
+    assert summary in fig.axes[0].get_title("left")  # 放不下時省略前面的，總變差距離留到最後
 
 
 @pytest.mark.parametrize("shots", [4096, 1_000_000])
@@ -449,23 +610,20 @@ def test_dots_summary_stays_over_the_plot_when_there_is_room() -> None:
     ],
 )
 def test_dots_header_fits_the_narrowest_panel_and_recovers(width, summary, labels, shots) -> None:
-    """面板拖到最窄（繁中完整模式，有、沒有讀取錯誤緩解）、文字又最長時：標題與圖例往左移，
-    還是放不下就縮小；放大後恢復原狀。"""
+    """面板拖到最窄（繁中完整模式，有、沒有讀取錯誤緩解）、文字又最長時也不疊，放大後恢復原狀。"""
     from qcs.core.viz import histogram_dots_figure
 
     title = f"Z 基底測量 · {shots:,} 次取樣"
     counts = {"00": shots // 2, "11": shots // 2}
     fig = histogram_dots_figure(
-        dict.fromkeys(labels, counts), 2, TOKENS, title=title, summary=summary, legend=True,
-        size=(width, 1.92),
-    )  # fmt: skip
+        dict.fromkeys(labels, counts), 2, TOKENS, title=(title, summary), size=(width, 1.92)
+    )
     canvas = FigureCanvasAgg(fig)
     for _ in range(2):  # 同樣大小重畫一次（例如切換分頁），位置不能跳
         canvas.draw()
         assert header_overlaps(fig) == []
         assert header_outside(fig) == []
+        assert shots > 4096 or fig.axes[0].get_title("left") == summary
     fig.set_size_inches(9.0, 4.0)
     canvas.draw()
-    heading, box = next(item for item in header_boxes(fig) if item[0].get_text() == title)
-    assert heading.get_fontsize() == 11
-    assert box.x0 == pytest.approx(fig.axes[0].bbox.x0, abs=2 * fig.dpi / 100)
+    assert fig.axes[0].get_title("left") == f"{title} · {summary}"

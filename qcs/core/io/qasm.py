@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from qcs.core.convert import to_qiskit
 from qcs.core.convert.from_qiskit import ImportFailure, ImportResult, from_qiskit
 from qcs.core.gates.custom import custom_name, is_custom
 from qcs.core.messages import lmsg
 from qcs.core.model.circuit import CircuitModel
+
+if TYPE_CHECKING:
+    from qiskit import QuantumCircuit
 
 
 class QasmError(ValueError):
@@ -30,7 +35,76 @@ def _qasm_circuit(model: CircuitModel, **kwargs):
             )
         )
         qc = qc.decompose(gates_to_decompose=names)
-    return qc
+        qc = _split_conditions(qc, names)
+    return _name_mcx_by_size(qc)
+
+
+def _split_conditions(qc: QuantumCircuit, names: list[str]) -> QuantumCircuit:
+    """條件裡的自訂閘也拆開（decompose 只處理最外層）：每個基本閘各自帶同一個條件。
+
+    條件只看古典位元，拆出來的閘不會改到它，所以和「條件成立就做整個自訂閘」一樣。"""
+    from qiskit.circuit import IfElseOp
+
+    def needs(inst) -> bool:
+        op = inst.operation
+        return isinstance(op, IfElseOp) and any(i.operation.name in names for i in op.blocks[0])
+
+    if not any(needs(inst) for inst in qc.data):
+        return qc
+    out = qc.copy_empty_like()
+    for inst in qc.data:
+        if not needs(inst):
+            out.append(inst)
+            continue
+        body = inst.operation.blocks[0].decompose(gates_to_decompose=names)
+        for inner in body.data:
+            qubits = [inst.qubits[body.find_bit(q).index] for q in inner.qubits]
+            with out.if_test(inst.operation.condition):
+                out.append(inner.operation, qubits)
+    return out
+
+
+def _name_mcx_by_size(qc: QuantumCircuit) -> QuantumCircuit:
+    """多控制 X 的名稱只看大小：大小不同時加上位元數（mcx_5、mcx_6），大小相同就是同一個閘。
+
+    QASM 的 gate 名稱不分位元數，Qiskit 遇到同名的會自己改成 mcx_0 或帶記憶體位址的名稱：
+    本程式讀不回來，而且同一個電路每次匯出的文字都不一樣。
+
+    4 個位元的有兩種類別：c3x 是 C3XGate，mcx 是 MCXGate。內容相同，但 C3XGate 比較時只認自己的類別，
+    某些先後順序下 Qiskit 會當成兩種閘而改名。所以兩種都有時，一律換成 C3XGate。"""
+    from qiskit.circuit import ControlFlowOp
+    from qiskit.circuit.library import C3XGate
+
+    def gates(circuit):
+        for inst in circuit.data:
+            if isinstance(inst.operation, ControlFlowOp):
+                for block in inst.operation.blocks:
+                    yield from gates(block)
+            else:
+                yield inst.operation
+
+    mcx = [op for op in gates(qc) if op.name == "mcx"]
+    mixed_sizes = len({op.num_qubits for op in mcx}) > 1
+    # 只有一種類別時不換：QASM 3 匯出器不理會 C3XGate 改過的名稱，大小混用時的 mcx_4 會變成 mcx
+    mixed_classes = len({isinstance(op, C3XGate) for op in mcx if op.num_qubits == 4}) > 1
+    if not mixed_sizes and not mixed_classes:
+        return qc
+
+    def renamed(circuit):
+        out = circuit.copy_empty_like()
+        for inst in circuit.data:
+            op = inst.operation
+            if isinstance(op, ControlFlowOp):
+                op = op.replace_blocks([renamed(block) for block in op.blocks])
+            elif op.name == "mcx":
+                if mixed_classes and op.num_qubits == 4:
+                    op = C3XGate()
+                if mixed_sizes:
+                    op = op.to_mutable().copy(name=f"mcx_{op.num_qubits}")
+            out.append(op, inst.qubits, inst.clbits)
+        return out
+
+    return renamed(qc)
 
 
 def to_qasm3(model: CircuitModel) -> str:
@@ -66,8 +140,28 @@ def qasm_version(text: str) -> int:
     return version
 
 
-def from_qasm(text: str) -> ImportResult:
-    """讀 QASM 文字（自動判斷 2 或 3），回傳電路模型與警告。失敗丟 QasmError。"""
+def renamed_parameters(model: CircuitModel) -> dict[str, str]:
+    """這個電路匯出成 QASM 3 時被改名的具名參數：檔案裡的名稱 → 電路裡的名稱。
+
+    t、h、angle 這些名稱在 QASM 3 有別的意思，Qiskit 會寫成 t_0。使用者在程式碼面板改了一行再讀回來時
+    要換回原名，不然參數會變成另一個叫 t_0 的，數值也歸零。"""
+    try:
+        text = to_qasm3(model)
+    except QasmError:
+        return {}
+    written = set(re.findall(r"^input\s+\S+\s+(\w+)\s*;", text, flags=re.MULTILINE))
+    return {
+        f"{name}_0": name
+        for name in model.variables
+        if name not in written and f"{name}_0" in written and f"{name}_0" not in model.variables
+    }
+
+
+def from_qasm(text: str, names: Mapping[str, str] | None = None) -> ImportResult:
+    """讀 QASM 文字（自動判斷 2 或 3），回傳電路模型與警告。失敗丟 QasmError。
+
+    names：檔案裡的參數名稱 → 要換成的名稱（見 renamed_parameters）。"""
+    text = text.removeprefix("\ufeff")  # 記事本、PowerShell 存的檔可能帶 BOM，看不見但檔頭會對不上
     version = qasm_version(text)
     try:
         if version == 2:
@@ -82,7 +176,7 @@ def from_qasm(text: str) -> ImportResult:
     except Exception as exc:
         raise QasmError(lmsg("core.io.qasm.05", version=version, exc=_short(exc))) from exc
     try:
-        return from_qiskit(qc)
+        return from_qiskit(qc, names)
     except ImportFailure as exc:
         raise QasmError(str(exc)) from exc
 
@@ -97,18 +191,9 @@ def _short(exc: Exception, limit: int = 240) -> str:
     return message if len(message) <= limit else message[: limit - 1] + "…"
 
 
-_NON_OPERATION_PREFIXES = (
-    "OPENQASM",
-    "include",
-    "qubit",
-    "bit",
-    "qreg",
-    "creg",
-    "input",
-    "output",
-    "gate ",
-    "defcalgrammar",
-    "}",
+# 宣告的那幾行。關鍵字後面一定要斷開：古典暫存器叫 bits 時，`bits[0] = measure q[0];` 是一個閘
+_DECLARATION = re.compile(
+    r"(?:OPENQASM|include|qubit|bit|qreg|creg|input|output|defcalgrammar)\b|\}"
 )
 
 
@@ -136,7 +221,7 @@ def operation_lines(model: CircuitModel, text: str) -> dict[int, int] | None:
         if line.startswith("gate "):
             in_gate_definition = not line.endswith("}")
             continue
-        if not line or line.startswith("//") or line.startswith(_NON_OPERATION_PREFIXES):
+        if not line or line.startswith("//") or _DECLARATION.match(line):
             continue
         statement_lines.append(i)
     if len(statement_lines) != len(model.operations):

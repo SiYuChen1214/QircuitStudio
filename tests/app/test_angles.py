@@ -52,6 +52,26 @@ def test_named_parameters_are_wrapped_not_evaluated() -> None:
     assert from_radian_text("theta", DEG) == "(theta)*180/pi"  # 弧度寫的含參數算式：換成度的寫法
 
 
+def test_two_wrapped_terms_are_not_unwrapped_as_one() -> None:
+    """頭尾剛好像 (…)*pi/180、但括號不是同一對：不能拆成「theta)*pi/180+(phi」。"""
+    values = {"theta": 30.0, "phi": 60.0}
+    stored = "(theta)*pi/180+(phi)*pi/180"
+    typed_back = to_radian_text(from_radian_text(stored, DEG), DEG)
+    assert evaluate(typed_back, values) == pytest.approx(evaluate(stored, values))
+
+
+@pytest.mark.parametrize("text", ["90/theta", "log(theta)", "sqrt(theta-2)"])
+def test_the_syntax_check_does_not_guess_parameter_values(text) -> None:
+    """參數的實際值由電路檢查；換單位時不能假設它是 0，否則 90/theta 會被說成「不能除以 0」。"""
+    assert to_radian_text(text, DEG) == f"({text})*pi/180"
+
+
+@pytest.mark.parametrize("text", ["theta.real", "f(theta)", "theta if theta else 1", "[theta]"])
+def test_unsupported_syntax_with_a_parameter_is_still_refused(text) -> None:
+    with pytest.raises(ExprError):
+        to_radian_text(text, DEG)
+
+
 @pytest.mark.parametrize(
     ("stored", "shown"),
     [

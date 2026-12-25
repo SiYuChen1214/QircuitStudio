@@ -47,14 +47,19 @@ from qcs.core.physics.mps import (
 from qcs.core.physics.service import ModelRequest, calculate
 from qcs.core.sim.service import SimCancelled
 from qcs.core.sim.worker import WorkerError, WorkerProcess
-from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, space
+from qcs.gui.metrics import MODEL_FIGURE_MIN_HEIGHT, space
 from qcs.gui.widgets.flow_layout import FlowLayout
+from qcs.gui.widgets.mpl_view import FigureView
+from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.visible_height import VisibleHeight
 
 if TYPE_CHECKING:
     from qcs.app.context import AppContext
 
 _JOBS: set[PhysicsJob] = set()
 _MAX_SUBSYSTEM_TEXT = 64
+# 面板的標題已經寫了「模型」，按鈕不必再寫一次：多佔一列，曲線就少一列的高度
+BUTTON_TEXT = {"export": "numbers.export_csv", "cancel": "scan.cancel"}
 _MPS_TRUNCATION_PRESETS: tuple[tuple[str, float], ...] = (
     ("1e-14", 1e-14),
     ("1e-12", 1e-12),
@@ -130,6 +135,7 @@ class ModelPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setObjectName("ModelScroll")
         self.status = QLabel(tr("physics.idle"))
         self.status.setObjectName("ModelStatus")
@@ -138,15 +144,17 @@ class ModelPanel(QWidget):
         layout.addWidget(self.status)
         layout.addWidget(scroll)
         self._scroll = scroll
+        self.fade = ScrollFade(scroll, ctx)  # 下面還有內容時，底緣淡出提示
         body = QWidget()
         scroll.setWidget(body)
         outer = QVBoxLayout(body)
         outer.setSpacing(space(ctx, 2))
+        self.status.setContentsMargins(outer.contentsMargins().left(), 0, 0, 0)  # 和按鈕對齊
         self.buttons: dict[str, QPushButton] = {}
         buttons = FlowLayout(spacing=space(ctx, 1))
         outer.addLayout(buttons)
         for action in ("ground", "scan", "entropy", "circuit", "export", "cancel"):
-            button = QPushButton(tr(f"physics.action.{action}"))
+            button = QPushButton(tr(BUTTON_TEXT.get(action, f"physics.action.{action}")))
             button.setObjectName(f"ModelAction{action.title()}")
             button.setToolTip(tr(f"physics.action.{action}.tip"))
             button.clicked.connect(lambda _checked=False, a=action: ctx.run_command(f"physics.{a}"))
@@ -378,7 +386,7 @@ class ModelPanel(QWidget):
         self.preview.setPlainText(
             "\n".join(f"{coeff:+.8g}  {bitorder.pauli_to_display(word)}" for word, coeff in terms)
         )
-        if commit and spec.qubits <= MAX_QUBITS:
+        if commit:
             self._committing = True
             try:
                 self.store.set(spec)
@@ -587,14 +595,16 @@ class ModelPanel(QWidget):
             self._plot(kind, *result)
             self.status.setText(self.ctx.tr("physics.done"))
 
+    def heightForWidth(self, width: int) -> int:
+        """最矮可以多矮。預設回報全部攤開的高度，外面的停靠區就跟著捲，變成兩層捲動。"""
+        return self.layout().minimumHeightForWidth(width)
+
     def _redraw(self) -> None:
         if self._curve is not None:
             kind, x, y, mps_result = self._curve
             self._plot(kind, x, y, mps_result=mps_result)
 
     def _plot(self, kind, x, y, *, mps_result: MpsEvolutionResult | None = None) -> None:
-        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-
         from qcs.core.viz.scan_plot import line_figure
         from qcs.gui.panels.results import current_tokens
 
@@ -615,11 +625,12 @@ class ModelPanel(QWidget):
             self._figure.deleteLater()
         display_x = xlabel.replace("ℏ", r"$\hbar$")
         figure = line_figure(x, y.T, current_tokens(self.ctx), display_x, ylabel, names)
-        self._figure = FigureCanvasQTAgg(figure)
-        self._figure.setObjectName("ModelChart")
-        self._figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT)
+        self._figure = FigureView()
+        self._figure.set_figure(figure)
         self.chart.addWidget(self._figure)
-        self._figure.draw_idle()
+        VisibleHeight(
+            self._scroll.widget(), self._figure, (self._figure,), MODEL_FIGURE_MIN_HEIGHT, fill=True
+        )
         if kind == "mps" and mps_result is not None:
             chi_label = (
                 str(mps_result.max_bond_dimension)

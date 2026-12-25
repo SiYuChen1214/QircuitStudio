@@ -10,7 +10,7 @@ import json
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from qcs.app.settings import write_json
 from qcs.core.events import Signal
@@ -25,7 +25,8 @@ _MAX_STEM = 60
 
 def slugify(name: str) -> str:
     slug = _BAD_CHARS.sub("", name).strip().strip(".")
-    if not slug or slug.lower() in ("con", "nul", "prn", "aux"):
+    # CON、COM1 這類裝置名稱在 Windows 上不管副檔名都不是檔案：寫得進去，但檔案不會出現
+    if not slug or PureWindowsPath(f"{slug}.json").is_reserved():
         raise ValueError(lmsg("app.noise_profiles.01"))
     return slug[:_MAX_STEM]
 
@@ -33,7 +34,7 @@ def slugify(name: str) -> str:
 def read_profile(path: Path) -> NoiseProfile:
     """讀一個雜訊設定檔；打不開、不是雜訊設定、內容壞掉都用 NoiseFormatError 說明。"""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))  # 記事本存的檔可能帶 BOM
     except OSError as exc:
         raise NoiseFormatError(lmsg("app.noise_profiles.02", exc=exc)) from exc
     except ValueError as exc:

@@ -7,15 +7,17 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QThread, Signal
-from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPointF, Qt, QThread, Signal
+from PySide6.QtGui import QColor, QFont, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
+    QAbstractSlider,
     QAbstractSpinBox,
     QApplication,
     QComboBox,
     QMainWindow,
     QMenu,
+    QScrollBar,
     QTableView,
     QWidget,
 )
@@ -46,8 +48,11 @@ from qcs.app.style.themes import (
 )
 from qcs.app.style.tokens import FIXED_PHASE0, GATE_HUES, NOTICE_TONES, Tokens, build_tokens
 from qcs.core.messages import lmsg
+from qcs.gui.app_events import app_events_paused, listen_app_events
 from qcs.gui.motion import crossfade
 from qcs.gui.theme.fonts import (
+    CRISP_BELOW_SCALE,
+    CRISP_CJK_FONTS,
     MONO_FONTS,
     SYMBOL_FONTS,
     UI_FONTS,
@@ -58,6 +63,7 @@ from qcs.gui.theme.qss_check import check_qss
 from qcs.gui.theme.snippet_watcher import SnippetWatcher
 from qcs.gui.theme.system import effective_theme_id, system_mode
 from qcs.gui.widgets.combo_popup import position_choice, prepare_choice
+from qcs.gui.widgets.data_table import DataTable
 from qcs.gui.widgets.field_state import STATE_PROPERTY, field_state, set_spin_hover
 from qcs.gui.widgets.interaction import (
     INTERACTION_EVENTS,
@@ -69,6 +75,8 @@ from qcs.gui.widgets.rounded_rows import install as install_rounded_rows
 from qcs.gui.widgets.rounded_tip import hide_tip, show_tip, tip_visible
 
 log = logging.getLogger(__name__)
+
+_RESTYLE_NOTICES = (QEvent.Type.ApplicationFontChange, QEvent.Type.ApplicationPaletteChange)
 
 TEMPLATE_PATH = Path(__file__).parent / "base.qss.tpl"
 
@@ -289,6 +297,17 @@ def _cjk_fallback(ui: str | None) -> str:
     return resolve_family(UI_FONTS)
 
 
+def _crisp_cjk(ctx: AppContext) -> str | None:
+    """螢幕縮放不到 125% 時改用的中文字型；不需要換，或系統沒有，就是 None。
+
+    `screen_scale` 是主視窗所在螢幕的縮放，由啟動流程與主視窗更新；還沒有主視窗時看主螢幕。"""
+    scale = ctx.services.get("screen_scale")
+    if scale is None:
+        screen = QGuiApplication.primaryScreen()
+        scale = screen.devicePixelRatio() if screen is not None else 1.0
+    return first_installed(", ".join(CRISP_CJK_FONTS)) if scale < CRISP_BELOW_SCALE else None
+
+
 def tokens_from_settings(
     ctx: AppContext,
     theme: ThemeSpec | None = None,
@@ -314,6 +333,10 @@ def tokens_from_settings(
         # 手選字型必須排在品牌字型之前。保留中文後備、標題與襯線字的獨立偏好，
         # 自訂主題與片段仍可明確指定自己的字型。
         theme_overrides["font.ui.prefer"] = ui
+    crisp = _crisp_cjk(ctx)
+    if crisp and spec.builtin:  # 內建主題指定的就是預設的 Noto Sans TC，不是另外挑的字型
+        for key in ("font.cjk.prefer", "font.cjk.serif.prefer"):
+            theme_overrides.pop(key, None)
     # 只用主題原本的品牌色當資料色預設值，不讓設定或樣式片段的介面色蓋過圖表。
     for slot, legacy in (
         ("ideal", "color.accent"),
@@ -331,6 +354,8 @@ def tokens_from_settings(
     )
     overrides = {**theme_overrides, **(snippet_tokens or {})}
     cjk = _cjk_fallback(ui)
+    if crisp and cjk != ui:  # 手選的中文字型照用
+        cjk = crisp
     tokens = build_tokens(
         mode=spec.mode,
         accent=accent,
@@ -481,6 +506,21 @@ class RoundedPopupFilter(QObject):
     )
     # 數字框的滑過狀態：進來、離開，以及停用（停用時滑鼠還停在上面也要把箭頭收起來）
     _SPIN_HOVER = (QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.EnabledChange)
+    # 會用到的事件，其他的不會送進來。eventFilter 多看一種事件時，這裡也要加
+    KINDS = frozenset(
+        (
+            *INTERACTION_EVENTS,
+            *_TIP_DISMISS,
+            *_SPIN_HOVER,
+            QEvent.Type.ToolTip,
+            QEvent.Type.Polish,
+            QEvent.Type.Show,
+            QEvent.Type.DynamicPropertyChange,
+        )
+    )
+    # 上一格滾輪捲動面板時，滑鼠在哪裡（螢幕座標）。使用者按了滑鼠或鍵盤就清掉
+    _scrolled_at: QPointF | None = None
+    _WHEEL_WOBBLE = 10  # 轉滾輪時滑鼠難免晃動，這麼多像素以內都算沒有移動
 
     def apply_spin_margin(self, spin: QAbstractSpinBox) -> None:
         edit = spin.lineEdit()
@@ -489,6 +529,22 @@ class RoundedPopupFilter(QObject):
             if field_state(spin) == "invalid":
                 right = max(right, self.spin_alert_margin)
             edit.setTextMargins(self.spin_margin, 0, right, 0)
+
+    @staticmethod
+    def _will_scroll(bar: QScrollBar, event) -> bool:
+        """往這個方向還捲得動嗎？已經到底就不算「正在捲動」。"""
+        if event.angleDelta().y() < 0:
+            return bar.value() < bar.maximum()
+        return bar.value() > bar.minimum()
+
+    def _leaves_wheel_to_panel(self, obj, event) -> bool:
+        """滑鼠下面的欄位要不要把這一格滾輪讓給外層的面板。捲軸已隱藏，滾輪是唯一的捲動方式。"""
+        if not isinstance(obj, (QAbstractSpinBox, QComboBox, QAbstractSlider)):
+            return False
+        at = self._scrolled_at
+        if at is not None and (event.globalPosition() - at).manhattanLength() <= self._WHEEL_WOBBLE:
+            return True  # 滑鼠沒動，是面板捲到一半，欄位剛好跑到滑鼠下面
+        return not isinstance(obj, QAbstractSlider) and not obj.hasFocus()
 
     def eventFilter(self, obj, event) -> bool:
         # 整個 QApplication 的過濾器，在收到事件的執行緒裡被呼叫；背景執行緒物件的事件不能在這裡碰 Qt 元件
@@ -537,13 +593,12 @@ class RoundedPopupFilter(QObject):
             obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         elif kind == QEvent.Type.Polish and isinstance(obj, (QAbstractSpinBox, QComboBox)):
             obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # 點一下才取得焦點，滾輪經過不會改值
-        elif (
-            kind == QEvent.Type.Wheel
-            and isinstance(obj, (QAbstractSpinBox, QComboBox))
-            and not obj.hasFocus()
-            and obj.parentWidget() is not None
-        ):
-            # 沒有取得焦點的數字框／下拉選單不吃滾輪：交給外層，面板才捲得動（捲軸已隱藏）
+        elif kind in (QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress):
+            self._scrolled_at = None
+        elif kind == QEvent.Type.Wheel and isinstance(obj, QScrollBar):
+            if self._will_scroll(obj, event):
+                self._scrolled_at = event.globalPosition()
+        elif kind == QEvent.Type.Wheel and self._leaves_wheel_to_panel(obj, event):
             area = obj.parentWidget()
             while area is not None and not isinstance(area, QAbstractScrollArea):
                 area = area.parentWidget()
@@ -597,13 +652,13 @@ class ThemeEngine(QObject):
             self._watcher = SnippetWatcher(
                 self.snippets_dir, lambda: [s.path for s in self.snippets], self.apply
             )
-        # 這是整個 QApplication 的選單行為，每個事件只需要經過一個篩選器。
+        # 這是整個 QApplication 的選單行為，換視窗、換主題都沿用同一個。
         popup_filter = app.findChild(
             RoundedPopupFilter, options=Qt.FindChildOption.FindDirectChildrenOnly
         )
         if popup_filter is None:
             popup_filter = RoundedPopupFilter(app)
-            app.installEventFilter(popup_filter)
+            listen_app_events(popup_filter, popup_filter.KINDS)
         popup_filter.interaction_ctx = ctx
         ctx.settings.committed.connect(self._on_setting_changed)
 
@@ -625,6 +680,8 @@ class ThemeEngine(QObject):
             popup_filter.row_style.fill = t["color.accent"]
             popup_filter.row_style.text = t["color.on-accent"]
             popup_filter.row_style.line = t["color.border"]
+            popup_filter.row_style.muted = t["color.text-muted"]
+            popup_filter.row_style.focus = t["color.focus-ring"]
         for widget in self._app.allWidgets():
             if t["motion"] != "on" and (
                 hasattr(widget, "_qcs_feedback") or hasattr(widget, "_qcs_cue")
@@ -636,6 +693,8 @@ class ThemeEngine(QObject):
                 popup_filter.apply_spin_margin(widget)
             elif isinstance(widget, QTableView):
                 install_rounded_rows(widget, popup_filter.row_style)  # 已經建好的表格也套用
+                if isinstance(widget, DataTable):
+                    widget.restyle(t)
                 widget.viewport().update()
 
     def _on_setting_changed(self, keys: tuple[str, ...]) -> None:
@@ -870,23 +929,17 @@ class ThemeEngine(QObject):
             font.setStyleStrategy(
                 QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.PreferQuality
             )
-            # 清空 QSS 可以加快純配色切換，但是會重設子元件的字型。
-            # 字型族、大小或字距有變更時，讓 Qt 原地替換 QSS 並保留繼承。
-            old_font = self._app.font()
-            same_font = (
-                old_font.families() == font.families()
-                and old_font.pixelSize() == font.pixelSize()
-                and old_font.letterSpacing() == font.letterSpacing()
-                and old_font.letterSpacingType() == font.letterSpacingType()
-            )
             self._app.setFont(font)
             self._app.setPalette(build_palette(tokens))
-            if replacing and same_font:
-                self._app.setStyleSheet("")
-            self._app.setStyleSheet(self.stylesheet)
-            if replacing and same_font:
-                for name in ("QStatusBar", "QTableView", "QHeaderView"):
-                    self._app.setFont(font, name)
+            with app_events_paused(self._app):
+                if replacing:
+                    # 先卸下舊的再套新的：Qt 原地替換時，每個元件會隨著每一層父元件各重套一次，要將近兩秒。
+                    self._app.setStyleSheet("")
+                    # 換字型和配色的通知是投遞到各視窗的，平常要等下一輪事件迴圈。等新樣式套上才送達的話，
+                    # Qt 會把整個介面再重套一輪，還會弄丟「套樣式前的字型」，下次換主題就有元件停在舊字型
+                    for kind in _RESTYLE_NOTICES:
+                        QCoreApplication.sendPostedEvents(None, kind)
+                self._app.setStyleSheet(self.stylesheet)
             self._refresh_widgets()
             # 片段熱更新也會改變列高；選單開著時不會再收到 Show。
             for popup in self._app.topLevelWidgets():

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -45,12 +46,15 @@ class ExportDialog(MotionDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(ctx.tr("export.what")))
         self.checks: dict[str, QCheckBox] = {}
-        for key in FIGURE_KEYS:
+        figures = QGridLayout()  # 兩欄：排成一直欄的話，1280×720 的螢幕看不到最下面的「匯出」
+        rows = (len(FIGURE_KEYS) + 1) // 2
+        for i, key in enumerate(FIGURE_KEYS):
             box = QCheckBox(ctx.tr(f"export.{key}"))
             box.setObjectName(f"Export_{key}")
             box.setChecked(key in ("circuit_own", "hist_z", "hist_x"))  # 報告需要的三張圖
             self.checks[key] = box
-            layout.addWidget(box)
+            figures.addWidget(box, i % rows, i // rows)
+        layout.addLayout(figures)
 
         form = QFormLayout()
         self.fmt = QComboBox()

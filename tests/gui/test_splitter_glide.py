@@ -79,6 +79,24 @@ def test_the_first_frames_are_between_start_and_target(gui, qtbot) -> None:
     assert any(110 < size < start - 10 for size in frames), frames
 
 
+def test_a_target_beyond_the_minimum_size_does_not_hit_a_wall(gui, qtbot) -> None:
+    """要求的大小超過另一塊的最小高度時，以到得了的大小當終點。不然邊界會在最快的時候突然停住：
+    1280×720 按「畫布最大化」0.18 秒就到，還原卻要 0.42 秒。"""
+    motion(gui, "on")
+    splitter = make_splitter(qtbot)
+    splitter.widget(1).setMinimumHeight(60)
+    start, total = splitter.sizes()[0], sum(splitter.sizes())
+    glide = SplitterGlide(gui.ctx, splitter)
+    frames: list[tuple[float, int]] = []
+    glide._spring.changed.connect(lambda t: frames.append((t, splitter.sizes()[0])))
+    glide.to([total - 10, 10])
+    qtbot.waitUntil(lambda: not glide.gliding(), timeout=4000)
+    final = splitter.sizes()[0]
+    assert splitter.sizes()[1] == 60
+    # 每一格的大小都要跟著彈簧走，不能提早到終點
+    assert [f for f in frames if abs(f[1] - (start + (final - start) * f[0])) > 3] == []
+
+
 def test_motion_off_or_reduced_sets_the_sizes_at_once(gui, qtbot) -> None:
     for mode in ("off", "reduced"):
         motion(gui, mode)

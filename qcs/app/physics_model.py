@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from qcs.core.events import Signal
-from qcs.core.physics.hamiltonian import HamiltonianSpec, validate_spec
+from qcs.core.physics.hamiltonian import MAX_MPS_QUBITS, HamiltonianSpec, validate_spec
 
 if TYPE_CHECKING:
     from qcs.app.context import AppContext
@@ -22,7 +22,7 @@ class ModelStore:
         self.changed.emit()
 
     def set(self, spec: HamiltonianSpec) -> None:
-        validate_spec(spec)
+        validate_spec(spec, limit=MAX_MPS_QUBITS)
         if spec != self.spec:
             self.spec = spec
             self.ctx.document.touch_extras()

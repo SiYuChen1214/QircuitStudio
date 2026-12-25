@@ -10,7 +10,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QMarginsF, QRectF, QSizeF
-from PySide6.QtGui import QColor, QImage, QPageLayout, QPageSize, QPainter, QPdfWriter
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QPageLayout,
+    QPageSize,
+    QPaintDevice,
+    QPainter,
+    QPdfWriter,
+)
 from PySide6.QtSvg import QSvgGenerator
 
 from qcs.app.builtin import DEFAULT_ACCENT
@@ -116,6 +124,14 @@ def export_tokens(ctx: AppContext, theme_mode: str) -> dict:
     return tokens
 
 
+def _painter_for(device: QPaintDevice, path: Path) -> QPainter:
+    """SVG、PDF 是開始畫的時候才開檔，打不開（例如 PDF 正被別的程式開著）也不會丟錯誤，要自己檢查。"""
+    painter = QPainter(device)
+    if not painter.isActive():
+        raise OSError(lmsg("gui.export.01", path=path))
+    return painter
+
+
 def render_circuit_own(ctx: AppContext, tokens: dict, path: Path, dpi: int) -> None:
     """用本程式的樣式畫電路圖，輸出 PNG、SVG 或 PDF。"""
     scene = CircuitScene()
@@ -141,8 +157,8 @@ def render_circuit_own(ctx: AppContext, tokens: dict, path: Path, dpi: int) -> N
         gen = QSvgGenerator()
         gen.setFileName(str(path))
         gen.setSize(rect.size().toSize())
-        gen.setViewBox(rect)
-        painter = QPainter(gen)
+        gen.setViewBox(QRectF(0, 0, rect.width(), rect.height()))  # 場景的左緣可能是負的
+        painter = _painter_for(gen, path)
         scene.render(painter, QRectF(0, 0, rect.width(), rect.height()), rect)
         painter.end()
     elif suffix == ".pdf":
@@ -155,7 +171,7 @@ def render_circuit_own(ctx: AppContext, tokens: dict, path: Path, dpi: int) -> N
             )
         )
         writer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout.Unit.Millimeter)
-        painter = QPainter(writer)
+        painter = _painter_for(writer, path)
         page = writer.pageLayout().paintRectPixels(dpi)
         scene.render(painter, QRectF(page), rect)
         painter.end()

@@ -11,10 +11,11 @@ import math
 import os
 import tempfile
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from qcs.core.expr import for_old_versions, to_python
 from qcs.core.gates.custom import validate_definition, validate_name
 from qcs.core.inspector import checks
 from qcs.core.io.migrations import CURRENT_VERSION, FormatError, migrate
@@ -22,11 +23,23 @@ from qcs.core.messages import lmsg
 from qcs.core.model.circuit import MAX_QUBITS, CircuitModel
 from qcs.core.model.experiment import Experiment
 from qcs.core.noise.profile_io import profile_from_dict, profile_to_dict
-from qcs.core.physics.hamiltonian import HamiltonianSpec, spec_from_dict, spec_to_dict
+from qcs.core.physics.hamiltonian import (
+    MAX_MPS_QUBITS,
+    HamiltonianSpec,
+    expand_sites,
+    spec_from_dict,
+    spec_to_dict,
+    validate_spec,
+)
 
 EXTENSION = ".qcs"
 APP_NAME = "Qircuit Studio"
 _REPLACE_LOCK = threading.Lock()
+# v1.0.3 和更早的程式讀得進的模型上限。那些版本不會再變，所以不跟著 `hamiltonian`、`expr` 的上限改。
+# 字數量的是展開後的自訂式子（每一項都寫成完整的 Pauli 字串），不是使用者打的字
+_OLD_MODEL_QUBITS = 16
+_OLD_MODEL_TEXT = 2000
+_OLD_MODEL_LATEX = 200  # 係數用到 LaTeX 時
 
 
 @dataclass
@@ -83,14 +96,57 @@ def experiment_from_dict(data: dict[str, Any]) -> Experiment:
     )
 
 
+def _old_versions_read(spec: HamiltonianSpec) -> bool:
+    """v1.0.3 和更早的程式讀不讀得了這個模型。差別是下面這些上限，和用到 LaTeX 時省略的乘號。
+
+    之後如果多認得新的寫法，這裡也要擋下來，不能只問現在的 `validate_spec`。
+    """
+    try:
+        validate_spec(spec, limit=_OLD_MODEL_QUBITS)
+        if spec.kind != "custom":
+            return True
+        text = expand_sites(spec.expression, spec.qubits).strip()
+        if any(symbol in text for symbol in "\\{}"):
+            if for_old_versions(text) != text:
+                return False
+            return len(to_python(text)) <= _OLD_MODEL_LATEX  # 它們還會先用 Python 的語法檢查一次
+        return len(text) <= _OLD_MODEL_TEXT
+    except (ValueError, RecursionError):
+        return False
+
+
+def _hamiltonian_to_dict(spec: HamiltonianSpec | None) -> dict[str, Any]:
+    """模型的欄位。v1.0.3 和更早的程式讀不了的模型，存在 `hamiltonian_full`。
+
+    它們讀到不合規則的 `hamiltonian`，就拒絕開啟整個專案，但會忽略不認識的欄位。所以超過 16 個位元時，
+    `hamiltonian` 另留一份只把位元數改成 16 的給它們看。這樣還是讀不了的自訂式子就不寫這一欄，
+    它們會當成沒有模型。
+    """
+    if spec is None:
+        return {}
+    if _old_versions_read(spec):
+        return {"hamiltonian": spec_to_dict(spec)}
+    fields = {"hamiltonian_full": spec_to_dict(spec)}
+    reduced = replace(spec, qubits=_OLD_MODEL_QUBITS)
+    if spec.qubits > _OLD_MODEL_QUBITS and _old_versions_read(reduced):
+        return {"hamiltonian": spec_to_dict(reduced), **fields}
+    return fields
+
+
+def _hamiltonian_from_dict(data: dict[str, Any]) -> HamiltonianSpec | None:
+    if "hamiltonian_full" in data:
+        return spec_from_dict(data["hamiltonian_full"], limit=MAX_MPS_QUBITS)
+    return spec_from_dict(data["hamiltonian"]) if "hamiltonian" in data else None
+
+
 def to_dict(project: Project, app_version: str = "") -> dict[str, Any]:
     return {
         "format_version": CURRENT_VERSION,
         "app": APP_NAME,
         "app_version": app_version,
-        "circuit": project.model.snapshot(),
+        "circuit": project.model.file_snapshot(),
         "experiment": experiment_to_dict(project.experiment),
-        **({"hamiltonian": spec_to_dict(project.hamiltonian)} if project.hamiltonian else {}),
+        **_hamiltonian_to_dict(project.hamiltonian),
         # 沒有任何內容就不寫這個欄位：只用到基本功能的專案檔和第 5 版長得一樣
         **(
             {"inspector": checks.to_dict(project.inspector)}
@@ -128,7 +184,7 @@ def from_dict(data: dict[str, Any]) -> Project:
         checked.next_id = max(model.next_id, 1 + max((op.id for op in model.operations), default=0))
         experiment = experiment_from_dict(data.get("experiment", {}))
         inspector = checks.from_dict(data.get("inspector"))
-        hamiltonian = spec_from_dict(data["hamiltonian"]) if "hamiltonian" in data else None
+        hamiltonian = _hamiltonian_from_dict(data)
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
         raise FormatError(lmsg("core.io.project.01", exc=exc)) from exc
     return Project(checked, experiment, inspector, hamiltonian)
@@ -156,7 +212,7 @@ def save_project(path: Path, project: Project, app_version: str = "") -> None:
 
 def load_project(path: Path) -> Project:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))  # 記事本存的檔可能帶 BOM
     except OSError as exc:
         raise FormatError(lmsg("core.io.project.02", exc=exc.strerror or exc)) from exc
     except ValueError as exc:

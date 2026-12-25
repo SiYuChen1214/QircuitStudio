@@ -60,7 +60,6 @@ from qcs.gui.dialogs.theme_gallery import ThemeCard, ThemeGallery
 from qcs.gui.metrics import (
     APPEARANCE_DIALOG_SIZE,
     APPEARANCE_GATE_LABEL_MIN_WIDTH,
-    APPEARANCE_HEX_WIDTH,
     APPEARANCE_LABEL_MIN_WIDTH,
     APPEARANCE_RADIUS_LABEL_MIN_WIDTH,
     control_height,
@@ -550,7 +549,8 @@ class AppearanceDialog(MotionDialog):
         self.accent_hex.setObjectName("AppearanceAccentHex")
         self.accent_hex.setMaxLength(7)
         self.accent_hex.setValidator(_hex_validator())
-        self.accent_hex.setFixedWidth(APPEARANCE_HEX_WIDTH)
+        # 寬度依字型算：寫死的話，字級 17 以上會切掉最後一兩個字
+        self.accent_hex.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.accent_hex.editingFinished.connect(self._accent_hex_edited)
         self.accent_pick = QPushButton(self.ctx.tr("appearance.accent.pick"))
         self.accent_pick.setObjectName("AppearanceAccentPick")

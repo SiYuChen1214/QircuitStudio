@@ -66,8 +66,11 @@ def analytic_parity(state: np.ndarray, basis: str) -> float:
     """
     amp = np.asarray(state, dtype=complex).reshape(-1)
     if basis == "Z":
-        sign = np.array([-1.0 if bin(i).count("1") % 2 else 1.0 for i in range(amp.size)])
-        return float(np.sum(sign * np.abs(amp) ** 2))
+        # 一次收掉一個位元：是 0 的機率減掉是 1 的。逐個數 1 的個數在 22 個位元時要一秒多
+        remaining = np.abs(amp) ** 2
+        while remaining.size > 1:
+            remaining = remaining[0::2] - remaining[1::2]
+        return float(remaining[0])
     if basis == "X":
         return float(np.real(np.vdot(amp, amp[::-1])))
     raise ValueError(basis)

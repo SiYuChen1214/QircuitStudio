@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal
+from functools import partial
 
 import numpy as np
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QAction, QCursor, QFont
+from PySide6.QtGui import QAction, QCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -14,13 +16,10 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMenu,
     QPushButton,
     QSplitter,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -40,18 +39,24 @@ from qcs.core.viz import (
     BlochOptions,
     bloch_figure,
     bloch_relayout,
+    histogram_bar_at,
+    histogram_dots_figure,
     histogram_figure,
+    histogram_title_at,
     phase_base,
     statevector_figure,
     update_bloch_figure,
 )
-from qcs.core.viz.figures import MONO_FONTS, largest_amplitude_indices
+from qcs.core.viz.figures import largest_amplitude_indices
 from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.widgets.bloch_tip import BlochTip, TipData
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.copy_feedback import flash_copied
+from qcs.gui.widgets.data_table import NUMBER, TEXT, DataTable
+from qcs.gui.widgets.elided_label import ElidedLabel
+from qcs.gui.widgets.flow_layout import FlowRow
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.odometer import OdometerLabel, apply_figure_features
 from qcs.gui.widgets.phase_wheel import PhaseWheel
@@ -59,8 +64,8 @@ from qcs.gui.widgets.result_status import (
     ResultStatusBar,
     StaleBadge,
     set_stale_opacity,
-    status_row,
 )
+from qcs.gui.widgets.ribbon_icons import glyph_icon
 from qcs.gui.widgets.rounded_tip import hide_tip, show_tip
 from qcs.gui.widgets.run_record_view import RunRecordView
 from qcs.gui.widgets.step_banner import StepBanner
@@ -110,10 +115,12 @@ def histogram_for(
     show: tuple[bool, bool] = (True, True),
     mitigated: dict[str, float] | None = None,
     show_mitigated: bool = True,
-    style: str = "bars",
-    summary: str = "",
+    compact: bool = False,
+    summary: Sequence[str] = (),
 ):
-    """style="dots"：橫向點狀比較圖（互動面板用；結果少於等於 8 種時），否則長條圖（匯出、比較等）。"""
+    """compact：放在面板裡用，高度留給資料（結果少於等於 8 種時改畫橫向點狀比較圖），
+    標題後面接著 summary。匯出的圖是完整的長條圖，有標題、圖例和軸名稱。"""
+    tr = ctx.tr
     bits = result.measure_bits or result.num_qubits
     series = series_for(ctx, result, basis, show, mitigated, show_mitigated)
     # 顏色依系列身分固定（理想 0、含雜訊 1、緩解後 2），關掉某一組時其他組不換色
@@ -123,41 +130,31 @@ def histogram_for(
         ctx.tr("results.mitigated"): 2,
     }
     slots = [identity.get(name, k) for k, name in enumerate(series)]
-    if style == "dots" and bits <= 3:
-        from qcs.core.viz import histogram_dots_figure
-
-        extra = {"state_label": ctx.tr("results.axis.classical")} if result.measure_bits else {}
-        title = ctx.tr(f"results.title.{basis.lower()}")
-        if mode == "prob" and ctx.settings.get("ui.mode") == "beginner":
-            title = ctx.tr("results.sampled_prob", title=title)
-        else:
-            title = ctx.tr("results.title.shots", title=title, shots=f"{result.shots:,}")
-        return histogram_dots_figure(
-            series,
-            bits,
-            tokens,
-            **extra,
-            title=title,
-            mode=mode,
-            size=size,
-            summary=summary,
-            slots=slots,
-            value_label=ctx.tr("results.mode.counts" if mode == "counts" else "results.mode.prob"),
-            # 多組時圖內仍要有圖例（核取方塊負責開關；測試與單獨看圖都靠 ax.legend）
-            legend=len(series) > 1,
+    title = tr(f"results.title.{basis.lower()}")
+    if compact:
+        estimate = mode == "prob" and ctx.settings.get("ui.mode") == "beginner"
+        sampled = (
+            tr("results.sampled_prob")
+            if estimate
+            else tr("results.title.shots", shots=f"{result.shots:,}")
         )
-    extra = {"xlabel": ctx.tr("results.axis.classical")} if result.measure_bits else {}
+        # 太窄時從前面的開始省略：基底旁邊的按鈕就看得到，古典位元的順序只寫在這裡
+        order = tr("results.title.classical") if result.measure_bits else ""
+        heading = [part for part in (title, sampled, *summary, order) if part]
+        draw = histogram_dots_figure if bits <= 3 else partial(histogram_figure, compact=True)
+        return draw(series, bits, tokens, title=heading, mode=mode, size=size, slots=slots)
+    extra = {"xlabel": tr("results.axis.classical")} if result.measure_bits else {}
     return histogram_figure(
         series,
-        result.measure_bits or result.num_qubits,
+        bits,
         tokens,
         **extra,
-        title=ctx.tr(f"results.title.{basis.lower()}") + (f"  ·  {summary}" if summary else ""),
+        title=title,
         slots=slots,
         mode=mode,
         size=size,
-        ylabel_counts=ctx.tr("results.mode.counts"),
-        ylabel_prob=ctx.tr("results.mode.prob"),
+        ylabel_counts=tr("results.mode.counts"),
+        ylabel_prob=tr("results.mode.prob"),
     )
 
 
@@ -180,14 +177,20 @@ class _ResultPanel(QWidget):
     """共同行為：結果或主題改變就重畫；沒有結果時顯示空白狀態。"""
 
     def __init__(
-        self, ctx: AppContext, name: str, *, status: bool = True, uses_statevector: bool = False
+        self,
+        ctx: AppContext,
+        name: str,
+        *,
+        status: bool = True,
+        inline_status: bool = False,
+        uses_statevector: bool = False,
     ) -> None:
         super().__init__()
         self.setObjectName(name)
         self.ctx = ctx
         # 圖表上方的狀態列（有效／過期／執行中）；沒有放進版面的面板（布洛赫球）不建立，
         # 否則它會變成一個獨立的小視窗跳出來
-        self.status_bar = ResultStatusBar(ctx) if status else None
+        self.status_bar = ResultStatusBar(ctx, inline=inline_status) if status else None
         self._fade_target: QWidget | None = None  # 過期時要降透明度的圖表區
         data_changed = (
             ctx.results.statevector_changed
@@ -248,30 +251,31 @@ class _ResultPanel(QWidget):
 
 
 class HistogramPanel(_ResultPanel):
-    # 控制列（狀態列與標籤同一排，共兩排，約 73 px）＋約 207 px 高的圖（再矮，標題、圖例與長條上的
-    # 數字會互相疊住，實測 125 px 就疊了）。296 → 280：1280×720 的視窗裡，畫布放兩條量子線所需的
-    # 最小高度加上 296 超出中央欄 13 px，直方圖底部要捲動才看得到
-    MIN_HEIGHT = 280
+    # 一排控制項（約 46 px）＋約 204 px 高的圖：再矮，8 個結果的那 8 列就會疊在一起
+    MIN_HEIGHT = 250
+    PREFERRED_HEIGHT = 290  # 版面自己分配高度時，有空間就給這麼高
 
     def __init__(self, ctx: AppContext) -> None:
-        super().__init__(ctx, "HistogramPanel")
-        # 圖太矮時標題與圖例會被裁掉（實測）：面板不能被壓到比這更矮
+        super().__init__(ctx, "HistogramPanel", inline_status=True)
         self.setMinimumHeight(self.MIN_HEIGHT)
         self._basis = "Z"
         self._mode = default_histogram_mode(ctx)
         self._mode_choices: dict[str, str] = {}
-        self._summary_text = ""
+        self._summary: list[str] = []
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         card = self._card = Card(object_name="HistogramCard")
         outer.addWidget(card)
 
+        # 控制項和執行狀態同一排：分成兩排要多占 30 px，全都從圖的高度扣
         controls = QHBoxLayout()
-        self.basis_control = SegmentedControl([("Z", "Z"), ("X", "X")], "Z")
+        controls.setSpacing(space(ctx, 1.5))
+        self.basis_control = SegmentedControl([("Z", "Z"), ("X", "X")], "Z", squeeze=True)
         self.basis_control.changed.connect(self._set_basis)
         self.mode_control = SegmentedControl(
             [("counts", ctx.tr("results.mode.counts")), ("prob", ctx.tr("results.mode.prob"))],
             self._mode,
+            squeeze=True,
         )
         self.mode_control.changed.connect(self._set_mode)
         ctx.settings.changed.connect(self._on_setting_changed)
@@ -289,21 +293,28 @@ class HistogramPanel(_ResultPanel):
             box.setChecked(True)
             box.toggled.connect(self._legend_toggled)
             controls.addWidget(box)
-        controls.addStretch(1)
         # 入門工作區沒有數值分頁，執行紀錄收在這裡：勾選才在圖的下方展開
         self.record = RunRecordView(ctx, beginner_only=True)
         self.record.refreshed.connect(self._fit_height)
         controls.addWidget(self.record.toggle)
-        # 第二層：摘要。放在控制列下面另起一行，控制列才不會擠到文字被截斷
+        controls.addWidget(self.status_bar, 1)
+        self.zoom = QPushButton()
+        self.zoom.setObjectName("HistogramZoom")
+        self.zoom.setProperty("qcsRole", "icon")
+        self.zoom.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.zoom.clicked.connect(lambda _c=False: ctx.run_command("view.toggle_results_max"))
+        controls.addWidget(self.zoom)
+        self.zoom_state: bool | None = False  # 按下去是還原（True）還是放大；None＝在這裡用不到
+        # 拖分隔線時，先排好版面、後記下「不再是放大中」：這一輪事件都處理完再看
+        self._zoom_check = QTimer(self)
+        self._zoom_check.setSingleShot(True)
+        self._zoom_check.timeout.connect(self._sync_zoom)
+        # 總變差距離的完整文字。圖的標題已經寫了簡短的，這一行不占位置
         self.error_ratio = QLabel("")
         self.error_ratio.setObjectName("ErrorRatio")
         self.error_ratio.setProperty("qcsRole", "muted")
         self.error_ratio.setWordWrap(True)
-        self.error_ratio.setToolTip(ctx.tr("results.difference.tip"))
         self.error_ratio.hide()
-        # 直方圖是「取樣結果」（有限次測量的估計），選的是 Z 或 X 基底；沒有「第幾步」
-        self.state_bar = StepBanner(ctx, basis=lambda: self._basis, sampled=True)
-        card.body.addLayout(status_row(self.status_bar, self.state_bar))
         self.mps_notice = TruncationNotice(ctx)
         card.body.addWidget(self.mps_notice)
         card.body.addLayout(controls)
@@ -333,20 +344,35 @@ class HistogramPanel(_ResultPanel):
         )
         self.setMinimumHeight(self.MIN_HEIGHT + extra)
 
+    def wanted_heights(self) -> tuple[int, int]:
+        """版面分配高度時用（DockingHost.expand_results）：整張圖看得到的高度, 有空間時想要的高度。"""
+        extra = self.minimumHeight() - self.MIN_HEIGHT  # 圖下面的執行紀錄可以捲過去看，不算在前者
+        return self.MIN_HEIGHT, self.PREFERRED_HEIGHT + extra
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._fit_height()  # 寬度變了，文字換行後的高度也會變
+        self._zoom_check.start()
+
+    def _sync_zoom(self) -> None:
+        """放大鈕的圖示與說明。面板不在畫布下方時收起來：那裡的高度和「結果優先」無關。"""
+        ask = self.ctx.services.get("results_zoomed")
+        self.zoom_state = ask("results.histogram") if ask is not None else False
+        tokens, tr = current_tokens(self.ctx), self.ctx.tr
+        glyph, name = ("restore", "unzoom") if self.zoom_state else ("maximize", "zoom")
+        self.zoom.setIcon(glyph_icon(glyph, tokens["color.text"], tokens["color.text-disabled"]))
+        self.zoom.setToolTip(tr(f"results.{name}"))
+        self.zoom.setAccessibleName(tr(f"results.{name}"))
+        self.zoom.setVisible(self.zoom_state is not None)
 
     def _on_template_loaded(self, _template_id: str, basis: str) -> None:
         if basis in ("Z", "X") and basis != self._basis:
             self._basis = basis
             self.basis_control.set_value(basis)
-            self.state_bar.update_state()
             self.refresh()
 
     def _set_basis(self, basis: str) -> None:
         self._basis = basis
-        self.state_bar.update_state()
         self.refresh()
 
     def _set_mode(self, mode: str) -> None:
@@ -377,6 +403,7 @@ class HistogramPanel(_ResultPanel):
             self.refresh()
 
     def refresh(self) -> None:
+        self._sync_zoom()  # 換主題時圖示要換色
         self.mps_notice.refresh()
         self.record.refresh()  # 完成時會重算面板高度，所以提示要先更新
         result = self.ctx.results.result
@@ -405,12 +432,35 @@ class HistogramPanel(_ResultPanel):
                 show=show,
                 mitigated=mitigated,
                 show_mitigated=self.show_mitigated.isChecked(),
-                style="dots",
-                summary=self._summary_text,
+                compact=True,
+                summary=self._summary,
             )
         )
+        self.figure.set_tips(self.bar_tip, current_tokens(self.ctx))
         self.stack.setCurrentWidget(self.figure)
         self._apply_state()
+
+    def bar_tip(self, event) -> tuple[str, str] | None:
+        """滑鼠指著長條：那個結果的每一組數值（位元多時圖上標不下）；指著標題：總變差距離的說明。
+        回傳（標題, 內文），兩個都不是就是 None。"""
+        fig, result, tr = self.figure.figure, self.ctx.results.result, self.ctx.tr
+        found = histogram_bar_at(fig, event.inaxes, event.xdata, event.ydata)
+        if found is None:
+            if self._summary and histogram_title_at(fig, event.x, event.y):
+                return " · ".join(self._summary), tr("results.difference.tip")
+            return None
+        state, values = found
+        shots = result.shots
+        counts = [v * (shots if self._mode == "prob" else 1) for v in values.values()]
+        lines = [
+            tr("results.bar_tip", name=name, count=f"{round(c):,}", prob=f"{c / shots:.2%}")
+            for name, c in zip(values, counts, strict=True)
+        ]
+        if len(counts) == 2:
+            change = round(counts[1]) - round(counts[0])
+            sign = "+" if change > 0 else "−" if change < 0 else "±"
+            lines.append(tr("results.bar_tip.change", count=f"{sign}{abs(change):,}"))
+        return state, "\n".join(lines)
 
     def _mitigated_counts(self) -> dict[str, float] | None:
         """緩解後的計數（設定開著、算好了、而且是這個結果的才有）。"""
@@ -434,31 +484,33 @@ class HistogramPanel(_ResultPanel):
         """含雜訊與理想分布的差異（總變差距離）。不預設哪個結果才算「錯」，任何電路都適用。
         有讀取錯誤緩解時，另外列出緩解後離理想有多遠。"""
         br = result.bases[self._basis]
-        self._summary_text = ""
+        self._summary = []
         if br.noisy_counts is None:
             self.error_ratio.setText("")
             self.error_ratio.hide()
             return
         distance = total_variation_distance(br.ideal_counts, br.noisy_counts)
         text = self.ctx.tr("results.difference", value=f"{distance:.1%}")
-        # 圖內標題右側的小型摘要（短版）；圖外那一行改成隱藏，上方控制區更乾淨
-        self._summary_text = self.ctx.tr("results.difference.short", value=f"{distance:.1%}")
+        # 圖的標題裡寫的是短版
+        self._summary = [self.ctx.tr("results.difference.short", value=f"{distance:.1%}")]
         if mitigated is not None:
             after = total_variation_distance(br.ideal_counts, mitigated)
-            tail = lmsg("gui.dialogs.template_dialog.01") + self.ctx.tr(
-                "results.difference.mitigated", value=f"{after:.1%}"
-            )
-            text += tail
-            self._summary_text += tail
-        self.error_ratio.setText(
-            text
-        )  # 完整文字仍放著（提示與測試用），但在圖內顯示摘要，這一行不再佔位
+            tail = self.ctx.tr("results.difference.mitigated", value=f"{after:.1%}")
+            text += lmsg("gui.dialogs.template_dialog.01") + tail
+            self._summary.append(tail)
+        self.error_ratio.setText(text)
         self.error_ratio.hide()
 
 
 ZERO_AMPLITUDE = (
     1e-9  # 振幅小於這個值就當作 0（浮點誤差大約在 1e-16；相位欄也用它決定要不要顯示「—」）
 )
+
+
+def format_amplitude(a: complex) -> str:
+    """複數振幅，寫法和課本一樣：0.4674 - 0.3197i。四捨五入後是 0 的不帶負號。"""
+    real, imag = round(a.real, 4) + 0.0, round(a.imag, 4) + 0.0
+    return f"{real:.4f} {'-' if imag < 0 else '+'} {abs(imag):.4f}i"
 
 
 def state_rows(
@@ -506,7 +558,6 @@ class StatevectorPanel(_ResultPanel):
     MAX_ROWS = 64
     VISIBLE_ROWS = 4  # 表格預設露出幾列（其餘要捲動）；資料列少於這個數就全部露出
     MIN_ROWS = 2  # 表格最少保證露出幾列（使用者可以自己拖分隔線把圖或表格放大）
-    ROW_HEIGHT = 28
 
     def __init__(self, ctx: AppContext) -> None:
         super().__init__(ctx, "StatevectorPanel", uses_statevector=True)
@@ -545,39 +596,34 @@ class StatevectorPanel(_ResultPanel):
             "state",
         )
         self.sort_control.setObjectName("StatevectorSort")
-        self.count = QLabel("")
+        self.count = ElidedLabel()  # 狀態很多時會說明怎麼找到其他狀態，完整的字在提示裡
         self.count.setObjectName("StatevectorCount")
         self.count.setProperty("qcsRole", "muted")
         self.only_nonzero.toggled.connect(lambda _c: self.refresh())
         self.sort_control.changed.connect(lambda _k: self.refresh())
-        controls = QHBoxLayout()
-        controls.setContentsMargins(0, 0, 0, 0)
+        controls = FlowRow()  # 放不下就換行：整列的寬度不能撐開面板，圖和表格的右邊會被切掉
         controls.addWidget(self.only_nonzero)
         controls.addWidget(self.sort_control)
-        controls.addWidget(self.count, 1)
+        controls.addWidget(self.count)
         self._controls = controls
 
-        self.table = QTableWidget(0, 4)
-        self.table.setObjectName("StatevectorTable")
-        self.table.setHorizontalHeaderLabels(
+        self.table = DataTable(
+            ctx,
+            "StatevectorTable",
             [
-                ctx.tr("results.sv.col.state"),
-                ctx.tr("results.sv.col.amp"),
-                ctx.tr("results.sv.col.prob"),
-                ctx.tr("results.sv.col.phase"),
-            ]
+                (ctx.tr("results.sv.col.state"), TEXT),
+                (ctx.tr("results.sv.col.amp"), NUMBER),
+                (ctx.tr("results.sv.col.prob"), NUMBER),
+                (ctx.tr("results.sv.col.phase"), NUMBER),
+            ],
         )
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(self.ROW_HEIGHT)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         # 一列一列捲動：預設是逐像素，停在半列時第一列會被表頭切掉一半（捲軸又是隱藏的，看不出來）
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerItem)
         bottom = QWidget()
         bottom_box = QVBoxLayout(bottom)
         bottom_box.setContentsMargins(0, 0, 0, 0)
         bottom_box.setSpacing(space(self.ctx, 1))
-        bottom_box.addLayout(controls)
+        bottom_box.addWidget(controls)
         bottom_box.addWidget(self.table, 1)
         self._bottom = bottom
         self._last_rows = -1
@@ -621,19 +667,7 @@ class StatevectorPanel(_ResultPanel):
 
     def _table_height(self, rows: int) -> int:
         """表頭加上 min(列數, VISIBLE_ROWS) 列的高度：資料不多就整個露出來，不會被切掉。"""
-        header = (
-            self.table.horizontalHeader().height()
-            or self.table.horizontalHeader().sizeHint().height()
-        )
-        return header + min(rows, self.VISIBLE_ROWS) * self.ROW_HEIGHT + 2
-
-    def _mono_font(self, tokens: dict) -> QFont:
-        font = QFont()
-        font.setFamilies(
-            [tokens["font.mono"], *MONO_FONTS]
-        )  # 第一個裝了的字型；數字等寬，正負號與小數點才對得齊
-        font.setStyleHint(QFont.StyleHint.Monospace)
-        return font
+        return self.table.height_for(min(rows, self.VISIBLE_ROWS))
 
     def refresh(self) -> None:
         vec = displayed_ideal(self.ctx)
@@ -668,31 +702,29 @@ class StatevectorPanel(_ResultPanel):
             limit=self.MAX_ROWS,
         )
         rows = len(index)
-        self.table.setRowCount(rows)
-        mono = self._mono_font(tokens)
-        for r, i in enumerate(index):
-            a = complex(vec[i])
-            cells = [
-                bitorder.label(int(i), n),
-                f"{a.real:+.4f}{a.imag:+.4f}i",
-                f"{abs(a) ** 2:.4f}",
-                f"{np.degrees(np.angle(a)):.1f}" if abs(a) > ZERO_AMPLITUDE else "—",
-            ]
-            for col, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                item.setFont(mono)
-                self.table.setItem(r, col, item)
+        with self.table.filling():
+            self.table.setRowCount(rows)
+            for r, i in enumerate(index):
+                a = complex(vec[i])
+                angle = f"{np.degrees(np.angle(a)):.1f}" if abs(a) > ZERO_AMPLITUDE else "—"
+                self.table.put(r, 0, bitorder.label(int(i), n))
+                self.table.put(r, 1, format_amplitude(a))
+                self.table.put(r, 2, f"{abs(a) ** 2:.4f}")
+                self.table.put(r, 3, angle)
+        brief = tr("results.sv.count", shown=rows, total=f"{total:,}")
         if total > rows:
             key = (
                 "results.sv.count.truncated.prob" if by_prob else "results.sv.count.truncated.state"
             )
             self.count.setText(tr(key, shown=rows, total=f"{total:,}"))
         else:
-            self.count.setText(tr("results.sv.count", shown=rows, total=f"{total:,}"))
+            self.count.setText(brief)
+        # 至少要看得到筆數，連這樣都放不下就換到下一行
+        self.count.setMinimumWidth(self.count.fontMetrics().horizontalAdvance(brief))
         want = self._table_height(rows)
         # 表格保證露出這麼多列（不被圖擠掉）；圖拿剩下的，但至少留一點高度
-        extra = self._controls.sizeHint().height() + 4
+        controls = max(self._controls.sizeHint().height(), self._controls.minimumHeight())
+        extra = controls + 4
         self._bottom.setMinimumHeight(self._table_height(min(rows, self.MIN_ROWS)) + extra)
         self.figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT)
         if rows != self._last_rows:
@@ -725,7 +757,7 @@ class StatevectorPanel(_ResultPanel):
         return tr(
             "results.sv.prob_tip" if self.table.isColumnHidden(1) else "results.sv.bar_tip",
             state=f"|{format(int(indices[pos]), f'0{n}b')}⟩",
-            amp=f"{a.real:+.4f}{a.imag:+.4f}i",
+            amp=format_amplitude(a),
             prob=f"{abs(a) ** 2:.4f}",
             phase=format_phase(phase, self.ctx.settings.get("edit.angle_unit")),
         )
@@ -788,7 +820,8 @@ class BlochPanel(_ResultPanel):
             ctx.tr("results.empty.bloch.title"), ctx.tr("results.empty.bloch.body")
         )
         self.figure = FigureView()
-        self._glide = ViewGlide(ctx, self.figure)  # ↺ 與預設視角：球平順轉過去
+        self.figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT)
+        self._glide = ViewGlide(ctx, self.figure, self)  # ↺ 與預設視角：球平順轉過去
         self.stack.addWidget(self.empty)
         self.stack.addWidget(self.figure)
         self.vectors: list[tuple[float, float, float]] = []
@@ -1151,6 +1184,13 @@ class NumbersPanel(_ResultPanel):
         """
         tr = self.ctx.tr
         out: dict[str, tuple[str, str]] = {}
+        exact_parity: dict[str, float] = {}
+        if r.statevector is not None:
+            exact_parity = {
+                basis: analytic_parity(r.statevector, basis)
+                for basis in ("Z", "X")
+                if basis in r.bases
+            }
         for key, basis in (("zz", "Z"), ("xx", "X"), ("odd", "Z")):
             br = r.bases.get(basis)
             if br is None:
@@ -1158,7 +1198,7 @@ class NumbersPanel(_ResultPanel):
             sampled = br.ideal_parity if key != "odd" else (1 - br.ideal_parity) / 2
             fmt = (lambda v: f"{v:.2%}") if key == "odd" else (lambda v: f"{v:+.3f}")
             if r.statevector is not None:
-                exact = analytic_parity(r.statevector, basis)
+                exact = exact_parity[basis]
                 exact = exact if key != "odd" else (1 - exact) / 2
                 out[key] = (
                     fmt(exact),

@@ -13,13 +13,10 @@ import html
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
-    QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
@@ -35,7 +32,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -60,9 +56,12 @@ from qcs.core.noise.fake import (
 )
 from qcs.core.noise.profile_io import NoiseFormatError, rules_from_list, rules_to_list
 from qcs.gui.metrics import NOISE_QUICK_SLIDER_MIN_WIDTH
+from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets import hold_confirm
 from qcs.gui.widgets.cards import Card
-from qcs.gui.widgets.field_state import set_field_state
+from qcs.gui.widgets.data_table import MARK, TEXT, DataTable
+from qcs.gui.widgets.elided_combo import ElidedCombo
+from qcs.gui.widgets.field_state import set_field_state, show_value
 from qcs.gui.widgets.flow_layout import FlowLayout
 from qcs.gui.widgets.inline_notice import InlineNotice
 from qcs.gui.widgets.notch_slider import NotchSlider
@@ -129,7 +128,7 @@ def rules_now(ctx: AppContext) -> tuple[NoiseRule, ...]:
 
 
 # ── 規則編輯視窗 ───────────────────────────────────────────────────────
-class RuleDialog(QDialog):
+class RuleDialog(MotionDialog):
     """新增或編輯一條雜訊規則。欄位依通道的參數表產生；不合法的內容用白話說明，不關視窗。"""
 
     def __init__(self, ctx: AppContext, rule: NoiseRule | None, parent: QWidget | None = None):
@@ -318,7 +317,7 @@ def summary_text(ctx: AppContext, s: BackendSummary) -> str:
     )
 
 
-class FakeBackendDialog(QDialog):
+class FakeBackendDialog(MotionDialog):
     """挑一個假後端（`qiskit_ibm_runtime.fake_provider`）。選到的名稱放在 `.chosen`。"""
 
     def __init__(self, ctx: AppContext, parent: QWidget | None = None) -> None:
@@ -563,13 +562,6 @@ def _symbol_markup(text: str) -> str:
     return "".join(out)
 
 
-def _show_spin(spin: QDoubleSpinBox, value: float) -> None:
-    """拖動滑桿中：只換數字框顯示的值，不觸發它的 valueChanged（那會寫進設定）。"""
-    spin.blockSignals(True)
-    spin.setValue(round(value, 6))
-    spin.blockSignals(False)
-
-
 def _fit_probability_slider(slider: NotchSlider, value: float) -> None:
     """機率的滑桿：一般的雜訊很小，範圍 0～0.2、每 0.01 一格；值超過 0.2 就放大到 0～1、每 0.1 一格。"""
     if value <= 0.2 + 1e-9:
@@ -685,7 +677,7 @@ class NoisePanel(QWidget):
             slider.setMinimumWidth(NOISE_QUICK_SLIDER_MIN_WIDTH)
             _fit_probability_slider(slider, spin.value())
             # 拖動中只更新旁邊的數字；放開才寫進設定（設定一改，結果就算過期、介面重畫）
-            slider.previewed.connect(lambda v, sp=spin: _show_spin(sp, v))
+            slider.previewed.connect(lambda v, sp=spin: show_value(sp, v))
             slider.committed.connect(lambda v, k=key: ctx.settings.set(f"sim.{k}", round(v, 6)))
             slider.setAccessibleName(tr(label))
             self.quick_sliders[key] = slider
@@ -697,16 +689,13 @@ class NoisePanel(QWidget):
 
         # ── 進階規則 ──
         body.addWidget(self._title("noise.section.rules"))
-        self.table = QTableWidget(0, len(self.COLUMNS))
-        self.table.setObjectName("NoiseRulesTable")
-        self.table.setHorizontalHeaderLabels([tr(k) for k in self.COLUMNS])
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        kinds = (MARK, TEXT, TEXT, TEXT, TEXT)
+        columns = [(tr(key), kind) for key, kind in zip(self.COLUMNS, kinds, strict=True)]
+        self.table = DataTable(ctx, "NoiseRulesTable", columns, stretch=len(columns) - 1)
+        self.table.itemChanged.connect(self._rule_toggled)
         self.table.itemSelectionChanged.connect(self._sync_buttons)
-        self.table.itemDoubleClicked.connect(lambda _i: self.edit_selected())
+        # 連點勾選框是勾了又取消，不是要編輯
+        self.table.itemDoubleClicked.connect(lambda i: i.column() and self.edit_selected())
         # 空狀態：沒有規則時表格裡只放一行灰字，不加圖示（一張空表看起來像還沒載入）
         self.rules_empty = QLabel(tr("noise.rules.empty"))
         self.rules_empty.setObjectName("NoiseRulesEmpty")
@@ -760,7 +749,7 @@ class NoisePanel(QWidget):
 
         # ── 設定檔 ──
         body.addWidget(self._title("noise.section.profiles"))
-        self.profiles = QComboBox()
+        self.profiles = ElidedCombo()
         self.profiles.setObjectName("NoiseProfiles")
         # 依「最少字數」決定寬度，不依最長的名稱：設定檔名稱很長時，面板最小寬度不會被撐大
         self.profiles.setSizeAdjustPolicy(
@@ -870,9 +859,7 @@ class NoisePanel(QWidget):
         # 模擬。欄位變灰、標上 inactive（螢幕閱讀器念得到原因），上面的說明改成醒目的說明框
         reason = tr("noise.quick.inactive", name=name) if using_backend else ""
         for key, spin in self.quick_spins.items():
-            spin.blockSignals(True)
-            spin.setValue(float(s.get(f"sim.{key}")))
-            spin.blockSignals(False)
+            show_value(spin, float(s.get(f"sim.{key}")))
             spin.setEnabled(not using_backend)
             set_field_state(spin, "inactive" if using_backend else None, reason)
             slider = self.quick_sliders[key]
@@ -911,57 +898,25 @@ class NoisePanel(QWidget):
             self._params_text(rule),
         )
 
-    def _make_check_cell(self, row: int) -> QWidget:
-        box = QCheckBox()
-        box.setObjectName("NoiseRuleOn")
-        # TabFocus：鍵盤 Tab 走得到；滑鼠點擊不取得焦點，捲動區就不會跟著跑
-        box.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        box.toggled.connect(lambda on, r=row: self._set_enabled(r, on))
-        holder = QWidget()
-        holder.setProperty("qcsRole", "check-cell")
-        holder.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        layout = QHBoxLayout(holder)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(box)
-        return holder
+    def _rule_toggled(self, item: QTableWidgetItem) -> None:
+        if item.column() == 0:
+            self._set_enabled(item.row(), item.checkState() == Qt.CheckState.Checked)
 
     def _refresh_table(self) -> None:
-        """規則的數量沒變（上移、下移、勾選、改參數）就原地更新每一格，不重建，畫面不會閃動；
-        數量變了（新增、刪除）才重建。"""
         tr = self.ctx.tr
         rules = rules_now(self.ctx)
         selected = self.selected_index()
-        muted = self.table.palette().color(QPalette.ColorRole.PlaceholderText)
-        rebuild = self.table.rowCount() != len(rules)
-        self.table.blockSignals(True)
-        if rebuild:
+        with self.table.filling():
             self.table.setRowCount(len(rules))
-        for row, rule in enumerate(rules):
-            if rebuild:
-                self.table.setItem(row, 0, QTableWidgetItem())
-                self.table.setCellWidget(row, 0, self._make_check_cell(row))
-            box = self.table.cellWidget(row, 0).findChild(QCheckBox)
-            box.blockSignals(True)
-            box.setChecked(rule.enabled)
-            box.blockSignals(False)
-            for col, text in enumerate(self._row_texts(rule), start=1):
-                item = self.table.item(row, col)
-                if item is None:
-                    item = QTableWidgetItem()
-                    self.table.setItem(row, col, item)
-                item.setText(text)
-                # 停用的規則文字變淡，不靠勾選框也看得出來
-                item.setForeground(muted if not rule.enabled else self.table.palette().text())
-        if rebuild:
-            self.table.resizeColumnsToContents()
-            shown = max(3, min(len(rules), 10))  # 規則多了表跟著長，最多 10 列，再多就捲動
-            row_h = self.table.verticalHeader().defaultSectionSize()
-            self.table.setMinimumHeight(self.table.horizontalHeader().height() + shown * row_h + 6)
+            for row, rule in enumerate(rules):
+                self.table.put_check(row, 0, rule.enabled)
+                for col, text in enumerate(self._row_texts(rule), start=1):
+                    # 停用的規則文字變淡，不靠勾選框也看得出來
+                    self.table.put(row, col, text, dim=not rule.enabled)
+            if selected is not None and selected < len(rules):
+                self.table.selectRow(selected)
+        self.table.show_rows(max(3, min(len(rules), 10)))  # 規則多了表跟著長，再多就捲動
         self.rules_empty.setVisible(not rules)
-        if selected is not None and selected < len(rules):
-            self.table.selectRow(selected)
-        self.table.blockSignals(False)
         locked = self._backend() is not None
         self.table.setEnabled(not locked)
         # 鎖住（使用假後端）時整張表明顯變淡，一眼看得出不能編輯

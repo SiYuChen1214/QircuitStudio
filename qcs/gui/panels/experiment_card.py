@@ -27,7 +27,8 @@ from qcs.core.sim.backends import SAMPLING_BACKENDS, effective_backend_id
 from qcs.gui.metrics import space
 from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.controls import SegmentedControl
-from qcs.gui.widgets.field_state import set_field_state
+from qcs.gui.widgets.elided_combo import ElidedCombo
+from qcs.gui.widgets.field_state import set_field_state, show_value
 from qcs.gui.widgets.inline_notice import InlineNotice
 from qcs.gui.widgets.scroll_fade import ScrollFade
 from qcs.gui.widgets.switch import InkSwitch
@@ -91,7 +92,7 @@ class ExperimentCard(QWidget):
         form.addRow("", self.random_seed)
 
         # 取樣後端：只有外掛加了別的後端時才出現（內建只有 Aer，沒有可選的）
-        self.backend = QComboBox()
+        self.backend = ElidedCombo()
         self.backend.setObjectName("SamplingBackend")
         # 依「最少字數」決定寬度，不依最長的後端名稱（和雜訊面板的設定檔選單同一個做法）：
         # 外掛的後端名稱很長（「BasicSimulator（範例外掛）」）時，曾把面板最小寬度撐到 324 px，
@@ -217,8 +218,8 @@ class ExperimentCard(QWidget):
         self._sync_backend()
         self.basis.set_value(s.get("sim.basis"))
         self.both.setChecked(s.get("sim.run_both_bases"))
-        self.shots.setValue(s.get("sim.shots"))
-        self.seed.setValue(s.get("sim.seed"))
+        show_value(self.shots, s.get("sim.shots"))
+        show_value(self.seed, s.get("sim.seed"))
         self.random_seed.setChecked(s.get("sim.random_seed"))
         self.seed.setEnabled(not s.get("sim.random_seed"))
         self.noise.setChecked(s.get("sim.noise_enabled"))
@@ -227,7 +228,7 @@ class ExperimentCard(QWidget):
         # 看起來照常生效，只有下面一行灰字提示
         reason = self.ctx.tr("noise.quick.inactive", name=backend) if backend else ""
         for key, spin in self.noise_spins.items():
-            spin.setValue(float(s.get(f"sim.{key}")))
+            show_value(spin, float(s.get(f"sim.{key}")))
             spin.setEnabled(bool(s.get("sim.noise_enabled")) and not backend)
             set_field_state(spin, "inactive" if backend else None, reason)
             # 進階參數：要勾選雜訊、而且按開「進階雜訊參數」才展開

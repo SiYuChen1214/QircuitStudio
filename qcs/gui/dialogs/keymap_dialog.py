@@ -6,23 +6,24 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QHBoxLayout,
-    QHeaderView,
     QKeySequenceEdit,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from qcs.app.commands import Command
 from qcs.app.context import AppContext
+from qcs.app.keymap import key_id
 from qcs.app.search import best_score
 from qcs.core.messages import lmsg
+from qcs.gui.dialogs import release_when_closed
 from qcs.gui.motion import MotionDialog
+from qcs.gui.widgets.data_table import NAME, TEXT, DataTable
+from qcs.gui.widgets.elided_label import ElidedLabel
 
 
 class KeymapDialog(MotionDialog):
@@ -40,29 +41,25 @@ class KeymapDialog(MotionDialog):
         self.search.textChanged.connect(self.fill)
         layout.addWidget(self.search)
 
-        self.table = QTableWidget(0, 4)
-        self.table.setObjectName("KeymapTable")
-        self.table.setHorizontalHeaderLabels(
+        self.table = DataTable(
+            ctx,
+            "KeymapTable",
             [
-                ctx.tr("keymap.col.command"),
-                ctx.tr("keymap.col.category"),
-                ctx.tr("keymap.col.keys"),
-                ctx.tr("keymap.col.default"),
-            ]
+                (ctx.tr("keymap.col.command"), NAME),
+                (ctx.tr("keymap.col.category"), TEXT),
+                (ctx.tr("keymap.col.keys"), TEXT),
+                (ctx.tr("keymap.col.default"), TEXT),
+            ],
+            stretch=0,
         )
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.verticalHeader().hide()
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for col in (1, 2, 3):
-            header.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.table.currentCellChanged.connect(lambda *_: self._on_select())
         layout.addWidget(self.table, 1)
 
+        # 自己一行、放不下就縮略：命令名稱長短差很多，和按鈕擠同一行會把整個視窗撐寬
+        self.target = ElidedLabel(ctx.tr("keymap.pick"))
+        layout.addWidget(self.target)
+
         edit_row = QHBoxLayout()
-        self.target = QLabel(ctx.tr("keymap.pick"))
         self.editor = QKeySequenceEdit()
         self.editor.setObjectName("KeymapEditor")
         self.editor.setMaximumSequenceLength(2)  # 最多兩段，例如 Ctrl+K, Ctrl+S
@@ -70,11 +67,16 @@ class KeymapDialog(MotionDialog):
         self.apply_button = self._button("keymap.apply", self.apply_edit, "KeymapApply")
         self.clear_button = self._button("keymap.clear", self.clear_keys, "KeymapClear")
         self.reset_button = self._button("keymap.reset", self.reset_selected, "KeymapReset")
-        edit_row.addWidget(self.target, 1)
-        edit_row.addWidget(self.editor)
+        edit_row.addWidget(self.editor, 1)
         for b in (self.apply_button, self.clear_button, self.reset_button):
             edit_row.addWidget(b)
         layout.addLayout(edit_row)
+        line = self.editor.findChild(QLineEdit)
+        line.ensurePolished()  # 套上樣式表之後，字級與留白才是真的
+        metrics = line.fontMetrics()
+        padding = line.minimumSizeHint().width() - metrics.maxWidth()
+        prompt = metrics.horizontalAdvance(ctx.tr("keymap.press"))
+        self.editor.setMinimumWidth(prompt + padding)  # 大字級時按鈕很寬，提示仍要看得完
 
         bottom = QHBoxLayout()
         self.message = QLabel("")
@@ -86,6 +88,8 @@ class KeymapDialog(MotionDialog):
         bottom.addWidget(self.reset_all_button)
         layout.addLayout(bottom)
         self.editor.keySequenceChanged.connect(self._preview_conflicts)
+        self.editor.keySequenceChanged.connect(self._show_prompt)
+        self.editor.editingFinished.connect(self._show_prompt)
         self.rows: list[Command] = []
         self.fill()
 
@@ -114,22 +118,20 @@ class KeymapDialog(MotionDialog):
         commands.sort(key=lambda c: (ctx.tr(c.category), ctx.command_title(c)))
         conflicting = {cid for ids in keymap.conflicts().values() for cid in ids}
         self.rows = commands
-        self.table.setRowCount(len(commands))
-        for row, cmd in enumerate(commands):
-            keys = ", ".join(keymap.keys_for(cmd)) or "—"
-            default = ", ".join(cmd.default_keys) or "—"
-            if cmd.id in keymap.overrides:
-                keys += " " + ctx.tr("keymap.changed_mark")
-            for col, text in enumerate(
-                (ctx.command_title(cmd), ctx.tr(cmd.category), keys, default)
-            ):
-                item = QTableWidgetItem(text)
-                item.setData(Qt.ItemDataRole.UserRole, cmd.id)
-                if cmd.id in conflicting and col == 2:
-                    item.setText(f"⚠ {text}")
-                self.table.setItem(row, col, item)
-            if select == cmd.id:
-                self.table.selectRow(row)
+        with self.table.filling():
+            self.table.setRowCount(len(commands))
+            for row, cmd in enumerate(commands):
+                keys = ", ".join(keymap.keys_for(cmd)) or "—"
+                default = ", ".join(cmd.default_keys) or "—"
+                if cmd.id in keymap.overrides:
+                    keys += " " + ctx.tr("keymap.changed_mark")
+                if cmd.id in conflicting:
+                    keys = f"⚠ {keys}"
+                cells = (ctx.command_title(cmd), ctx.tr(cmd.category), keys, default)
+                for col, text in enumerate(cells):
+                    self.table.put(row, col, text).setData(Qt.ItemDataRole.UserRole, cmd.id)
+                if select == cmd.id:
+                    self.table.selectRow(row)
         if self.rows and self.table.currentRow() < 0:
             self.table.selectRow(0)
         self._on_select()
@@ -151,7 +153,12 @@ class KeymapDialog(MotionDialog):
         self.editor.blockSignals(True)
         self.editor.setKeySequence(QKeySequence(keys[0]) if keys else QKeySequence())
         self.editor.blockSignals(False)
+        self._show_prompt()
         self.message.setText("")
+
+    def _show_prompt(self, *_args) -> None:
+        """Qt 每次重設欄位都會換回自己的提示，用詞和介面其他地方不同。"""
+        self.editor.findChild(QLineEdit).setPlaceholderText(self.ctx.tr("keymap.press"))
 
     # ── 衝突 ───────────────────────────────────────────
     def _typed(self) -> str:
@@ -160,11 +167,11 @@ class KeymapDialog(MotionDialog):
     def conflicts_of(self, cmd: Command, key: str) -> list[Command]:
         if not key:
             return []
-        out = []
-        for other in self.ctx.commands:
-            if other.id != cmd.id and key in self.ctx.keymap.keys_for(other):
-                out.append(other)
-        return out
+        return [
+            other
+            for other in self.ctx.commands
+            if other.id != cmd.id and key_id(key) in map(key_id, self.ctx.keymap.keys_for(other))
+        ]
 
     def _preview_conflicts(self) -> None:
         cmd = self.selected_command()
@@ -194,7 +201,8 @@ class KeymapDialog(MotionDialog):
             if choice != "steal":
                 return False
             for other in clash:
-                remaining = [k for k in self.ctx.keymap.keys_for(other) if k != key]
+                keys = self.ctx.keymap.keys_for(other)
+                remaining = [k for k in keys if key_id(k) != key_id(key)]
                 self.ctx.keymap.set_keys(other.id, remaining)
         self.ctx.keymap.set_keys(cmd.id, [key])
         self._saved(cmd.id)
@@ -203,6 +211,7 @@ class KeymapDialog(MotionDialog):
     def _ask_conflict(self, key: str, clash: list[Command]) -> str:
         names = lmsg("app.style.themes.05").join(self.ctx.command_title(c) for c in clash)
         box = QMessageBox(self)
+        release_when_closed(box)
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle(self.ctx.tr("keymap.conflict.title"))
         box.setText(self.ctx.tr("keymap.conflict.body", shortcut=key, names=names))

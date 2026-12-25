@@ -6,8 +6,9 @@ from __future__ import annotations
 import gc
 
 import pytest
+import shiboken6
 
-from qcs.gui.docking.host import TabOverflowWatcher
+from qcs.gui.docking.host import TabOverflowWatcher, ads
 
 pytestmark = pytest.mark.gui
 
@@ -20,8 +21,8 @@ def test_every_watcher_keeps_its_python_state_after_garbage_collection(gui) -> N
     gc.collect()
     watchers = _watchers(gui)
     assert watchers
-    for w in watchers:  # 被回收的物件再被找出來時，是沒有屬性的新包裝
-        assert hasattr(w, "_bar"), "監看物件的 Python 端被回收了：主機必須保留參照"
+    for w in watchers:  # 被回收的物件再被找出來時，是沒有自己屬性的新包裝
+        assert w._held is not None, "監看物件的 Python 端被回收了：主機必須保留參照"
 
 
 def test_toggling_theme_keeps_watchers_alive_and_raises_nothing(gui, qtbot) -> None:
@@ -29,7 +30,19 @@ def test_toggling_theme_keeps_watchers_alive_and_raises_nothing(gui, qtbot) -> N
         assert gui.ctx.run_command("view.toggle_theme")
         qtbot.wait(150)
         gc.collect()
-    assert all(hasattr(w, "_bar") for w in _watchers(gui))
+    assert all(w._held is not None for w in _watchers(gui))
+
+
+def test_a_watcher_finds_its_area_again_after_the_wrapper_is_thrown_away(gui) -> None:
+    """量版面的程式用完分割器就丟，PySide 會把同一格面板區的包裝物件標成已刪除（C++ 的還在）。"""
+    canvas = gui.window.docking.docks["circuit.canvas"]
+    watcher = next(w for w in _watchers(gui) if w.parent().currentDockWidget() is canvas)
+    shiboken6.invalidate(watcher._held)
+    area = canvas.dockAreaWidget()
+    arrow = area.titleBarButton(ads.TitleBarButtonTabsMenu)
+    arrow.setVisible(True)  # 畫布只有一個分頁，這顆按鈕應該收起來
+    watcher.update()
+    assert arrow.isHidden()
 
 
 def test_tabs_menu_lists_only_closed_panels_and_opens_on_click(gui) -> None:

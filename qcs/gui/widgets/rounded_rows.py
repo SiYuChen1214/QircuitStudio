@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -32,22 +32,77 @@ class RowStyle:
     fill: str = "#0066cc"
     text: str = "#ffffff"
     line: str = "#3a3a3c"  # 列與列之間的細分隔線
+    muted: str = "#8e8e93"  # 沒有數值的格子（N/A、—）
+    focus: str = "#0066cc"  # 鍵盤焦點的外框
+
+
+CHECK = QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator
+CENTER = Qt.AlignmentFlag.AlignHCenter
+RIGHT = Qt.AlignmentFlag.AlignRight
+NO_VALUE = ("N/A", "—", "…")  # 沒有數值：淡一階，真正的數字才跳得出來
+DIM = Qt.ItemDataRole.UserRole + 40  # 這一格要淡一階（停用的項目）。不存顏色，換主題時才會跟著變
 
 
 class RoundedRowDelegate(QStyledItemDelegate):
     def __init__(self, view: QTableView, style: RowStyle) -> None:
         super().__init__(view)
         self._style = style
+        self._on_bar = False  # 正在畫選取長條上的內容
 
     BAR_INSET = 2  # 選取的長條上下各內縮幾像素：像一顆浮起來的膠囊，不貼著上下的分隔線
+    CHECK_RADIUS = 5  # 勾選框後面那塊淺色底的圓角
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         if selected:
             self._paint_bar(painter, option, index)
         else:
+            option = QStyleOptionViewItem(option)
+            option.state &= ~QStyle.StateFlag.State_HasFocus  # Qt 的焦點框是一格方形的灰底
+            if index.data(DIM) or index.data() in NO_VALUE:
+                option.palette.setColor(QPalette.ColorRole.Text, QColor(self._style.muted))
             super().paint(painter, option, index)
         self._paint_separator(painter, option, index, selected)
+        view = self.parent()
+        if not selected and view.hasFocus() and view.currentIndex().row() == index.row():
+            self._paint_focus(painter, option)
+
+    def initStyleOption(self, option: QStyleOptionViewItem, index) -> None:
+        super().initStyleOption(option, index)
+        if self._on_bar:
+            # 格子自己的顏色（相位色、相位差的底色）配的是表格底色，放在長條上會看不見
+            option.palette.setColor(QPalette.ColorRole.Text, QColor(self._style.text))
+            option.backgroundBrush = QBrush(Qt.BrushStyle.NoBrush)
+        # 量欄寬時每一格都會經過這裡：先看文字，大部分的格子就不用做後面的列舉運算（一次約 3 微秒）
+        text = option.text
+        if "-" in text and option.displayAlignment & RIGHT:
+            # 靠右的是數字：負號畫成和加號一樣寬的 −。只改畫面，複製出去的仍是鍵盤上的 -
+            option.text = text.replace("-", "−")
+        # 只有勾選框的格子：Qt 一律畫在左邊，這裡依欄位的對齊移到中間（點擊的範圍也跟著移）
+        if not text and option.features & CHECK and option.displayAlignment & CENTER:
+            shift = option.rect.center().x() - self._check_rect(option).center().x()
+            option.rect = option.rect.translated(shift, 0)
+
+    def _check_rect(self, option: QStyleOptionViewItem) -> QRect:
+        view = self.parent()
+        element = QStyle.SubElement.SE_ItemViewItemCheckIndicator
+        return view.style().subElementRect(element, option, view)
+
+    def _paint_focus(self, painter, option) -> None:
+        """鍵盤焦點停在還沒選取的列：外框是整列的，形狀和選取的長條一樣。每一格只畫自己那一段。"""
+        header = self.parent().horizontalHeader()
+        row = QRectF(option.rect)
+        row.setLeft(-header.offset())
+        row.setWidth(header.length())
+        rect = row.adjusted(1, self.BAR_INSET, -1, -self.BAR_INSET)
+        radius = min(self._style.radius, rect.height() / 2)
+        painter.save()
+        painter.setClipRect(option.rect, Qt.ClipOperation.IntersectClip)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(self._style.focus), 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(rect, radius, radius)
+        painter.restore()
 
     def _paint_separator(self, painter, option, index, selected: bool) -> None:
         """列與列之間只畫橫的細線（Qt 的格線關掉了：直線會穿過選取的長條、橫線會在長條上下凸出來）。
@@ -89,9 +144,16 @@ class RoundedRowDelegate(QStyledItemDelegate):
             square = QPainterPath()
             square.addRect(QRectF(rect.right() - radius, rect.top(), radius, rect.height()))
             path = path.united(square)
+        content = QStyleOptionViewItem(option)
+        self.initStyleOption(content, index)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillPath(path, QBrush(QColor(style.fill)))
+        if content.features & CHECK:  # 勾選框和長條同色：墊一塊淺色，才看得出有沒有勾
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(style.text))
+            plate = QRectF(self._check_rect(content)).adjusted(-2, -2, 2, 2)
+            painter.drawRoundedRect(plate, self.CHECK_RADIUS, self.CHECK_RADIUS)
         painter.restore()
         # 其餘（文字、勾選符號…）照原本的畫法，只是不要再畫一次方形的選取底色
         plain = QStyleOptionViewItem(option)
@@ -102,8 +164,9 @@ class RoundedRowDelegate(QStyledItemDelegate):
         # 樣式表的 selection-background-color 會被放進選項的調色盤，Qt 照樣會畫一次方形的選取底色
         # （只清掉 State_Selected 擋不住）：把選取底色換成透明，只留上面畫的圓角那一份
         plain.palette.setColor(QPalette.ColorRole.Highlight, QColor(0, 0, 0, 0))
-        plain.backgroundBrush = QBrush(Qt.BrushStyle.NoBrush)
+        self._on_bar = True
         super().paint(painter, plain, index)
+        self._on_bar = False
 
 
 def wants_rounded_rows(view: QAbstractItemView) -> bool:

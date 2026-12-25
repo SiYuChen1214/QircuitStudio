@@ -423,12 +423,12 @@ def test_the_plugin_api_exposes_the_interface_language(paths) -> None:
 
 
 def test_the_guides_tutorial_plugin_works_as_written(paths) -> None:
-    """《外掛開發指南》第 10 節的教學：把文件裡的 plugin.toml 與程式碼原封不動存成外掛，
+    """《擴充指南》外掛第 10 節的教學：把文件裡的 plugin.toml 與程式碼原封不動存成外掛，
     啟用後匯出的內容要和文件寫的一樣（文件裡的範例不能是壞的）。"""
     import re
 
-    guide = (ROOT / "docs" / "外掛開發指南.md").read_text(encoding="utf-8")
-    section = guide[guide.index("## 10. 教學") : guide.index("## 11. ")]
+    guide = (ROOT / "docs" / "擴充指南.md").read_text(encoding="utf-8")
+    section = guide[guide.index("### 10. 教學") : guide.index("### 11. ")]
     blocks = re.findall(r"```(\w*)\n(.*?)```", section, re.S)
     toml = next(body for lang, body in blocks if lang == "toml")
     code = next(body for lang, body in blocks if lang == "python" and "def register" in body)

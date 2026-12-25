@@ -100,6 +100,8 @@ def evolution_states(
         raise ValueError(lmsg("physics.error.trotter"))
     initial = _state(operator, initial)
     matrix = sparse_matrix(operator) if method == "exact" else None
+    # 精確演化的計算量和走過的時間成正比：從上一個時間點接著走，不必每次都從 t = 0 重算
+    previous, reached = initial, 0.0
     for time in times:
         if cancel is not None and cancel():
             raise InterruptedError
@@ -109,10 +111,12 @@ def evolution_states(
                 operator, time, steps=steps, order=1 if method == "lie" else 2
             )
             yield initial.copy() if time == 0 else Statevector(initial).evolve(circuit).data
-        elif time == 0:
-            yield initial.copy()
-        else:
-            yield expm_multiply((-1j * time) * matrix, initial)
+            continue
+        if abs(time) < abs(time - reached):
+            previous, reached = initial, 0.0
+        if time != reached:
+            previous, reached = expm_multiply(-1j * (time - reached) * matrix, previous), time
+        yield previous.copy()
 
 
 def subsystem_entropy_curve(states: Iterable, subsystem: Sequence[int]) -> np.ndarray:

@@ -323,6 +323,11 @@ def _metric_tokens(t: Tokens) -> None:
     t.setdefault("title.button-width", 34)
     # 下拉選單右邊箭頭區的寬度；帶選單的按鈕（箭頭自己畫在右邊）右內距＝箭頭＋離邊距離＋和字的間距
     t.setdefault("combo.arrow-width", 28)
+    # 資料表。這三個跟著字級與密度走：列高固定的話，字級調大後上下會擠在一起。
+    # 表頭的內距多 3 px，因為 Qt 在格子的文字兩旁另外留了 3 px，加起來表頭才會和內容切齊
+    t.setdefault("table.row", round(int(t["font.size.base"]) * 1.45) + int(t["space.2"]))
+    t.setdefault("table.pad", round(int(t["space.2"]) * 0.75))
+    t.setdefault("table.head-pad", int(t["table.pad"]) + 3)
     t.setdefault(
         "button.menu-pad",
         int(t["indicator.size.sm"]) + int(t["space.2.5"]) + int(t["space.2"]),

@@ -138,11 +138,7 @@ def run_and_wait(gui, qtbot) -> None:
     before = gui.ctx.results.result
     assert gui.window.runner.run_experiment()
     qtbot.waitUntil(
-        lambda: (
-            gui.ctx.results.result is not before
-            and not gui.ctx.results.running
-            and not gui.window.runner.job.isRunning()  # 執行緒完全結束前，不接受再執行
-        ),
+        lambda: gui.ctx.results.result is not before and not gui.ctx.results.running,
         timeout=120000,
     )
 

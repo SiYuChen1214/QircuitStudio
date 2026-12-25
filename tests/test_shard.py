@@ -1,4 +1,4 @@
-"""tests/conftest.py 的 --shard：CI 把 GUI 測試分給兩台機器同時跑，不能漏掉或重複任何一個測試。"""
+"""tests/conftest.py 的 --shard：CI 把 GUI 測試分給好幾台機器同時跑，不能漏掉或重複任何一個測試。"""
 
 from __future__ import annotations
 

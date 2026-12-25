@@ -41,7 +41,9 @@ from qcs.app.style.themes import (
 )
 from qcs.app.style.tokens import build_tokens
 from qcs.core.messages import lmsg
+from qcs.gui import garbage
 from qcs.gui.app_icon import app_icon, set_windows_app_id
+from qcs.gui.qt_language import translate_qt
 from qcs.gui.single_instance import SingleInstance, bring_to_front
 from qcs.gui.splash import Splash, draw_splash
 from qcs.gui.startup import AerLoader, load_qiskit
@@ -147,6 +149,8 @@ def preload_modules(early: EarlyStart | None) -> None:
 
 def prepare_application(early: EarlyStart | None = None) -> None:
     """先在主執行緒載入 Qiskit，再讓 Aer 與介面並行匯入，完成後才建立面板。"""
+    # 要在第一條背景執行緒開始之前。匯入期間也不必回收：載入的模組都會留著
+    garbage.install(QApplication.instance())
     load_qiskit()
     splash = early.splash if early is not None else None
     catalog = early.catalog if early is not None else None
@@ -321,12 +325,14 @@ def begin(argv: list[str] | None = None) -> EarlyStart | None:
         QGuiApplication.queryKeyboardModifiers() & Qt.KeyboardModifier.ShiftModifier
     )
 
+    values = _read_values(paths.settings_file)
+    language = values.get("ui.language", DEFAULT_LANGUAGE)
+    catalog = Catalog(language if isinstance(language, str) else DEFAULT_LANGUAGE)
+    translate_qt(app, catalog.language)  # 這麼早：匯入套件失敗時跳出的對話框也要是介面的語言
+
     # 啟動畫面：失敗（沒有螢幕、字型怪怪的…）不能擋住啟動，之後 run() 會用完整的主題引擎重畫一張
     try:
-        values = _read_values(paths.settings_file)
         early.splash_screen = last_window_screen(paths)
-        language = values.get("ui.language", DEFAULT_LANGUAGE)
-        catalog = Catalog(language if isinstance(language, str) else DEFAULT_LANGUAGE)
         splash = draw_splash(
             splash_tokens(paths, values),
             catalog.tr("app.name"),

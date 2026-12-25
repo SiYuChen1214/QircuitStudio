@@ -292,6 +292,25 @@ def test_finish_fades_out_after_the_minimum_display_time(
     splash.deleteLater()
 
 
+def test_the_splash_eases_out_instead_of_blinking_away(qapp, isolated) -> None:
+    """淡出前段慢：看得出是在退場，不是一閃就不見（主視窗早就能操作，不會拖慢啟動）。"""
+    splash = make(isolated)
+    splash.show()
+    splash._fade_out()
+    fade = splash._fade
+    assert 240 <= fade.duration() <= 280
+    fade.pause()
+    fade.setCurrentTime(fade.duration() // 5)
+    assert splash.windowOpacity() > 0.9
+    fade.setCurrentTime(fade.duration() // 2)
+    assert abs(splash.windowOpacity() - 0.5) < 0.02
+    fade.setCurrentTime(fade.duration() * 4 // 5)
+    assert splash.windowOpacity() < 0.1
+    fade.setCurrentTime(fade.duration())
+    splash.close()
+    splash.deleteLater()
+
+
 def test_preload_updates_the_splash_one_real_step_at_a_time(qapp, isolated, monkeypatch) -> None:
     import importlib
 
@@ -429,6 +448,14 @@ def test_background_thread_cannot_own_qiskit_initialization() -> None:
 
     with ThreadPoolExecutor(max_workers=1) as pool, pytest.raises(RuntimeError, match="主執行緒"):
         pool.submit(load_qiskit).result(timeout=5)
+
+
+def test_gui_tests_load_qiskit_like_the_real_app_does() -> None:
+    """單獨跑任何一個介面測試時，Qiskit 也要先由主執行緒載入。
+
+    否則第一個算狀態向量的 QThread 會變成載入者，它結束後下一個 QThread 一用 Qiskit 整個行程就當掉
+    （見 load_qiskit 的說明）。這種當掉只在「行程裡第一個用到 Qiskit 的是背景工作」時出現，時有時無。"""
+    assert "qiskit._accelerate" in sys.modules
 
 
 def test_native_qiskit_extension_first_load_belongs_to_main_thread() -> None:

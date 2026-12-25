@@ -17,6 +17,7 @@ r"""把 Qircuit Studio 打包成 dist\QircuitStudio\QircuitStudio.exe（資料�
 from __future__ import annotations
 
 import argparse
+import posixpath
 import re
 import shutil
 import subprocess
@@ -24,6 +25,7 @@ import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +33,8 @@ DIST = ROOT / "dist"
 APP = DIST / "QircuitStudio"
 EXE = APP / "QircuitStudio.exe"
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
+SIDE_FOLDERS = ("plugins", "docs")
+SIDE_FILES = ("README.md", "CHANGELOG.md", "LICENSE", "CITATION.cff")
 # 打包前先把 data\ 搬到這裡：放在 dist\ 底下、但不在 dist\QircuitStudio 裡面。
 # 不能放 build\：PyInstaller 的 --clean 會清空整個 build\
 DATA_BACKUP = DIST / "_keep_data"
@@ -50,13 +54,34 @@ def source_ref() -> str:
     return "main"
 
 
+def copy_side_files(app: Path) -> None:
+    """放在 exe 旁邊的檔案：外掛、文件與授權。"""
+    for name in SIDE_FOLDERS:
+        target = app / name
+        if target.exists():
+            shutil.rmtree(target)  # 只刪建置產物（dist 底下），不碰專案的原始資料夾
+        shutil.copytree(ROOT / name, target, ignore=IGNORE)
+    for name in SIDE_FILES:
+        shutil.copy2(ROOT / name, app / name)
+
+
 def link_source_files(app: Path, ref: str) -> None:
     """只改打包副本。說明、截圖和授權保留相對路徑，未隨附的檔案連到 GitHub。"""
     base = f"https://github.com/SiYuChen1214/QircuitStudio/blob/{ref}/"
-    for page in (app / "README.md", app / "docs" / "ROADMAP.md"):
+
+    def relink(folder: str, link: re.Match[str]) -> str:
+        target = posixpath.normpath(posixpath.join(folder, link[1]))
+        if re.split(r"[/#]", target, maxsplit=1)[0] in (*SIDE_FOLDERS, *SIDE_FILES):
+            return link[0]
+        return f"]({base}{target})"
+
+    for page in (*app.glob("*.md"), *(app / "docs").glob("*.md")):
+        folder = page.parent.relative_to(app).as_posix()
         text = page.read_text(encoding="utf-8")
-        text = re.sub(r"\]\((?:\.\./)?(?=\.github/|tests/)", f"]({base}", text)
-        page.write_text(text, encoding="utf-8")
+        # 只看相對路徑：同一頁的錨點、網址與 mailto: 不動
+        linked = re.sub(r"\]\((?!#|[a-z]+:)([^)\s]+)\)", partial(relink, folder), text)
+        if linked != text:
+            page.write_text(linked, encoding="utf-8")
 
 
 def running_instances(exe: Path) -> list[int]:
@@ -128,13 +153,7 @@ def _build() -> None:
         cwd=ROOT,
         check=True,
     )
-    for name in ("plugins", "docs"):
-        target = APP / name
-        if target.exists():
-            shutil.rmtree(target)  # 只刪建置產物（dist 底下），不碰專案的原始資料夾
-        shutil.copytree(ROOT / name, target, ignore=IGNORE)
-    for name in ("README.md", "CHANGELOG.md", "LICENSE", "CITATION.cff"):
-        shutil.copy2(ROOT / name, APP / name)
+    copy_side_files(APP)
     link_source_files(APP, source_ref())
     # 別台電腦用：放在 exe 旁邊，雙擊就能在桌面建立捷徑
     shutil.copy2(ROOT / "tools" / "建立捷徑_打包版.bat", APP / "建立桌面捷徑.bat")

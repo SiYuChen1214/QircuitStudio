@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QHeaderView
+from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation, RemoveOperations
 from qcs.app.step_inspector import READY, inspector_of
+from qcs.app.style.contrast import contrast_ratio
+from qcs.app.style.oklch import hex_to_oklch, rgb_to_hex
+from qcs.app.style.themes import BUILTIN_THEMES
+from qcs.app.style.tokens import build_tokens, solid_color
 from qcs.core.model import NoiseProfile
-from qcs.gui.panels.step_inspector import NA, basis_label, format_angle, phase_rows
+from qcs.core.viz import phase_base, phase_color
+from qcs.gui.panels.step_inspector import (
+    NA,
+    basis_label,
+    format_angle,
+    phase_rows,
+    phase_text_color,
+)
 from tests.preset import apply_bell_noise_preset
 
 pytestmark = pytest.mark.gui
@@ -101,27 +114,39 @@ def test_stepping_updates_every_view_in_sync(gui, qtbot) -> None:
     assert any("純度" in n for n in names)
 
 
-def test_first_step_slides_the_bloch_sphere_from_center_into_two_columns(gui, qtbot) -> None:
+@pytest.mark.parametrize(("width", "axis"), [(320, 0), (150, 1)], ids=["side-by-side", "stacked"])
+def test_first_step_slides_the_bloch_sphere_from_center_into_place(gui, qtbot, width, axis) -> None:
+    """寬的時候左右排，又窄又高的時候上下排。兩種都從原本那顆球的位置滑過去，不直接跳。"""
     bell(gui)
     panel = panel_of(gui)
+    if axis == 1:  # 球的高度跟著結果區：結果區高的時候才會上下排
+        gui.window.resize(1280, 1100)
+        gui.window.docking.set_canvas_ratio(gui.window.docking.CANVAS_RATIOS["results"])
+    panel.figure.setFixedWidth(width)
     wait_ready(panel, qtbot)
     gui.ctx.settings.set("appearance.motion", "on")
     start = panel.figure.figure.axes[0].get_position(original=True).bounds
 
     gui.ctx.run_command("inspect.step_next")
+    panel._spring_timer.stop()  # 先停在起點，等新的圖變成面板裡的大小
     fig = panel.figure.figure
+    qtbot.waitUntil(lambda: fig.get_size_inches()[0] * fig.dpi < width + 1)
 
-    def centers():
-        positions = [ax.get_position(original=True) for ax in fig.axes]
-        return [(pos.x0 + pos.x1) / 2 for pos in positions]
+    def centers() -> list[float]:
+        boxes = [ax.get_position(original=True).bounds for ax in fig.axes]
+        return [box[axis] + box[axis + 2] / 2 for box in boxes]
 
-    center = start[0] + start[2] / 2
+    center = start[axis] + start[axis + 2] / 2
     assert centers() == pytest.approx([center, center])
+    targets = [box[axis] + box[axis + 2] / 2 for box in fig._qcs_split_targets]
+    # 「前」在左邊；上下排的時候在上面（圖的 y 往上增加）
+    assert targets[0] < center < targets[1] if axis == 0 else targets[0] > center > targets[1]
     panel._springs[0].step(0.08)
     panel._apply_springs()
-    left, right = centers()
-    assert 0.25 < left < center < right < 0.75
-    qtbot.waitUntil(lambda: centers() == pytest.approx([0.25, 0.75]), timeout=3000)
+    for now, target in zip(centers(), targets, strict=True):
+        assert min(center, target) < now < max(center, target)
+    panel._spring_timer.start()
+    qtbot.waitUntil(lambda: centers() == pytest.approx(targets), timeout=3000)
 
 
 def test_slider_and_selection_follow_each_other(gui, qtbot) -> None:
@@ -337,8 +362,8 @@ def test_phase_page_highlights_z_on_plus(gui, qtbot) -> None:
     assert table.item(2, 5).text() == "180.00°"
     assert table.selectionModel().selectedRows()[0].row() == 2
     assert not table.signalsBlocked()
-    assert table.horizontalHeader().sectionResizeMode(0) == QHeaderView.ResizeMode.ResizeToContents
-    assert table.horizontalHeader().stretchLastSection()
+    for column in range(6):  # 欄寬跟著內容，數字不會被截斷
+        assert table.columnWidth(column) >= table.sizeHintForColumn(column)
     panel.insp.set_step(1)
     assert table.item(2, 5).text() == NA  # 不能留下上一步的內容與高亮
     assert table.item(2, 5).background().style() == Qt.BrushStyle.NoBrush
@@ -423,6 +448,22 @@ def test_format_helpers() -> None:
     assert basis_label(5, 3) == "|101⟩"
     assert basis_label(1, 3) == "|100⟩"  # Qiskit 索引 1 是 q0 = 1；介面最左邊是 q0
     assert phase_rows(None, None) == []
+
+
+def test_phase_text_is_readable_and_keeps_its_hue_in_every_theme() -> None:
+    for name, spec in BUILTIN_THEMES.items():
+        tokens = build_tokens(
+            spec.mode, contrast=spec.contrast, surface=spec.surface, overrides=dict(spec.overrides)
+        )
+        background = solid_color(tokens, "glass.fill-strong")
+        needed = 7.0 if spec.contrast == "high" else 4.5
+        for degrees in range(-180, 181, 15):
+            text = phase_text_color(math.radians(degrees), tokens)
+            assert contrast_ratio(text, background) >= needed, (name, degrees, text)
+            _lightness, chroma, hue = hex_to_oklch(text)
+            wheel = rgb_to_hex(phase_color(math.radians(degrees), phase_base(tokens)))
+            apart = abs(hue - hex_to_oklch(wheel)[2]) % 360
+            assert chroma < 0.04 or min(apart, 360 - apart) < 25, (name, degrees, text)
 
 
 def test_inspector_state_shared_by_context(gui) -> None:

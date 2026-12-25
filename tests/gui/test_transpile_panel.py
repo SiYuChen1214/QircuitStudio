@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 
 import pytest
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation, AddQubit
@@ -66,7 +67,7 @@ def far_cx(gui) -> None:
 
 def table_numbers(panel) -> list[tuple[str, str, str]]:
     return [
-        tuple(panel.table.item(r, c).text() for c in range(3))
+        tuple(panel.table.item(r, c).text() for c in range(1, 4))
         for r in range(panel.table.rowCount())
     ]
 
@@ -100,7 +101,7 @@ def test_showing_the_panel_transpiles_the_current_circuit(gui, qtbot) -> None:
     )
     for lv, row in zip(expected.levels, rows[1:], strict=True):
         assert row == (str(lv.stats.depth), str(lv.stats.size), str(lv.stats.two_qubit))
-    assert [panel.table.item(r, 3).text() for r in range(1, 5)] == ["✓"] * 4
+    assert [panel.table.item(r, 4).text() for r in range(1, 5)] == ["✓"] * 4
     assert "q_0" in panel.text.toPlainText() and "Rz" in panel.text.toPlainText()  # 文字版電路圖
 
 
@@ -118,11 +119,11 @@ def test_a_line_device_adds_swaps_for_a_distant_cx(gui, qtbot) -> None:
     far_cx(gui)
     panel = panel_of(gui)
     settle(panel, qtbot)
-    free_two = int(panel.table.item(1, 2).text())
+    free_two = int(panel.table.item(1, 3).text())
     panel.topology_box.setCurrentIndex(panel.topology_box.findData("line"))
     settle(panel, qtbot)
-    assert int(panel.table.item(1, 2).text()) > free_two
-    assert panel.table.item(1, 3).text() == "✓"
+    assert int(panel.table.item(1, 3).text()) > free_two
+    assert panel.table.item(1, 4).text() == "✓"
 
 
 def test_selecting_a_row_shows_that_circuit_and_its_layout(gui, qtbot) -> None:
@@ -149,12 +150,12 @@ def test_editing_the_gate_list_switches_to_custom_and_unknown_gates_are_explaine
     panel.run()
     qtbot.waitUntil(lambda: not panel.running, timeout=30000)
     qtbot.waitUntil(lambda: "frobnicate" in panel.note.text(), timeout=5000)
-    assert panel._result is None and panel.table.item(1, 0).text() == ""
+    assert panel._result is None and panel.table.item(1, 1).text() == ""
     # 回到預設組：恢復
     panel.basis_box.setCurrentIndex(panel.basis_box.findData("ibm_cz"))
     settle(panel, qtbot)
     assert panel.gates_edit.text() == ", ".join(BASIS_PRESETS["ibm_cz"])
-    assert panel.table.item(1, 0).text() != ""
+    assert panel.table.item(1, 1).text() != ""
 
 
 def test_a_device_too_small_is_a_plain_note_not_an_error_dialog(gui, qtbot) -> None:
@@ -180,7 +181,7 @@ def test_fake_backend_fills_the_gates_and_coupling(gui, qtbot) -> None:
     assert panel.basis_box.currentData() == "custom" and "cx" in panel.gates_edit.text()
     settle(panel, qtbot)
     assert panel._result.device_qubits == 5 and panel._result.setup.label == "FakeManilaV2"
-    assert all(panel.table.item(r, 3).text() == "✓" for r in range(1, 5))
+    assert all(panel.table.item(r, 4).text() == "✓" for r in range(1, 5))
     assert "FakeManilaV2" in panel.topology_box.currentText()
 
 
@@ -196,6 +197,35 @@ def test_text_and_figure_views(gui, qtbot) -> None:
     import matplotlib.pyplot as plt
 
     assert plt.get_fignums() == []  # 圖由面板管，不留在 pyplot 裡
+
+
+def test_the_figure_is_sharp_on_a_scaled_display(gui, qtbot, monkeypatch) -> None:
+    """螢幕縮放 200%：畫的像素要變兩倍、顯示大小不變，不是把低解析度的圖放大。"""
+    bell(gui)
+    panel = panel_of(gui)
+    settle(panel, qtbot)
+    circuit, _stats = panel._current()
+    normal = panel._mpl_pixmap(circuit)
+    monkeypatch.setattr(panel, "devicePixelRatioF", lambda: 2.0)
+    sharp = panel._mpl_pixmap(circuit)
+    assert sharp.devicePixelRatio() == 2.0
+    assert abs(sharp.deviceIndependentSize().width() - normal.width()) <= 2
+    assert abs(sharp.width() - 2 * normal.width()) <= 4
+
+
+def test_the_figure_is_redrawn_on_a_screen_with_another_scale(gui, qtbot, monkeypatch) -> None:
+    """視窗搬到縮放不同的螢幕：沿用舊的圖會被縮放，線條和文字就糊了。"""
+    bell(gui)
+    panel = panel_of(gui)
+    settle(panel, qtbot)
+    panel.view_control.set_value("figure")
+    panel.view_control.changed.emit("figure")
+    drawn = []
+    show = panel.picture.setPixmap
+    monkeypatch.setattr(panel.picture, "setPixmap", lambda pix: (drawn.append(pix), show(pix)))
+    monkeypatch.setattr(panel, "devicePixelRatioF", lambda: 2.0)
+    QApplication.sendEvent(panel, QEvent(QEvent.Type.DevicePixelRatioChange))
+    assert [pix.devicePixelRatio() for pix in drawn] == [2.0]
 
 
 def test_a_huge_circuit_is_not_drawn_as_a_figure(gui, qtbot) -> None:
@@ -221,7 +251,7 @@ def test_mid_circuit_measurement_explains_why_there_is_no_equivalence_check(gui,
     gui.ctx.document.execute(AddOperation("x", (1,), condition=(0, 1)))
     panel = panel_of(gui)
     settle(panel, qtbot)
-    assert panel.table.item(1, 3).text() == "—" and panel.note.text() != ""
+    assert panel.table.item(1, 4).text() == "—" and panel.note.text() != ""
 
 
 def test_a_stale_result_is_discarded_and_recomputed(gui, qtbot) -> None:
@@ -300,8 +330,8 @@ def test_first_open_shows_a_pending_placeholder_instead_of_a_blank_table(gui, qt
     panel = panel_of(gui)
     assert panel._result is None  # 剛開：要等 SHOW_DELAY_MS 才開始轉譯
     # 這幾秒表格不能是一整塊空白
-    assert panel.table.item(0, 0).text() == "…"
+    assert panel.table.item(0, 1).text() == "…"
     assert panel.detail.text() == gui.ctx.tr("transpile.running")
     settle(panel, qtbot)
-    assert panel.table.item(0, 0).text() not in ("", "…")
+    assert panel.table.item(0, 1).text() not in ("", "…")
     assert panel.detail.text() != gui.ctx.tr("transpile.running")

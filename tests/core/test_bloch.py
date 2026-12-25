@@ -8,7 +8,7 @@ from qiskit.quantum_info import SparsePauliOp, Statevector
 
 from qcs.app.style.tokens import build_tokens
 from qcs.core.analysis import bloch_info, bloch_vectors
-from qcs.core.viz import bloch_figure
+from qcs.core.viz import bloch_figure, bloch_relayout, name_bloch_spheres
 
 
 def test_single_qubit_states_match_known_vectors() -> None:
@@ -299,8 +299,6 @@ def test_bloch_text_never_overlaps_and_stays_inside_the_figure(n, size, theme_id
 @pytest.mark.parametrize(("n", "size"), [(1, (4.2, 4.2)), (3, (9.0, 3.6)), (6, (13.0, 3.4))])
 def test_bloch_text_does_not_overlap_when_the_figure_is_resized(n, size) -> None:
     """面板縮放時圖的大小會一直改變；每次重新排版後都不能重疊（這是原本最明顯的問題）。"""
-    from qcs.core.viz import bloch_relayout
-
     tokens = build_tokens("dark")
     fig = bloch_figure([(0.0, 0.0, 1.0), (0.6, 0.3, 0.5)] * 3, tokens, size=size)
     fig = bloch_figure(
@@ -325,9 +323,75 @@ def test_bloch_text_does_not_overlap_when_the_figure_is_resized(n, size) -> None
         assert not clashes, clashes
 
 
-def test_bloch_footer_is_hidden_when_there_is_no_room_for_it() -> None:
-    from qcs.core.viz import bloch_relayout
+LONG_NAMES = ["作用前 · q[0]", "作用後 · q[0]"]  # 逐步檢視的球：比 q[0] 長很多
 
+
+def two_named_spheres(width: float, height: float, names: list[str] = LONG_NAMES):
+    fig = bloch_figure([(0.0, 0.0, 1.0), (0.6, 0.3, 0.5)], build_tokens("light"))
+    name_bloch_spheres(fig, names)
+    fig.set_size_inches(width, height)
+    bloch_relayout(fig)
+    return fig
+
+
+def sphere_side(fig) -> float:
+    """最小的那顆球所在格子的短邊（吋）。"""
+    w, h = fig.get_size_inches()
+    cells = [s.ax.get_position(original=True) for s in fig._qcs_bloch]
+    return min(min(c.width * w, c.height * h) for c in cells)
+
+
+@pytest.mark.parametrize("width", [1.4, 1.58, 1.75])
+def test_a_tall_narrow_figure_stacks_the_spheres(width) -> None:
+    """1280×720 的預設版面只給雙球 140～160 px 寬、310 px 高。並排的話球更小，名稱要折行、
+    |r| 收起來，下面卻空一大塊。"""
+    fig = two_named_spheres(width, 3.1)
+    first, second = (s.ax.get_position(original=True) for s in fig._qcs_bloch)
+    assert first.y0 >= second.y1 - 1e-9  # 「前」在上、「後」在下
+    assert sphere_side(fig) > width / 2  # 並排時球最多這麼大
+    assert [s.name.get_text() for s in fig._qcs_bloch] == LONG_NAMES
+    assert all(s.radius.get_visible() for s in fig._qcs_bloch)
+
+
+def test_spheres_stay_side_by_side_unless_stacking_makes_them_much_bigger() -> None:
+    for size in ((3.1, 3.1), (6.0, 3.4), (2.6, 2.8)):
+        fig = two_named_spheres(*size)
+        first, second = (s.ax.get_position(original=True) for s in fig._qcs_bloch)
+        assert first.y0 == second.y0 and first.x1 <= second.x0 + 1e-9, size
+
+
+def test_six_spheres_use_the_height_of_a_tall_figure() -> None:
+    fig = bloch_figure([(0.0, 0.0, 1.0)] * 6, build_tokens("light"))
+    fig.set_size_inches(6.0, 5.6)
+    bloch_relayout(fig)
+    assert sphere_side(fig) > 1.6  # 一橫排只有 1.0
+    cells = [s.ax.get_position(original=True) for s in fig._qcs_bloch]
+    reading_order = sorted(range(6), key=lambda k: (-cells[k].y0, cells[k].x0))
+    assert reading_order == list(range(6))  # 由左到右、由上到下
+
+
+@pytest.mark.parametrize("size", [(1.4, 3.1), (1.4, 1.5), (1.6, 1.2), (1.0, 1.0), (2.2, 1.4)])
+@pytest.mark.parametrize("names", [LONG_NAMES, ["Before · my_long_register_name"] * 2])
+def test_long_names_never_run_into_the_next_sphere(size, names) -> None:
+    fig = two_named_spheres(*size, names)
+    boxes = _text_boxes(fig)
+    width, height = fig.get_size_inches() * fig.dpi
+    for label, box in boxes:
+        assert box.x0 >= -1 and box.x1 <= width + 1 and box.y0 >= -1 and box.y1 <= height + 1, label
+    clashes = [
+        (a[0], b[0]) for i, a in enumerate(boxes) for b in boxes[i + 1 :] if _overlaps(a[1], b[1])
+    ]
+    assert not clashes, clashes
+
+
+def test_a_shortened_name_comes_back_when_there_is_room_again() -> None:
+    fig = two_named_spheres(1.0, 1.0)
+    fig.set_size_inches(6.0, 3.4)
+    bloch_relayout(fig)
+    assert [s.name.get_text() for s in fig._qcs_bloch] == LONG_NAMES
+
+
+def test_bloch_footer_is_hidden_when_there_is_no_room_for_it() -> None:
     fig = bloch_figure([(0.0, 0.0, 1.0)], build_tokens("dark"), size=(6.0, 3.4))
     sphere = fig._qcs_bloch[0]
     assert sphere.theta.get_visible() and sphere.phi.get_visible()

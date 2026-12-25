@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
+from matplotlib.artist import Artist
+from matplotlib.backend_bases import MouseEvent
+from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
+from matplotlib.font_manager import FontProperties, fontManager, get_font
 from mpl_toolkits.mplot3d import proj3d
 from mpl_toolkits.mplot3d.axes3d import _Quaternion
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QGuiApplication, QResizeEvent
+from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtGui import QCursor, QGuiApplication, QImage, QPainter, QResizeEvent
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
+from qcs.app.spring import Spring1D
 from qcs.core.viz import (
     BLOCH_DEFAULT_VIEW,
     bloch_roll,
@@ -22,7 +29,8 @@ from qcs.core.viz import (
     set_bloch_zoom,
 )
 from qcs.gui.metrics import space
-from qcs.gui.motion import _transition_active, workspace_layout_pending
+from qcs.gui.motion import Ticker, _transition_active, gliding, workspace_layout_pending
+from qcs.gui.widgets.rounded_tip import hide_tip, show_tip
 
 MIN_DEG_PER_PX, MAX_DEG_PER_PX = 0.15, 1.5  # 球很小或很大時，每像素轉的角度不要太極端
 
@@ -77,35 +85,185 @@ def sphere_on_screen(ax) -> tuple[tuple[float, float], float]:
     )
 
 
+class _Renderer(RendererAgg):
+    """記住每種字型的上下高度。
+
+    Matplotlib 每排一段文字，都要重新找一次字型檔、讀兩張字型表來算高度，一張直方圖排兩百多次，
+    佔整張圖重畫時間的三成。高度只跟字型、字級、解析度有關，同一個繪圖器裡算一次就好。
+    """
+
+    def __init__(self, width: float, height: float, dpi: float) -> None:
+        super().__init__(width, height, dpi)
+        self._heights: dict[FontProperties, tuple[float | None, float | None, float | None]] = {}
+
+    def _get_font_height_metrics(self, prop: FontProperties):
+        """Text._get_layout 會來問的（最小上高, 最小下深, 行距），單位是像素。算法和它自己的完全相同。"""
+        found = self._heights.get(prop)
+        if found is None:
+            found = self._heights[prop.copy()] = self._read_heights(
+                prop
+            )  # prop 之後可能被改，存副本
+        return found
+
+    def _read_heights(self, prop: FontProperties):
+        font = get_font(fontManager._find_fonts_by_props(prop))
+        for name, gap, up, down in (
+            ("OS/2", "sTypoLineGap", "sTypoAscender", "sTypoDescender"),
+            ("hhea", "lineGap", "ascent", "descent"),
+        ):
+            table = font.get_sfnt_table(name)
+            if table is not None:
+                units = font.get_sfnt_table("head")["unitsPerEm"]
+                scale = 1 / units * prop.get_size_in_points() * self.dpi / 72
+                return table[up] * scale, -table[down] * scale, table[gap] * scale
+        return None, None, None  # 沒有這些表的字型：交回給 Matplotlib 自己量
+
+
 class _PanelCanvas(FigureCanvasQTAgg):
-    """版面切換時只畫最後一次尺寸。收起來的圖表等真的需要畫面才更新。"""
+    """版面切換時只畫最後一次尺寸。收起來的圖表等真的需要畫面才更新。
+
+    面板滑動時（畫布最大化、換版面比例）先沿用原本的圖，停下來才照新的大小重畫一次，再交叉淡入。
+    整張重畫約 50 毫秒，每一格都畫的話，畫面一秒只剩十幾格。"""
+
+    FADE_RESPONSE = 0.16
 
     _deferred = False
     _resize_from: QSize | None = None
+    _still: QImage | None = None  # 滑動時沿用的圖；重畫之後淡出
+    _backdrop = None  # 動畫中不會動的部分（draw_moving）；圖一有別的變化就作廢
+    _moving: Callable[[], Sequence[Artist]] | None = None  # 下一次整張重畫要留下底圖時，哪些會動
+
+    def __init__(self, figure: Figure) -> None:
+        super().__init__(figure)
+        self._still_opacity = Spring1D(1.0, response=self.FADE_RESPONSE, eps=0.01)
+        self._ticker = Ticker(self, self._tick)
+
+    def get_renderer(self) -> _Renderer:
+        width, height = self.get_width_height(physical=True)
+        key = width, height, self.figure.dpi
+        if self._lastKey != key:
+            self.renderer = _Renderer(*key)
+            self._lastKey = key
+        return self.renderer
+
+    def wheelEvent(self, event) -> None:
+        """滑鼠停在圖表上時，滾輪照樣捲動外面的面板。
+
+        Matplotlib 一律把滾輪留在圖表裡，捲軸又是隱藏的，面板就捲不動了。
+        真的用到滾輪的圖（3D 球的縮放）要自己接受 `guiEvent`。"""
+        event.ignore()
+        super().wheelEvent(event)
 
     def resizeEvent(self, event) -> None:
         # 要切回同一個工作區時，QtAds 會先套預設大小，再套使用者的欄寬。
         # Matplotlib 收到任何一次 resize 都會把整張圖標成過期。已有畫面時，
         # 先保留原本的繪圖緩衝，等到真正要顯示才通知它最後的尺寸。
-        if self._resize_from is not None or (
-            hasattr(self, "renderer") and _transition_active(self.window())
+        sliding = hasattr(self, "renderer") and gliding(self)
+        if (
+            self._resize_from is not None
+            or sliding
+            or (hasattr(self, "renderer") and _transition_active(self.window()))
         ):
             if self._resize_from is None:
                 # 隱藏分頁重新出現時 oldSize 可能是無效尺寸，以圖表的實際大小為準。
                 w, h = self.figure.bbox.size / self.device_pixel_ratio
                 self._resize_from = QSize(round(w), round(h))
+                self._still = None  # 前一次還在淡出就又開始滑：從現在的圖接著走
+            if sliding and self._still is None:
+                self._keep_picture()
             self.update()
             return
         super().resizeEvent(event)
 
+    def _keep_picture(self) -> None:
+        self._still = self._picture().copy()
+        self._still_opacity.jump(1.0)
+        self._still_opacity.retarget(0.0)
+        self._ticker.start()
+
+    def _picture(self) -> QImage:
+        """繪圖緩衝現在的內容。和緩衝共用記憶體，要留著用就得另外複製。"""
+        buffer = self.buffer_rgba()
+        height, width = buffer.shape[:2]
+        image = QImage(buffer, width, height, QImage.Format.Format_RGBA8888)
+        image.setDevicePixelRatio(self.device_pixel_ratio)
+        return image
+
+    def _sliding(self) -> bool:
+        """尺寸還沒通知 Matplotlib，而且面板還在滑。"""
+        return self._resize_from is not None and gliding(self)
+
+    def _tick(self, dt: float) -> bool:
+        """面板滑動時等它停；停下來重畫之後，讓原本的圖淡出。"""
+        if self._still is None or self.visibleRegion().isEmpty():
+            self._still = None  # 藏起來或被擠出畫面，不會有繪圖事件：下次顯示時直接畫新的
+            return False
+        if self._resize_from is None:
+            self._still_opacity.step(dt)
+            if self._still_opacity.settled:
+                self._still = None
+        elif gliding(self):
+            return True
+        self.update()  # 停了（分割器不一定還會再改一次大小），或淡出的下一格
+        return self._still is not None
+
     def draw_idle(self) -> None:
         # QtAds 重排時會連續改尺寸，甚至在面板隱藏前先改一次。此時排入
         # Matplotlib 的零延遲計時器，會在過場中途把看不到的圖也畫完。
-        self._deferred = not self.isVisible() or _transition_active(self.window())
+        self._backdrop = self._moving = None
+        self._deferred = (
+            not self.isVisible() or _transition_active(self.window()) or self._sliding()
+        )
         if self._deferred:
             self.update()
         else:
             super().draw_idle()
+
+    def draw(self) -> None:
+        self._backdrop, moving, self._moving = None, self._moving, None
+        if self.width() <= 0 or self.height() <= 0:
+            return  # 面板壓到最扁：沒有東西可畫，3D 座標軸還會出錯；有了大小會再整張重畫
+        if moving is None:
+            super().draw()
+            return
+        for artist in moving():
+            artist.set_animated(True)  # 整張重畫時跳過它們，留下不會動的底圖
+        try:
+            super().draw()
+        finally:
+            for artist in moving():
+                artist.set_animated(False)
+        self._backdrop = self.copy_from_bbox(self.figure.bbox)
+        self._draw_over(moving())
+
+    def draw_moving(self, moving: Callable[[], Sequence[Artist]]) -> None:
+        """動畫的一格：只重畫 moving() 給的東西（依繪製順序），其餘沿用第一格留下的底圖。
+
+        兩顆布洛赫球整張重畫要 40 毫秒，動畫只剩每秒 20 格左右；會動的只有箭頭。
+        這段期間圖上有別的變化時照常呼叫 draw_idle，下一次整張重畫就會留下新的底圖。"""
+        if getattr(self, "_draw_pending", False):
+            self._moving = moving  # 已經排定整張重畫：順便留下底圖
+        elif (
+            not self.isVisible()
+            or self._resize_from is not None
+            or _transition_active(self.window())
+        ):
+            self.draw_idle()
+        elif self._backdrop is None:
+            self._moving = moving
+            self.draw()
+        else:
+            self.restore_region(self._backdrop)
+            self._draw_over(moving())
+            self.update()
+
+    def _draw_over(self, artists: Sequence[Artist]) -> None:
+        renderer = self.get_renderer()
+        for artist in artists:
+            project = getattr(artist, "do_3d_projection", None)
+            if project is not None:
+                project()  # 平常由 3D 座標軸在整張重畫時統一呼叫
+            artist.draw(renderer)
 
     def paintEvent(self, event) -> None:
         # Qt 仍可能把中間尺寸的繪圖事件送到蓋板下。等取最後的快照再畫，
@@ -114,15 +272,39 @@ class _PanelCanvas(FigureCanvasQTAgg):
             self.window()
         ):
             return
+        if self._still is not None and self._sliding():
+            self._paint_still(QPainter(self))
+            return
         if self._resize_from is not None:
             old, self._resize_from = self._resize_from, None
             if old != self.size() or self.figure.stale:
                 super().resizeEvent(QResizeEvent(self.size(), old))
+            else:
+                self._still = None  # 滑回原本的大小：圖沒有變，不用淡
         if self._deferred:
             self._deferred = False
             # QTAgg 在繪製前會處理待畫的要求，過場取快照時也會經過這裡。
             super().draw_idle()
-        super().paintEvent(event)
+        if self._still is None:
+            super().paintEvent(event)
+            return
+        self._draw_idle()
+        painter = QPainter(self)
+        opacity = max(0.0, min(1.0, self._still_opacity.value))
+        painter.setOpacity(1.0 - opacity)
+        painter.drawImage(0, 0, self._picture())
+        painter.setOpacity(opacity)
+        self._paint_still(painter)
+
+    def _paint_still(self, painter: QPainter) -> None:
+        """原本的圖放在正中間：面板變大時維持原樣，變小時整張縮小，不拉長也不切掉。"""
+        size = self._still.deviceIndependentSize()
+        fit = min(self.width() / size.width(), self.height() / size.height(), 1.0)
+        width, height = size.width() * fit, size.height() * fit
+        left, top = round((self.width() - width) / 2), round((self.height() - height) / 2)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(QRectF(left, top, width, height), self._still)
+        painter.end()
 
 
 class FigureView(QWidget):
@@ -168,6 +350,23 @@ class FigureView(QWidget):
 
             self.canvas.mpl_connect("resize_event", on_resize)
         self.canvas.draw_idle()
+
+    def set_tips(
+        self, tip_for: Callable[[MouseEvent], tuple[str, str] | None], tokens: Mapping[str, Any]
+    ) -> None:
+        """滑鼠指著圖上的東西時顯示 tip_for(event) 給的（標題, 內文），給 None 就收起來。
+
+        換了圖要再設一次。"""
+
+        def follow(event) -> None:
+            tip = tip_for(event)
+            if tip is None:
+                hide_tip()
+            else:
+                show_tip(tip[1], QCursor.pos(), tokens, title=tip[0])
+
+        self.canvas.mpl_connect("motion_notify_event", follow)
+        self.canvas.mpl_connect("figure_leave_event", lambda _event: hide_tip())
 
     # ── 3D 球的視角：多顆球同步、重設 ──────────────────────
     DEFAULT_VIEW = BLOCH_DEFAULT_VIEW  # （仰角, 方位角）
@@ -219,6 +418,8 @@ class FigureView(QWidget):
         if self.figure is None or not any(hasattr(a, "view_init") for a in self.figure.axes):
             return
         self.set_zoom(self._zoom * self.ZOOM_STEP ** float(event.step))
+        if event.guiEvent is not None:
+            event.guiEvent.accept()  # 拿去縮放了，外面的面板不要跟著捲
 
     def _rotate_press(self, event) -> None:
         self._drag = None

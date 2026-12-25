@@ -300,7 +300,9 @@ class _FakeInstance:
         pass
 
 
-def run_startup(qapp, qtbot, paths, monkeypatch, answer: str, *, safe_mode: bool = False):
+def run_startup(
+    qapp, qtbot, paths, monkeypatch, answer: str, *, safe_mode: bool = False, screen=None
+):
     from qcs.gui import app as app_module
     from qcs.gui.early import EarlyStart
     from qcs.gui.main_window import MainWindow
@@ -316,7 +318,7 @@ def run_startup(qapp, qtbot, paths, monkeypatch, answer: str, *, safe_mode: bool
     monkeypatch.setattr(MainWindow, "_update_finder", staticmethod(lambda: ([], False)))
     # exec() 馬上回傳：run() 會跑完整個啟動流程，而不會卡在事件迴圈
     monkeypatch.setattr(QApplication, "exec", staticmethod(lambda: 0))
-    early = EarlyStart(paths, qapp, _FakeInstance(), None, safe_mode)
+    early = EarlyStart(paths, qapp, _FakeInstance(), None, safe_mode, splash_screen=screen)
     assert app_module.run(early=early) == 0
     window = early.shown[0]
     qtbot.addWidget(window)

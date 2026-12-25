@@ -7,11 +7,13 @@
 from __future__ import annotations
 
 import math
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from qcs.core.expr import ExprError, validate_variable_name
+from qcs.core.expr import ExprError, evaluate, validate_variable_name
 from qcs.core.gates import GATES
 from qcs.core.messages import lmsg
 from qcs.core.model.circuit import MAX_QUBITS, CircuitModel
@@ -21,6 +23,7 @@ if TYPE_CHECKING:
 
 MAX_DENOMINATOR = 64  # 角度寫成 π 的分數時，分母最大到多少
 IMPORTED_VARIABLE_DEFAULT = 0.0  # QASM 的 input 參數沒有數值，匯入時先設這個值
+MAX_COMPARED_QUBITS = 6  # 檔案自己定義的閘最多比對到幾個位元（64×64 的矩陣，幾毫秒）
 
 
 class ImportFailure(ValueError):
@@ -65,7 +68,8 @@ def _convert(
     name: str, params: list[str], table: dict[str, str], n_qubits: int
 ) -> tuple[str, list[str]] | None:
     """舊式與別名的閘改寫成本程式有的閘；不認得就回傳 None。params 是算式文字。"""
-    if name in ("mcx", "mcx_gray") and n_qubits >= 3:
+    # 本程式匯出大小不同的多控制 X 時，名稱帶位元數（見 io/qasm.py），例如 mcx_5
+    if name in ("mcx", "mcx_gray", f"mcx_{n_qubits}") and n_qubits >= 3:
         return ("c3x" if n_qubits == 4 else "mcx"), params
     if name in table:
         return table[name], params
@@ -80,16 +84,43 @@ def _convert(
     return None
 
 
-def _param_text(param: object, found: dict[str, None]) -> str:
-    """Qiskit 的參數值 → 算式文字。含未綁定的 Parameter 時，名稱記到 found（保持出現順序）。"""
+def _param_text(param: object, found: dict[str, None], names: Mapping[str, str]) -> str:
+    """Qiskit 的參數值 → 算式文字。含未綁定的 Parameter 時，名稱記到 found（保持出現順序）。
+
+    names：檔案裡的參數名稱 → 要換成的名稱（見 io/qasm.py 的 renamed_parameters）。"""
     from qiskit.circuit import ParameterExpression
 
     if isinstance(param, ParameterExpression) and param.parameters:
         for p in param.parameters:
-            validate_variable_name(p.name)  # 不合法的名稱丟 ExprError
-            found.setdefault(p.name, None)
-        return str(param)
+            name = names.get(p.name, p.name)
+            validate_variable_name(name)  # 不合法的名稱丟 ExprError
+            found.setdefault(name, None)
+        return re.sub(r"(?<![\w.])[^\W\d]\w*", lambda m: names.get(m[0], m[0]), str(param))
     return angle_to_expression(float(param))
+
+
+def _redefined(
+    operation: object, gate: str, exprs: list[str], n_qubits: int, names: Mapping[str, str]
+) -> bool:
+    """這個閘是檔案自己定義的，而且內容和同名的內建閘不同。
+
+    QASM 可以用 gate 定義任何名稱。只看名稱就換成內建的閘，物理會默默變掉，所以要比對矩陣
+    （只差一個整體相位沒關係）。具名參數代入幾個不特別的數字來比。"""
+    from qiskit.quantum_info import Operator
+
+    if (operation.base_class.__module__ or "").startswith("qiskit.circuit.library"):
+        return False  # 標準閘，不是檔案定義的
+    definition = operation.definition
+    if definition is None or n_qubits > MAX_COMPARED_QUBITS:
+        return False
+    values = {p: 0.37 + 0.61 * k for k, p in enumerate(definition.parameters)}
+    try:
+        written = Operator(definition.assign_parameters(values))
+    except Exception:  # 定義裡有 opaque 之類沒有內容的閘：無法確認是同一個
+        return True
+    env = {names.get(p.name, p.name): value for p, value in values.items()}
+    builtin = GATES.get(gate).instruction([evaluate(t, env) for t in exprs], num_qubits=n_qubits)
+    return not written.equiv(Operator(builtin))
 
 
 def _condition_of(op: object, qc: QuantumCircuit) -> tuple[int, int]:
@@ -111,7 +142,7 @@ def _condition_of(op: object, qc: QuantumCircuit) -> tuple[int, int]:
     return bit, int(value)
 
 
-def from_qiskit(qc: QuantumCircuit) -> ImportResult:
+def from_qiskit(qc: QuantumCircuit, names: Mapping[str, str] | None = None) -> ImportResult:
     from qiskit.circuit import ControlFlowOp, IfElseOp
 
     if qc.num_qubits < 1:
@@ -125,6 +156,7 @@ def from_qiskit(qc: QuantumCircuit) -> ImportResult:
     warnings: list[str] = []
     unsupported: dict[str, int] = {}
     new_names: dict[str, None] = {}
+    redefined: dict[tuple, bool] = {}  # （名稱, 參數, 位元數）→ 比對結果；同一種閘只比一次
 
     def reject(name: str) -> None:
         unsupported[name] = unsupported.get(name, 0) + 1
@@ -134,7 +166,7 @@ def from_qiskit(qc: QuantumCircuit) -> ImportResult:
     ) -> None:
         name = operation.name
         try:
-            exprs = [_param_text(p, new_names) for p in operation.params]
+            exprs = [_param_text(p, new_names, names or {}) for p in operation.params]
         except ExprError as exc:
             raise ImportFailure(lmsg("core.convert.from_qiskit.05", exc=exc)) from exc
         except (TypeError, ValueError):
@@ -149,6 +181,11 @@ def from_qiskit(qc: QuantumCircuit) -> ImportResult:
         if spec is None or len(exprs) != spec.num_params or not spec.is_valid_arity(len(qubits)):
             reject(name)
             return
+        key = (name, tuple(exprs), len(qubits))
+        if key not in redefined:
+            redefined[key] = _redefined(operation, gate, exprs, len(qubits), names or {})
+        if redefined[key]:
+            raise ImportFailure(lmsg("core.convert.from_qiskit.12", name=name))
         model.variables.update({n: IMPORTED_VARIABLE_DEFAULT for n in new_names})
         model.operations.append(
             model.new_operation(gate, qubits, tuple(exprs), condition=condition)
@@ -173,11 +210,16 @@ def from_qiskit(qc: QuantumCircuit) -> ImportResult:
                 raise ImportFailure(lmsg("core.convert.from_qiskit.06"))
             inner = body.data[0]
             inner_qubits = tuple(qubits[body.find_bit(q).index] for q in inner.qubits)
-            if inner.operation.name in ("barrier", "measure", "reset") or isinstance(
+            if inner.operation.name in ("barrier", "measure") or isinstance(
                 inner.operation, ControlFlowOp
             ):
                 raise ImportFailure(lmsg("core.convert.from_qiskit.07"))
-            add_gate(inner.operation, inner_qubits, condition)
+            if inner.operation.name == "reset":
+                model.operations.append(
+                    model.new_operation("reset", inner_qubits, condition=condition)
+                )
+            else:
+                add_gate(inner.operation, inner_qubits, condition)
         else:
             add_gate(op, qubits, None)
 

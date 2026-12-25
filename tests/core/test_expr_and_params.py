@@ -12,7 +12,13 @@ from hypothesis import strategies as st
 from qiskit.quantum_info import Operator
 
 from qcs.core.convert import to_qiskit
-from qcs.core.expr import ExprError, evaluate, free_names, validate_variable_name
+from qcs.core.expr import (
+    ExprError,
+    evaluate,
+    evaluate_complex,
+    free_names,
+    validate_variable_name,
+)
 from qcs.core.gates import GATES
 from qcs.core.io.codegen import generate_qiskit_code
 from qcs.core.model import CircuitModel
@@ -216,6 +222,69 @@ def test_bad_latex_is_rejected_with_friendly_errors(text) -> None:
         evaluate(text)
 
 
+@pytest.mark.parametrize(
+    ("latex", "plain"),
+    [
+        (r"\frac{\pi}{4}", "((pi)/(4))"),
+        (r"\dfrac {1} {2}\pi", "((1)/(2))*pi"),
+        (r"\sqrt{\tfrac{1}{2}} x", "sqrt(((1)/(2)))*x"),
+        (r"\left( 1 \cdot 2 \right) \times 3 \div 4", "( 1 * 2 ) * 3 / 4"),
+        (r"\theta^{2} + {x}^2", "theta**(2) + (x)**2"),
+        (r"i\pi", "i*pi"),
+        (r"\mathrm{i}\pi\,\lambda", "i*pi*lam"),
+        (r"\pi\mathrm{}\pi", "pipi"),
+        (r"\mathrm{a\mathrm{}}\pi", "a*pi"),
+        (r"1e-3\pi", "1e-3*pi"),
+        (r" {2π × 3} ÷ 4^2 ", "(2*pi * 3) / 4**2"),
+        (r"2\theta_1\pi", "2*theta_1*pi"),
+    ],
+)
+def test_latex_is_rewritten_exactly_like_this(latex, plain) -> None:
+    from qcs.core.expr import to_plain
+    from qcs.core.traced_text import TracedText
+
+    assert to_plain(TracedText(latex)).text == plain
+
+
+def test_rewritten_latex_knows_where_every_symbol_came_from() -> None:
+    from qcs.core.expr import to_plain
+    from qcs.core.traced_text import TracedText
+
+    typed = r" \frac{ab}{\sqrt{2}}\pi^3"
+    text = to_plain(TracedText(typed))
+    assert text.text == "((ab)/(sqrt(2)))*pi**3"
+    came_from = "".join(typed[text.source(i)] for i in range(len(text.text)))
+    assert came_from == r"\\ab}}}\\\\\2}}}\\\^^3"
+
+
+def test_added_multiplication_sign_does_not_move_the_number_before_it() -> None:
+    from qcs.core.expr import to_plain
+    from qcs.core.traced_text import TracedText
+
+    typed = "12.5 ab + (10)c"
+    text = to_plain(TracedText(typed))
+    assert text.text == "12.5*ab + (10)*c"
+    came_from = "".join(typed[text.source(i)] for i in range(len(text.text)))
+    assert came_from == "12.5 ab + (10)cc"
+
+
+def test_plain_text_with_positions_is_the_same_as_without() -> None:
+    """兩條路各有一份步驟：參數算式很常算，不追蹤位置。"""
+    from qcs.core.expr import to_plain, to_python
+    from qcs.core.traced_text import TracedText
+
+    for text in (
+        " 2*pi ",
+        "2*π×3÷4^2",
+        "2π/3 + 1e-3x",
+        "theta1a*2(theta1+.5 pi)",
+        r"\frac{1}{2}\pi",
+        r" \sqrt{2}(1+2)\theta × 3^{2} ",
+        r"2\theta_1 + (1+1)theta1a",
+    ):
+        assert to_plain(TracedText(text)).text == to_python(text)
+
+
 def test_pretty_display_is_compact() -> None:
     from qcs.core.expr import pretty
 
@@ -225,6 +294,135 @@ def test_pretty_display_is_compact() -> None:
     assert pretty("theta*2") == "theta*2"
     assert pretty(r"\theta^{2}") == "theta^2"
     assert pretty("sqrt(2)") == "sqrt(2)"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("2π/3", 2 * math.pi / 3),
+        ("-3pi/4", -3 * math.pi / 4),
+        ("0.5π", math.pi / 2),
+        ("1e-3π", 1e-3 * math.pi),
+        ("2theta", 1.0),
+        ("2(theta+1)", 3.0),
+        ("(1+1)π", 2 * math.pi),
+        ("2sqrt(4)", 4.0),
+    ],
+)
+def test_the_multiplication_sign_can_be_omitted_without_latex(text, expected) -> None:
+    """閘上面顯示的就是「2π/3」；照著打進輸入框也要讀得懂。"""
+    assert evaluate(text, {"theta": 0.5}) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("text", ["2*pi/3", "-3*pi/4", "2*theta1", "theta1*phi", "2*(theta1+pi)"])
+def test_the_text_shown_on_a_gate_can_be_typed_back(text) -> None:
+    from qcs.core.expr import pretty
+
+    values = {"theta1": 0.7, "phi": 0.3}
+    assert evaluate(pretty(text), values) == pytest.approx(evaluate(text, values))
+
+
+@pytest.mark.parametrize("text", ["theta1a*2", r"\frac{theta1a}{0.5}"])
+def test_a_digit_inside_a_name_does_not_split_the_name(text) -> None:
+    assert evaluate(text, {"theta1a": 3.0}) == pytest.approx(6.0)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("1_000", 1000.0),
+        ("1_0.5*2", 21.0),
+        ("1e1_0", 1e10),
+        ("0x1f", 31.0),
+        ("0b11", 3.0),
+        ("0o17", 15.0),
+        ("0x_1f", 31.0),
+        (r"\frac{1_000}{2}", 500.0),
+        (r"1_0 \pi", 10 * math.pi),
+        ("1_0.2_5π", 10.25 * math.pi),
+    ],
+)
+def test_other_ways_to_write_a_number_are_not_split(text, expected) -> None:
+    """這些寫法本來就能用。省略乘號的規則不能把 1_000 讀成「1 乘上參數 _000」。"""
+    assert evaluate(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("typed", "saved"),
+    [
+        ("2pi/3", "2*pi/3"),
+        ("0.5π", "0.5*pi"),
+        ("2(theta+pi)", "2*(theta+pi)"),
+        (r"\frac{3.\pi}{2}", "((3.*pi)/(2))"),
+        (r"\frac{2π}{3}", "((2*pi)/(3))"),
+        (r"\frac{theta1a}{2}", "((theta1a)/(2))"),
+        # 這些它讀得懂
+        ("2*π/3", "2*π/3"),
+        (r"\frac{2\pi}{3}", r"\frac{2\pi}{3}"),
+        (r"\theta_1 \phi", r"\theta_1 \phi"),
+        (r"\sqrt{2}/2", r"\sqrt{2}/2"),
+    ],
+)
+def test_only_what_v1_0_3_cannot_read_is_rewritten_for_files(typed, saved) -> None:
+    """v1.0.3 讀到看不懂的角度，就拒絕開啟整個專案。它讀得懂的，照使用者打的存。"""
+    from qcs.core.expr import for_old_versions
+
+    assert for_old_versions(typed) == saved
+
+
+def test_matrix_elements_also_accept_digits_grouped_with_underscores() -> None:
+    assert evaluate_complex("1_000i + 1_0") == 10 + 1000j
+
+
+@pytest.mark.parametrize(
+    ("text", "plain"),
+    [
+        (r"\theta_1 \phi", "theta_1*phi"),
+        (r"\theta_1 \frac{1}{2}", "theta_1*((1)/(2))"),
+        (r"\theta_1\sqrt{2}", "theta_1*sqrt(2)"),
+        (r"2\theta_1\left(\phi+1\right)", "2*theta_1*(phi+1)"),
+        (r"\frac{theta_1 phi}{2}", "((theta_1*phi)/(2))"),
+        (r"\theta_1phi", "theta_1*phi"),
+        (r"\theta_1\,phi", "theta_1*phi"),
+        (r"\theta_1\mathrm{phi}", "theta_1*phi"),
+    ],
+)
+def test_latex_multiplies_a_name_that_ends_in_a_digit(text, plain) -> None:
+    """這些寫法本來就能用。不拆開 theta1a 的規則，不能連這些也擋下來。"""
+    from qcs.core.expr import to_plain, to_python
+    from qcs.core.traced_text import TracedText
+
+    assert to_python(text) == plain
+    assert to_plain(TracedText(text)).text == plain
+    assert free_names(text) <= {"theta_1", "phi"}
+
+
+@pytest.mark.parametrize(
+    ("text", "plain"),
+    [
+        (r"\phi_\lambda", "phi_lam"),
+        (r"\theta_\mathrm{max}", "theta_max"),
+        (r"\frac{theta1a}{2}", "((theta1a)/(2))"),
+        (r"\theta_1 x2y", "theta_1*x2y"),
+        (r"1\mathrm{e}-3", "1e-3"),
+        (r"2\mathrm{e}^{x}", "2*e**(x)"),
+    ],
+)
+def test_latex_only_multiplies_where_one_symbol_ends(text, plain) -> None:
+    from qcs.core.expr import to_plain, to_python
+    from qcs.core.traced_text import TracedText
+
+    assert to_python(text) == plain
+    assert to_plain(TracedText(text)).text == plain
+
+
+def test_a_function_we_do_not_have_is_not_mistaken_for_a_parameter() -> None:
+    with pytest.raises(ExprError, match="不支援的寫法"):
+        evaluate("log2(8)")
+
+
+def test_names_that_look_like_part_of_a_number_can_still_be_multiplied() -> None:
+    assert evaluate("2x1 + 2b1 + 0beta", {"x1": 3.0, "b1": 5.0, "beta": 7.0}) == 16.0
 
 
 def test_latex_param_generates_plain_python_in_code_and_matches_circuit() -> None:

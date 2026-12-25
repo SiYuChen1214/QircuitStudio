@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -15,6 +16,7 @@ from qcs.core.sim.scan import (
     ScanAxis,
     ScanError,
     ScanRequest,
+    fixed_noise,
     noise_at,
     noise_axis_names,
     readout_matrix,
@@ -172,6 +174,33 @@ def test_axis_names_and_noise_at() -> None:
             noise_at(noise, bad, 0.1)
     with pytest.raises(ValueError, match="必須介於 0 到 1"):
         noise_at(noise, "p2", 1.5)
+
+
+def test_fixed_noise_ignores_the_scanned_strength_and_unused_settings() -> None:
+    rule = NoiseRule.make("thermal_relaxation", t1=5e-5, t2=6e-5, gate_time=1e-7)
+    noise = NoiseProfile(True, 0.01, 0.05, 0.03, rules=(rule,))
+    p2 = ScanAxis("noise", "p2", 0.0, 0.2, 5)
+    assert fixed_noise(noise, p2) == fixed_noise(replace(noise, p2=0.2), p2)
+    assert fixed_noise(noise, p2) != fixed_noise(replace(noise, p1=0.2), p2)
+    assert fixed_noise(noise, p2) != fixed_noise(replace(noise, enabled=False), p2)
+    # 掃規則的參數：只忽略那一個參數（T1＝0 不是合法的規則，不能靠「換成 0」來比）
+    t1 = ScanAxis("noise", "rule:0:t1", 3e-5, 9e-5, 5)
+    longer = replace(
+        noise, rules=(NoiseRule.make("thermal_relaxation", t1=9e-5, t2=6e-5, gate_time=1e-7),)
+    )
+    slower = replace(
+        noise, rules=(NoiseRule.make("thermal_relaxation", t1=5e-5, t2=6e-5, gate_time=2e-7),)
+    )
+    assert fixed_noise(noise, t1) == fixed_noise(longer, t1)
+    assert fixed_noise(noise, t1) != fixed_noise(slower, t1)
+    assert fixed_noise(noise, t1) != fixed_noise(replace(noise, rules=()), t1)
+    # 雜訊關閉、或用假後端時，快速設定的數字根本沒有用到
+    theta = ScanAxis("parameter", "theta", 0.0, 1.0, 5)
+    off = NoiseProfile(False, 0.01, 0.05, 0.03)
+    assert fixed_noise(off, theta) == fixed_noise(replace(off, p1=0.5), theta)
+    device = NoiseProfile(True, source="fake_backend:FakeManilaV2")
+    assert fixed_noise(device, theta) == fixed_noise(replace(device, p1=0.5), theta)
+    assert fixed_noise(device, theta) != fixed_noise(replace(device, source=None), theta)
 
 
 def test_scanning_a_rule_parameter_matches_the_direct_formula() -> None:

@@ -3,24 +3,22 @@
 from __future__ import annotations
 
 import PySide6QtAds as ads  # noqa: N813
-from PySide6.QtCore import (
-    QEasingCurve,
-    QEvent,
-    QObject,
-    QPoint,
-    QRect,
-    Qt,
-    QVariantAnimation,
-)
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
 from PySide6.QtWidgets import QWidget
 from shiboken6 import isValid
 
+from qcs.app.spring import Spring1D
+from qcs.gui.motion import Ticker
+
+RESPONSE = 0.24  # 讓位的彈簧（臨界阻尼，不過衝）：約 0.25 秒走完 99%
+
 
 class TabDragPreview(QObject):
-    """Slide the neighbors without changing the order QtAds uses for the drop.
+    """拖曳分頁排序時，旁邊的分頁先滑開讓位；QtAds 放下時依據的順序不受影響。
 
-    QtAds owns press, drop, and dragging out to dock or float. Inside the
-    strip we move the grabbed widget and give its neighbors visual offsets.
+    按下、放下、拖出去停靠或浮動都由 QtAds 處理。在分頁列裡，由這裡移動被抓住的分頁，
+    旁邊的分頁只是畫面上先讓開。每個讓位的分頁各有一根彈簧：滑鼠來回移動、目標一直換的時候，
+    位置和速度都接著走，不會每換一次目標就從靜止重新衝一次。
     """
 
     def __init__(self, parent, settings) -> None:
@@ -34,13 +32,8 @@ class TabDragPreview(QObject):
         self._slots = []
         self._source = -1
         self._target = -1
-        self._shifts = []
-        self._animation = QVariantAnimation(self)
-        self._animation.setStartValue(0.0)
-        self._animation.setEndValue(1.0)
-        self._animation.setDuration(135)
-        self._animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._animation.valueChanged.connect(self._step)
+        self._springs: dict[int, Spring1D] = {}  # 第幾個分頁 → 它的水平位置
+        self._ticker = Ticker(self, self._tick)
 
     def observe(self, tab, event) -> bool:
         kind = event.type()
@@ -129,36 +122,43 @@ class TabDragPreview(QObject):
         tab.raise_()
 
     def _retarget(self, target: int) -> None:
-        self._animation.stop()
         self._target = target
         source = self._source
         width = self._slots[source][1].width() + max(0, self._container.layout().spacing())
-        self._shifts = []
         for i, (widget, rect) in enumerate(self._slots):
             if i == source or not self._in_container(widget):
                 continue
             offset = -width if source < i <= target else width if target <= i < source else 0
-            end = rect.x() + offset
-            if widget.x() != end:
-                self._shifts.append((widget, widget.x(), end, rect.y()))
-        if self._shifts:
-            self._animation.start()
+            spring = self._springs.get(i)
+            if spring is None:
+                if not offset:
+                    continue
+                spring = self._springs[i] = Spring1D(float(rect.x()), response=RESPONSE, eps=0.5)
+            spring.retarget(float(rect.x() + offset))
+        self._ticker.start()
 
-    def _step(self, amount: float) -> None:
-        for widget, start, end, y in self._shifts:
-            if self._in_container(widget):
-                x = round(start + (end - start) * amount)
-                if widget.x() != x:
-                    widget.move(QPoint(x, y))
+    def _tick(self, dt: float) -> bool:
+        moving = False
+        for i, spring in self._springs.items():
+            widget, rect = self._slots[i]
+            if not self._in_container(widget):
+                continue
+            spring.step(dt)
+            x = round(spring.value)
+            if widget.x() != x:
+                widget.move(QPoint(x, rect.y()))
+            moving = moving or not spring.settled
+        return moving
 
     def _in_container(self, widget: QWidget) -> bool:
         return isValid(widget) and widget.parentWidget() is self._container
 
     def _clear(self) -> None:
-        self._animation.stop()
+        self._ticker.stop()
         for i, (widget, rect) in enumerate(self._slots):
             if i != self._source and self._in_container(widget) and widget.pos() != rect.topLeft():
                 widget.move(rect.topLeft())
         self._tab = self._container = None
-        self._slots = self._shifts = []
+        self._slots = []
+        self._springs = {}
         self._source = self._target = -1

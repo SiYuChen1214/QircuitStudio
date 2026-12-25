@@ -5,6 +5,7 @@
 - 實心點：整個態是純態；空心點：是混態（雜訊，或測量／重置之後「所有結果的平均」）。
   混態時子系統熵 S 不是糾纏量，圖例會寫明。
 - 游標（直線＋那一步的圓圈）用 set_curve_cursor 移動，不整張重畫：播放時每一步都會移動。
+- 圖很矮時收起軸名稱、圖例排成一排放在圖的上面，高度留給曲線；圖的大小改變時呼叫 curve_relayout。
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from qcs.core.inspector.entanglement import EntanglementCurve
 from qcs.core.viz.figures import mpl_rc
 
 MARKERS_UP_TO = 80  # 步驟比這多就不畫點（點會擠成一條粗線）
+SHORT_PT = 112.0  # 比這矮（約 155 px）算是很矮的圖：縱軸名稱已經比繪圖區還高
 
 
 def _palette(tokens: Mapping[str, Any]) -> tuple[str, str]:
@@ -89,14 +91,38 @@ def entanglement_figure(
         line = ax.axvline(0, color=muted, linewidth=1.0, alpha=0.9, zorder=2)
         ring = ax.scatter(
             [], [], s=70, facecolors="none", edgecolors=tokens["color.text"], linewidths=1.4,
-            zorder=5,
+            zorder=5, clip_on=False,  # 圖很矮時，最高與最低的那一圈會超出繪圖區
         )  # fmt: skip
         fig._qcs_curve = (ax, line, ring, ideal, measure)  # type: ignore[attr-defined]
         set_curve_cursor(fig, cursor)
-        if ax.get_legend_handles_labels()[0]:
-            ax.legend(frameon=False, loc="upper left", fontsize=8)
-        fig.set_layout_engine("tight")
+    fig._qcs_curve_rc = mpl_rc(tokens)  # type: ignore[attr-defined]  # 之後重建圖例要用同樣的字型與顏色
+    curve_relayout(fig)
     return fig
+
+
+def curve_relayout(fig: Figure) -> None:
+    """依圖現在的高度決定要不要軸名稱、圖例放哪裡。
+
+    量的名稱在圖上方的按鈕、步驟在滑桿旁邊都有，矮的時候先收起來。"""
+    info = getattr(fig, "_qcs_curve", None)
+    short = fig.get_figheight() * 72.0 < SHORT_PT
+    if info is None or short == getattr(fig, "_qcs_curve_short", None):
+        return
+    fig._qcs_curve_short = short  # type: ignore[attr-defined]
+    fig.set_layout_engine("tight", pad=0.3 if short else 1.08)  # 1.08 是 matplotlib 的預設
+    ax = info[0]
+    ax.xaxis.label.set_visible(not short)
+    ax.yaxis.label.set_visible(not short)
+    if not ax.get_legend_handles_labels()[0]:
+        return
+    with matplotlib.rc_context(fig._qcs_curve_rc):  # type: ignore[attr-defined]
+        if short:
+            ax.legend(
+                frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.0), ncols=3, fontsize=8,
+                borderpad=0.1, borderaxespad=0.0, columnspacing=1.4,
+            )  # fmt: skip
+        else:
+            ax.legend(frameon=False, loc="upper left", fontsize=8)
 
 
 def set_curve_cursor(fig: Figure, step: int | None) -> None:

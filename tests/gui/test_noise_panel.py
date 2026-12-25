@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtWidgets import QApplication, QCheckBox
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation
 from qcs.app.experiment import experiment_from_settings
@@ -174,7 +175,7 @@ def test_toggle_delete_and_reorder_rules(gui) -> None:
     panel.btn["down"].click()  # 已經在最底下：不動
     assert names() == ["bit_flip", "phase_flip", "amplitude_damping"]
     assert not panel.btn["down"].isEnabled()
-    panel.table.cellWidget(0, 0).findChild(QCheckBox).setChecked(False)
+    panel.table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)
     assert [r.enabled for r in rules(gui)] == [False, True, True]
     panel.table.selectRow(0)
     panel.btn["delete"].click()

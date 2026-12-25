@@ -1,4 +1,4 @@
-"""《樣式片段指南》是公開 API：選擇器與權杖要和程式一致，範例要真的能用。"""
+"""《擴充指南》的樣式片段是公開 API：選擇器與權杖要和程式一致，範例要真的能用。"""
 
 from __future__ import annotations
 
@@ -19,7 +19,8 @@ from qcs.gui.panels.gate_palette import CATEGORY_ORDER
 from qcs.gui.theme.qss_check import check_qss
 
 ROOT = Path(__file__).resolve().parents[2]
-GUIDE = (ROOT / "docs" / "樣式片段指南.md").read_text(encoding="utf-8")
+GUIDE = (ROOT / "docs" / "擴充指南.md").read_text(encoding="utf-8")
+GUIDE = GUIDE[GUIDE.index("\n## 樣式片段") : GUIDE.index("\n## 外掛")]
 TEMPLATE = (ROOT / "qcs" / "gui" / "theme" / "base.qss.tpl").read_text(encoding="utf-8")
 TEMPLATE_NO_COMMENTS = re.sub(r"/\*.*?\*/", "", TEMPLATE, flags=re.DOTALL)
 GATE_VARIANT = re.compile(r"gate\.\w+\.(hi|lo|on)")
