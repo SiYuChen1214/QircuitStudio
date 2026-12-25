@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from qcs.app.builtin import DEFAULT_ACCENT, DEFAULT_RADIUS
+from qcs.app.builtin import DEFAULT_RADIUS
 from qcs.app.context import AppContext
 from qcs.app.style.contrast import NON_TEXT_MIN, ensure_contrast
 from qcs.app.style.oklch import hex_to_oklch
@@ -38,10 +38,12 @@ from qcs.app.style.snippets import (
     scan_snippets,
 )
 from qcs.app.style.themes import (
+    ACCENT_TOKENS,
     BUILTIN_THEMES,
     ThemeSpec,
     import_theme,
     load_user_themes,
+    resolve_accent,
     resolve_theme,
 )
 from qcs.app.style.tokens import FIXED_PHASE0, GATE_HUES, NOTICE_TONES, Tokens, build_tokens
@@ -274,17 +276,6 @@ def notice_icon_path(tone: str, color: str, size: int) -> str:
     return _shape_icon_path(f"notice-{tone}", color, size, 0, _NOTICE_DRAW[tone])
 
 
-ACCENT_TOKENS = (
-    "color.accent",
-    "color.on-accent",
-    "color.accent-text",
-    "color.accent-container",
-    "color.on-accent-container",
-    "color.focus-ring",
-    "color.accent-pressed",
-)
-
-
 def follows_theme_radius(ctx: AppContext, spec: ThemeSpec | None = None) -> bool:
     """舊設定保持原本優先順序；勾選框明確指定後不再用數字猜測。"""
     settings = ctx.settings
@@ -295,22 +286,6 @@ def follows_theme_radius(ctx: AppContext, spec: ThemeSpec | None = None) -> bool
         return True
     spec = spec if spec is not None else current_theme(ctx)[0]
     return not spec.builtin and any(k.startswith("radius.") for k in spec.overrides)
-
-
-def _brand_overrides_without_customized(spec: ThemeSpec, s) -> tuple[dict[str, Any], bool]:
-    """內建品牌的強調色、閘顏色在使用者自訂後不再覆寫。圓角另由模式決定。"""
-    overrides = dict(spec.overrides)
-    if not spec.builtin:
-        return overrides, False
-    accent_custom = s.get("appearance.accent") != DEFAULT_ACCENT
-    if accent_custom:
-        for key in ACCENT_TOKENS:
-            overrides.pop(key, None)
-    for name in GATE_HUES:
-        if s.get(f"appearance.gate.{name}"):
-            for end in ("", ".hi", ".lo", ".on"):
-                overrides.pop(f"gate.{name}{end}", None)
-    return overrides, accent_custom
 
 
 def _cjk_fallback(ui: str | None) -> str:
@@ -346,7 +321,13 @@ def tokens_from_settings(
     s = ctx.settings
     spec = theme if theme is not None else current_theme(ctx)[0]
     gate_colors = {name: color for name in GATE_HUES if (color := s.get(f"appearance.gate.{name}"))}
-    theme_overrides, accent_custom = _brand_overrides_without_customized(spec, s)
+    accent, theme_overrides, accent_custom = resolve_accent(
+        spec, s.get("appearance.accent"), s.get("appearance.accent_mode")
+    )
+    if spec.builtin:
+        for name in gate_colors:
+            for end in ("", ".hi", ".lo", ".on"):
+                theme_overrides.pop(f"gate.{name}{end}", None)
     ui = _installed_choice(s.get("appearance.font_ui"))
     if ui and spec.builtin and not {"font.ui", "font.sans"} & (snippet_tokens or {}).keys():
         # 手選字型必須排在品牌字型之前。保留中文後備、標題與襯線字的獨立偏好，
@@ -377,7 +358,7 @@ def tokens_from_settings(
         cjk = crisp
     tokens = build_tokens(
         mode=spec.mode,
-        accent=s.get("appearance.accent"),
+        accent=accent,
         font_size=s.get("appearance.font_size"),
         radius=radius,
         density=s.get("appearance.density"),

@@ -6,7 +6,7 @@ import json
 import math
 import re
 from dataclasses import asdict, replace
-from itertools import combinations
+from itertools import combinations, permutations, zip_longest
 from pathlib import Path
 
 import numpy as np
@@ -101,6 +101,77 @@ def test_each_gate_alone_roundtrips(spec, version) -> None:
     else:
         assert got.gate == spec.id
     assert_same_operator(model, back)
+
+
+# ── QASM 往返：c3x 和 4 個位元的 mcx 在同一個電路 ────
+# 兩者在 Qiskit 都叫 mcx，卻是不同的類別，匯出器會把其中一個改名，本程式就讀不回來。
+# 每個閘的目標都是另外兩個的控制，先後對調 Operator 就不同。
+C3X = ("c3x", (3, 1, 0, 2))
+MCX4 = ("mcx", (0, 2, 3, 1))
+MCX5 = ("mcx", (4, 0, 2, 1, 3))
+
+
+def model_of(gates, conditions=()) -> CircuitModel:
+    model = CircuitModel(num_qubits=5)
+    for (gate, qubits), condition in zip_longest(gates, conditions):
+        model.operations.append(model.new_operation(gate, qubits, condition=condition))
+    return model
+
+
+def read_back(model: CircuitModel, export) -> CircuitModel:
+    """匯出再讀回來。順便確認每次匯出的文字相同，使用者的電路也沒有被改到。"""
+    before = model.snapshot()
+    text = export(model)
+    assert export(model) == text
+    # 兩次匯出的記憶體位址可能剛好一樣，只比文字不一定抓得到
+    assert not re.search(r"mcx\w*_\d{6,}", text)
+    assert model.snapshot() == before
+    return from_qasm(text).model
+
+
+def executed(model: CircuitModel, c0: int) -> CircuitModel:
+    """古典位元 c0 是這個值時會執行的閘。Operator 不收條件區塊，所以兩種值分開比對。"""
+    return model_of(
+        [(o.gate, o.qubits) for o in model.operations if o.condition in (None, (0, c0))]
+    )
+
+
+@pytest.mark.parametrize("export", [to_qasm2, to_qasm3])
+@pytest.mark.parametrize(
+    "gates",
+    [*permutations((C3X, MCX4)), *permutations((C3X, MCX4, MCX5))],
+    ids=lambda gates: "-".join(f"{gate}{len(qubits)}" for gate, qubits in gates),
+)
+def test_c3x_and_four_qubit_mcx_in_one_circuit_can_be_read_back(gates, export) -> None:
+    model = model_of(gates)
+    back = read_back(model, export)
+    assert [(o.gate, o.qubits) for o in back.operations] == [
+        ("c3x" if len(qubits) == 4 else "mcx", qubits) for _, qubits in gates
+    ]
+    assert_same_operator(model, back)
+
+
+@pytest.mark.parametrize("conditions", [((0, 1), None), (None, (0, 1)), ((0, 1), (0, 0))])
+@pytest.mark.parametrize("gates", [(C3X, MCX4), (MCX4, C3X)], ids=["c3x-mcx", "mcx-c3x"])
+def test_conditional_c3x_and_four_qubit_mcx_can_be_read_back(gates, conditions) -> None:
+    model = model_of(gates, conditions)
+    back = read_back(model, to_qasm3)
+    assert tuple(o.condition for o in back.operations) == conditions
+    for c0 in (0, 1):
+        assert_same_operator(executed(model, c0), executed(back, c0))
+    with pytest.raises(QasmError, match="OpenQASM 2"):  # 單一位元的條件，OpenQASM 2 本來就寫不出來
+        to_qasm2(model)
+
+
+@pytest.mark.parametrize("export", [to_qasm2, to_qasm3])
+def test_mcx_without_a_c3x_keeps_its_names(export) -> None:
+    """沒有 c3x 就沒有衝突，不必換閘：只有一種大小時叫 mcx，大小不同才帶位元數。"""
+    for gates, names in (
+        ([MCX4], ["mcx"]),
+        ([MCX5], ["mcx"]),
+        ([MCX4, MCX5], ["mcx_4", "mcx_5"]),
+    ):
+        assert re.findall(r"^gate (\w+)", export(model_of(gates)), flags=re.M) == names
 
 
 # ── 隨機電路：模型 → Qiskit → 模型 → Qiskit，Operator 相等 ──

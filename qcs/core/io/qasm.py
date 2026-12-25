@@ -65,11 +65,15 @@ def _split_conditions(qc: QuantumCircuit, names: list[str]) -> QuantumCircuit:
 
 
 def _name_mcx_by_size(qc: QuantumCircuit) -> QuantumCircuit:
-    """電路裡有大小不同的多控制 X 時，名稱加上位元數（mcx_5、mcx_6）。
+    """多控制 X 的名稱只看大小：大小不同時加上位元數（mcx_5、mcx_6），大小相同就是同一個閘。
 
     QASM 的 gate 名稱不分位元數，Qiskit 遇到同名的會自己改成 mcx_0 或帶記憶體位址的名稱：
-    本程式讀不回來，而且同一個電路每次匯出的文字都不一樣。"""
+    本程式讀不回來，而且同一個電路每次匯出的文字都不一樣。
+
+    4 個位元的有兩種類別：c3x 是 C3XGate，mcx 是 MCXGate。內容相同，但 C3XGate 比較時只認自己的類別，
+    某些先後順序下 Qiskit 會當成兩種閘而改名。所以兩種都有時，一律換成 C3XGate。"""
     from qiskit.circuit import ControlFlowOp
+    from qiskit.circuit.library import C3XGate
 
     def gates(circuit):
         for inst in circuit.data:
@@ -79,7 +83,11 @@ def _name_mcx_by_size(qc: QuantumCircuit) -> QuantumCircuit:
             else:
                 yield inst.operation
 
-    if len({op.num_qubits for op in gates(qc) if op.name == "mcx"}) < 2:
+    mcx = [op for op in gates(qc) if op.name == "mcx"]
+    mixed_sizes = len({op.num_qubits for op in mcx}) > 1
+    # 只有一種類別時不換：QASM 3 匯出器不理會 C3XGate 改過的名稱，大小混用時的 mcx_4 會變成 mcx
+    mixed_classes = len({isinstance(op, C3XGate) for op in mcx if op.num_qubits == 4}) > 1
+    if not mixed_sizes and not mixed_classes:
         return qc
 
     def renamed(circuit):
@@ -89,7 +97,10 @@ def _name_mcx_by_size(qc: QuantumCircuit) -> QuantumCircuit:
             if isinstance(op, ControlFlowOp):
                 op = op.replace_blocks([renamed(block) for block in op.blocks])
             elif op.name == "mcx":
-                op = op.to_mutable().copy(name=f"mcx_{op.num_qubits}")
+                if mixed_classes and op.num_qubits == 4:
+                    op = C3XGate()
+                if mixed_sizes:
+                    op = op.to_mutable().copy(name=f"mcx_{op.num_qubits}")
             out.append(op, inst.qubits, inst.clbits)
         return out
 
