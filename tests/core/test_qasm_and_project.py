@@ -417,6 +417,21 @@ def test_older_versions_can_open_a_file_with_omitted_times_in_the_angles() -> No
     assert opened.param_values(opened.operations[0]) == model.param_values(model.operations[0])
 
 
+def test_a_project_with_a_parameter_called_the_tau_symbol_does_not_change() -> None:
+    """τ 現在也是 2π 的寫法。以前的專案如果有參數就叫 τ，數值和存出來的檔案都不能變。"""
+    params = ["τ/2", "tau/4", r"\frac{τ}{2}"]
+    model = CircuitModel(num_qubits=1)
+    model.set_variable("τ", 0.5)
+    model.operations.append(model.new_operation("u", (0,), tuple(params)))
+    data = to_dict(Project(model, Experiment()))
+    assert data["circuit"]["operations"][0]["params"] == params
+    opened = from_dict(data).model
+    assert opened.param_values(opened.operations[0]) == [0.25, math.pi / 2, 0.25]
+    opened.set_variable("τ", 0.8)  # 滑桿還是能調
+    assert opened.param_values(opened.operations[0]) == [0.4, math.pi / 2, 0.4]
+    assert opened.variable_in_use("τ")
+
+
 def test_unused_long_sum_does_not_hide_a_builtin_model_from_older_versions() -> None:
     """選內建模型時，舊版不會展開留在欄位裡的自訂式子。"""
     spec = HamiltonianSpec("transverse", 16, J=0.3, expression=ALL_PAIRS)

@@ -52,6 +52,13 @@ def test_named_parameters_are_wrapped_not_evaluated() -> None:
     assert from_radian_text("theta", DEG) == "(theta)*180/pi"  # 弧度寫的含參數算式：換成度的寫法
 
 
+def test_the_tau_symbol_is_a_number_unless_the_circuit_has_that_parameter() -> None:
+    assert to_radian_text("τ", DEG) == to_radian_text("tau", DEG)
+    assert from_radian_text("τ/2", DEG) == "180"
+    assert to_radian_text("τ", DEG, {"τ": 30.0}) == "(τ)*pi/180"
+    assert from_radian_text("τ/2", DEG, {"τ": 30.0}) == "(τ/2)*180/pi"
+
+
 def test_two_wrapped_terms_are_not_unwrapped_as_one() -> None:
     """頭尾剛好像 (…)*pi/180、但括號不是同一對：不能拆成「theta)*pi/180+(phi」。"""
     values = {"theta": 30.0, "phi": 60.0}

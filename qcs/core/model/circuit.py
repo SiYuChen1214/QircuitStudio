@@ -175,10 +175,16 @@ class CircuitModel:
         return [evaluate(text, self.variables) for text in op.params]
 
     def variable_in_use(self, name: str) -> bool:
-        return any(name in free_names(text) for op in self.operations for text in op.params)
+        """有沒有算式寫到這個名稱。"""
+        return any(
+            name in free_names(text, (name,)) for op in self.operations for text in op.params
+        )
 
     def set_variable(self, name: str, value: float) -> None:
         validate_variable_name(name)
+        if name == "τ" and name not in self.variables and self.variable_in_use(name):
+            # 這些算式裡的 τ 是 2π，多一個同名的參數，角度就會悄悄變成另一個數值
+            raise ValueError(lmsg("core.expr.21", name=name))
         number = float(value)
         if not math.isfinite(number):
             raise ValueError(lmsg("core.io.project.07", name=name))
@@ -307,7 +313,7 @@ class CircuitModel:
         snap = self.snapshot()
         for op in snap["operations"]:
             if "params" in op:
-                op["params"] = [for_old_versions(text) for text in op["params"]]
+                op["params"] = [for_old_versions(text, self.variables) for text in op["params"]]
         return snap
 
     def restore(self, snap: dict[str, Any]) -> None:

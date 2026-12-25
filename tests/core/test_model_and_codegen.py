@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import ast
 import json
+import math
 import subprocess
 import symtable
 import sys
 
 import pytest
-from qiskit import QuantumCircuit
+from qiskit import QuantumCircuit, qasm2, qasm3
 from qiskit.quantum_info import Operator
 
 from qcs.core.analysis import odd_parity_probability, parity_expectation
@@ -334,3 +335,28 @@ def test_the_short_circuit_code_defines_the_parameters_it_uses() -> None:
     scope: dict = {}
     exec(compile(generate_qiskit_circuit_code(model), "<circuit>", "exec"), scope)
     assert Operator(scope["qc"]) == Operator(to_qiskit(model))
+
+
+@pytest.mark.parametrize(("variables", "angle"), [({}, math.tau / 3), ({"τ": 0.5}, 0.5 / 3)])
+def test_the_tau_symbol_is_the_same_angle_in_qiskit_code_and_qasm(variables, angle) -> None:
+    model = CircuitModel(num_qubits=1, variables=variables)
+    model.operations.append(model.new_operation("rx", (0,), ("τ/3",)))
+    native = QuantumCircuit(1)
+    native.rx(angle, 0)
+    scope: dict = {"tau": math.tau}  # 完整的腳本開頭會匯入
+    exec(compile(generate_qiskit_circuit_code(model), "<circuit>", "exec"), scope)
+    assert Operator(to_qiskit(model)) == Operator(native)
+    assert Operator(scope["qc"]) == Operator(native)
+    assert Operator(qasm2.loads(to_qasm2(model))) == Operator(native)
+
+
+def test_the_tau_symbol_keeps_the_other_parameter_in_qasm3() -> None:
+    """τ*theta 裡只有 theta 是參數，匯出時要留著 theta，不能先算成一個數字。"""
+    model = CircuitModel(num_qubits=1, variables={"theta": 0.1})
+    model.operations.append(model.new_operation("rx", (0,), ("τ*theta",)))
+    exported = qasm3.loads(to_qasm3(model))
+    (theta,) = exported.parameters
+    native = QuantumCircuit(1)
+    native.rx(math.tau * 0.3, 0)
+    assert theta.name == "theta"
+    assert Operator(exported.assign_parameters({theta: 0.3})) == Operator(native)

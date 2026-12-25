@@ -375,7 +375,7 @@ class InspectorPanel(QWidget):
         for row, (label, text) in enumerate(zip(param_labels(op.gate), op.params, strict=True)):
             caption = QLabel(label)
             caption.setObjectName("InspectorParamLabel")
-            shown = from_radian_text(text, self.unit)
+            shown = from_radian_text(text, self.unit, model.variables)
             edit = QLineEdit(shown)
             edit.setProperty(
                 "shown", shown
@@ -545,7 +545,7 @@ class InspectorPanel(QWidget):
         first: str | None = None
         for edit in self.edits:
             try:
-                evaluate(to_radian_text(edit.text(), self.unit), variables)
+                evaluate(to_radian_text(edit.text(), self.unit, variables), variables)
             except ExprError as exc:
                 reason = self._parameter_error(edit.text(), exc)
                 set_field_state(edit, "invalid", reason)
@@ -567,7 +567,7 @@ class InspectorPanel(QWidget):
         params = tuple(
             original
             if edit.text().strip() == edit.property("shown")
-            else to_radian_text(edit.text(), self.unit)
+            else to_radian_text(edit.text(), self.unit, self.ctx.document.model.variables)
             for edit, original in zip(self.edits, op.params, strict=True)
         )
         if params == op.params:
