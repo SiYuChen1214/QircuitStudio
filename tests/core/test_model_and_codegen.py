@@ -13,7 +13,8 @@ from qiskit.quantum_info import Operator
 
 from qcs.core.analysis import odd_parity_probability, parity_expectation
 from qcs.core.convert import to_qiskit
-from qcs.core.expr import ExprError, validate_variable_name
+from qcs.core.expr import CONSTANTS, FUNCTIONS, ExprError, validate_variable_name
+from qcs.core.gates import GATES, GateSpec
 from qcs.core.io.codegen import (
     generate_qiskit_circuit_code,
     generate_qiskit_code,
@@ -337,13 +338,92 @@ def test_the_short_circuit_code_defines_the_parameters_it_uses() -> None:
     assert Operator(scope["qc"]) == Operator(to_qiskit(model))
 
 
+@pytest.mark.parametrize(
+    ("angle", "value"),
+    [
+        ("pi/2", math.pi / 2),
+        ("tau/3", math.tau / 3),
+        ("sqrt(2)/2", math.sqrt(2) / 2),
+        # 角度能用的每一個名稱都要匯入得到。以後多加的函式如果 math 裡沒有，這裡會失敗
+        *CONSTANTS.items(),
+        *((f"{name}(0.5)", function(0.5)) for name, function in FUNCTIONS.items()),
+    ],
+)
+def test_the_short_circuit_code_imports_the_names_its_angles_use(angle, value) -> None:
+    model = CircuitModel(num_qubits=1)
+    model.operations.append(model.new_operation("rx", (0,), (angle,)))
+    native = QuantumCircuit(1)
+    native.rx(value, 0)
+    scope: dict = {}
+    exec(compile(generate_qiskit_circuit_code(model), "<circuit>", "exec"), scope)
+    assert Operator(scope["qc"]) == Operator(native)
+
+
+def test_the_short_circuit_code_imports_the_names_custom_gates_use() -> None:
+    ops = [
+        {"gate": "rx", "qubits": [1], "params": ["pi/2"]},
+        {"gate": "crx", "qubits": [0, 1], "params": ["-pi/3"]},
+    ]
+    model = CircuitModel(num_qubits=3)
+    model.definitions["turn"] = {"kind": "composite", "num_qubits": 2, "operations": ops}
+    model.operations.append(model.new_operation("custom:turn", (2, 0)))
+    native = QuantumCircuit(3)
+    native.rx(math.pi / 2, 0)
+    native.crx(-math.pi / 3, 2, 0)
+    scope: dict = {}
+    exec(compile(generate_qiskit_circuit_code(model), "<circuit>", "exec"), scope)
+    assert Operator(scope["qc"]) == Operator(native)
+
+
+def test_the_short_circuit_code_imports_only_the_names_it_uses() -> None:
+    model = build(2, [("measure", (0,))])
+    model.operations.append(model.new_operation("ry", (1,), ("sqrt(2)/2",)))
+    model.operations.append(model.new_operation("rx", (1,), ("sqrt(2)*pi",), condition=(0, 1)))
+    code = generate_qiskit_circuit_code(model)
+    assert code.startswith("from math import pi, sqrt\nfrom qiskit import ")
+
+
+def test_the_short_circuit_code_is_unchanged_without_those_names() -> None:
+    """暫存器和自訂閘可以叫 tau、sin，那不算用到，不能因此多一行匯入。"""
+    ops = [{"gate": "h", "qubits": [0], "params": []}]
+    model = CircuitModel(num_qubits=2, variables={"theta": 0.5}, qregs=[("tau", 2)])
+    model.definitions["sin"] = {"kind": "composite", "num_qubits": 1, "operations": ops}
+    model.operations.append(model.new_operation("custom:sin", (1,)))
+    model.operations.append(model.new_operation("rx", (0,), ("theta/2",)))
+    assert generate_qiskit_circuit_code(model) == (
+        "from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister  # noqa: F401\n"
+        "\n"
+        "theta = 0.5  # 具名參數\n"
+        "body_sin = QuantumCircuit(1, name='sin')\n"
+        "body_sin.h(0)\n"
+        "gate_sin = body_sin.to_gate(label='sin')  # 自訂複合閘\n"
+        "qc = QuantumCircuit(QuantumRegister(2, 'tau'))\n"
+        "qc.append(gate_sin, [1])\n"
+        "qc.rx(theta/2, 0)"
+    )
+
+
+def test_the_short_circuit_code_still_shows_a_plugin_gate_with_broken_code() -> None:
+    """外掛的 code_template 可能有語法錯誤。這時要照樣顯示，不能出錯，不然程式碼面板的四個分頁
+    都會停在舊的電路。"""
+    broken = "qc.append(DCXGate(, [{0}, {1}])"
+    GATES.register(
+        GateSpec("broken", "B", "multi", 2, "DCXGate", owner="plugin", code_template=broken)
+    )
+    try:
+        code = generate_qiskit_circuit_code(build(2, [("broken", (0, 1))]))
+    finally:
+        GATES.unregister_owner("plugin")
+    assert code.splitlines()[-1] == "qc.append(DCXGate(, [0, 1])"
+
+
 @pytest.mark.parametrize(("variables", "angle"), [({}, math.tau / 3), ({"τ": 0.5}, 0.5 / 3)])
 def test_the_tau_symbol_is_the_same_angle_in_qiskit_code_and_qasm(variables, angle) -> None:
     model = CircuitModel(num_qubits=1, variables=variables)
     model.operations.append(model.new_operation("rx", (0,), ("τ/3",)))
     native = QuantumCircuit(1)
     native.rx(angle, 0)
-    scope: dict = {"tau": math.tau}  # 完整的腳本開頭會匯入
+    scope: dict = {}
     exec(compile(generate_qiskit_circuit_code(model), "<circuit>", "exec"), scope)
     assert Operator(to_qiskit(model)) == Operator(native)
     assert Operator(scope["qc"]) == Operator(native)
