@@ -1,6 +1,6 @@
 """模型面板不可把專案係數或超長輸入默默改成另一個模型。"""
 
-from itertools import islice, product
+from itertools import combinations, islice, product
 
 import pytest
 from PySide6.QtTest import QTest
@@ -8,6 +8,7 @@ from PySide6.QtTest import QTest
 from qcs.app.physics_model import model_of
 from qcs.app.project import new_project, open_project_from, save_project_to
 from qcs.core.analysis.pauli_expr import MAX_TEXT
+from qcs.core.physics import hamiltonian
 from qcs.core.physics.hamiltonian import HamiltonianSpec, preview_terms
 from qcs.gui.panels.model_panel import ModelPanel, PhysicsJob
 
@@ -88,6 +89,61 @@ def test_expanded_preview_keeps_the_first_and_last_terms(model_panel):
     lines = panel.preview.toPlainText().splitlines()
     assert [line.split()[-1] for line in lines] == words
     assert len(preview_terms(model_of(panel.ctx).spec)) == 260
+
+
+@pytest.mark.parametrize(
+    ("qubits", "word", "pairs"),
+    [
+        (100, "ZZ", [(i, i + 1) for i in range(99)]),
+        (16, "XX", list(combinations(range(16), 2))),
+        (256, "XY", [(i, i + 1) for i in range(0, 200, 2)]),
+    ],
+    ids=["chain-100", "all-to-all-16", "asymmetric-256"],
+)
+def test_long_sum_is_previewed_saved_and_reopened(model_panel, tmp_path, qubits, word, pairs):
+    """以前量的是展開後的長度：100 個位元只打了 282 個字，就說超過 2000 個字。"""
+    panel = model_panel
+    ctx = panel.ctx
+    panel.qubits.setValue(qubits)
+    panel.kind.setCurrentIndex(panel.kind.findData("custom"))
+    expression = " + ".join(f"0.5 {word[0]}_{i} {word[1]}_{j}" for i, j in pairs)
+    panel.expr.selectAll()
+    panel.expr.insert(expression)
+    expected = []
+    for i, j in pairs:
+        letters = ["I"] * qubits  # 預覽依介面順序，最左邊是 q0
+        letters[i], letters[j] = word
+        expected.append("+0.5  " + "".join(letters))
+    assert panel.preview.toPlainText().splitlines() == expected
+    assert panel.status.text() == ctx.tr("physics.idle")
+    assert model_of(ctx).spec.expression == expression
+    path = save_project_to(ctx, tmp_path / "long")
+    new_project(ctx)
+    assert panel.kind.currentData() == "transverse"
+    open_project_from(ctx, path)
+    assert (panel.qubits.value(), panel.expr.text()) == (qubits, expression)
+    assert panel.preview.toPlainText().splitlines() == expected
+    assert not ctx.document.dirty
+
+
+def test_one_key_press_parses_the_expression_once(model_panel, monkeypatch):
+    """預覽和存進模型共用同一次結果。256 個位元打滿時，解析一次就要好幾毫秒。"""
+    panel = model_panel
+    panel.qubits.setValue(256)
+    panel.kind.setCurrentIndex(panel.kind.findData("custom"))
+    panel.expr.setText(" + ".join(f"0.5 Z_{i} Z_{i + 1}" for i in range(110)) + " + X_1")
+    parsed = []
+    parse = hamiltonian.parse_terms
+
+    def spy(text, *args, **kwargs):
+        parsed.append(text)
+        return parse(text, *args, **kwargs)
+
+    monkeypatch.setattr(hamiltonian, "parse_terms", spy)
+    QTest.keyClicks(panel.expr, "9")
+    assert model_of(panel.ctx).spec.expression.endswith("X_19")
+    assert panel.preview.toPlainText().splitlines()[-1] == "+1  " + "I" * 19 + "X" + "I" * 236
+    assert len(parsed) == 1
 
 
 def test_long_paste_does_not_commit_a_valid_but_different_prefix(model_panel):

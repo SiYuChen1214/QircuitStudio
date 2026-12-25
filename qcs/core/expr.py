@@ -419,6 +419,11 @@ def free_names(text: str) -> set[str]:
     return names - set(CONSTANTS) - funcs
 
 
+def to_plain(text: str) -> str:
+    """只把 LaTeX、π、^ 等寫法換成一般算式，不檢查長度與語法。給接著會自己解析的呼叫端用。"""
+    return _normalize(text)
+
+
 def to_python(text: str) -> str:
     """產生程式碼時用：把 LaTeX、π、^ 等寫法換成合法的 Python 算式。"""
     _parse(text)  # 先驗證

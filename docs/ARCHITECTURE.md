@@ -872,7 +872,7 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 | 數值 | CSV | 計數、機率、期望值、掃描結果 |
 | 電路 | OpenQASM 2、3 | `qiskit.qasm2`、`qiskit.qasm3` |
 | 程式碼 | `.py` | 可以獨立執行，包含雜訊設定 |
-| 專案 | `.qcs`（內容是 JSON） | 帶 `format_version`；模板檔才是 `.qcs.json`。超過 16 個位元的模型存在選填的 `hamiltonian_full`，`hamiltonian` 另留一份 16 個位元的給 v1.0.3 和更早的版本讀 |
+| 專案 | `.qcs`（內容是 JSON） | 帶 `format_version`；模板檔才是 `.qcs.json`。v1.0.3 和更早的版本讀不了的模型存在選填的 `hamiltonian_full`：超過 16 個位元，或自訂算式的每一項都寫成完整 Pauli 字串後超過 2000 個字（係數用 LaTeX 時是 200 個字）。把位元數改成 16 就讀得了的，`hamiltonian` 另留一份給它們看 |
 
 - **匯出預設組（preset）**：
   - 「A4 報告（寬 16 cm、300 DPI）」

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import asdict, replace
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -332,6 +334,71 @@ def test_model_up_to_16_qubits_is_stored_as_before() -> None:
     assert set(data) == {
         "format_version", "app", "app_version", "circuit", "experiment", "hamiltonian",
     }  # fmt: skip
+
+
+ALL_PAIRS = " + ".join(f"0.5 X_{i} X_{j}" for i, j in combinations(range(16), 2))
+CHAIN = " + ".join(f"0.5 Z_{i} Z_{i + 1}" for i in range(99))
+LATEX_CHAIN = " + ".join(rf"\frac{{1}}{{2}} X_{i} Y_{i + 1}" for i in range(15))
+# v1.0.3 量的是每一項都寫成完整 Pauli 字串之後的長度：最多 2000 個字，係數用 LaTeX 時最多 200 個字
+UNREADABLE_BEFORE = [
+    HamiltonianSpec("custom", 16, expression=ALL_PAIRS),
+    HamiltonianSpec("custom", 17, expression=ALL_PAIRS),  # 只把位元數改成 16 還是太長
+    HamiltonianSpec("custom", 100, expression=CHAIN),
+    HamiltonianSpec("custom", 16, expression=LATEX_CHAIN),
+    HamiltonianSpec("custom", 40, expression=LATEX_CHAIN),
+]
+UNREADABLE_IDS = ["pairs-16", "pairs-17", "chain-100", "latex-16", "latex-40"]
+
+
+def length_in_v1_0_3(expression: str, qubits: int) -> int:
+    """v1.0.3 檢查的長度（不含 LaTeX）：相鄰的 X_0 Y_1 合成一個字串，每個位元一個字母。"""
+    return len(re.sub(r"[IXYZ]_\d+(?: [IXYZ]_\d+)*", "I" * qubits, expression))
+
+
+@pytest.mark.parametrize("spec", UNREADABLE_BEFORE, ids=UNREADABLE_IDS)
+def test_sum_too_long_for_older_versions_survives_save_and_open(tmp_path, spec) -> None:
+    path = tmp_path / "long.qcs"
+    save_project(path, project_with(spec))
+    assert load_project(path).hamiltonian == spec
+
+
+@pytest.mark.parametrize("spec", UNREADABLE_BEFORE, ids=UNREADABLE_IDS)
+def test_sum_too_long_for_older_versions_is_kept_out_of_the_field_they_read(spec) -> None:
+    """這種式子放在 `hamiltonian`，v1.0.3 會拒絕開啟整個專案。它會忽略 `hamiltonian_full`，當成沒有模型。"""
+    data = to_dict(project_with(spec))
+    assert data["format_version"] == 8
+    assert "hamiltonian" not in data
+    assert data["hamiltonian_full"] == asdict(spec)
+
+
+@pytest.mark.parametrize("qubits", [16, 17])
+def test_field_for_older_versions_follows_their_length_limit_exactly(qubits) -> None:
+    fits = "X_0" + " " * 12 + "+X_0" * 116
+    assert length_in_v1_0_3(fits, 16) == 2000 and len(fits) < 500
+    for expression, readable in ((fits, True), (fits.replace(" ", "  ", 1), False)):
+        spec = HamiltonianSpec("custom", qubits, expression=expression)
+        data = to_dict(project_with(spec))
+        assert ("hamiltonian" in data) is readable
+        assert ("hamiltonian_full" in data) is (not readable or qubits > 16)
+        assert from_dict(data).hamiltonian == spec
+
+
+def test_field_for_older_versions_follows_their_shorter_limit_for_latex() -> None:
+    fits = r"\pi*XX" + "+XX" * 65  # 換成 pi*XX+XX… 之後剛好 200 個字
+    for expression, readable in ((fits, True), (fits + " +XX", False), (r"\pi*05*XX", False)):
+        # 05 這種寫法，v1.0.3 只在用到 LaTeX 時不接受
+        spec = HamiltonianSpec("custom", 2, expression=expression)
+        data = to_dict(project_with(spec))
+        used, unused = ["hamiltonian", "hamiltonian_full"][:: 1 if readable else -1]
+        assert data[used] == asdict(spec) and unused not in data
+        assert from_dict(data).hamiltonian == spec
+
+
+def test_unused_long_sum_does_not_hide_a_builtin_model_from_older_versions() -> None:
+    """選內建模型時，舊版不會展開留在欄位裡的自訂式子。"""
+    spec = HamiltonianSpec("transverse", 16, J=0.3, expression=ALL_PAIRS)
+    data = to_dict(project_with(spec))
+    assert data["hamiltonian"] == asdict(spec) and "hamiltonian_full" not in data
 
 
 @pytest.mark.parametrize("qubits", [0, 257, 40.0, True, "40"])

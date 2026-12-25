@@ -228,13 +228,16 @@ class _Parser:
         return a / b if isinstance(a, float) else a.scaled(1.0 / b)
 
 
-def parse_terms(text: str, num_qubits: int) -> list[Term]:
-    """把算式展開成（係數, Pauli 字串）的清單，相同的 Pauli 字串係數會合併。"""
+def parse_terms(text: str, num_qubits: int, *, max_text: int | None = MAX_TEXT) -> list[Term]:
+    """把算式展開成（係數, Pauli 字串）的清單，相同的 Pauli 字串係數會合併。
+
+    `max_text` 限制的是使用者打的字。傳進來的不是原文、而且原文已經檢查過長度時，用 None。
+    """
     text = text.strip()
     if not text:
         raise PauliExprError(lmsg("core.analysis.pauli_expr.16"))
-    if len(text) > MAX_TEXT:
-        raise PauliExprError(lmsg("core.analysis.pauli_expr.17", MAX_TEXT=MAX_TEXT))
+    if max_text is not None and len(text) > max_text:
+        raise PauliExprError(lmsg("core.analysis.pauli_expr.17", MAX_TEXT=max_text))
     if num_qubits < 1:
         raise PauliExprError(lmsg("core.analysis.pauli_expr.18"))
     parser = _Parser(text, num_qubits)
