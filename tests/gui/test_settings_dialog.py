@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QFocusEvent
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDoubleSpinBox,
     QLabel,
@@ -16,9 +19,12 @@ from PySide6.QtWidgets import (
     QStyleOptionFrame,
 )
 
+from qcs.app.style.themes import BUILTIN_THEMES, DEFAULT_ACCENT
 from qcs.gui.dialogs.settings_dialog import SettingsDialog
 
 pytestmark = pytest.mark.gui
+
+CLAY_ACCENT = BUILTIN_THEMES["clay-light"].overrides["color.accent"]
 
 
 @pytest.fixture
@@ -116,6 +122,75 @@ def test_a_change_made_elsewhere_updates_the_open_window(gui, dialog) -> None:
     gui.ctx.settings.set("sim.shots", 777)
     assert dialog.rows["sim.shots"].editor.value() == 777
     assert dialog.rows["sim.shots"].reset_button.isEnabled()
+
+
+@pytest.fixture
+def accent(themed, qtbot):
+    """「強調色」那一列。Clay 有自己的強調色，分得出畫面用的是主題的顏色、自訂色還是預設藍。"""
+    ctx, theme = themed
+    ctx.settings.set_many(
+        {
+            "appearance.theme": "clay-light",
+            "appearance.follow_system": False,
+            "appearance.motion": "off",
+        }
+    )
+    dlg = SettingsDialog(ctx)
+    qtbot.addWidget(dlg)
+    dlg.show()
+    return dlg.rows["appearance.accent"], ctx.settings, theme
+
+
+@pytest.mark.parametrize("mode, color", [("theme", "#aa3366"), ("legacy", DEFAULT_ACCENT)])
+def test_a_typed_accent_is_used_instead_of_the_theme_color(accent, qtbot, mode, color) -> None:
+    row, settings, theme = accent
+    settings.set("appearance.accent_mode", mode)
+    assert theme.tokens["color.accent"] == CLAY_ACCENT
+    applied = []
+    theme.changed.connect(applied.append)
+    row.editor.selectAll()
+    qtbot.keyClicks(row.editor, color)
+    qtbot.keyClick(row.editor, Qt.Key.Key_Return)
+    assert settings.get("appearance.accent_mode") == "manual"
+    assert theme.tokens["color.accent"] == color
+    assert len(applied) == 1  # 顏色和模式一起寫入，主題只重套一次
+
+
+@pytest.mark.parametrize(
+    "action, color", [("button", "#13579b"), ("clear", "#13579b"), ("button", DEFAULT_ACCENT)]
+)
+def test_resetting_the_accent_goes_back_to_the_theme_color(accent, qtbot, action, color) -> None:
+    row, settings, theme = accent
+    settings.set_many({"appearance.accent": color, "appearance.accent_mode": "manual"})
+    assert theme.tokens["color.accent"] == color
+    assert row.reset_button.isEnabled()  # 自訂色剛好是預設藍時，也要能還原
+    if action == "button":
+        row.reset_button.click()
+    else:
+        row.editor.clear()
+        qtbot.keyClick(row.editor, Qt.Key.Key_Return)
+    assert theme.tokens["color.accent"] == CLAY_ACCENT
+    assert settings.get("appearance.accent_mode") == "legacy"
+    assert not row.reset_button.isEnabled()
+
+
+def test_picking_the_saved_accent_again_uses_it(accent, monkeypatch) -> None:
+    row, settings, theme = accent
+    settings.set_many({"appearance.accent": "#13579b", "appearance.accent_mode": "theme"})
+    monkeypatch.setattr(QColorDialog, "getColor", lambda initial, parent: initial)
+    row._pick_color()
+    assert settings.get("appearance.accent_mode") == "manual"
+    assert theme.tokens["color.accent"] == "#13579b"
+
+
+@pytest.mark.parametrize("mode, color", [("theme", "#13579b"), ("legacy", DEFAULT_ACCENT)])
+def test_passing_through_the_accent_field_changes_nothing(accent, mode, color) -> None:
+    row, settings, theme = accent
+    settings.set_many({"appearance.accent": color, "appearance.accent_mode": mode})
+    for kind in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+        QApplication.sendEvent(row.editor, QFocusEvent(kind, Qt.FocusReason.TabFocusReason))
+    assert settings.get("appearance.accent_mode") == mode
+    assert theme.tokens["color.accent"] == CLAY_ACCENT
 
 
 def test_an_invalid_text_value_is_refused_with_a_plain_explanation(gui, dialog) -> None:

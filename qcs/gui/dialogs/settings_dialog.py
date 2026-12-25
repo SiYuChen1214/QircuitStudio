@@ -57,6 +57,10 @@ def constraint_text(ctx: AppContext, spec: SettingSpec) -> str:
     return ctx.tr("settings.invalid.generic")
 
 
+# 這些設定另外記著「跟隨主題還是自己指定」。在這裡填值就是自己指定，還原時兩個一起還原。
+MODE_KEYS = {"appearance.accent": "appearance.accent_mode"}
+
+
 class _SettingChoice(QComboBox):
     """依套完樣式後的實際文字區計算寬度；Qt 的預設提示可能少算箭頭或中文標點。"""
 
@@ -99,6 +103,7 @@ class SettingRow(QFrame):
     def __init__(self, ctx: AppContext, spec: SettingSpec, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.ctx, self.spec = ctx, spec
+        self.mode_key = MODE_KEYS.get(spec.id)
         self.setObjectName("SettingRow")
         self.setProperty("settingId", spec.id)
         self.editor: QWidget | None = None
@@ -286,7 +291,9 @@ class SettingRow(QFrame):
     def sync(self) -> None:
         """依目前的設定值更新編輯器（不觸發寫回）。"""
         value = self.ctx.settings.get(self.spec.id)
-        self.reset_button.setEnabled(value != self.spec.default)
+        # 自己指定的值剛好等於預設值時，也要能還原成跟隨主題。
+        manual = self.mode_key is not None and self.ctx.settings.get(self.mode_key) == "manual"
+        self.reset_button.setEnabled(manual or value != self.spec.default)
         editor = self.editor
         if editor is None or self.spec.page:
             return
@@ -339,13 +346,18 @@ class SettingRow(QFrame):
         self.error.show()
 
     def _commit(self, *_args) -> None:
+        if self.mode_key is not None and not self.editor.isModified():
+            return  # 只是經過這個欄位，沒有改字，不能因此改成自己指定
         value = self._current()
         spec = self.spec
         if spec.type == "color" and value == "":
             self._reset()  # 清空色碼＝回到自動
             return
+        edits = {spec.id: value}
+        if self.mode_key is not None:
+            edits[self.mode_key] = "manual"
         try:
-            self.ctx.settings.set(spec.id, value)
+            self.ctx.settings.set_many(edits)
         except ValueError:
             self.error.setText(
                 self.ctx.tr("settings.invalid", reason=constraint_text(self.ctx, spec))
@@ -357,7 +369,8 @@ class SettingRow(QFrame):
         self.sync()
 
     def _reset(self) -> None:
-        self.ctx.settings.reset(self.spec.id)
+        keys = (self.spec.id,) if self.mode_key is None else (self.spec.id, self.mode_key)
+        self.ctx.settings.set_many({}, keys)
         self.error.hide()
         self.sync()
 
@@ -367,6 +380,7 @@ class SettingRow(QFrame):
         if color.isValid():
             assert isinstance(self.editor, QLineEdit)
             self.editor.setText(color.name())
+            self.editor.setModified(True)  # setText 會清掉這個標記，但這是使用者選的
             self._commit()
 
 
@@ -425,9 +439,9 @@ class SettingsDialog(MotionDialog):
         self.rebuild()
 
     def _on_setting_changed(self, key: str) -> None:
-        row = self.rows.get(key)
-        if row is not None:
-            row.sync()
+        for row in self.rows.values():
+            if key in (row.spec.id, row.mode_key):
+                row.sync()
 
     def rebuild(self, *_args) -> None:
         ctx = self.ctx
