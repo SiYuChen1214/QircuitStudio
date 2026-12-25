@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from qcs.app.edits import AddOperation
+from qcs.app.physics_model import model_of
 from qcs.app.project import new_project, save_project_to
 from qcs.app.recovery import (
     BAD_NAME,
@@ -20,6 +21,7 @@ from qcs.app.recovery import (
     restore_into,
 )
 from qcs.core.io.migrations import FormatError
+from qcs.core.physics.hamiltonian import HamiltonianSpec
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -163,6 +165,16 @@ def test_restore_puts_everything_back_and_marks_it_unsaved(ctx, store) -> None:
     assert ctx.document.dirty  # 它還沒存進任何檔案
     assert not ctx.document.can_undo  # 載入進來的內容沒有復原歷史
     assert ctx.project_path is None
+
+
+def test_restore_brings_back_a_model_above_16_qubits(ctx, store) -> None:
+    spec = HamiltonianSpec("transverse", 40, h=0.7)
+    model_of(ctx).set(spec)
+    store.write(ctx)
+    info = store.read()
+    new_project(ctx)
+    restore_into(ctx, info)
+    assert model_of(ctx).spec == spec
 
 
 def test_restore_reconnects_to_the_original_file_only_if_it_still_exists(

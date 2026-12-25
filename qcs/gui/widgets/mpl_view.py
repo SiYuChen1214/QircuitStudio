@@ -77,7 +77,19 @@ def sphere_on_screen(ax) -> tuple[tuple[float, float], float]:
     )
 
 
-class _PanelCanvas(FigureCanvasQTAgg):
+class ChartCanvas(FigureCanvasQTAgg):
+    """滑鼠停在圖表上時，滾輪照樣捲動外面的面板。
+
+    Matplotlib 會把滾輪留在圖表裡。捲軸是隱藏的，面板就捲不動了。
+    真的用到滾輪的圖（3D 球的縮放）要自己接受 `guiEvent`。
+    """
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()
+        super().wheelEvent(event)
+
+
+class _PanelCanvas(ChartCanvas):
     """版面切換時只畫最後一次尺寸。收起來的圖表等真的需要畫面才更新。"""
 
     _deferred = False
@@ -219,6 +231,8 @@ class FigureView(QWidget):
         if self.figure is None or not any(hasattr(a, "view_init") for a in self.figure.axes):
             return
         self.set_zoom(self._zoom * self.ZOOM_STEP ** float(event.step))
+        if event.guiEvent is not None:
+            event.guiEvent.accept()  # 拿去縮放了，外面的面板不要跟著捲
 
     def _rotate_press(self, event) -> None:
         self._drag = None

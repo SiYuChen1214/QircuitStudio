@@ -3,6 +3,7 @@
 from itertools import islice, product
 
 import pytest
+from PySide6.QtTest import QTest
 
 from qcs.app.physics_model import model_of
 from qcs.app.project import new_project, open_project_from, save_project_to
@@ -41,6 +42,23 @@ def test_running_ground_after_reopen_preserves_coefficients(model_panel, tmp_pat
     panel.qubits.setValue(3)
     edited = model_of(ctx).spec
     assert edited.qubits == 3 and edited.J == edited.h == edited.g == value
+
+
+@pytest.mark.parametrize("qubits", [3, 16, 17, 40, 256])
+def test_typed_qubit_count_survives_save_and_reopen(model_panel, tmp_path, qubits):
+    """以前超過 16 個位元時，存到的是輸入途中的數字：輸入 40，打開變成 4。"""
+    panel = model_panel
+    ctx = panel.ctx
+    panel.h.setValue(0.7)
+    panel.qubits.selectAll()
+    QTest.keyClicks(panel.qubits, str(qubits))
+    assert panel.qubits.value() == qubits and ctx.document.dirty
+    path = save_project_to(ctx, tmp_path / "typed")
+    new_project(ctx)
+    assert panel.qubits.value() == 4
+    open_project_from(ctx, path)
+    assert (panel.qubits.value(), panel.h.value()) == (qubits, 0.7)
+    assert not ctx.document.dirty
 
 
 def test_unrepresentable_coefficient_cannot_silently_overwrite_saved_model(model_panel, tmp_path):

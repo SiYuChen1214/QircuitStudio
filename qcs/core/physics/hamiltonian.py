@@ -88,12 +88,12 @@ def validate_spec(spec: HamiltonianSpec, *, parse: bool = True, limit: int = MAX
         parse_terms(_normalise(spec.expression, spec.qubits), spec.qubits)
 
 
-def spec_from_dict(data: dict) -> HamiltonianSpec:
+def spec_from_dict(data: dict, *, limit: int = MAX_QUBITS) -> HamiltonianSpec:
     try:
         spec = HamiltonianSpec(**data)
     except TypeError as exc:
-        raise ValueError(lmsg("physics.error.spec", limit=MAX_QUBITS)) from exc
-    validate_spec(spec)
+        raise ValueError(lmsg("physics.error.spec", limit=limit)) from exc
+    validate_spec(spec, limit=limit)
     return spec
 
 
