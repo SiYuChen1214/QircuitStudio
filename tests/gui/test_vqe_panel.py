@@ -256,11 +256,14 @@ def test_the_scrolling_options_have_no_square_frame(gui, name) -> None:
     assert areas and all(a.frameShape() == QFrame.Shape.NoFrame for a in areas)
 
 
-def test_the_width_kept_for_a_number_is_what_the_longest_one_needs(themed, qtbot) -> None:
+# 面板還沒顯示、沒套樣式時，字型是系統的。另外指定字級，系統字型剛好一樣寬的電腦也測得出來。
+@pytest.mark.parametrize("style", ["", "font-size: 40px"])
+def test_the_width_kept_for_a_number_is_what_the_longest_one_needs(themed, qtbot, style) -> None:
     """標籤要的寬度是無條件進位的，預留時四捨五入就可能少一個像素。"""
     panel = VqePanel(themed.ctx)
     qtbot.addWidget(panel)
     value = panel.values["error"]
+    value.setStyleSheet(style)
     kept = value.sizeHint().width()
     value.setText("-1.3322676295501878e-15")
     assert value.sizeHint().width() == kept
