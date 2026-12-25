@@ -98,7 +98,8 @@
 
 ### 介面整理（2026-12-23）
 
-- [ ] 在 Windows 上實際檢視新的表格、逐步檢視的兩行說明、命令面板與入門模式的啟動畫面，涵蓋淺色、深色與 1280 × 720。目前只用 Linux 離屏截圖檢查過版面。
+- [ ] 在 Windows 上實際檢視新的表格、逐步檢視的兩行說明、命令面板與入門模式的啟動畫面，涵蓋淺色、深色與 1280 × 720。
+  - 2026-12-25 在 GitHub 的 Windows Server 2025 上從原始碼啟動並拍下螢幕（1280 × 720，100% 縮放）：中文淺色與英文深色各 13 個面板與對話框，包含逐步檢視的數值表，版面正常。這是開程式拍照，還沒有人工操作；命令面板只用 Linux 離屏截圖檢查過。
 - [ ] 在 Windows 重拍改版後的說明截圖。README 首頁的 `step-inspector.png` 還是更早的介面。
   `tools\screenshot_docs.py step_overview step_phase step_pinned step_entangle step_checks step_optimize noise compare transpile snippets ibm_demo`
 - [ ] 使用說明的範本庫（`phase2d-dialog.png`）、滑桿（`apple-sliders.png`）與外觀設定（`phase3b-appearance.png`）還是舊的配色，沒有自動拍法，要手動重拍。
