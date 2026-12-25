@@ -77,9 +77,19 @@ _SPECIAL = re.compile(r"[\\^{}]")
 # 省略的乘號：數字或右括號後面直接接名稱或左括號，例如 2π/3、2(theta+pi)、(1+1)π。
 # 數字前面不能是名稱的一部分（theta1a 是一個名稱，不是 theta1 乘 a）；
 # 科學記號 1e-3、2E5 的 e 是數字的一部分，不能當成「乘上變數 e」（實測 1e-3\pi 會噴錯）。
+# 1_000、0x1f 這些 Python 的數字寫法也是一個數字，不能拆開。
+_DIGITS = r"\d+(?:_\d+)*"
 _OMITTED_TIMES = re.compile(
-    r"((?<![\w.])(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\))(?![eE][+-]?\d)\s*(?=[^\W\d]|\()"
+    rf"""((?<![\w.])(?!0[xX]_?[\da-fA-F]|0[bB]_?[01]|0[oO]_?[0-7])
+          (?:{_DIGITS}(?:\.(?:{_DIGITS})?)?|\.{_DIGITS})(?:[eE][+-]?{_DIGITS})?
+         |\))
+        (?![eE][+-]?\d)\s*(?=[^\W\d_]|\()""",
+    re.VERBOSE,
 )
+# LaTeX 省略得更多，只要數字後面接名稱或左括號就是：\theta_1 \phi、\theta_1x、\theta_1(\phi+\pi)。
+# 不用 LaTeX 時不能這樣讀：log2(8) 是沒有這個函式，不是參數 log2 乘 8。
+_LATEX_OMITTED_TIMES = re.compile(r"(?<=[\d)])(?![eE][+-]?\d)\s*(?=[^\W\d_]|\()")
+_NAME_WITH_DIGIT = re.compile(r"(?<!\w)[^\W\d_]\w*\d\w*")
 
 
 class ExprError(ValueError):
@@ -140,9 +150,8 @@ def _latex_pieces(text: str, i: int, end: int) -> list[tuple[str, int]]:
                 out += _latex_pieces(text, a, a_end) or [("", start)]  # \mathrm{i} → i
                 i = a_end + 1
             elif cmd in CONSTANTS or cmd in FUNCTIONS or cmd in GREEK:
-                if out and re.fullmatch(r"\w", out[-1][0][-1:]):
-                    # i\pi → i*pi（否則會變成名稱 ipi）；2\pi、theta_1\pi 也一樣
-                    out.append(("*", start))
+                if out and out[-1][0][-1:].isalpha():
+                    out.append(("*", start))  # i\pi → i*pi（否則會變成名稱 ipi）
                 out.append((GREEK.get(cmd, cmd), start))
             else:
                 raise ExprError(lmsg("core.expr.04", cmd=cmd))
@@ -170,6 +179,17 @@ def _latex_pieces(text: str, i: int, end: int) -> list[tuple[str, int]]:
     return [piece for piece in out if piece[0]]
 
 
+def _latex_times(pieces: list[tuple[str, int]]) -> Callable[[re.Match[str]], str]:
+    """`_LATEX_OMITTED_TIMES` 找到的地方補上乘號，直接打的名稱中間除外（theta1a 是一個名稱）。"""
+    inside: set[int] = set()
+    done = 0
+    for piece, _start in pieces:
+        for name in _NAME_WITH_DIGIT.finditer(piece):
+            inside.update(range(done + name.start() + 1, done + name.end()))
+        done += len(piece)
+    return lambda m: "" if m.start() in inside else "*"
+
+
 def _is_latex(text: str) -> bool:
     return "\\" in text or "{" in text or "}" in text
 
@@ -181,7 +201,9 @@ def _plain_symbols[T: (str, TracedText)](text: T) -> T:
 def _normalize(text: str) -> str:
     text = text.strip()
     if _is_latex(text):
-        text = "".join([piece for piece, _start in _latex_pieces(text, 0, len(text))])
+        pieces = _latex_pieces(text, 0, len(text))
+        text = "".join([piece for piece, _start in pieces])
+        text = _LATEX_OMITTED_TIMES.sub(_latex_times(pieces), text)
     return _plain_symbols(_OMITTED_TIMES.sub(r"\1*", text))
 
 
@@ -192,8 +214,9 @@ def to_plain(text: TracedText) -> TracedText:
     """
     text = text.strip()
     if _is_latex(text.text):
-        text = text.rebuild(_latex_pieces(text.text, 0, len(text.text)))
-    pieces: list[tuple[str, int]] = []
+        pieces = _latex_pieces(text.text, 0, len(text.text))
+        text = text.rebuild(pieces).sub(_LATEX_OMITTED_TIMES, _latex_times(pieces))
+    pieces = []
     done = 0
     for m in _OMITTED_TIMES.finditer(text.text):  # 數字是照抄的，只有乘號是補上的
         pieces += [(text.text[done : m.end(1)], done), ("*", m.end(1))]

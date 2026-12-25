@@ -12,7 +12,13 @@ from hypothesis import strategies as st
 from qiskit.quantum_info import Operator
 
 from qcs.core.convert import to_qiskit
-from qcs.core.expr import ExprError, evaluate, free_names, validate_variable_name
+from qcs.core.expr import (
+    ExprError,
+    evaluate,
+    evaluate_complex,
+    free_names,
+    validate_variable_name,
+)
 from qcs.core.gates import GATES
 from qcs.core.io.codegen import generate_qiskit_code
 from qcs.core.model import CircuitModel
@@ -319,6 +325,81 @@ def test_the_text_shown_on_a_gate_can_be_typed_back(text) -> None:
 @pytest.mark.parametrize("text", ["theta1a*2", r"\frac{theta1a}{0.5}"])
 def test_a_digit_inside_a_name_does_not_split_the_name(text) -> None:
     assert evaluate(text, {"theta1a": 3.0}) == pytest.approx(6.0)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("1_000", 1000.0),
+        ("1_0.5*2", 21.0),
+        ("1e1_0", 1e10),
+        ("0x1f", 31.0),
+        ("0b11", 3.0),
+        ("0o17", 15.0),
+        ("0x_1f", 31.0),
+        (r"\frac{1_000}{2}", 500.0),
+        (r"1_0 \pi", 10 * math.pi),
+        ("1_0.2_5π", 10.25 * math.pi),
+    ],
+)
+def test_other_ways_to_write_a_number_are_not_split(text, expected) -> None:
+    """這些寫法本來就能用。省略乘號的規則不能把 1_000 讀成「1 乘上參數 _000」。"""
+    assert evaluate(text) == expected
+
+
+def test_matrix_elements_also_accept_digits_grouped_with_underscores() -> None:
+    assert evaluate_complex("1_000i + 1_0") == 10 + 1000j
+
+
+@pytest.mark.parametrize(
+    ("text", "plain"),
+    [
+        (r"\theta_1 \phi", "theta_1*phi"),
+        (r"\theta_1 \frac{1}{2}", "theta_1*((1)/(2))"),
+        (r"\theta_1\sqrt{2}", "theta_1*sqrt(2)"),
+        (r"2\theta_1\left(\phi+1\right)", "2*theta_1*(phi+1)"),
+        (r"\frac{theta_1 phi}{2}", "((theta_1*phi)/(2))"),
+        (r"\theta_1phi", "theta_1*phi"),
+        (r"\theta_1\,phi", "theta_1*phi"),
+        (r"\theta_1\mathrm{phi}", "theta_1*phi"),
+    ],
+)
+def test_latex_multiplies_a_name_that_ends_in_a_digit(text, plain) -> None:
+    """這些寫法本來就能用。不拆開 theta1a 的規則，不能連這些也擋下來。"""
+    from qcs.core.expr import to_plain, to_python
+    from qcs.core.traced_text import TracedText
+
+    assert to_python(text) == plain
+    assert to_plain(TracedText(text)).text == plain
+    assert free_names(text) <= {"theta_1", "phi"}
+
+
+@pytest.mark.parametrize(
+    ("text", "plain"),
+    [
+        (r"\phi_\lambda", "phi_lam"),
+        (r"\theta_\mathrm{max}", "theta_max"),
+        (r"\frac{theta1a}{2}", "((theta1a)/(2))"),
+        (r"\theta_1 x2y", "theta_1*x2y"),
+        (r"1\mathrm{e}-3", "1e-3"),
+        (r"2\mathrm{e}^{x}", "2*e**(x)"),
+    ],
+)
+def test_latex_only_multiplies_where_one_symbol_ends(text, plain) -> None:
+    from qcs.core.expr import to_plain, to_python
+    from qcs.core.traced_text import TracedText
+
+    assert to_python(text) == plain
+    assert to_plain(TracedText(text)).text == plain
+
+
+def test_a_function_we_do_not_have_is_not_mistaken_for_a_parameter() -> None:
+    with pytest.raises(ExprError, match="不支援的寫法"):
+        evaluate("log2(8)")
+
+
+def test_names_that_look_like_part_of_a_number_can_still_be_multiplied() -> None:
+    assert evaluate("2x1 + 2b1 + 0beta", {"x1": 3.0, "b1": 5.0, "beta": 7.0}) == 16.0
 
 
 def test_latex_param_generates_plain_python_in_code_and_matches_circuit() -> None:
