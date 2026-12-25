@@ -68,7 +68,7 @@ def app_main(root: Path, tag: str) -> None:
 
     load_qiskit()
     import numpy as np
-    from PySide6.QtCore import QEventLoop, QPoint, QRect, QTimer
+    from PySide6.QtCore import QEventLoop, QPoint, QTimer
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication
 
@@ -171,32 +171,28 @@ def app_main(root: Path, tag: str) -> None:
             assert time.time() < end, "漸淡沒有出現"
             pump(0.1)
 
-    def pixels(widget, rect: QRect) -> tuple[int, int, int, int]:
-        """元件裡的一塊在螢幕上的實際像素位置。"""
-        at = widget.mapTo(win, rect.topLeft()) + win.mapToGlobal(QPoint(0, 0))
-        x, y = at.x() * ratio, at.y() * ratio
-        return round(x), round(y), round(rect.width() * ratio), round(rect.height() * ratio)
+    MARGIN = 6  # 框的下面多錄幾個像素：換主題時框可能移動一點點
 
-    area = fade_of().area
-    text = area.toPlainText()
-    print(
-        f"[{tag}] 程式碼 {len(text.splitlines())} 行，還能往下捲 {area.verticalScrollBar().maximum()}"
-    )
-    assert "OPENQASM" in text
-
-    def rows(fade) -> tuple[tuple[int, int, int, int], int, int, slice]:
-        """要錄的範圍（框的下半部），和其中漸淡最底一列、框的內距那一列的位置。"""
+    def rows(fade):
+        """要錄的範圍（框的下半部），以及漸淡最底一列、框的內距那一列、沒有文字的那幾欄。都是螢幕上的像素。"""
         area, view = fade.area, fade.area.viewport().geometry()
         top = max(0, view.bottom() - 110)
-        part = QRect(0, top, area.width(), area.height() - top)
-        edge = (view.bottom() + 1 - top) * ratio
+        at = area.mapTo(win, QPoint(0, 0)) + win.mapToGlobal(QPoint(0, 0))
+        x, y = at.x() * ratio, at.y() * ratio
+        edge = y + (view.bottom() + 1) * ratio
         padding = (area.height() - view.bottom() - 1) * ratio
+        box = (
+            round(x),
+            round(y + top * ratio),
+            round(area.width() * ratio),
+            round((area.height() - top + MARGIN) * ratio),
+        )
         last = round(edge) - (1 if ratio == 1 else 2)  # 縮放有小數時，交界那一列是混色的
         inside = round(edge + padding / 2)
         # 只看右側沒有文字的部分：最底下那行字會從漸淡底下透出一點點
-        start = view.left() + view.width() * 0.55
-        across = slice(round(start * ratio), round((view.right() - 12) * ratio))
-        return pixels(area, part), last, inside, across
+        start = x + (view.left() + view.width() * 0.55) * ratio
+        across = slice(round(start), round(x + (view.right() - 12) * ratio))
+        return box, last, inside, across
 
     def gap(frame, last: int, inside: int, across: slice) -> int:
         """漸淡最底一列和它正下方的內距，每個色版最多差多少。一樣的話就看不到帶子。"""
@@ -207,8 +203,8 @@ def app_main(root: Path, tag: str) -> None:
 
     def play(title: str, name: str, act, *, whole: bool = True) -> None:
         """錄下 act 前後的螢幕，逐格比對。whole=False：一開始框還沒顯示，只看最後的樣子。"""
-        fade = fade_of()
-        box, last, inside, across = rows(fade)
+        was = rows(fade_of())
+        box = was[0]
         path = str(OUT / f"{tag}-{name}")
         env = {k: v for k, v in os.environ.items() if k != "QT_SCALE_FACTOR"}
         recorder = subprocess.Popen(
@@ -223,22 +219,33 @@ def app_main(root: Path, tag: str) -> None:
         pump(0, act)
         done = time.time()
         settle()
-        moved = rows(fade_of())[0] != box
+        now = rows(fade_of())
         Path(path + ".stop").touch()
         assert recorder.wait(60) == 0
         data = np.load(path + ".npz")
         frames, times = data["frames"], (data["times"] - begin) * 1000
-        gaps = [gap(f, last, inside, across) for f in frames]
+
+        def local(place):
+            """螢幕上的位置換成錄影裡的位置。"""
+            _box, last, inside, across = place
+            inside, last = inside - box[1], last - box[1]
+            assert 0 < last < inside < frames.shape[1], (last, inside, frames.shape)
+            return last, inside, slice(across.start - box[0], across.stop - box[0])
+
+        # 切換前用原本的位置，切換後用新的位置
+        gaps = [gap(f, *local(was if t <= 0 else now)) for f, t in zip(frames, times, strict=True)]
         judged = gaps if whole else gaps[-1:]
-        ok = max(judged) <= LIMIT and not moved
+        ok = max(judged) <= LIMIT
         results.append(ok)
+        last, inside, across = local(now)
         color = "#%02x%02x%02x" % tuple(frames[-1][last, across.start])
         want = "#%02x%02x%02x" % tuple(frames[-1][inside, across.start])
         print(
             f"[{tag}] {'相符' if ok else '不符'}｜{title}｜螢幕上 {len(frames)} 種畫面（抓了 {int(data['count'])} 次），"
             f"最大差 {max(judged)}，最後差 {gaps[-1]}，最後漸淡 {color}、框的底色 {want}"
-            + ("，框的位置變了" if moved else "")
         )
+        if now[:3] != was[:3]:
+            print(f"        框在過場中移動了：錄影範圍與取樣列 {was[:3]} → {now[:3]}")
         print(
             f"        指令花了 {round((done - begin) * 1000)} ms；"
             + "、".join(f"{round(t)} ms 差 {g}" for t, g in zip(times, gaps, strict=True))[:900]
@@ -338,7 +345,31 @@ def app_main(root: Path, tag: str) -> None:
             still(f"720-{ui}-light")
     print(f"[{tag}] 共 {len(results)} 項，相符 {sum(results)}，不符 {len(results) - sum(results)}")
     sys.stdout.flush()
-    os._exit(0)
+    if tag != "after150":
+        os._exit(0)
+    win.close()  # 這個情境照正常方式關閉，對照結束代碼
+    pump(1)
+    print(f"[{tag}] 視窗已關閉：{not win.isVisible()}")
+    sys.stdout.flush()
+
+
+def real_exit() -> None:
+    """真的執行 main.py，等視窗出現後照正常方式關閉，看結束代碼。"""
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    program = subprocess.Popen([sys.executable, str(AFTER / "main.py")], cwd=AFTER, env=env)
+    time.sleep(30)
+    print("main.py 執行 30 秒後：", "還在執行" if program.poll() is None else program.returncode)
+    from PIL import ImageGrab
+
+    ImageGrab.grab().save(OUT / "main-window.png")
+    for _ in range(20):  # 第一次啟動有歡迎對話框，要關兩次
+        if program.poll() is not None:
+            break
+        subprocess.run(["taskkill", "/PID", str(program.pid)], capture_output=True)
+        time.sleep(1.5)
+    print("main.py 正常關閉的結束代碼：", program.poll())
+    if program.poll() is None:
+        subprocess.run(["taskkill", "/PID", str(program.pid), "/T", "/F"], capture_output=True)
 
 
 # ── 全部跑一遍 ─────────────────────────────────────────
@@ -410,6 +441,8 @@ def main() -> None:
             print(done.stderr[-3000:])
         except subprocess.TimeoutExpired as exc:
             print("逾時", tag, (exc.stdout or b"")[-6000:])
+    if WINDOWS:
+        real_exit()
     if os.environ.get("FADE_SEND", "1") == "1":
         for path in sorted(OUT.glob("*.png")):
             send(path)
