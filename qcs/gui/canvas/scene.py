@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import math
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from typing import Any
 
 import shiboken6
@@ -79,9 +79,9 @@ def apply_density(density: str) -> bool:
     return changed
 
 
-def short_params(params: tuple[str, ...]) -> str:
+def short_params(params: tuple[str, ...], variables: Container[str]) -> str:
     """方塊裡的參數小字：pi 換成 π，太長就截斷（完整內容在提示與屬性面板）。"""
-    text = ",".join(pretty(p) for p in params)
+    text = ",".join(pretty(p, variables) for p in params)
     return text if len(text) <= 6 else text[:5] + "…"
 
 
@@ -494,7 +494,7 @@ class CircuitScene(QGraphicsScene):
         controls = spec.control_count(len(qubits)) if spec else 0
         style = spec.style if spec else "tile"
         text = (spec.tile_label or spec.label) if spec else op.gate
-        sub = short_params(op.params) if op.params else ""
+        sub = short_params(op.params, self._model.variables) if op.params else ""
         if op.gate == "measure":
             sub = f"→{self._model.clbit_label(op.clbits[0])}"  # 寫進哪個古典位元
         items: list[QGraphicsItem] = []

@@ -3,6 +3,8 @@ r"""參數算式：只允許白名單裡的語法，**絕不使用 eval／exec**
 可以寫：數字、pi、tau、具名參數（變數）、+ - * / **、括號、一元正負號，
 以及函式 sqrt、sin、cos、tan、exp、log。例如 `pi/4`、`2*pi/3`、`-theta/2`。
 也可以用 LaTeX 寫法：`\frac{\pi}{4}`、`2\pi`、`\sqrt{2}/2`、`\theta^{2}`。
+π 和 τ 就是 pi 和 tau。τ 也可以當參數名稱，所以電路裡有參數叫 τ 時，τ 是那個參數：
+下面的函式要用 `variables` 傳入電路的具名參數，才分得出來。
 做法：先把 LaTeX 換成一般算式，再用 ast 解析成語法樹，只走訪被允許的節點，其他一律拒絕。
 """
 
@@ -14,7 +16,7 @@ import keyword
 import math
 import operator
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Container, Mapping
 
 from qcs.core.messages import lmsg
 from qcs.core.traced_text import TracedText
@@ -90,6 +92,8 @@ _OMITTED_TIMES = re.compile(
 # 不用 LaTeX 時不能這樣讀：log2(8) 是沒有這個函式，不是參數 log2 乘 8。
 _LATEX_OMITTED_TIMES = re.compile(r"(?<=[\d)])(?![eE][+-]?\d)\s*(?=[^\W\d_]|\()")
 _NAME_WITH_DIGIT = re.compile(r"(?<!\w)[^\W\d_]\w*\d\w*")
+# 單獨的 τ，也就是兩邊只有運算符號、括號或空白。τ_1、Δτ 是參數的名稱
+_TAU = re.compile(r"(?<![^\s()+*/-])τ(?![^\s()+*/-])")
 
 
 class ExprError(ValueError):
@@ -198,19 +202,21 @@ def _plain_symbols[T: (str, TracedText)](text: T) -> T:
     return text.replace("π", "pi").replace("^", "**").replace("×", "*").replace("÷", "/")
 
 
-def _normalize(text: str) -> str:
+def _normalize(text: str, variables: Container[str] = ()) -> str:
     text = text.strip()
     if _is_latex(text):
         pieces = _latex_pieces(text, 0, len(text))
         text = "".join([piece for piece, _start in pieces])
         text = _LATEX_OMITTED_TIMES.sub(_latex_times(pieces), text)
-    return _plain_symbols(_OMITTED_TIMES.sub(r"\1*", text))
+    text = _plain_symbols(_OMITTED_TIMES.sub(r"\1*", text))
+    return _TAU.sub("tau", text) if "τ" in text and "τ" not in variables else text
 
 
 def to_plain(text: TracedText) -> TracedText:
     """和 `_normalize` 一樣只換寫法，不檢查長度與語法，另外查得到每個字原本的位置。
 
     給接著會自己解析、出錯時要指回原文的呼叫端用。參數算式很常算，仍走 `_normalize`。
+    τ 不換成 tau：Pauli 的和沒有這個常數，出錯時要照使用者打的說。
     """
     text = text.strip()
     if _is_latex(text.text):
@@ -224,23 +230,76 @@ def to_plain(text: TracedText) -> TracedText:
     return _plain_symbols(text.rebuild([*pieces, (text.text[done:], done)]))
 
 
-def pretty(text: str) -> str:
-    """畫在閘上的樣子：π/4、2π/3、theta^2（看不懂的算式就原樣回傳）。"""
+# ── 畫在閘上的字 ──────────────────────────────────────
+# 一段算式結合得多緊，數字越大越緊。比旁邊的運算需要的鬆，就要加括號，照著打才會是同一個數值
+_SUM, _PRODUCT, _SIGN, _POWER, _ATOM = range(5)
+_SHOWN: dict[type[ast.operator], tuple[str, int, int, int]] = {
+    # 運算：符號、整段多緊、左邊至少要多緊、右邊至少要多緊
+    ast.Add: ("+", _SUM, _SUM, _PRODUCT),  # 1+(1e20-1e20) 的括號要留，拿掉會算成 0
+    ast.Sub: ("-", _SUM, _SUM, _PRODUCT),
+    ast.Mult: ("*", _PRODUCT, _PRODUCT, _PRODUCT),  # 2*(π/4) 和 2*π/4 是同一個數值
+    ast.Div: ("/", _PRODUCT, _PRODUCT, _SIGN),
+    ast.Pow: ("^", _POWER, _ATOM, _SIGN),
+}
+_SHOWN_NAMES = {"pi": "π", "tau": "τ"}
+_SHOWN_TIMES = re.compile(r"(?<![\w.])(\d+\.?\d*)\*(?=[πτA-Za-z])")
+
+
+def _bracket(part: tuple[str, int], needed: int) -> str:
+    text, tight = part
+    return text if tight >= needed else f"({text})"
+
+
+def _show(node: ast.expr, lines: list[bytes], variables: Container[str]) -> tuple[str, int]:
+    """語法樹 → 閘上的字，以及它結合得多緊。lines 是解析前的算式：數字照抄，1e-3 才不會變成 0.001。"""
+    if isinstance(node, ast.BinOp) and type(node.op) in _SHOWN:
+        sign, tight, left, right = _SHOWN[type(node.op)]
+        a, b = _show(node.left, lines, variables), _show(node.right, lines, variables)
+        return _bracket(a, left) + sign + _bracket(b, right), tight
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub | ast.UAdd):
+        part = _show(node.operand, lines, variables)
+        sign = "-" if isinstance(node.op, ast.USub) else "+"
+        # -(π/4) 和 -π/4 是同一個數值，不加括號；這樣寫的整段就和 π/4 一樣鬆
+        tight = _PRODUCT if part[1] == _PRODUCT else _SIGN
+        return sign + _bracket(part, _PRODUCT), tight
+    if isinstance(node, ast.Name):
+        shown = _SHOWN_NAMES.get(node.id, node.id)
+        return (node.id if shown in variables else shown), _ATOM  # 有參數叫 τ 時，tau 不能也畫成 τ
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return lines[node.lineno - 1][node.col_offset : node.end_col_offset].decode(), _ATOM
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in FUNCTIONS
+        and len(node.args) == 1
+        and not node.keywords
+    ):
+        return f"{node.func.id}({_show(node.args[0], lines, variables)[0]})", _ATOM
+    raise ExprError(lmsg("core.expr.13"))
+
+
+def pretty(text: str, variables: Container[str] = ()) -> str:
+    """畫在閘上的樣子：π/4、2π/3、theta^2（看不懂的算式就原樣回傳）。
+
+    照著打回輸入框，`evaluate` 會算出同一個數值，所以 (π+1)/2 不能寫成 π+1/2。
+    """
     try:
-        plain = _normalize(text)
-    except ExprError:
+        plain = _normalize(text, variables)
+        shown, _tight = _show(_parse_plain(plain), plain.encode().splitlines(), variables)
+    except ValueError:  # ExprError，或 ast 讀不了的字元
         return text.strip()
-    plain = re.sub(r"\bpi\b", "π", plain).replace("**", "^").replace(" ", "")
-    plain = re.sub(r"\btau\b", "τ", plain)
-    plain = re.sub(r"\(\(([^()]+)\)/\(([^()]+)\)\)", r"\1/\2", plain)  # ((a)/(b)) → a/b
-    plain = re.sub(r"(?<![A-Za-z])\(([\w.πτ]+)\)", r"\1", plain)  # (π) → π（函式的括號保留）
     # 2*π → 2π；數字是名稱的一部分時不能省（theta1*phi 省了會變成另一個名稱 theta1phi）
-    return re.sub(r"(?<![\w.])(\d+\.?\d*)\*(?=[πτA-Za-z])", r"\1", plain)
+    short = _SHOWN_TIMES.sub(r"\1", shown)
+    # 輸入框補不回來的乘號也不能省：2*e1 省了是 2e1（20），0*x1 省了是 0x1（十六進位）
+    return short if _OMITTED_TIMES.sub(r"\1*", short) == shown else shown
 
 
 # ── 解析與計算 ────────────────────────────────────────
-def _parse(text: str) -> ast.expr:
-    text = _normalize(text)
+def _parse(text: str, variables: Container[str] = ()) -> ast.expr:
+    return _parse_plain(_normalize(text, variables))
+
+
+def _parse_plain(text: str) -> ast.expr:
     if not text:
         raise ExprError(lmsg("core.expr.05"))
     if len(text) > MAX_LENGTH:
@@ -372,7 +431,8 @@ def evaluate_complex(text: str) -> complex:
 
 def evaluate(text: str, variables: Mapping[str, float] | None = None) -> float:
     """算出數值（弧度）。出錯時丟 ExprError。"""
-    value = _walk(_parse(text), variables or {})
+    variables = variables or {}
+    value = _walk(_parse(text, variables), variables)
     if not math.isfinite(value):
         raise ExprError(lmsg("core.expr.11"))
     return value
@@ -403,13 +463,13 @@ def _has_variable(node: ast.expr) -> bool:
     return any(isinstance(n, ast.Name) and n.id not in CONSTANTS for n in ast.walk(node))
 
 
-def is_linear(text: str) -> bool:
+def is_linear(text: str, variables: Container[str] = ()) -> bool:
     """算式對具名參數是不是「線性」的（只有 + - 以及和常數相乘、除以常數）。
 
     QASM 3 的 input 參數只有這種算式能被 Qiskit 讀回來；sin、次方等只能先算成數字再匯出。
     """
     try:
-        tree = _parse(text)
+        tree = _parse(text, variables)
     except ExprError:
         return False
 
@@ -438,7 +498,7 @@ def evaluate_symbolic(text: str, symbols: Mapping[str, object]) -> object:
 
     只用於線性算式（見 is_linear）；結果是 float 或 Qiskit 的 ParameterExpression。
     """
-    if not is_linear(text):
+    if not is_linear(text, symbols):
         raise ExprError(lmsg("core.expr.19"))
 
     def walk(node: ast.expr) -> object:
@@ -460,12 +520,12 @@ def evaluate_symbolic(text: str, symbols: Mapping[str, object]) -> object:
         except ZeroDivisionError as exc:
             raise ExprError(lmsg("core.analysis.pauli_expr.15")) from exc
 
-    return walk(_parse(text))
+    return walk(_parse(text, symbols))
 
 
-def free_names(text: str) -> set[str]:
+def free_names(text: str, variables: Container[str] = ()) -> set[str]:
     """算式用到的「具名參數」（不含 pi、tau 與函式名稱）。"""
-    tree = _parse(text)
+    tree = _parse(text, variables)
     names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     funcs = {
         n.func.id
@@ -475,22 +535,22 @@ def free_names(text: str) -> set[str]:
     return names - set(CONSTANTS) - funcs
 
 
-def to_python(text: str) -> str:
+def to_python(text: str, variables: Container[str] = ()) -> str:
     """產生程式碼時用：把 LaTeX、π、^ 等寫法換成合法的 Python 算式。"""
-    _parse(text)  # 先驗證
-    return _normalize(text)
+    _parse(text, variables)  # 先驗證
+    return _normalize(text, variables)
 
 
 # v1.0.3 和更早的程式只在用到 LaTeX 時補乘號，規則就是這一條。那些版本不會再變，所以這裡不跟著改
 _OLD_LATEX_TIMES = re.compile(r"(?<=[0-9)])(?![eE][+-]?\d)\s*(?=[A-Za-z(])")
 
 
-def for_old_versions(text: str) -> str:
+def for_old_versions(text: str, variables: Container[str] = ()) -> str:
     """寫進檔案的算式：v1.0.3 和更早的程式讀起來一樣的照原文，不一樣的改成補好乘號的一般寫法。
 
-    它們讀到看不懂的角度（例如 2pi/3），就拒絕開啟整個專案。
+    它們讀到看不懂的角度（例如 2pi/3、τ/2），就拒絕開啟整個專案。
     """
-    plain = _normalize(text)
+    plain = _normalize(text, variables)
     old = text.strip()
     if _is_latex(old):
         old = "".join([piece for piece, _start in _latex_pieces(old, 0, len(old))])

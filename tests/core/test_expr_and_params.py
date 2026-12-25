@@ -296,6 +296,82 @@ def test_pretty_display_is_compact() -> None:
     assert pretty("sqrt(2)") == "sqrt(2)"
 
 
+ANGLES = {"theta": 0.7, "phi": 0.3, "e": 1.7, "e1": 2.3, "x1": 1.1}
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        (r"\frac{\pi}{3+3}", "π/(3+3)"),
+        (r"\frac{\pi+1}{2}", "(π+1)/2"),
+        (r"\frac{2}{3\phi}", "2/(3phi)"),
+        (r"\frac{\pi}{2\theta}", "π/(2theta)"),
+        (r"2-\frac{1+\theta}{2}", "2-(1+theta)/2"),
+        (r"\theta/\frac{1}{2}", "theta/(1/2)"),
+        (r"\frac{\pi}{2}^2", "(π/2)^2"),
+        (r"2^\frac{1}{2}", "2^(1/2)"),
+        (r"-\frac{\pi+1}{2}", "-(π+1)/2"),
+        (r"\frac{\pi}{-\frac{3}{2}}", "π/(-3/2)"),
+        # 少了乘號會併成另一個數字：2e1 是 20，0x1 是十六進位的 1
+        ("2*e1", "2*e1"),
+        ("2*e+1", "2*e+1"),
+        ("0*x1", "0*x1"),
+    ],
+)
+def test_brackets_and_signs_that_change_the_angle_are_shown(text, shown) -> None:
+    from qcs.core.expr import pretty
+
+    assert pretty(text) == shown
+    assert evaluate(shown, ANGLES) == pytest.approx(evaluate(text, ANGLES))
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        (r"\frac{\pi}{4}", "π/4"),
+        (r"\frac{2\pi}{3}", "2π/3"),
+        (r"\frac{-\theta}{2}", "-theta/2"),
+        (r"\pi-\frac{\pi}{4}", "π-π/4"),
+        (r"\left(\frac{\pi}{2}\right)^2", "(π/2)^2"),
+        (r"\sqrt{\frac{10}{2}}", "sqrt(10/2)"),
+        # 語法樹和原式不同，數值卻相同，所以也不用括號
+        (r"-\frac{3\pi}{4}", "-3π/4"),
+        (r"2\frac{\pi}{4}", "2π/4"),
+        (r"\frac{\pi}{2}\frac{2\theta}{3}", "π/2*2theta/3"),
+        (r"2-\frac{-\pi}{4}", "2--π/4"),
+        # 數字照使用者打的寫，不換成 0.001、1000.0
+        (r"\frac{1e-3\pi}{.5}", "1e-3π/.5"),
+        (r"\frac{\pi}{1e3}", "π/1e3"),
+    ],
+)
+def test_brackets_that_do_not_change_the_angle_are_left_out(text, shown) -> None:
+    from qcs.core.expr import pretty
+
+    assert pretty(text) == shown
+    assert evaluate(shown, ANGLES) == pytest.approx(evaluate(text, ANGLES))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        r"\foo",
+        r"\frac{1}{",
+        "pi +",
+        "theta max",
+        "log2(8)",
+        "[1, 2][0]",
+        "1 if 1 else 2",
+        "True",
+        "1" * 300,
+        "\ud800",  # 半個字元，ast 讀不了
+    ],
+)
+def test_text_we_cannot_read_is_shown_as_typed(text) -> None:
+    from qcs.core.expr import pretty
+
+    assert pretty(f" {text} ") == text
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -314,12 +390,108 @@ def test_the_multiplication_sign_can_be_omitted_without_latex(text, expected) ->
     assert evaluate(text, {"theta": 0.5}) == pytest.approx(expected)
 
 
-@pytest.mark.parametrize("text", ["2*pi/3", "-3*pi/4", "2*theta1", "theta1*phi", "2*(theta1+pi)"])
+@pytest.mark.parametrize(
+    "text",
+    ["2*pi/3", "-3*pi/4", "2*theta1", "theta1*phi", "2*(theta1+pi)", "tau/2", "2*tau/3"],
+)
 def test_the_text_shown_on_a_gate_can_be_typed_back(text) -> None:
     from qcs.core.expr import pretty
 
     values = {"theta1": 0.7, "phi": 0.3}
     assert evaluate(pretty(text), values) == pytest.approx(evaluate(text, values))
+
+
+# 隨機組出算式，一般寫法和 LaTeX 混用。不替使用者補括號，打成什麼樣子就是什麼樣子
+PLAIN_SHAPES = ["%s+%s", "%s-%s", "%s*%s", "%s/%s", "-%s", "(%s)", "%s^2", "sqrt(%s)"]
+LATEX_SHAPES = [r"\frac{%s}{%s}", r"2\frac{%s}{%s}", r"%s^\frac{%s}{2}", r"%s^{-%s}"]
+FORMULAS = st.recursive(
+    st.sampled_from(
+        ["2", "3.", ".5", "1e-3", "0", r"\pi", r"\tau", "τ", "theta", r"\phi", "e", "e1", "x1"]
+    ),
+    lambda part: st.sampled_from(PLAIN_SHAPES + LATEX_SHAPES).flatmap(
+        lambda shape: st.tuples(*[part] * shape.count("%s")).map(lambda parts: shape % parts)
+    ),
+    max_leaves=8,
+)
+
+
+@settings(max_examples=300, deadline=None)
+@given(FORMULAS, st.sampled_from([ANGLES, {**ANGLES, "τ": 0.9}]))
+def test_any_angle_shown_on_a_gate_or_saved_can_be_read_back(text, variables) -> None:
+    from qcs.core.expr import for_old_versions, pretty
+
+    def value(formula: str) -> float | None:
+        try:
+            return evaluate(formula, variables)
+        except ExprError:  # 除以 0、負數開根號：顯示的字也要一樣算不出來
+            return None
+
+    assert value(pretty(text, variables)) == pytest.approx(value(text))
+    saved = for_old_versions(text, variables)
+    assert value(saved) == pytest.approx(value(text))
+    assert "τ" in variables or "τ" not in saved  # v1.0.3 沒有 τ 這個常數
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    st.lists(st.sampled_from([*r"\{}()+-*/^.,=2eπ '", "\n", r"\frac", "sqrt", "if "])).map("".join)
+)
+def test_random_text_can_always_be_shown(text) -> None:
+    from qcs.core.expr import pretty
+
+    pretty(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "plain", "expected"),
+    [
+        ("τ", "tau", 2 * math.pi),
+        ("τ/4", "tau/4", math.pi / 2),
+        ("-2τ/3", "-2*tau/3", -4 * math.pi / 3),
+        ("2(τ+π)", "2*(tau+pi)", 6 * math.pi),
+        ("τ^2", "tau**2", 4 * math.pi**2),
+        ("sqrt(τ)", "sqrt(tau)", math.sqrt(2 * math.pi)),
+        (r"\frac{τ}{2}", "((tau)/(2))", math.pi),
+    ],
+)
+def test_the_tau_symbol_is_two_pi(text, plain, expected) -> None:
+    """閘上把 tau 畫成 τ，照著打進輸入框也要讀得懂。"""
+    from qcs.core.expr import to_python
+
+    assert evaluate(text) == pytest.approx(expected)
+    assert evaluate_complex(text) == pytest.approx(expected)
+    assert to_python(text) == plain
+    assert free_names(text) == set()
+
+
+@pytest.mark.parametrize("name", ["τ_1", "τ2", "Δτ", "τ\u0302"])  # 最後一個是 τ 上面加 ^
+def test_longer_names_with_the_tau_symbol_are_still_parameters(name) -> None:
+    assert evaluate(f"2*{name}+{name}/2", {name: 0.5}) == pytest.approx(1.25)
+    assert free_names(name) == {name}
+
+
+def test_a_parameter_called_the_tau_symbol_is_still_that_parameter() -> None:
+    """以前存的專案可能有參數就叫 τ。τ 在那裡仍是參數，tau 才是 2π，兩個要分得出來。"""
+    from qcs.core.expr import evaluate_symbolic, for_old_versions, is_linear, pretty, to_python
+
+    variables = {"τ": 0.5, "theta": 3.0}
+    assert evaluate("2τ + tau", variables) == pytest.approx(1 + 2 * math.pi)
+    assert evaluate_symbolic("2τ + tau", variables) == pytest.approx(1 + 2 * math.pi)
+    assert free_names("2τ + tau", variables) == {"τ"}
+    assert to_python("2τ + tau", variables) == "2*τ + tau"
+    assert is_linear("τ*theta") and not is_linear("τ*theta", variables)
+    assert for_old_versions("τ/2", variables) == "τ/2"
+    assert pretty("τ/2 - tau/4", variables) == "τ/2-tau/4"
+
+
+def test_a_new_parameter_cannot_take_over_the_tau_symbol_in_use() -> None:
+    """閘已經用 τ 表示 2π 時，多一個叫 τ 的參數會讓角度悄悄變成另一個數值。"""
+    model = CircuitModel(num_qubits=1)
+    model.operations.append(model.new_operation("rx", (0,), ("τ/2",)))
+    with pytest.raises(ValueError, match="保留"):
+        model.set_variable("τ", 0.5)
+    assert model.variables == {}
+    assert model.param_values(model.operations[0]) == [pytest.approx(math.pi)]
 
 
 @pytest.mark.parametrize("text", ["theta1a*2", r"\frac{theta1a}{0.5}"])
@@ -356,6 +528,9 @@ def test_other_ways_to_write_a_number_are_not_split(text, expected) -> None:
         (r"\frac{3.\pi}{2}", "((3.*pi)/(2))"),
         (r"\frac{2π}{3}", "((2*pi)/(3))"),
         (r"\frac{theta1a}{2}", "((theta1a)/(2))"),
+        ("τ / 2", "tau / 2"),
+        ("2τ/3", "2*tau/3"),
+        (r"\frac{τ}{2}", "((tau)/(2))"),
         # 這些它讀得懂
         ("2*π/3", "2*π/3"),
         (r"\frac{2\pi}{3}", r"\frac{2\pi}{3}"),

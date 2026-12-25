@@ -100,7 +100,7 @@ def variable_unit(model: CircuitModel, name: str) -> str:
     for op in model.operations:
         for text in op.params:
             try:
-                if name not in free_names(text):
+                if name not in free_names(text, model.variables):
                     continue
             except ExprError:
                 continue

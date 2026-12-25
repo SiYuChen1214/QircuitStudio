@@ -67,6 +67,18 @@ def wire_labels(scene: CircuitScene) -> list[QGraphicsSimpleTextItem]:
     ]
 
 
+@pytest.mark.parametrize(
+    ("variables", "shown"), [({}, ["τ/4", "τ/2"]), ({"τ": 0.5}, ["tau/4", "τ/2"])]
+)
+def test_tau_and_a_parameter_called_the_tau_symbol_look_different(qapp, variables, shown) -> None:
+    """tau 平常畫成 τ。電路裡有參數叫 τ 時畫成 tau，才分得出是哪一個。"""
+    model = CircuitModel(num_qubits=1, variables=variables)
+    for text in ("tau/4", "τ/2"):
+        model.operations.append(model.new_operation("rx", (0,), (text,)))
+    scene = drawn(model, tokens_for())
+    assert [tile_texts(scene, op.id)[-1][0] for op in model.operations] == shown
+
+
 @pytest.mark.parametrize("density", DENSITIES)
 @pytest.mark.parametrize("font_size", (11, 14, 17, 20))
 def test_gate_text_stays_inside_its_tile(qapp, font_size, density) -> None:

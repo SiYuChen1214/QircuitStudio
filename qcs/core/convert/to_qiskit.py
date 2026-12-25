@@ -58,7 +58,7 @@ def to_qiskit(
             return model.param_values(op)
         return [
             evaluate_symbolic(text, symbols)
-            if free_names(text) and is_linear(text)
+            if free_names(text, symbols) and is_linear(text, symbols)
             else evaluate(text, model.variables)
             for text in op.params
         ]

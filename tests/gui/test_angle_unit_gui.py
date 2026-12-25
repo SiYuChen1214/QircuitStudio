@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication, QLabel
@@ -107,6 +109,42 @@ def test_named_parameters_work_in_degree_mode(gui) -> None:
     panel._apply()
     assert params_of(gui, op) == ("(theta)*pi/180",)  # theta 的單位也是度：1 度
     assert panel.edits[0].text() == "theta"  # 顯示成使用者寫的樣子
+
+
+def test_the_tau_symbol_on_the_canvas_can_be_typed_in_the_angle_box(gui) -> None:
+    """閘上把 tau 畫成 τ。照著打回去，不能說沒有定義「τ」。"""
+    op = select_new(gui, "rx", (0,), ("pi/2",))
+    panel = inspector(gui)
+    panel.edits[0].setText("τ/2")
+    panel._validate()
+    assert panel.error.isHidden()
+    panel._apply()
+    assert params_of(gui, op) == ("τ/2",)
+    model = gui.ctx.document.model
+    assert model.param_values(model.operations[0]) == [pytest.approx(math.pi)]
+    gui.ctx.settings.set("edit.angle_unit", "deg")
+    assert panel.edits[0].text() == "180"
+
+
+def test_a_parameter_called_the_tau_symbol_is_used_in_degree_mode(gui) -> None:
+    """以前的專案可能有參數就叫 τ：用度輸入時也要當成那個參數，不能變成 2π 度。"""
+    from qcs.app.edits import SetVariable
+
+    gui.ctx.document.execute(SetVariable("τ", 30.0))
+    op = select_new(gui, "rx", (0,), ("τ/2",))
+    panel = inspector(gui)
+    gui.ctx.settings.set("edit.angle_unit", "deg")
+    assert panel.edits[0].text() == "(τ/2)*180/pi"  # 不是 180
+    panel.edits[0].setText("τ")
+    assert panel._validate()
+    panel._apply()
+    assert params_of(gui, op) == ("(τ)*pi/180",)
+    assert panel.edits[0].text() == "τ"
+    model = gui.ctx.document.model
+    assert model.param_values(model.operations[0]) == [pytest.approx(math.pi / 6)]
+    gui.ctx.document.execute(SetVariable("τ", 0.0))
+    panel.edits[0].setText("1/τ")
+    assert not panel._validate()  # 除以 0
 
 
 def test_switching_back_to_radians_shows_the_stored_text(gui) -> None:

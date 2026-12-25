@@ -140,7 +140,7 @@ def test_failed_experiment_load_preserves_unsaved_document(ctx, tmp_path, key, v
     assert ctx.settings.get("sim.shots") == 4096
 
 
-@pytest.mark.parametrize("name", ["t", "h", "angle"])
+@pytest.mark.parametrize("name", ["t", "h", "angle", "τ"])
 def test_editing_qasm3_keeps_parameters_whose_name_qasm_reserves(ctx, name) -> None:
     """t、h 在 QASM 3 是閘的名稱，匯出時會寫成 t_0。改一行文字之後，參數不能變成 t_0、數值也不能歸零。"""
     doc = ctx.document

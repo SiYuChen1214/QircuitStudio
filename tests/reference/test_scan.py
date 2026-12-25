@@ -301,6 +301,9 @@ def test_variable_unit_is_read_from_how_the_gates_write_it() -> None:
     AddOperation("rz", (0,), params=("theta",)).apply(deg)
     assert variable_unit(deg, "theta") == "mixed"
     assert variable_unit(deg, "other") == "rad"  # 沒用到：預設弧度
+    own_tau = CircuitModel(1, variables={"τ": 30.0})  # τ 平常是 2π，在這裡是參數
+    AddOperation("ry", (0,), params=("(τ)*pi/180",)).apply(own_tau)
+    assert variable_unit(own_tau, "τ") == "deg"
 
 
 def test_a_degree_scan_sweeps_the_raw_variable_value() -> None:
