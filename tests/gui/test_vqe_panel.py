@@ -227,7 +227,11 @@ def test_the_energy_plot_is_in_view_in_the_small_window(
     assert panel._figure.height() >= RESULTS_FIGURE_MIN_HEIGHT
 
 
-def test_a_narrow_panel_stacks_the_plot_below_the_options(themed, qtbot, monkeypatch) -> None:
+@pytest.mark.parametrize("font_size", [14, 20])
+def test_a_narrow_panel_stacks_the_plot_below_the_options(
+    themed, qtbot, monkeypatch, font_size
+) -> None:
+    themed.ctx.settings.set("appearance.font_size", font_size)
     panel = VqePanel(themed.ctx)
     qtbot.addWidget(panel)
     panel.show()
@@ -250,6 +254,16 @@ def test_the_scrolling_options_have_no_square_frame(gui, name) -> None:
     panel = gui.window.docking.docks[name].widget()
     areas = [a for a in panel.findChildren(QScrollArea) if a.widget() is not None]
     assert areas and all(a.frameShape() == QFrame.Shape.NoFrame for a in areas)
+
+
+def test_the_width_kept_for_a_number_is_what_the_longest_one_needs(themed, qtbot) -> None:
+    """標籤要的寬度是無條件進位的，預留時四捨五入就可能少一個像素。"""
+    panel = VqePanel(themed.ctx)
+    qtbot.addWidget(panel)
+    value = panel.values["error"]
+    kept = value.sizeHint().width()
+    value.setText("-1.3322676295501878e-15")
+    assert value.sizeHint().width() == kept
 
 
 @pytest.mark.parametrize("language", ["zh_TW", "en"])

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from math import ceil
 from threading import Event
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QFontMetricsF
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -28,6 +30,7 @@ from qcs.app.physics_model import model_of
 from qcs.core.vqe.ansatz import MAX_VQE_DEPTH, MAX_VQE_QUBITS
 from qcs.gui.metrics import (
     RESULTS_FIGURE_MIN_HEIGHT,
+    VQE_OPTION_ROWS,
     VQE_PLOT_MIN_WIDTH,
     VQE_SETUP_WIDTH,
     space,
@@ -96,9 +99,10 @@ class _Value(QLabel):
     """算出來的數字。一開始就留好最長的寬度，結果出來時旁邊的欄位不會左右跳。"""
 
     def sizeHint(self) -> QSize:
-        # 最長的是捨入誤差那麼小的能量差：十七位有效數字加上指數
-        longest = self.fontMetrics().horizontalAdvance("-1.3322676295501878e-15")
-        return super().sizeHint().expandedTo(QSize(longest, 0))
+        # 最長的是捨入誤差那麼小的能量差：十七位有效數字加上指數。
+        # 標籤要的寬度是無條件進位的；fontMetrics() 會四捨五入，可能少一個像素
+        longest = QFontMetricsF(self.font(), self).horizontalAdvance("-1.3322676295501878e-15")
+        return super().sizeHint().expandedTo(QSize(ceil(longest), 0))
 
     def minimumSizeHint(self) -> QSize:
         return self.sizeHint()
@@ -267,10 +271,28 @@ class VqePanel(QWidget):
         )
         self._setup.setMinimumWidth(setup if wide else 0)
         self._setup.setMaximumWidth(setup if wide else self.maximumWidth())
-        # 上下排時設定和圖各半；還沒有圖就全部給設定
-        columns.setStretch(0, 0 if wide else 1)
-        columns.setStretch(1, 1 if wide else int(drawn))
+        if wide:
+            shares = (0, 1)
+        elif drawn:
+            shares = self._stacked_heights()
+        else:  # 還沒有圖就全部給設定
+            shares = (1, 0)
+        columns.setStretch(0, shares[0])
+        columns.setStretch(1, shares[1])
         columns.activate()  # 現在就排好：晚一步的話，圖會先照舊的排法畫一張擠扁的
+
+    def _stacked_heights(self) -> tuple[int, int]:
+        """上下排時設定和圖各半。字比較高，一半放不下幾列設定時，圖讓一點出來。
+
+        只改分配的比例，不加大最小高度：圖仍有自己的最小高度，矮的面板也不會因此要捲動。
+        """
+        columns, margins = self._columns, self._columns.contentsMargins()
+        room = self.height() - margins.top() - margins.bottom() - columns.spacing()
+        row = self.qubits.sizeHint().height() + max(0, self._form.verticalSpacing())
+        options = self._inputs[0].minimumSizeHint().height()
+        others = self._setup.minimumSizeHint().height() - options  # 按鈕、進度與數值
+        setup = max(room // 2, others + VQE_OPTION_ROWS * row)
+        return setup, max(1, room - setup)
 
     @staticmethod
     def _integer(low: int, high: int, value: int) -> QSpinBox:
