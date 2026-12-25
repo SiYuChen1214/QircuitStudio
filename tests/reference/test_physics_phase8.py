@@ -5,6 +5,8 @@ from math import pi, sqrt
 
 import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from qiskit.quantum_info import Operator, SparsePauliOp, Statevector
 from scipy.linalg import expm
 
@@ -14,6 +16,7 @@ from qcs.core.analysis.pauli_expr import MAX_TEXT
 from qcs.core.convert import to_qiskit
 from qcs.core.io.migrations import CURRENT_VERSION
 from qcs.core.io.project import Project, from_dict, to_dict
+from qcs.core.messages import set_language
 from qcs.core.model import CircuitModel
 from qcs.core.model.experiment import Experiment
 from qcs.core.physics.evolution import (
@@ -136,6 +139,131 @@ def test_unfinished_long_latex_sum_does_not_print_the_expanded_text():
     with pytest.raises(ValueError, match="突然結束") as exc:
         build_hamiltonian(HamiltonianSpec("custom", 100, expression=expression), limit=100)
     assert len(str(exc.value)) < 100
+
+
+def refusal(expression, n=4):
+    with pytest.raises(ValueError) as exc:
+        build_hamiltonian(HamiltonianSpec("custom", n, expression=expression), limit=n)
+    return str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("language", "message"),
+    [
+        (
+            "zh_TW",
+            "看不懂「ab」。Pauli 字串要用大寫的 I、X、Y、Z；可以用的名稱只有 pi 和 sqrt"
+            "（第 {} 個字附近）",
+        ),
+        (
+            "en",
+            'Cannot understand "ab". Pauli strings use capital I, X, Y, Z; '
+            "the only names allowed are pi and sqrt (near character {})",
+        ),
+    ],
+    ids=["zh_TW", "en"],
+)
+@pytest.mark.parametrize(
+    ("n", "expression", "position"),
+    [
+        (16, "Z_0 Z_1 + ab", 11),
+        (100, "Z_0 Z_1 + ab", 11),
+        (100, " + ".join(f"0.5 Z_{i} Z_{i + 1}" for i in range(80)) + " + ab", 1262),
+    ],
+    ids=["short-16", "short-100", "chain-100"],
+)
+def test_error_position_counts_typed_characters(n, expression, position, language, message):
+    """以前數的是展開後的字：100 個位元的 80 項 ZZ 鏈只打了 1263 個字，卻說第 8561 個字。"""
+    assert expression[position - 1 :] == "ab"
+    set_language(language)
+    assert refusal(expression, n) == message.format(position)
+
+
+@pytest.mark.parametrize(
+    ("language", "message"),
+    [
+        (
+            "zh_TW",
+            "第 {} 個字「_」不能用。可以用的有：I X Y Z、數字、+ - * /、括號、pi、sqrt。",
+        ),
+        (
+            "en",
+            'Character {} "_" cannot be used. '
+            "Allowed: I X Y Z, numbers, + - * /, parentheses, pi, sqrt.",
+        ),
+    ],
+    ids=["zh_TW", "en"],
+)
+def test_half_typed_site_is_reported_where_it_was_typed(language, message):
+    """打到 `Z_` 還沒打編號時就會看到這一句。"""
+    set_language(language)
+    assert refusal("Z_0 Z_1 + Z_") == message.format(12)
+
+
+# 四個位元都讀得懂的寫法。前面有幾項、怎麼寫，都不能影響後面錯誤的位置
+READABLE = [
+    "Z_0",
+    "0.5X_1 Y_2",
+    "−3 Z_{0} * Z_{3}",
+    "pi Z_0",
+    "ZZII",
+    "(1/2)*XYZI",
+    r"2 \cdot Y_3",
+    r"\frac{1}{2}\,X_{0}",
+    r"\sqrt{2}\pi Z_1 Z_2",
+    r"\left( Z_0 - 0.5 X_1 \right)",
+    r"\frac{Z_0 + \sqrt{\frac{1}{2}} Z_1}{4}",
+]
+UNREADABLE = [
+    "ab",
+    "ab X_1",
+    "(0.5 + ab) X_1",
+    r"\frac{ab}{2} X_1",
+    r"\frac{1}{\sqrt{2 ab}} X_1",
+    r"\left( X_1 - ab \right)",
+    r"\mathrm{ab} X_1",
+]
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    before=st.lists(st.sampled_from(READABLE), max_size=5),
+    wrong=st.sampled_from(UNREADABLE),
+    after=st.lists(st.sampled_from(READABLE), max_size=2),
+    blank=st.sampled_from(["", "  ", r"\,"]),
+)
+def test_error_position_is_exact_for_any_mix_of_notations(before, wrong, after, blank):
+    expression = blank + " + ".join([*before, wrong, *after])
+    where = f"（第 {expression.index('ab') + 1} 個字附近）"
+    assert refusal(expression).endswith(where), expression
+
+
+@pytest.mark.parametrize(
+    ("before", "rest", "message"),
+    [
+        ("X_0 + ZZII ", "Z_0 Z_1", "多了東西"),
+        ("Z_0 Z_1 + ", "ZZ", "「ZZ」有 2 個字"),
+        ("Z_0 Z_1 + ", "1.2.3 Z_0", "「1.2.3」不是正確的數字"),
+        ("(Z_0 Z_1) ", r"\cdot (X_2)", "不能相乘"),
+        ("(Z_0 Z_1)", " X_2", "不能相乘"),
+        (r"\frac{1}{2} (Z_0 Z_1)", "X_2", "不能相乘"),
+        (r"\left( Z_0 Z_1 \right)", r" \left( X_2 \right)", "不能相乘"),
+        ("Z_0 Z_1 + ", r"\theta X_2", "看不懂「theta」"),
+        ("Z_0 Z_1 + ", r"\sqrt{-1} X_2", "負數的根號"),
+        (r"Z_0 Z_1 + \frac{1", "}{0} X_2", "不能除以 0"),
+        (r"Z_0 Z_1 + \frac{1 + ", "}{2} X_2", "不該出現「)」"),
+        (r"\frac{1}{2} Z_0 Z_1 + 2", "^3 X_2", "不該出現「*」"),
+    ],
+    ids=[
+        "site-word", "short-word", "number", "cdot", "implied-times", "implied-times-no-space",
+        "implied-times-group", "greek", "sqrt", "frac-bar", "closing-brace", "power",
+    ],
+)  # fmt: skip
+def test_error_in_rewritten_text_points_at_what_was_typed(before, rest, message):
+    """解析器看到的符號不一定是打的字，例如 `\\frac` 會換成括號和除號。位置要指向換掉的那幾個字。"""
+    said = refusal(before + rest)
+    assert message in said
+    assert said.endswith(f"（第 {len(before) + 1} 個字附近）")
 
 
 def test_sparse_diagonal_handles_exact_degeneracy():

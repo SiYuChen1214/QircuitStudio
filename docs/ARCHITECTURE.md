@@ -978,6 +978,7 @@ QircuitStudio/
 │  │  ├─ model/                  #   circuit.py、experiment.py、layout.py、registers.py
 │  │  ├─ gates/                  #   registry.py、standard.py、custom.py、matrix.py
 │  │  ├─ expr.py                 #   安全算式解析
+│  │  ├─ traced_text.py          #   改寫文字，並記得每個字原本的位置（錯誤訊息用）
 │  │  ├─ convert/                #   to_qiskit.py、from_qiskit.py
 │  │  ├─ sim/                    #   backends.py、service.py、dispatch.py、truncation.py、versions.py、worker.py、orphan.py、device.py、scan.py、sweep.py、compare.py、channel.py、transpile_view.py
 │  │  ├─ analysis/               #   basic.py、bloch.py、info.py、pauli_expr.py、reference.py

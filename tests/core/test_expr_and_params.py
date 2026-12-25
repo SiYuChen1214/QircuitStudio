@@ -216,6 +216,69 @@ def test_bad_latex_is_rejected_with_friendly_errors(text) -> None:
         evaluate(text)
 
 
+@pytest.mark.parametrize(
+    ("latex", "plain"),
+    [
+        (r"\frac{\pi}{4}", "((pi)/(4))"),
+        (r"\dfrac {1} {2}\pi", "((1)/(2))*pi"),
+        (r"\sqrt{\tfrac{1}{2}} x", "sqrt(((1)/(2)))*x"),
+        (r"\left( 1 \cdot 2 \right) \times 3 \div 4", "( 1 * 2 ) * 3 / 4"),
+        (r"\theta^{2} + {x}^2", "theta**(2) + (x)**2"),
+        (r"i\pi", "i*pi"),
+        (r"\mathrm{i}\pi\,\lambda", "i*pi*lam"),
+        (r"\pi\mathrm{}\pi", "pipi"),
+        (r"\mathrm{a\mathrm{}}\pi", "a*pi"),
+        (r"1e-3\pi", "1e-3*pi"),
+        (r" {2π × 3} ÷ 4^2 ", "(2*pi * 3) / 4**2"),
+        (r"2\theta_1\pi", "2*theta_1*pi"),
+    ],
+)
+def test_latex_is_rewritten_exactly_like_this(latex, plain) -> None:
+    from qcs.core.expr import to_plain
+    from qcs.core.traced_text import TracedText
+
+    assert to_plain(TracedText(latex)).text == plain
+
+
+def test_rewritten_latex_knows_where_every_symbol_came_from() -> None:
+    from qcs.core.expr import to_plain
+    from qcs.core.traced_text import TracedText
+
+    typed = r" \frac{ab}{\sqrt{2}}\pi^3"
+    text = to_plain(TracedText(typed))
+    assert text.text == "((ab)/(sqrt(2)))*pi**3"
+    came_from = "".join(typed[text.source(i)] for i in range(len(text.text)))
+    assert came_from == r"\\ab}}}\\\\\2}}}\\\^^3"
+
+
+def test_added_multiplication_sign_does_not_move_the_number_before_it() -> None:
+    from qcs.core.expr import to_plain
+    from qcs.core.traced_text import TracedText
+
+    typed = "12.5 ab + (10)c"
+    text = to_plain(TracedText(typed))
+    assert text.text == "12.5*ab + (10)*c"
+    came_from = "".join(typed[text.source(i)] for i in range(len(text.text)))
+    assert came_from == "12.5 ab + (10)cc"
+
+
+def test_plain_text_with_positions_is_the_same_as_without() -> None:
+    """兩條路各有一份步驟：參數算式很常算，不追蹤位置。"""
+    from qcs.core.expr import to_plain, to_python
+    from qcs.core.traced_text import TracedText
+
+    for text in (
+        " 2*pi ",
+        "2*π×3÷4^2",
+        "2π/3 + 1e-3x",
+        "theta1a*2(theta1+.5 pi)",
+        r"\frac{1}{2}\pi",
+        r" \sqrt{2}(1+2)\theta × 3^{2} ",
+        r"2\theta_1 + (1+1)theta1a",
+    ):
+        assert to_plain(TracedText(text)).text == to_python(text)
+
+
 def test_pretty_display_is_compact() -> None:
     from qcs.core.expr import pretty
 
