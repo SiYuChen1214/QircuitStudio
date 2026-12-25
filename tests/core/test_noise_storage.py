@@ -223,7 +223,7 @@ def test_store_import_and_export(tmp_path) -> None:
 
 def test_store_names_cannot_escape_the_folder(tmp_path) -> None:
     assert slugify('a/b\\c:*?"<>|d') == "abcd"
-    for bad in ("", "   ", "...", "con"):
+    for bad in ("", "   ", "...", "con", "com1", "LPT9", "con.backup"):
         with pytest.raises(ValueError, match="名稱"):
             slugify(bad)
     store = NoiseProfileStore(tmp_path / "np")
@@ -332,3 +332,10 @@ def test_disabled_rules_are_not_written_into_the_code() -> None:
     )
     compile(code, "<generated>", "exec")
     assert "pauli_error" not in code and "pass  # 沒有任何誤差" in code
+
+
+def test_a_profile_saved_by_notepad_with_a_byte_order_mark_opens(tmp_path) -> None:
+    store = NoiseProfileStore(tmp_path)
+    path = store.save(NoiseProfile(enabled=True, p1=0.02, name="記事本"))
+    path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8-sig")
+    assert read_profile(path).p1 == 0.02

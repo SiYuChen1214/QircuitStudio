@@ -16,27 +16,25 @@ from typing import Any
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from qcs.app.secrets import scrub
 from qcs.core.viz.figures import histogram_figure
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets import hold_confirm
+from qcs.gui.widgets.data_table import NUMBER, TEXT, DataTable
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.scroll_fade import ScrollFade
 
@@ -106,7 +104,8 @@ class IBMPanel(QWidget):
         tr = self._t
         self._poll_ms = POLL_START_MS
         self._busy = 0
-        self._compare_for: str | None = None
+        self._compare_for: str | None = None  # 正在算或已經畫出來的是哪個工作
+        self._drawn: tuple[Any, ...] | None = None  # 畫面上那張圖的資料（換主題時重畫用）
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -196,15 +195,9 @@ class IBMPanel(QWidget):
 
         # ── 工作 ──
         col.addWidget(self._heading("heading.jobs"))
-        self.table = QTableWidget(0, 5)
-        self.table.setObjectName("IbmJobs")
-        self.table.setHorizontalHeaderLabels(
-            [tr(f"col.{c}") for c in ("time", "backend", "shots", "status", "depth")]
-        )
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        kinds = {"time": TEXT, "backend": TEXT, "shots": NUMBER, "status": TEXT, "depth": NUMBER}
+        columns = [(tr(f"col.{name}"), kind) for name, kind in kinds.items()]
+        self.table = DataTable(ctx, "IbmJobs", columns)
         self.table.setMinimumHeight(140)
         self.table.itemSelectionChanged.connect(self._selected)
         col.addWidget(self.table)
@@ -231,6 +224,7 @@ class IBMPanel(QWidget):
         col.addWidget(self.show_noise)
         self.figure = FigureView()
         self.figure.setMinimumHeight(260)
+        self.figure.hide()  # 選了有結果的工作才出現，平常不留一個空框
         col.addWidget(self.figure)
         self.result_note = QLabel("")
         self.result_note.setObjectName("IbmResultNote")
@@ -245,7 +239,11 @@ class IBMPanel(QWidget):
         self._slow = QTimer(self)
         self._slow.setSingleShot(True)
         self._slow.timeout.connect(lambda: self._info(self._t("slow")) if self.busy else None)
-        self.destroyed.connect(lambda *_a: self._timer.stop())
+        theme = ctx.services.get("theme")
+        if theme is not None:
+            theme.changed.connect(self._redraw)
+        if store.warning:  # 紀錄檔看不懂、從空白開始：要說出來，不然像是紀錄自己不見了
+            self._error(store.warning)
         self._sync()
 
     # ── 小工具 ───────────────────────────────────────
@@ -266,10 +264,20 @@ class IBMPanel(QWidget):
         on_done: Callable[[Any], None],
         on_fail: Callable[[str], None] | None = None,
     ) -> Task:
+        def while_open(slot: Callable[..., None]) -> Callable[..., None]:
+            """工作做到一半外掛被停用時，面板已經沒有了：晚到的結果直接丟掉。"""
+
+            def deliver(*args: Any) -> None:
+                if isValid(self):
+                    slot(*args)
+
+            return deliver
+
         task = Task(fn)
-        task.done.connect(on_done)
-        task.failed.connect(on_fail or self._fail)
-        task.finished.connect(lambda t=task: self._task_finished(t))
+        task.done.connect(while_open(on_done))
+        task.failed.connect(while_open(on_fail or self._fail))
+        task.finished.connect(lambda t=task: _TASKS.discard(t))
+        task.finished.connect(while_open(self._task_finished))
         _TASKS.add(task)
         self._busy += 1
         self._sync()
@@ -277,8 +285,7 @@ class IBMPanel(QWidget):
         self._slow.start(SLOW_MS)  # 超過這麼久還沒回應就提醒使用者
         return task
 
-    def _task_finished(self, task: Task) -> None:
-        _TASKS.discard(task)
+    def _task_finished(self) -> None:
         self._busy = max(0, self._busy - 1)
         if self._busy == 0:
             self._slow.stop()
@@ -356,7 +363,22 @@ class IBMPanel(QWidget):
             self._error(scrub(str(exc)))
             return False
         self._info(self._t("loading"))
-        self.run_task(client.list_backends, self._backends_loaded)
+        demo = self.demo.isChecked()
+
+        def for_this_mode(show: Callable[[Any], None]) -> Callable[[Any], None]:
+            """載入到一半切換了示範模式：晚到的是另一種模式的清單（或錯誤），不能放進來。"""
+
+            def deliver(value: Any) -> None:
+                if self.demo.isChecked() == demo:
+                    show(value)
+                else:
+                    self._info("")
+
+            return deliver
+
+        self.run_task(
+            client.list_backends, for_this_mode(self._backends_loaded), for_this_mode(self._fail)
+        )
         return True
 
     def _backends_loaded(self, infos: list[BackendInfo]) -> None:
@@ -399,7 +421,7 @@ class IBMPanel(QWidget):
             return False
         if not self.confirm_submit():
             return False
-        snapshot = model.snapshot()  # 送出當下的電路：之後比較用它，不用編輯器裡現在的
+        snapshot = model.file_snapshot()  # 送出當下的電路：之後比較用它，不用編輯器裡現在的
         shots, level = self.shots.value(), self.level.value()
         demo = self.demo.isChecked()
         self._info(self._t("submitting"))
@@ -429,25 +451,21 @@ class IBMPanel(QWidget):
     # ── 工作表 ───────────────────────────────────────
     def _fill_table(self, select: str | None = None) -> None:
         jobs = list(reversed(self.store.jobs))  # 新的在上面
-        self.table.blockSignals(True)
-        self.table.setRowCount(len(jobs))
-        for row, job in enumerate(jobs):
-            stamp = time.strftime("%m-%d %H:%M", time.localtime(job.created))
-            cells = [
-                stamp,
-                job.backend + (" ·demo" if job.demo else ""),
-                str(job.shots),
-                self._t(f"status.{job.status}"),
-                f"{job.depth} / {job.two_qubit}",
-            ]
-            for c, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                item.setData(Qt.ItemDataRole.UserRole, job.job_id)
-                if job.error:
-                    item.setToolTip(job.error)
-                self.table.setItem(row, c, item)
-        self.table.blockSignals(False)
+        with self.table.filling():
+            self.table.setRowCount(len(jobs))
+            for row, job in enumerate(jobs):
+                cells = [
+                    time.strftime("%m-%d %H:%M", time.localtime(job.created)),
+                    job.backend + (" ·demo" if job.demo else ""),
+                    str(job.shots),
+                    self._t(f"status.{job.status}"),
+                    f"{job.depth} / {job.two_qubit}",
+                ]
+                for c, text in enumerate(cells):
+                    item = self.table.put(row, c, text)
+                    item.setData(Qt.ItemDataRole.UserRole, job.job_id)
+                    if job.error:
+                        item.setToolTip(job.error)
         if select is not None:
             for row in range(self.table.rowCount()):
                 if self.table.item(row, 0).data(Qt.ItemDataRole.UserRole) == select:
@@ -465,7 +483,8 @@ class IBMPanel(QWidget):
         self._sync()
         job = self.selected_job()
         if job is None or job.counts is None:
-            self._compare_for = None
+            self._compare_for = self._drawn = None
+            self.figure.hide()  # 不留著上一個工作的圖，不然會以為是這個工作的結果
             self.result_note.setText(self._t("result.none") if job is not None else "")
             return
         self._show_comparison(job)
@@ -484,24 +503,36 @@ class IBMPanel(QWidget):
             return False
         ids = [(j.job_id, j.demo) for j in pending]
 
-        def work() -> list[tuple[str, str, str, dict[str, int] | None]]:
-            out = []
+        def work() -> tuple[list[tuple[str, str, str, dict[str, int] | None]], list[str]]:
+            found, problems = [], []
             for job_id, demo in ids:
                 client = clients[demo]
-                state = client.status(job_id)
-                counts = client.counts(job_id) if state.status == "DONE" else None
-                out.append((job_id, state.status, state.error, counts))
-            return out
+                try:  # 其中一個問不到（換了帳號、伺服器上已經沒有）：其他的還是要更新
+                    state = client.status(job_id)
+                    counts = client.counts(job_id) if state.status == "DONE" else None
+                except IBMError as exc:
+                    problems.append(str(exc))
+                else:
+                    found.append((job_id, state.status, state.error, counts))
+            return found, problems
 
         self._info(self._t("refreshing"))
-        self.run_task(work, self._refreshed)
+        self.run_task(work, self._refreshed, self._refresh_failed)
         return True
+
+    def _refresh_failed(self, message: str) -> None:
+        """排隊可能要幾小時，途中網路斷一下很正常：說明哪裡有問題，之後照樣再問。"""
+        self._error(message)
+        self._schedule_poll()
 
     def _make_client_for(self, demo: bool) -> Any:
         token = None if demo else self.tokens.get()
         return self.client_factory(token, self._instance(), demo)
 
-    def _refreshed(self, results: list[tuple[str, str, str, dict[str, int] | None]]) -> None:
+    def _refreshed(
+        self, outcome: tuple[list[tuple[str, str, str, dict[str, int] | None]], list[str]]
+    ) -> None:
+        results, problems = outcome
         changed = False
         for job_id, status, error, counts in results:
             record = self.store.get(job_id)
@@ -510,7 +541,10 @@ class IBMPanel(QWidget):
             if record.status != status or (counts is not None and record.counts is None):
                 changed = True
             self.store.update(job_id, status=status, error=error, counts=counts or record.counts)
-        self._info(self._t("refreshed"))
+        if problems:
+            self._error("\n".join(dict.fromkeys(problems)))  # 同一句話不重複列
+        else:
+            self._info(self._t("refreshed"))
         self._fill_table(select=self.selected_job().job_id if self.selected_job() else None)
         self._schedule_poll(reset=changed)
         self._selected()
@@ -546,8 +580,8 @@ class IBMPanel(QWidget):
             self._timer.stop()
 
     def _poll(self) -> None:
-        if self.isVisible() and not self.busy:
-            self.refresh()
+        if self.busy or not self.refresh():  # 正在忙、或這次問不成：下次再問，不能從此停下來
+            self._schedule_poll()
 
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)
@@ -563,11 +597,15 @@ class IBMPanel(QWidget):
     def _show_comparison(self, job: JobRecord) -> None:
         include_noise = self.show_noise.isChecked()
         key = f"{job.job_id}:{include_noise}"
+        if key == self._compare_for:  # 已經畫好（或正在算）：只是狀態更新的話，不要讓圖閃一下
+            return
         self._compare_for = key
         counts = dict(job.counts or {})
         self.result_note.setText(self._t("comparing"))
 
         def work() -> dict[str, Any]:
+            if not compare.can_simulate(job):
+                return {"series": {"hardware": counts}, "fake": None}
             series = {"ideal": compare.ideal_counts(job), "hardware": counts}
             fake = compare.fake_name_for(job.backend) if include_noise else None
             if fake is not None:
@@ -577,9 +615,19 @@ class IBMPanel(QWidget):
         def done(data: dict[str, Any]) -> None:
             if self._compare_for != key:  # 使用者已經選了別的：丟掉
                 return
-            self._draw(job, data["series"], data["fake"], include_noise)
+            self._drawn = (job, data["series"], data["fake"], include_noise)
+            self._redraw()
 
-        self.run_task(work, done, lambda m: self.result_note.setText(m))
+        def failed(message: str) -> None:
+            if self._compare_for == key:
+                self._compare_for = None  # 再選一次就會重試
+                self.result_note.setText(message)
+
+        self.run_task(work, done, failed)
+
+    def _redraw(self, _tokens: Any = None) -> None:
+        if self._drawn is not None:
+            self._draw(*self._drawn)
 
     def _draw(
         self, job: JobRecord, series: dict[str, dict[str, int]], fake: str | None, asked_noise: bool
@@ -604,22 +652,18 @@ class IBMPanel(QWidget):
             value_labels=False,
         )
         self.figure.set_figure(fig)
-        lines = [
-            self._t(
-                "tv",
-                name=labels["hardware"],
-                value=f"{compare.tv_distance(series['hardware'], series['ideal']):.3f}",
-            )
-        ]
-        if "noisy" in series:
-            lines.append(
-                self._t(
-                    "tv.noisy",
-                    value=f"{compare.tv_distance(series['hardware'], series['noisy']):.3f}",
-                )
-            )
-        elif asked_noise:
-            lines.append(self._t("noise.none", name=job.backend))
+        self.figure.show()
+        lines = []
+        if "ideal" not in series:
+            lines.append(self._t("result.too_big", n=job.circuit.get("num_qubits", 0)))
+        else:
+            distance = compare.tv_distance(series["hardware"], series["ideal"])
+            lines.append(self._t("tv", name=labels["hardware"], value=f"{distance:.3f}"))
+            if "noisy" in series:
+                distance = compare.tv_distance(series["hardware"], series["noisy"])
+                lines.append(self._t("tv.noisy", value=f"{distance:.3f}"))
+            elif asked_noise:
+                lines.append(self._t("noise.none", name=job.backend))
         lines.append(
             self._t("result.transpiled", level=job.level, depth=job.depth, two=job.two_qubit)
         )

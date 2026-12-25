@@ -155,6 +155,35 @@ class ArrowSpring:
         self.velocity = np.zeros(3)
 
 
+class AngleSpring:
+    """一個角度（弧度）的彈簧，相位轉盤的指針用。和箭頭同樣是臨界阻尼：同時起步就同時到位。
+
+    換目標時位置與速度都不動，沿較短的那條弧轉過去。angle 不收在 ±π 以內，轉過一圈數值才連續。"""
+
+    def __init__(self, angle: float) -> None:
+        self.angle = angle
+        self.target = angle
+        self.velocity = 0.0
+
+    @property
+    def settled(self) -> bool:
+        return abs(self.angle - self.target) < SETTLE_ANGLE and abs(self.velocity) < SETTLE_SPEED
+
+    def retarget(self, angle: float) -> None:
+        self.target = self.angle + math.remainder(angle - self.angle, math.tau)
+
+    def step(self, dt: float, omega: float = OMEGA) -> None:
+        left, self.velocity = critical_step(
+            self.angle - self.target, self.velocity, max(dt, 0.0), omega
+        )
+        self.angle = self.target + left
+        if self.settled:
+            self.snap()
+
+    def snap(self) -> None:
+        self.angle, self.velocity = self.target, 0.0
+
+
 # ── 介面切換用的一維彈簧（蘋果的「阻尼比＋響應時間」兩個參數）──────────────────────────
 def spring_step(
     x: float, v: float, dt: float, *, damping: float, response: float

@@ -306,9 +306,9 @@ def test_reveal_glides_without_snapping_each_frame_and_respects_motion(gui, qtbo
         stops = {d.tabWidget().x() for d in area.dockWidgets()}
         assert any(0 < v < bar.value() and v not in stops for v in values)
         assert all(a < b for a, b in pairwise(values))
-        # 前後各五分之一的時間皆比等速慢，起步和停止都柔和。
-        assert values[0] < bar.value() * 0.2
-        assert values[-2] > bar.value() * 0.8
+        # 按下去就有反應，接近終點才慢下來：前五分之一的時間走掉三成以上，最後五分之一幾乎不動
+        assert values[0] > bar.value() * 0.3
+        assert values[-2] > bar.value() * 0.95
     else:
         assert values == [bar.value()]
 

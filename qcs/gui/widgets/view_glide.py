@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from PySide6.QtCore import QObject
+
 from qcs.gui.widgets.anim import SpringValue, animation_allowed
 
 
@@ -18,12 +20,12 @@ def shortest_azimuth(start: float, target: float) -> float:
 
 
 class ViewGlide:
-    def __init__(self, ctx: Any, figure_view: Any) -> None:
+    def __init__(self, ctx: Any, figure_view: Any, parent: QObject | None = None) -> None:
         self._ctx = ctx
         self._fig = figure_view
         self._start: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
         self._target: tuple[float, float, float, float] | None = None
-        self._spring = SpringValue(ctx, 1.0, response=0.34)
+        self._spring = SpringValue(ctx, 1.0, response=0.34, parent=parent)
         self._spring.changed.connect(self._apply)
 
     def gliding(self) -> bool:

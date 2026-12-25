@@ -12,11 +12,26 @@ import math
 import re
 from fractions import Fraction
 
-from qcs.core.expr import ExprError, evaluate, free_names
+from qcs.core.expr import ExprError, check_syntax, evaluate, free_names
 
 RAD, DEG = "rad", "deg"
 UNITS = (RAD, DEG)
 _WRAPPED = re.compile(r"^\((.*)\)\*pi/180$")
+
+
+def _unwrap(text: str) -> str | None:
+    """`(…)*pi/180` 括號裡的內容；頭尾的括號不是同一對就回傳 None。
+
+    `(theta)*pi/180+(phi)*pi/180` 的頭尾也像這個樣子，硬拆會變成讀不懂的 `theta)*pi/180+(phi`。"""
+    match = _WRAPPED.match(text)
+    if match is None:
+        return None
+    depth = 0
+    for char in match.group(1):
+        depth += (char == "(") - (char == ")")
+        if depth < 0:
+            return None
+    return match.group(1)
 
 
 def _clean_degrees(text: str) -> str:
@@ -39,7 +54,7 @@ def to_radian_text(text: str, unit: str) -> str:
         return text
     text = _clean_degrees(text)
     if free_names(text):  # 含具名參數：沒辦法換成數字，整個乘上 π/180
-        evaluate(text, {name: 0.0 for name in free_names(text)})  # 先檢查語法
+        check_syntax(text)  # 數值由電路用參數的實際值檢查
         return f"({text})*pi/180"
     degrees = evaluate(text)
     ratio = Fraction(degrees / 180.0).limit_denominator(360)
@@ -58,9 +73,9 @@ def from_radian_text(text: str, unit: str) -> str:
     """電路裡的弧度算式 → 輸入框要顯示的文字。"""
     if unit != DEG:
         return text
-    match = _WRAPPED.match(text.strip())
-    if match:  # 之前用度輸入的含具名參數算式：還原成使用者寫的樣子
-        return match.group(1)
+    inner = _unwrap(text.strip())
+    if inner is not None:  # 之前用度輸入的含具名參數算式：還原成使用者寫的樣子
+        return inner
     try:
         if free_names(text):
             return f"({text})*180/pi"

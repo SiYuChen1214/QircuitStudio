@@ -71,7 +71,8 @@ QLabel#InspectorGateTitle, QLabel#InspectorEmptyTitle, QLabel#InspectorVariables
     font-weight: 600;
 }
 QLabel#InspectorEmptyHint, QLabel#InspectorVariableHint,
-QLabel#InspectorFieldLabel, QLabel#InspectorParamLabel, QLabel#InspectorParamUnit {
+QLabel#InspectorFieldLabel, QLabel#InspectorParamLabel, QLabel#InspectorParamUnit,
+QLabel#InspectStepLabel, QLabel#InspectStatus {
     color: {{color.text-muted}};
     font-size: {{font.size.sm}}px;
 }
@@ -672,7 +673,7 @@ QToolButton[qcsRole="transport"] {
     background: {{glass.fill-strong}};
     border: 1px solid {{color.border-strong}};
     border-radius: {{radius.pill}}px;
-    padding: {{space.1}}px {{space.3}}px;
+    padding: {{space.1}}px {{space.2}}px;
     min-width: {{control.height.sm}}px;
 }
 QToolButton[qcsRole="transport"]:hover {
@@ -768,7 +769,7 @@ QCheckBox {
 }
 /* 明確畫出方框：未勾選＝空框，勾選＝填滿主色＋打勾（不能只靠顏色分辨勾了沒有）。
    勾是主題引擎用對比夠的顏色畫成的小圖（icon.check*），和填色成對 */
-QCheckBox::indicator {
+QCheckBox::indicator, QTableView::indicator {
     width: {{indicator.size.md}}px;
     height: {{indicator.size.md}}px;
     border: 2px solid {{color.text-muted}};
@@ -778,7 +779,7 @@ QCheckBox::indicator {
 QCheckBox::indicator:hover {
     border-color: {{color.text}};
 }
-QCheckBox::indicator:checked {
+QCheckBox::indicator:checked, QTableView::indicator:checked {
     background: {{color.accent}};
     border-color: {{color.accent}};
     image: url("{{icon.check}}");
@@ -816,16 +817,29 @@ QTableWidget {
     selection-background-color: {{color.accent}};
     selection-color: {{color.on-accent}};
 }
-/* 表格裡放勾選框的格子：用不透明底色，選取那一列（強調色）時勾選框的勾選狀態才看得出來 */
-QWidget[qcsRole="check-cell"] {
-    background: {{color.surface}};
+QTableWidget::item {
+    padding: 0px {{table.pad}}px;
+}
+/* 表頭小一號、淡一階、不加粗：先看到資料，再看到欄名。左右內距和格子配成一對，欄名才會和內容切齊 */
+QHeaderView {
+    background: transparent;
 }
 QHeaderView::section {
     background: transparent;
-    color: {{color.text}};
-    font-weight: 600;
+    color: {{color.text-muted}};
+    font-size: {{font.size.sm}}px;
+    font-weight: 500;
     border: none;
-    padding: {{space.1}}px;
+    padding: {{space.1}}px {{table.head-pad}}px;
+}
+QHeaderView::section:horizontal {
+    border-bottom: 1px solid {{color.border}};
+}
+/* 直排表頭是每一列的名稱，屬於內容：和格子一樣大、一樣深 */
+QHeaderView::section:vertical {
+    color: {{color.text}};
+    font-size: {{font.size.base}}px;
+    font-weight: 400;
 }
 /* 套用了圓角列選取的表格（widgets/rounded_rows.py）：選取底色由繪製器畫成圓角的一整條，
    樣式表這一層不能再畫一次方形的（它畫在繪製器的下面，會從圓角外面露出來） */
@@ -864,10 +878,6 @@ QTableCornerButton::section {
 QAbstractScrollArea::corner {
     background: transparent;
     border: none;
-}
-/* 逐步檢視的表頭稍微加重：底色很深時，Regular 的表頭會和內文糊在一起 */
-QTableWidget[qcsRole="inspect-table"] QHeaderView::section {
-    font-weight: 500;
 }
 /* 滑桿：細軌道、圓形把手。沒定義的話 Qt 畫方形的把手，在圓角的介面裡很突兀。
    把手的圓角必須剛好是邊長（16）的一半 8：超過的話 Qt 會退回方角。不隨 radius.* 變：圓角設成 0 的主題（Emerald）也用圓形把手比較好抓 */
@@ -947,6 +957,9 @@ QToolButton#ToolbarButton[qcsVariant="primary"], QToolButton#ToolbarButton[qcsVa
 }
 QToolButton#ToolbarButton[qcsVariant="primary"]:pressed {
     background: {{color.accent-pressed}};
+}
+QLabel[qcsRole="success"] {
+    color: {{color.success}};
 }
 QLabel[qcsRole="warning"] {
     color: {{color.warning}};
@@ -1131,9 +1144,12 @@ QToolButton#TitleButton:hover {
 QToolButton#TitleButton:pressed {
     background: {{glass.pressed}};
 }
+/* 圖形是畫的（qcs/gui/title_bar.py），滑過時的顏色要用屬性給，:hover 裡的 color 對它沒有作用 */
+QToolButton#TitleButton[qcsTitleButton="close"] {
+    qproperty-glyphHover: {{color.on-error}};
+}
 QToolButton#TitleButton[qcsTitleButton="close"]:hover {
     background: {{color.error}};
-    color: {{color.on-error}};
 }
 
 /* 標題列右邊那排方形小按鈕（選單、浮動、關閉）藏起來：分頁上自己有 ×。
@@ -1234,10 +1250,9 @@ QWidget[qcsRole="figure"] {
     border-radius: {{radius.sm}}px;
 }
 
-/* 舊結果提示：浮在圖表框下緣，底色和視窗一樣，把框線蓋出一個缺口 */
-QLabel#StaleBanner {
-    background: {{color.bg}};
-    padding: 2px {{space.3}}px;
+/* 過期的圖表右下角的「上次執行結果」：和圖上的字一樣小，才放得進橫軸標籤下面的空白 */
+QLabel#StaleBadge {
+    font-size: {{font.size.xs}}px;
 }
 
 /* 滑過：外框深一階（中性色，不是強調色）。排除已選（分段按鈕維持強調色外框）與停用 */

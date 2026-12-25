@@ -6,6 +6,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QInputDialog
 
+from qcs.app.edits import AddOperation, CreateCompositeGate
 from qcs.gui.canvas.view import CircuitView
 from qcs.gui.dialogs.matrix_gate_dialog import MatrixGateDialog
 from qcs.gui.panels.gate_palette import GatePalette
@@ -171,3 +172,15 @@ def test_custom_gate_ribbon_follows_canvas_selection(gui, qtbot, monkeypatch) ->
     qtbot.mouseClick(delete, Qt.MouseButton.LeftButton)
     assert gui.ctx.document.model.definitions == {}
     assert not delete.isEnabled()
+
+
+def test_status_bar_shows_the_name_the_user_gave(gui) -> None:
+    """自訂閘的內部代號是 custom:bell_pair；狀態列以前顯示成「CUSTOM:BELL_PAIR×1」。"""
+    ctx = gui.ctx
+    for gate, qubits in (("h", (0,)), ("cx", (0, 1))):
+        ctx.document.execute(AddOperation(gate, qubits))
+    ids = {op.id for op in ctx.document.model.operations}
+    ctx.document.execute(CreateCompositeGate("bell_pair", ids))
+    label = gui.window.gates_label
+    for text in (label.text(), label.toolTip()):
+        assert "bell_pair×1" in text and "custom" not in text.lower()

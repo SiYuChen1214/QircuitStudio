@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QScrollArea,
     QTableWidget,
+    QWidget,
 )
 
 from qcs.gui import motion
@@ -128,6 +129,77 @@ def test_the_fade_color_is_the_color_the_editor_really_shows(gui) -> None:
     fill(edit, 400)
     sampled, actual = edit.fade.fade_color(), real_color(edit.fade)
     assert close_to(sampled, actual), (sampled.name(), actual.name())
+
+
+def test_the_fade_color_follows_every_theme(gui) -> None:
+    # 取樣發生在樣式換到一半時，淡出會停在上一個主題的底色
+    edit = panel_of(gui, "code.view").qasm_edit
+    fill(edit, 400)
+    for theme in ("studio-dark", "emerald-dark", "clay-light", "studio-light"):
+        gui.ctx.settings.set("appearance.theme", theme)
+        QApplication.processEvents()
+        sampled, actual = edit.fade.fade_color(), real_color(edit.fade)
+        assert close_to(sampled, actual), (theme, sampled.name(), actual.name())
+
+
+EDITOR_COLOR = "#204060"
+
+
+def coloured_editor(parent: QWidget | None = None) -> QPlainTextEdit:
+    """底色和面板明顯不同的長文字框：取錯顏色時一看就知道。"""
+    edit = QPlainTextEdit(parent)
+    edit.setStyleSheet(f"background: {EDITOR_COLOR}; border: 1px solid black; padding: 8px;")
+    edit.setPlainText("\n".join("h q[0];" for _ in range(200)))
+    edit.resize(300, 200)
+    return edit
+
+
+def test_a_shorter_editor_keeps_the_fade_in_its_own_color(themed, qtbot) -> None:
+    """框變矮的那一刻，文字區還沒跟著變矮，下內距量起來是零，取不到底色。以前記住這次失敗就不再取，
+    淡出停在面板的底色：拉矮程式碼面板之後，框底會多出一條不同顏色的帶子。"""
+    edit = coloured_editor()
+    fade = ScrollFade(edit, themed.ctx, match_background=True)
+    qtbot.addWidget(edit)
+    edit.show()
+    QApplication.processEvents()
+    assert fade.fade_color().name() == EDITOR_COLOR
+
+    edit.resize(300, 150)
+    QApplication.processEvents()
+    assert fade.fade_color().name() == EDITOR_COLOR
+
+
+def test_an_editor_on_a_hidden_tab_is_sampled_when_it_is_shown(themed, qtbot) -> None:
+    """還沒切到的分頁拍到的是後面的底色；記下來的話，切過去之後大小沒變，就一直用錯的顏色。"""
+    window = QWidget()
+    qtbot.addWidget(window)
+    window.show()
+    edit = coloured_editor(window)  # 視窗已經開著，所以它還沒顯示
+    edit.ensurePolished()
+    window.grab()  # 排好文字區
+    fade = ScrollFade(edit, themed.ctx, match_background=True)
+    edit.show()
+    QApplication.processEvents()
+    assert fade.fade_color().name() == EDITOR_COLOR
+
+
+def test_an_editor_scrolled_out_of_view_is_sampled_when_it_scrolls_in(themed, qtbot) -> None:
+    """面板太矮時，編輯框的下緣一開始在畫面外：拍到的是蓋在那裡的別的東西。捲進來之後要重取。"""
+    window = QWidget()
+    window.resize(400, 300)
+    outer = QScrollArea(window)
+    outer.setGeometry(0, 0, 360, 100)  # 下半部的 200 px 是視窗自己的底色
+    qtbot.addWidget(window)
+    page = QWidget()
+    page.setFixedSize(340, 210)
+    edit = coloured_editor(page)
+    fade = ScrollFade(edit, themed.ctx, match_background=True)
+    outer.setWidget(page)
+    window.show()
+    QApplication.processEvents()
+    bar = outer.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    qtbot.waitUntil(lambda: fade.fade_color().name() == EDITOR_COLOR, timeout=1000)
 
 
 @pytest.mark.parametrize("mode", ["on", "reduced"])

@@ -414,9 +414,8 @@ def _open_keymap_dialog(ctx: CommandContext) -> None:
 def _zoom(factor: float | None):
     def handler(ctx: CommandContext) -> None:
         view = ctx.app.services.get("canvas_view")
-        if view is None:
-            return
-        view.set_zoom(1.0) if factor is None else view.zoom_by(factor)
+        if view is not None:
+            view.glide_zoom(factor)
 
     return handler
 
@@ -926,6 +925,11 @@ def register(api: PluginAPI) -> None:
     c.register(Command(
         id="view.toggle_canvas_max", title_key="cmd.view.toggle_canvas_max", category="cat.view",
         handler=_service("toggle_canvas_max"), keywords=("canvas", "maximize", "畫布", "最大化", "還原"),
+    ))  # fmt: skip
+    c.register(Command(
+        id="view.toggle_results_max", title_key="cmd.view.toggle_results_max", category="cat.view",
+        handler=_service("toggle_results_max"),
+        keywords=("results", "histogram", "enlarge", "結果", "直方圖", "放大", "還原"),
     ))  # fmt: skip
     c.register(Command(
         id="view.toggle_code_max", title_key="cmd.view.toggle_code_max", category="cat.view",

@@ -44,6 +44,7 @@ from qcs.core.analysis.reference import (
 )
 from qcs.core.messages import lmsg
 from qcs.core.model.circuit import CircuitModel
+from qcs.core.model.experiment import NoiseProfile
 from qcs.core.sim.channel import MAX_CHANNEL_QUBITS, circuit_operator, noisy_channel
 from qcs.core.templates import TEMPLATES
 from qcs.gui.dialogs.template_dialog import template_title
@@ -52,6 +53,7 @@ from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import _ResultPanel, _unavailable_text
 from qcs.gui.widgets.cards import Card, EmptyState
 from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.elided_combo import ElidedCombo
 from qcs.gui.widgets.result_status import status_row
 from qcs.gui.widgets.step_banner import StepBanner
 
@@ -121,12 +123,16 @@ class QuantumInfoPanel(_ResultPanel):
         self.values: dict[str, QLabel] = {}
         self._closing = False
         self._job: _ChannelJob | None = None
-        self._channel_revision = -1  # 已經算過（或正在算）哪個 revision 的通道
-        self._channel_text = ""  # 過程保真度的顯示（算完才有，對應 _channel_revision 那一版電路）
+        # 已經算過（或正在算）的通道是哪一版電路、哪一份雜訊。兩個都要比：只改雜訊時 revision 不變
+        self._channel_key: tuple[int, NoiseProfile] | None = None
+        self._channel_text = ""  # 過程保真度的顯示（算完才有，對應 _channel_key）
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
         self._debounce.setInterval(250)
         self._debounce.timeout.connect(self._start_channel_job)
+        ctx.settings.changed.connect(
+            lambda k: self._on_noise_changed() if k.startswith("sim.") else None
+        )
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -159,8 +165,15 @@ class QuantumInfoPanel(_ResultPanel):
         self.source.changed.connect(lambda _k: self.refresh())
         options.addWidget(self.source)
         options.addWidget(QLabel(tr("info.reference")))
-        self.reference_box = QComboBox()
+        self.reference_box = ElidedCombo()
         self.reference_box.setObjectName("InfoReference")
+        # 依「最少字數」決定寬度：照最長的範本名稱算的話，整個面板跟著變寬，右邊連箭頭都被切掉。
+        # 展開的清單照樣顯示完整名稱，提示也讀得到
+        self.reference_box.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.reference_box.setMinimumContentsLength(16)
+        self.reference_box.currentTextChanged.connect(self.reference_box.setToolTip)
         self.reference_box.currentIndexChanged.connect(lambda _i: self.refresh())
         options.addWidget(self.reference_box, 1)
         self.form.addLayout(options)
@@ -264,7 +277,7 @@ class QuantumInfoPanel(_ResultPanel):
         return chosen or (0,)
 
     def _sync_subsystem_boxes(self, n: int) -> None:
-        if len(self.subsystem_boxes) == n:
+        if len(self.subsystem_boxes) == min(n, MAX_SUBSYSTEM_BOXES):
             return
         keep = {i for i, box in enumerate(self.subsystem_boxes) if box.isChecked()} or {0}
         for box in self.subsystem_boxes:
@@ -290,6 +303,7 @@ class QuantumInfoPanel(_ResultPanel):
             self.reference_box.addItem(self._reference_title(choice), choice.id)
         self.reference_box.setCurrentIndex(max(0, self.reference_box.findData(current)))
         self.reference_box.blockSignals(False)
+        self.reference_box.setToolTip(self.reference_box.currentText())
 
     def _reference_title(self, choice) -> str:
         tr = self.ctx.tr
@@ -454,6 +468,16 @@ class QuantumInfoPanel(_ResultPanel):
             return self._job
         return None
 
+    def _wanted_channel(self) -> tuple[int, NoiseProfile]:
+        return self.ctx.document.revision, experiment_from_settings(self.ctx.settings).noise
+
+    def _on_noise_changed(self) -> None:
+        """改雜訊不會重算精確態，面板不會收到重畫的通知，但過程保真度要跟著換。"""
+        if not self.isVisible():
+            self._stale = True  # 切換出來時再畫
+        elif self.stack.currentWidget() is not self.empty:
+            self._show_process(self.ctx.document.model.num_qubits)
+
     def _show_process(self, n: int) -> None:
         if self._closing:
             return
@@ -483,7 +507,7 @@ class QuantumInfoPanel(_ResultPanel):
                 "process_noisy", None, tr("info.reason.process_qubits", limit=MAX_CHANNEL_QUBITS)
             )
         else:
-            if self._channel_revision == ctx.document.revision and self._channel_text:
+            if self._channel_key == self._wanted_channel() and self._channel_text:
                 self._set("process_noisy", self._channel_text)
             else:
                 self._set("process_noisy", tr("info.computing"))
@@ -496,13 +520,14 @@ class QuantumInfoPanel(_ResultPanel):
         if self._job is not None and self._job.isRunning():
             self._debounce.start()  # 上一個還在算：等它算完再看要不要重算
             return
-        revision = ctx.document.revision
-        experiment = experiment_from_settings(ctx.settings)
-        if not experiment.noise.enabled or ctx.document.model.num_qubits > MAX_CHANNEL_QUBITS:
+        revision, noise = self._wanted_channel()
+        if not noise.enabled or ctx.document.model.num_qubits > MAX_CHANNEL_QUBITS:
             return
-        self._channel_revision = revision
+        if self._channel_key == (revision, noise) and self._channel_text:
+            return  # 改了又改回來：手上的就是要的
+        self._channel_key = revision, noise
         self._channel_text = ""
-        job = _ChannelJob(revision, ctx.document.model.snapshot(), experiment.noise)
+        job = _ChannelJob(revision, ctx.document.model.snapshot(), noise)
         job.done.connect(self._channel_done)
         job.finished.connect(lambda j=job: _JOBS.discard(j))
         _JOBS.add(job)  # 視窗關閉、面板被銷毀時執行緒還在跑也不會被回收（見 wait_for_jobs）
@@ -513,8 +538,9 @@ class QuantumInfoPanel(_ResultPanel):
         if self._closing:
             return
         ctx = self.ctx
-        if revision != ctx.document.revision:  # 算的時候電路又改了：丟掉（鐵則 7），重算現在的
-            self._channel_revision = -1
+        # 算的時候電路或雜訊又改了：丟掉（鐵則 7），重算現在的
+        if revision != ctx.document.revision or self._channel_key != self._wanted_channel():
+            self._channel_key = None
             if self.isVisible():
                 self._debounce.start()
             return

@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 
-from qcs.app.spring import OMEGA, ArrowSpring, critical_step
+from qcs.app.spring import OMEGA, AngleSpring, ArrowSpring, critical_step
 
 pytestmark = pytest.mark.reference
 
@@ -112,3 +112,43 @@ def test_snap_jumps_to_the_target() -> None:
     spring.retarget((0.3, 0.4, 0.5))
     spring.snap()
     assert spring.vector == pytest.approx((0.3, 0.4, 0.5)) and spring.settled
+
+
+# ── 相位轉盤的指針 ─────────────────────────────────────────────
+def test_the_needle_turns_exactly_like_an_arrow_on_the_equator() -> None:
+    """同一個角度差、同時起步：不管每一格多久，指針和箭頭永遠轉到同一個角度。"""
+    arrow, needle = ArrowSpring((1, 0, 0)), AngleSpring(0.0)
+    target = 2.0
+    arrow.retarget((math.cos(target), math.sin(target), 0.0))
+    needle.retarget(target)
+    rng = np.random.default_rng(3)
+    for dt in rng.uniform(0.002, 0.05, size=60):
+        arrow.step(dt)
+        needle.step(dt)
+        x, y, _z = arrow.vector
+        assert needle.angle == pytest.approx(math.atan2(y, x), abs=1e-4)
+    assert arrow.settled and needle.settled
+    assert needle.angle == target
+
+
+def test_a_new_target_keeps_the_needles_angle_and_speed() -> None:
+    needle = AngleSpring(0.0)
+    needle.retarget(1.0)
+    needle.step(0.08)
+    angle, velocity = needle.angle, needle.velocity
+    assert 0 < angle < 1 and velocity > 1
+    needle.retarget(-1.0)
+    assert (needle.angle, needle.velocity) == (angle, velocity)
+    needle.step(1 / 240)
+    assert needle.angle > angle  # 還帶著原本的速度
+
+
+def test_the_needle_takes_the_shorter_way_round() -> None:
+    """170° → −170°：往前轉 20°，不是倒轉 340°。"""
+    needle = AngleSpring(math.radians(170))
+    needle.retarget(math.radians(-170))
+    seen = []
+    while not needle.settled:
+        needle.step(1 / 60)
+        seen.append(math.degrees(needle.angle))
+    assert min(seen) > 170 and seen[-1] == pytest.approx(190)

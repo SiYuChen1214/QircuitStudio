@@ -74,9 +74,22 @@ GREEK = {
 _SPACING = frozenset(",;:! ")
 _COMMAND = re.compile(r"\\([A-Za-z]+|.)")
 _SPECIAL = re.compile(r"[\\^{}]")
-# LaTeX 習慣省略乘號：2\pi → 2*pi、\frac{1}{2}\pi → (1/2)*pi
-# 科學記號 1e-3、2E5 的 e 是數字的一部分，不能當成「乘上變數 e」（實測 1e-3\pi 會噴錯）
-_IMPLICIT_MUL = re.compile(r"(?<=[0-9)])(?![eE][+-]?\d)\s*(?=[A-Za-z(])")
+# 省略的乘號：數字或右括號後面直接接名稱或左括號，例如 2π/3、2(theta+pi)、(1+1)π。
+# 數字前面不能是名稱的一部分（theta1a 是一個名稱，不是 theta1 乘 a）；
+# 科學記號 1e-3、2E5 的 e 是數字的一部分，不能當成「乘上變數 e」（實測 1e-3\pi 會噴錯）。
+# 1_000、0x1f 這些 Python 的數字寫法也是一個數字，不能拆開。
+_DIGITS = r"\d+(?:_\d+)*"
+_OMITTED_TIMES = re.compile(
+    rf"""((?<![\w.])(?!0[xX]_?[\da-fA-F]|0[bB]_?[01]|0[oO]_?[0-7])
+          (?:{_DIGITS}(?:\.(?:{_DIGITS})?)?|\.{_DIGITS})(?:[eE][+-]?{_DIGITS})?
+         |\))
+        (?![eE][+-]?\d)\s*(?=[^\W\d_]|\()""",
+    re.VERBOSE,
+)
+# LaTeX 省略得更多，只要數字後面接名稱或左括號就是：\theta_1 \phi、\theta_1x、\theta_1(\phi+\pi)。
+# 不用 LaTeX 時不能這樣讀：log2(8) 是沒有這個函式，不是參數 log2 乘 8。
+_LATEX_OMITTED_TIMES = re.compile(r"(?<=[\d)])(?![eE][+-]?\d)\s*(?=[^\W\d_]|\()")
+_NAME_WITH_DIGIT = re.compile(r"(?<!\w)[^\W\d_]\w*\d\w*")
 
 
 class ExprError(ValueError):
@@ -166,6 +179,17 @@ def _latex_pieces(text: str, i: int, end: int) -> list[tuple[str, int]]:
     return [piece for piece in out if piece[0]]
 
 
+def _latex_times(pieces: list[tuple[str, int]]) -> Callable[[re.Match[str]], str]:
+    """`_LATEX_OMITTED_TIMES` 找到的地方補上乘號，直接打的名稱中間除外（theta1a 是一個名稱）。"""
+    inside: set[int] = set()
+    done = 0
+    for piece, _start in pieces:
+        for name in _NAME_WITH_DIGIT.finditer(piece):
+            inside.update(range(done + name.start() + 1, done + name.end()))
+        done += len(piece)
+    return lambda m: "" if m.start() in inside else "*"
+
+
 def _is_latex(text: str) -> bool:
     return "\\" in text or "{" in text or "}" in text
 
@@ -177,9 +201,10 @@ def _plain_symbols[T: (str, TracedText)](text: T) -> T:
 def _normalize(text: str) -> str:
     text = text.strip()
     if _is_latex(text):
-        text = "".join([piece for piece, _start in _latex_pieces(text, 0, len(text))])
-        text = _IMPLICIT_MUL.sub("*", text)
-    return _plain_symbols(text)
+        pieces = _latex_pieces(text, 0, len(text))
+        text = "".join([piece for piece, _start in pieces])
+        text = _LATEX_OMITTED_TIMES.sub(_latex_times(pieces), text)
+    return _plain_symbols(_OMITTED_TIMES.sub(r"\1*", text))
 
 
 def to_plain(text: TracedText) -> TracedText:
@@ -189,8 +214,14 @@ def to_plain(text: TracedText) -> TracedText:
     """
     text = text.strip()
     if _is_latex(text.text):
-        text = text.rebuild(_latex_pieces(text.text, 0, len(text.text))).sub(_IMPLICIT_MUL, "*")
-    return _plain_symbols(text)
+        pieces = _latex_pieces(text.text, 0, len(text.text))
+        text = text.rebuild(pieces).sub(_LATEX_OMITTED_TIMES, _latex_times(pieces))
+    pieces = []
+    done = 0
+    for m in _OMITTED_TIMES.finditer(text.text):  # 數字是照抄的，只有乘號是補上的
+        pieces += [(text.text[done : m.end(1)], done), ("*", m.end(1))]
+        done = m.end()
+    return _plain_symbols(text.rebuild([*pieces, (text.text[done:], done)]))
 
 
 def pretty(text: str) -> str:
@@ -203,7 +234,8 @@ def pretty(text: str) -> str:
     plain = re.sub(r"\btau\b", "τ", plain)
     plain = re.sub(r"\(\(([^()]+)\)/\(([^()]+)\)\)", r"\1/\2", plain)  # ((a)/(b)) → a/b
     plain = re.sub(r"(?<![A-Za-z])\(([\w.πτ]+)\)", r"\1", plain)  # (π) → π（函式的括號保留）
-    return re.sub(r"(\d)\*(?=[πτA-Za-z])", r"\1", plain)  # 2*π → 2π
+    # 2*π → 2π；數字是名稱的一部分時不能省（theta1*phi 省了會變成另一個名稱 theta1phi）
+    return re.sub(r"(?<![\w.])(\d+\.?\d*)\*(?=[πτA-Za-z])", r"\1", plain)
 
 
 # ── 解析與計算 ────────────────────────────────────────
@@ -265,6 +297,7 @@ _CFUNCS: dict[str, Callable[[complex], complex]] = {
     "exp": cmath.exp,
     "log": cmath.log,
 }
+_IMPLICIT_MUL = re.compile(r"(?<=[0-9)])(?![eE][+-]?\d)\s*(?=[A-Za-z(])")
 
 
 def _principal_input(z: complex) -> complex:
@@ -343,6 +376,27 @@ def evaluate(text: str, variables: Mapping[str, float] | None = None) -> float:
     if not math.isfinite(value):
         raise ExprError(lmsg("core.expr.11"))
     return value
+
+
+def check_syntax(text: str) -> None:
+    """只檢查寫法是不是白名單裡的語法，不代入數值；不合就丟 ExprError。
+
+    具名參數的值這時還不知道，不能隨便代一個數字進去試：代 0 會把 90/theta 說成「不能除以 0」。"""
+
+    def ok(node: ast.expr) -> bool:
+        if isinstance(node, ast.Constant):
+            return isinstance(node.value, int | float) and not isinstance(node.value, bool)
+        if isinstance(node, ast.UnaryOp):
+            return isinstance(node.op, ast.USub | ast.UAdd) and ok(node.operand)
+        if isinstance(node, ast.BinOp):
+            return type(node.op) in _BINARY and ok(node.left) and ok(node.right)
+        if isinstance(node, ast.Call):
+            known = isinstance(node.func, ast.Name) and node.func.id in FUNCTIONS
+            return known and len(node.args) == 1 and not node.keywords and ok(node.args[0])
+        return isinstance(node, ast.Name)
+
+    if not ok(_parse(text)):
+        raise ExprError(lmsg("core.expr.13"))
 
 
 def _has_variable(node: ast.expr) -> bool:
@@ -425,6 +479,23 @@ def to_python(text: str) -> str:
     """產生程式碼時用：把 LaTeX、π、^ 等寫法換成合法的 Python 算式。"""
     _parse(text)  # 先驗證
     return _normalize(text)
+
+
+# v1.0.3 和更早的程式只在用到 LaTeX 時補乘號，規則就是這一條。那些版本不會再變，所以這裡不跟著改
+_OLD_LATEX_TIMES = re.compile(r"(?<=[0-9)])(?![eE][+-]?\d)\s*(?=[A-Za-z(])")
+
+
+def for_old_versions(text: str) -> str:
+    """寫進檔案的算式：v1.0.3 和更早的程式讀起來一樣的照原文，不一樣的改成補好乘號的一般寫法。
+
+    它們讀到看不懂的角度（例如 2pi/3），就拒絕開啟整個專案。
+    """
+    plain = _normalize(text)
+    old = text.strip()
+    if _is_latex(old):
+        old = "".join([piece for piece, _start in _latex_pieces(old, 0, len(old))])
+        old = _OLD_LATEX_TIMES.sub("*", old)
+    return text if _plain_symbols(old) == plain else plain
 
 
 def validate_variable_name(name: str) -> None:

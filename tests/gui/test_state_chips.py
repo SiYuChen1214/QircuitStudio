@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 from qcs.app.edits import AddOperation
 from qcs.app.step_inspector import READY
 from qcs.gui.widgets.step_banner import StepBanner
+from tests.gui.test_histogram_panel import accept
 
 pytestmark = pytest.mark.gui
 
@@ -26,7 +27,6 @@ def chips(widget) -> dict[str, str]:
     return {
         "step": bar.step_chip.text(),
         "source": bar.source_chip.text() if not bar.source_chip.isHidden() else "",
-        "basis": bar.basis_chip.text() if not bar.basis_chip.isHidden() else "",
         "button": "yes" if not bar.button.isHidden() else "",
     }
 
@@ -40,7 +40,7 @@ def test_statevector_and_bloch_say_ideal_and_final_by_default(gui) -> None:
     bell(gui)
     for pid in ("results.statevector", "results.bloch"):
         got = chips(panel(gui, pid))
-        assert got == {"step": "最後結果", "source": "理想", "basis": "", "button": ""}, pid
+        assert got == {"step": "最後結果", "source": "理想", "button": ""}, pid
 
 
 def test_the_step_chip_turns_into_step_n_of_total_when_the_inspector_is_synced(gui, qtbot) -> None:
@@ -66,10 +66,19 @@ def test_the_step_chip_turns_into_step_n_of_total_when_the_inspector_is_synced(g
 
 
 def test_histogram_says_sampled_and_follows_the_basis(gui) -> None:
+    """直方圖一定是取樣結果，沒有「第幾步」：取樣和基底直接寫在圖的標題。"""
+    gui.window.resize(1700, 900)
+    accept(gui.ctx, 2)
     hist = panel(gui, "results.histogram")
-    assert chips(hist) == {"step": "取樣結果", "source": "", "basis": "Z 基底", "button": ""}
+    assert hist.findChild(StepBanner) is None
+
+    def title() -> str:
+        hist.figure.canvas.draw()
+        return hist.figure.figure.axes[0].get_title(loc="left")
+
+    assert "Z 基底" in title() and "次取樣" in title()
     hist.basis_control._buttons["X"].click()
-    assert chips(hist)["basis"] == "X 基底"
+    assert "X 基底" in title() and "次取樣" in title()
 
 
 def test_advanced_and_info_chips_follow_their_own_source_choice(gui) -> None:
@@ -98,9 +107,10 @@ def test_chips_exist_in_english_too(gui) -> None:
     en = Catalog("en")
     for key in (
         "state.step.final",
-        "state.step.sampled",
         "state.source.ideal",
         "state.source.noisy",
+        "results.title.z",
+        "results.title.shots",
+        "results.sampled_prob",
     ):
         assert en.has(key) and not any(ord(c) > 0x2E80 for c in en.tr(key))
-    assert en.tr("state.basis", basis="Z") == "Z basis"

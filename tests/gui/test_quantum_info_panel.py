@@ -8,6 +8,8 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation, AddQubit
+from qcs.core.templates import TEMPLATES
+from qcs.core.templates.user import refresh_user_templates, save_user_template
 from qcs.gui.panels import quantum_info
 from tests.preset import apply_bell_noise_preset
 
@@ -120,6 +122,29 @@ def test_the_reference_list_matches_the_qubit_count(gui, qtbot) -> None:
     assert all("template:" not in t for t in titles)
 
 
+def test_a_long_template_name_does_not_push_the_panel_out_of_view(gui, qtbot) -> None:
+    """選單的寬度以前照最長的範本名稱算，整個面板跟著變寬，右邊連同選單的箭頭都被切掉。"""
+    name = "期末專題：含雜訊的量子傳態與糾錯碼比較，第二版修正稿（給組員看的）"
+    folder = gui.ctx.paths.templates_dir
+    save_user_template(folder, name, gui.ctx.document.model)
+    try:
+        assert refresh_user_templates(folder) == []
+        gui.window.resize(1280, 720)
+        bell(gui)
+        wait_state(gui, qtbot)
+        panel = panel_of(gui)
+        gui.ctx.run_command("view.show_panel.results.info")
+        QApplication.processEvents()
+        box = panel.reference_box
+        at = next(i for i in range(box.count()) if name in box.itemText(i))
+        box.setCurrentIndex(at)
+        QApplication.processEvents()
+        assert box.visibleRegion().boundingRect().width() == box.width()
+        assert name in box.toolTip()  # 選單裡放不下全名，提示要讀得到
+    finally:
+        TEMPLATES.unregister_owner("user")
+
+
 def test_a_pauli_expression_gives_the_expectation_or_a_plain_error(gui, qtbot) -> None:
     bell(gui)
     wait_state(gui, qtbot)
@@ -203,6 +228,47 @@ def test_a_stale_process_job_is_discarded_and_the_current_circuit_is_recomputed(
         ),
         timeout=60000,
     )
+
+
+def test_the_process_fidelity_follows_the_noise_settings(gui, qtbot) -> None:
+    """電路沒變、只改雜訊：不能沿用上一次的通道，也不能等到重新執行才換。"""
+    run_noisy(gui, qtbot)
+    panel = panel_of(gui)
+    qtbot.waitUntil(lambda: "F_pro" in value(panel, "process_noisy"), timeout=60000)
+    before = value(panel, "process_noisy")
+    gui.ctx.settings.set("sim.p2", 0.2)
+    qtbot.waitUntil(
+        lambda: (
+            "F_pro" in value(panel, "process_noisy") and value(panel, "process_noisy") != before
+        ),
+        timeout=10000,
+    )
+    p1, p2 = 0.01, 0.2
+    expected = (1 - 0.75 * p1) * (1 - 15 * p2 / 16) + 3 * p1 * p2 / 64
+    shown = float(value(panel, "process_noisy").split("F_pro = ")[1].split("　")[0])
+    assert shown == pytest.approx(expected, abs=1e-6)
+
+
+def test_a_process_job_for_the_old_noise_is_discarded(gui, qtbot) -> None:
+    run_noisy(gui, qtbot)
+    panel = panel_of(gui)
+    qtbot.waitUntil(lambda: "F_pro" in value(panel, "process_noisy"), timeout=60000)
+    old_job = panel._job
+    gui.ctx.settings.set("sim.p2", 0.2)
+    old_job.done.emit(gui.ctx.document.revision, 0.123, 0.456, "")  # 舊雜訊的結果這時才到
+    assert "0.123" not in value(panel, "process_noisy")
+
+
+def test_refreshing_a_big_circuit_keeps_the_subsystem_boxes(gui, qtbot) -> None:
+    """勾選框最多十個。位元更多時不能每次重畫都整排拆掉重建。"""
+    for _ in range(10):  # 12 位元
+        gui.ctx.document.execute(AddQubit())
+    wait_state(gui, qtbot)
+    panel = panel_of(gui)
+    panel.refresh()
+    boxes = list(panel.subsystem_boxes)
+    panel.refresh()
+    assert len(boxes) == 10 and panel.subsystem_boxes == boxes
 
 
 def test_the_process_fidelity_explains_why_it_is_missing(gui, qtbot) -> None:

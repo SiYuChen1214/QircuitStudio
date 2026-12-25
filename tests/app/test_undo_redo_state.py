@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -90,6 +91,39 @@ def test_delete_empty_column_is_rejected() -> None:
     doc = doc_with(("h", (0,)))
     with pytest.raises(ValueError, match="沒有閘"):
         doc.execute(DeleteColumn(4))
+
+
+def test_inserting_a_column_keeps_only_the_gaps_that_are_needed(monkeypatch) -> None:
+    """每個閘只看一次。以前每個閘都把整個電路重排一次來試，1000 個閘要 2 秒、3000 個要 24 秒。
+
+    結果要和逐一試拿掉的做法相同：拿掉以後排版會變的才留著。"""
+    from qcs.app import edits
+
+    calls = []
+    real = edits.compute_columns
+    monkeypatch.setattr(edits, "compute_columns", lambda ops: calls.append(1) or real(ops))
+    rng = random.Random(11)
+    for _ in range(60):
+        model = CircuitModel(num_qubits=4)
+        for _ in range(rng.randrange(1, 14)):
+            column = rng.choice([0, 0, 0, rng.randrange(9)])
+            kind = rng.choice(["h", "cx", "measure", "x"])
+            qubits = tuple(rng.sample(range(4), 2 if kind == "cx" else 1))
+            condition = (rng.randrange(2), 1) if kind == "x" and rng.random() < 0.5 else None
+            clbits = (rng.randrange(2),) if kind == "measure" else ()
+            op = model.new_operation(kind, qubits, clbits=clbits, condition=condition)
+            model.operations.append(replace(op, column=column))
+        target = real(model.operations)
+        expected = list(model.operations)
+        for k, op in enumerate(expected):
+            expected[k] = replace(op, column=0)
+            if real(expected) != target:
+                expected[k] = op
+        calls.clear()
+        edits._normalize_columns(model)
+        assert model.operations == expected
+        assert real(model.operations) == target
+        assert len(calls) <= 1
 
 
 def test_compact_columns_removes_gaps() -> None:

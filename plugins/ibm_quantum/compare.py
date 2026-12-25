@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from qcs.core.model import Experiment, NoiseProfile
 from qcs.core.noise.fake import fake_backend_names, source_for
+from qcs.core.resources import available_memory, check_memory
 from qcs.core.sim import SimRequest, run_simulation
 
 from .store import JobRecord
@@ -26,6 +27,12 @@ def fake_name_for(backend: str) -> str | None:
         if candidate in fake_backend_names():
             return candidate
     return None
+
+
+def can_simulate(record: JobRecord) -> bool:
+    """這台電腦的記憶體夠不夠算這個電路。真機可以跑 30 個位元，模擬卻要 2ⁿ 個振幅。"""
+    n = record.circuit.get("num_qubits", 0)
+    return check_memory(n, "statevector", available_memory()).level != "block"
 
 
 def ideal_counts(record: JobRecord) -> dict[str, int]:

@@ -170,8 +170,6 @@ class Operation:
     label: str | None = None
     collapsed: bool = True              # 只對複合閘有意義
 
-> **實作現況（階段 2 第 3 批 3a）**：`Operation` 目前是簡化版：`clbits`（只有 measure 用，預設與量子位元同編號）與 `condition: tuple[int, int] | None`（古典位元、值；單一位元、作用在單一閘）。`column` 是「最小欄位」：預設 0＝純靠左排版，只有使用者把閘拖到比自動排出來更靠右的欄（刻意留空欄）時才 >0，存檔寫成 `col`。有可變位元數的元件（隔板、MCX）用 `GateSpec.variable`。存檔 `format_version` 為 4（4 新增電路的 `definitions`＝自訂閘定義，閘代號 `custom:名稱`；3 新增 `col`；2 新增 `clbits`／`if`）。自訂閘的實作：定義是純資料 dict（`composite`：內部閘列表、位元以 0 起算；`matrix`：[實部, 虛部] 矩陣），放在 `CircuitModel.definitions`；`CircuitModel.spec(gate)` 統一查規格；`core/gates/custom.py` 負責驗證與轉成 Qiskit Gate。與本節下面「CompositeDef／MatrixDef」的規劃相比：簡化為純資料、不支援參數與巢狀。測量放在「結尾」才不影響純態（`CircuitModel.terminal_measure_ids`）。
-
 @dataclass
 class CompositeDef:           # 自訂閘方式 1：把一段電路包成閘
     name: str
@@ -213,6 +211,8 @@ class Project:
     active_circuit: str
     ui_state: dict            # 選用：上次的工作區名稱、縮放等。不影響計算
 ```
+
+> **實作現況**：`Operation` 目前是簡化版：`clbits`（只有 measure 用，預設與量子位元同編號）與 `condition: tuple[int, int] | None`（古典位元、值；單一位元、作用在單一閘）。`column` 是「最小欄位」：預設 0＝純靠左排版，只有使用者把閘拖到比自動排出來更靠右的欄（刻意留空欄）時才 >0，存檔寫成 `col`。有可變位元數的元件（隔板、MCX）用 `GateSpec.variable`。專案檔的 `format_version` 目前是 8，各版的差異與升級函式在 `core/io/migrations.py`：2 新增 `clbits`／`if`；3 新增 `col`；4 新增電路的 `definitions`（自訂閘定義，閘代號 `custom:名稱`）；5 新增進階雜訊規則；6 新增逐步檢視的斷點與斷言；7 新增哈密頓量；8 把使用者寫的位元字串與 Pauli 字串改成最左邊是 q0。自訂閘的實作：定義是純資料 dict（`composite`：內部閘列表、位元以 0 起算；`matrix`：[實部, 虛部] 矩陣），放在 `CircuitModel.definitions`；`CircuitModel.spec(gate)` 統一查規格；`core/gates/custom.py` 負責驗證與轉成 Qiskit Gate。和上面「CompositeDef／MatrixDef」的規劃相比：簡化為純資料、不支援參數與巢狀。測量放在「結尾」才不影響純態（`CircuitModel.terminal_measure_ids`）。
 
 ### 4.3 欄位（column）規則
 
@@ -433,11 +433,6 @@ class NoiseProfile:
   - 電路參數沿用使用者的 `sweep.states`（每個點重新求值整個電路，非線性算式與其他固定參數都正確）；GPU 與 WSL 的路徑仍在 `sweep.py` 的命令列工具裡，面板用 CPU。雜訊強度的掃描，理想的態只算一次，當成參考線。
   - **讀取錯誤**不改變量子態，所以保真度不含它；機率與 Pauli 期望值含它：機率 = A·p（A 是各位元 2×2 矩陣的張量積），Pauli σ → βσ + αI（β = 1 − p01 − p10、α = p10 − p01；σ 在量測前被轉到 Z 基底，讀取錯誤作用在 Z 上，轉回來形式不變）。這和「數值」面板用計數算的 ⟨ZZ⟩ 是同一個量，只是沒有取樣雜訊（作業雜訊：精確值 0.8394，計數 0.840）。假後端的讀取錯誤取自它的校正資料。
   - 「掃描」面板在工作行程裡算（`run_scan` 也回報進度；取消＝結束行程）；結果帶 revision，電路改了就丟棄。起點、終點可以寫算式（`pi/2`、`2*pi`）。**掃的是變數本身的值，不做單位換算**；單位由電路決定（`variable_unit`）：閘裡寫 `(theta)*pi/180`（在「度」模式下輸入 theta 就會存成這樣）→ 度，直接寫 `theta` → 弧度，兩種都有 → mixed（提醒）。預設範圍、橫軸標籤（`theta (deg)`）、CSV 第一欄的欄名都跟著。CSV 用 utf-8-sig（Excel 直接開得起來）。
-- **參數掃描**（`core/sim/scan.py`，5d）：掃一個電路參數（角度）或一個雜訊強度（p₁、p₂、讀取錯誤 e、某條規則的某個參數），畫出保真度、機率、Pauli 期望值的曲線。
-  - 全部是**精確值**（沒有取樣雜訊）：理想用精確狀態向量，含雜訊用密度矩陣法（和 `run_simulation` 算保真度同一條路，最多 10 個位元）。所以曲線可以和解析式比到 1e-10。
-  - 電路參數沿用使用者的 `sweep.states`（每個點重新求值整個電路，非線性算式與其他固定參數都正確）；GPU 與 WSL 的路徑仍在 `sweep.py` 的命令列工具裡，面板用 CPU。雜訊強度的掃描，理想的態只算一次，當成參考線。
-  - **讀取錯誤**不改變量子態，所以保真度不含它；機率與 Pauli 期望值含它：機率 = A·p（A 是各位元 2×2 矩陣的張量積），Pauli σ → βσ + αI（β = 1 − p01 − p10、α = p10 − p01；σ 在量測前被轉到 Z 基底，讀取錯誤作用在 Z 上，轉回來形式不變）。這和「數值」面板用計數算的 ⟨ZZ⟩ 是同一個量，只是沒有取樣雜訊（作業雜訊：精確值 0.8394，計數 0.840）。假後端的讀取錯誤取自它的校正資料。
-  - 「掃描」面板在工作行程裡算（`run_scan` 也回報進度；取消＝結束行程）；結果帶 revision，電路改了就丟棄。起點、終點可以寫算式（`pi/2`、`2*pi`），角度跟著「角度單位」設定；CSV 用 utf-8-sig（Excel 直接開得起來），角度單位選「度」時第一欄也是度。
 - **工作行程與記憶體**（5d 後補）：「比較」「掃描」面板，以及會讓介面停住的執行與讀取錯誤緩解（見 [5.5](#55-背景執行與取消)），都用常駐的 `WorkerProcess`（`spawn`）。行程一開好就先算一次 Bell 態，把 Qiskit 第一次轉譯才載入的一千多個模組載完，使用者的第一次執行就不必等；代價是閒置時就佔約 0.18 GB（Linux 實測；不先載完是 0.10 GB，跑過一次一樣會到 0.18 GB）。注意 Windows 的**提交上限**（實體記憶體＋分頁檔）而不是實體記憶體：OpenBLAS 每個執行緒預訂約 0.17 GB，預設每核心一個，載入 Qiskit 的行程就預訂約 3 GB。所以工作行程的 `OPENBLAS_NUM_THREADS = 1`（緩解讀取錯誤的例外，見下面）、主程式 4（`main.py`）、測試 2；面板被銷毀時要結束自己的行程（`destroyed` 訊號）；測試預設不開行程。新增會開行程的功能時，要在測試裡避免「每個測試開一個、沒人關」。主程式意外結束時怎麼收掉工作行程，也見 5.5。
   - 4 和 2 是程式設的預設值，設定時另外記在環境變數 `QCS_OPENBLAS_DEFAULT`。`WorkerProcess.start()` 靠它分辨：沒設或還是預設值才改成 1，使用者自己設的數字照用（剛好也是 4 時一樣照用）。記號要放在環境變數，因為「重新啟動」開的新行程會繼承舊行程的 4，不能把它當成使用者設的。
   - 子行程繼承啟動當下的環境變數，所以只在 `start()` 期間改，之後還原。環境變數是整個行程共用的，介面執行緒和背景工作可能同時開行程，所以用鎖排隊；不排隊的話，後開的會把暫時的 1 當成原來的值還原。
@@ -584,6 +579,9 @@ class PanelSpec:
 
 - 每個面板都是一個 QtAds 的 `CDockWidget`。它可以分割、拖曳、停靠到任何邊，也可以浮動成獨立視窗、和其他面板疊成分頁，或自動隱藏到側邊欄。
 - 面板可以把自己的狀態存進工作區，例如直方圖目前顯示「計數」還是「機率」。介面是 `save_state() -> dict` 和 `restore_state(dict)`。
+- 開窗時先把所有空的停靠元件排進版面，再放內容（`docking/host.py` 的 `_make_dock`、`_fill_dock`）。先放內容的話，每次分割都要替整個面板重新套樣式。
+- 圖表畫布（`widgets/mpl_view.py`）的動畫用 `draw_moving()`：第一格完整重畫並留下底圖，之後只畫會動的部分。其他改變照常用 `draw_idle()`，底圖會跟著作廢。
+- 面板滑動時（`docking/splitter_glide.py`），分割器帶著 `GLIDING` 標記。圖表整張重畫一次約 50 毫秒，看到標記就先沿用原本的圖，停下來才照最後的大小重畫。
 - **空白狀態**：每個面板都要提供 `EmptyState(圖示, 標題, 說明, 動作按鈕)`，例如畫布顯示「拖一個閘到這裡開始」。
 
 ### 7.2 工作區配置（Workspace）
@@ -593,10 +591,13 @@ class PanelSpec:
   - 開了哪些面板（含多開的實例）
   - 每個面板的狀態
   - 選用：主題覆寫，例如「報告截圖模式」固定用淺色主題、加大字級
-- 內建三組：
-  - **編輯模式**：閘清單、畫布、程式碼
-  - **分析模式**：畫布、直方圖、狀態向量、量子資訊
-  - **報告截圖模式**：隱藏工具列與側邊欄，畫布和圖表加大，使用淺色的「紙本」主題
+- 內建六組（`app/workspaces.py` 的 `BUILTINS`，`Ctrl+Alt+1`～`6` 依這個順序）：
+  - **編輯模式**：閘清單、閘屬性、畫布、實驗設定、雜訊
+  - **分析模式**：畫布、實驗設定、雜訊與各種結果面板，結果區占六成高
+  - **報告截圖模式**：只留畫布、直方圖、狀態向量，使用淺色的「紙本」主題
+  - **程式碼模式**：畫布與程式碼
+  - **全面模式**：全部面板，也是預設版面
+  - **入門模式**：閘清單、閘屬性、畫布、直方圖、布洛赫球
 - 切換方式：工具列的下拉選單、命令面板「工作區：切換到…」，或快捷鍵 `Ctrl+Alt+1`～`9`。
 - 存放位置：`<設定資料夾>/workspaces/<名稱>.json`。關閉程式時，會自動存成「上次的版面」。
 
@@ -721,7 +722,7 @@ def register(api: PluginAPI) -> None:
   - `basic_sampler`：用 Qiskit 的 BasicSimulator 取樣（`api.backends`）
 - 安全性：⚖ **D7**。
 
-**目前實作的範圍（API 版本 1）**：`api.commands`、`api.settings`、`api.gates`（core 層的 `GATES`，外掛註冊的閘和內建的閘用同一套 `GateSpec`）、`api.gui.panels`、`api.add_strings`（可指定語言）、`api.language`、`api.exporters`（階段 6c，見下）、`api.backends`（階段 6c，只換取樣，見下）。其餘擴充點（範本、完整的模擬後端、分析、雜訊通道、樣式、閘的畫法）尚未提供，見《外掛開發指南》最後一節。
+**目前實作的範圍（API 版本 1）**：`api.commands`、`api.settings`、`api.gates`（core 層的 `GATES`，外掛註冊的閘和內建的閘用同一套 `GateSpec`）、`api.gui.panels`、`api.add_strings`（可指定語言）、`api.language`、`api.exporters`（階段 6c，見下）、`api.backends`（階段 6c，只換取樣，見下）。其餘擴充點（範本、完整的模擬後端、分析、雜訊通道、樣式、閘的畫法）尚未提供，見《擴充指南》最後一節。
 
 **匯出格式與取樣後端（階段 6c）**：
 - 匯出：`core/exporters.py` 的 `EXPORTERS`（`ExportFormat(id, title_key, extension, build)`）。`PluginAPI.exporters` 註冊時順便替它加命令 `export.format.<id>`（owner 也是外掛，停用時一起移除）；命令的處理函式在 app 層、不碰 Qt，透過 gui 層提供的服務 `export_format`（`FileController.export_format`：先呼叫 `build`、轉不了就先說明，再跳存檔視窗、寫 UTF-8、通知）。
@@ -751,7 +752,7 @@ def register(api: PluginAPI) -> None:
 | --- | --- | --- |
 | 顏色角色 | `bg`、`surface`、`surface-raised`、`card`、`border`、`text`、`text-muted`、`accent`、`on-accent`、`accent-container`、`success`、`warning`、`error`、`focus-ring` | 全部由「強調色＋明暗模式」計算出來 |
 | 閘類別色 | `gate.pauli`、`gate.clifford`、`gate.phase`、`gate.rotation`、`gate.multi`、`gate.measure`、`gate.custom`… | 色相固定，以維持「同類同色」的一致性。明度與彩度跟著主題調和，使用者也可以個別覆寫 |
-| 字型 | `font.ui`（預設 Noto Sans TC，備援微軟正黑體）、`font.mono`（Cascadia Mono，備援 Consolas）、`font.size.base`（預設 14 px） | 字級階梯：xs、sm、base、lg、xl、2xl，以 1.125 倍等比 |
+| 字型 | `font.ui`（預設 Noto Sans TC，備援微軟正黑體；螢幕縮放低於 125% 時相反，因為 Noto 沒有為小字調過筆畫）、`font.mono`（Cascadia Mono，備援 Consolas）、`font.size.base`（預設 14 px） | 字級階梯：xs、sm、base、lg、xl、2xl，以 1.125 倍等比 |
 | 圓角 | `radius.sm`、`radius.md`、`radius.lg`、`radius.xl` | 由「圓角大小」滑桿（0～24 px）推算 |
 | 間距 | `space.1`～`space.8` | 4 px 格線乘上密度係數：緊湊 0.75、標準 1.0、寬鬆 1.25 |
 | 間距的半格 | `space.1.25`、`space.1.5`… `space.4.5` | 4 px 格線之間的值（5、6、7、9、10、11、14、18 px），一樣乘上密度係數 |
@@ -781,6 +782,7 @@ tokens = 主題檔（themes/*.json）→ 套上使用者調整（強調色、字
    └─→ matplotlib：由權杖產生 rcParams（背景、文字、格線、類別色），所有圖表套用
 ```
 
+- **換樣式的順序**（`gui/theme/engine.py`）：設字型、設配色、清空樣式表、把兩種通知送完、套新樣式表。原地替換時，每個元件會隨每一層父元件各重套一次；先清空就固定兩次，停頓減半。通知若在新樣式套上後才送達，Qt 會再重套一輪，並弄丟套樣式前的字型。
 - 使用者片段資料夾由 `QFileSystemWatcher` 監看。**存檔後 300 ms 內自動重新套用。**
 - 片段可以個別開關，和 Obsidian 的 CSS snippets 一樣。
 - 片段有語法錯誤時，Qt 不會報錯，只會讓樣式無效。所以片段管理頁提供「停用全部片段」的安全按鈕，啟動時也可以按住 Shift 進入「安全模式」，不載入片段和外掛。
@@ -794,11 +796,11 @@ tokens = 主題檔（themes/*.json）→ 套上使用者調整（強調色、字
 - **跳過多餘的重新套用**：Qt 即使收到完全相同的樣式表，也會把所有元件重新套用一遍（約 0.4 秒，這也是單次套用的主要成本）。樣式表與權杖都和上一次相同時，只更新片段清單狀態，不重畫介面。
 - **安全模式**：啟動時按住 Shift（在建立主題引擎之前判斷）。不載入片段、不監看資料夾，設定本身不被改動；管理頁顯示橫幅與「安全模式，未載入」。
 - **提醒方式**：已開啟的片段新出現問題時，用 `snippet_problem` 訊號通知狀態列（不跳對話框，存檔時每次都跳會很煩）；同一個問題不重複提醒，修好再壞才會再提醒。沒開的片段不驗證、不打擾。
-- **外掛的 QSS**（`api.gui.styles`）尚未實作，隨外掛管理頁那一批做。
+- **外掛的 QSS**（`api.gui.styles`）尚未提供，見《擴充指南》最後一節。
 
 ### 8.4 樣式選擇器約定（selector contract）
 
-為了讓片段能覆寫任何元件，所有元件都設定穩定的 `objectName` 和動態屬性。這份清單會寫進 `docs/樣式片段指南.md`，並視為公開 API（改名要寫進 CHANGELOG）。
+為了讓片段能覆寫任何元件，所有元件都設定穩定的 `objectName` 和動態屬性。這份清單寫在[擴充指南](擴充指南.md#選擇器)，並視為公開 API（改名要寫進 CHANGELOG）。
 
 ```css
 /* 範例：把所有卡片圓角改大、閘清單背景改色 */
@@ -870,7 +872,7 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 | 數值 | CSV | 計數、機率、期望值、掃描結果 |
 | 電路 | OpenQASM 2、3 | `qiskit.qasm2`、`qiskit.qasm3` |
 | 程式碼 | `.py` | 可以獨立執行，包含雜訊設定 |
-| 專案 | `.qcs`（內容是 JSON） | 帶 `format_version`；模板檔才是 `.qcs.json`。v1.0.3 和更早的版本讀不了的模型存在選填的 `hamiltonian_full`：超過 16 個位元，或自訂算式的每一項都寫成完整 Pauli 字串後超過 2000 個字（係數用 LaTeX 時是 200 個字）。把位元數改成 16 就讀得了的，`hamiltonian` 另留一份給它們看 |
+| 專案 | `.qcs`（內容是 JSON） | 帶 `format_version`；模板檔才是 `.qcs.json`。v1.0.3 和更早的版本讀不了的模型存在選填的 `hamiltonian_full`：超過 16 個位元，或自訂算式的每一項都寫成完整 Pauli 字串後超過 2000 個字（係數用 LaTeX 時是 200 個字），或 LaTeX 裡有它們不會補的乘號（例如 `3.\pi`）。把位元數改成 16 就讀得了的，`hamiltonian` 另留一份給它們看。它們也讀不了閘的角度 `2pi/3`，所以寫進檔案的電路（專案、範本、IBM 工作紀錄）一律用 `CircuitModel.file_snapshot()`，存成 `2*pi/3` |
 
 - **匯出預設組（preset）**：
   - 「A4 報告（寬 16 cm、300 DPI）」
@@ -945,6 +947,7 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 ## 9c. 介面語言（階段 6b）
 
 - **介面語言**（階段 6b）：字串表是 `app/i18n/<語言代碼>.json`（`zh_TW`、`en`），`Catalog.load(language)` 載入；`available_languages()` 列出有檔案的語言，設定 `ui.language` 的選項與它一致。語言在啟動時依設定決定（`load_user_data`），所以改語言要重新啟動（不做即時切換：每個控制項都要支援重新翻譯，風險大，而且會出現一半中文一半英文的畫面）。**新增介面文字時每個語言檔都要加**，`tests/app/test_i18n_complete.py` 檢查鍵一致、`{參數}` 一致、英文檔沒有中文；`tests/gui/test_english_ui.py` 用英文啟動掃過所有面板與對話框。外掛用 `add_strings` 加的字串在換語言時保留。
+- **Qt 內建的文字**（是／否、確定／取消、輸入框的右鍵選單、選色視窗）不在字串表裡。`gui/qt_language.py` 在啟動的前半段載入 Qt 附的 `qtbase_<語言>.qm`；沒有載入時不會有錯誤，只是一律顯示英文。新增介面語言時也要有對應的檔案，`tests/gui/test_qt_language.py` 會檢查，打包版由冒煙測試確認。
 
 - **說明文字的多語言**（階段 6b 第 2 批）：程式產生的文字（錯誤訊息、提醒、匯出欄位名稱、圖表標籤、產生的程式碼註解）用 `core/messages`：`lmsg("<模組>.<編號>", 參數=…)`，文字在 `core/messages/<語言>.json`。為什麼不放進介面字串表：core 不能依賴 app，這些文字又常在沒有 `ctx` 的地方產生（核心函式丟的 `ValueError`、背景行程）。語言是整個行程共用的（`set_language`），由 `load_user_data` 設定並寫進環境變數 `QCS_LANGUAGE`（工作行程用 spawn，沒有共用記憶體）。**要在函式裡呼叫、不要在模組載入時呼叫**（那時語言還沒設定）；需要延後翻譯的常數（`Registry` 的種類名稱、樣式片段的範例內容）存成鍵或函式。文字內容要和原本的中文完全相同（現有測試用中文訊息比對），英文檔另外翻。
 
@@ -980,8 +983,8 @@ QircuitStudio/
 │  │  ├─ sim/                    #   backends.py、service.py、dispatch.py、truncation.py、versions.py、worker.py、orphan.py、device.py、scan.py、sweep.py、compare.py、channel.py、transpile_view.py
 │  │  ├─ analysis/               #   basic.py、bloch.py、info.py、pauli_expr.py、reference.py
 │  │  ├─ inspector/              #   timeline.py（逐步時間軸）、metrics.py、branching.py、entanglement.py、checks.py、optimize.py
-│  │  ├─ physics/                #   hamiltonian.py、exact.py、evolution.py（量子模型）
-│  │  ├─ vqe/                    #   ansatz.py、solver.py
+│  │  ├─ physics/                #   hamiltonian.py、exact.py、evolution.py、mps.py（量子模型）
+│  │  ├─ vqe/                    #   ansatz.py、energy.py（能量與解析梯度）、solver.py
 │  │  ├─ noise/                  #   build.py、channels.py、fake.py、plan.py、profile_io.py
 │  │  ├─ mitigation/             #   readout.py、service.py
 │  │  ├─ io/                     #   project.py、migrations.py、qasm.py、codegen.py、run_record.py、exports.py、latex.py
@@ -1002,6 +1005,7 @@ QircuitStudio/
 │  └─ gui/                       # PySide6 + QtAds
 │     ├─ app.py、early.py、main_window.py、motion.py、splash.py、title_bar.py
 │     ├─ ribbon_layout.py、autosave.py、restart.py、workspaces.py、single_instance.py
+│     ├─ app_events.py（全域事件）、garbage.py（循環垃圾回收）、qt_language.py（Qt 內建文字的翻譯）
 │     ├─ docking/                #   host.py、splitter_glide.py（QtAds 包裝）
 │     ├─ canvas/                 #   scene.py、view.py、animation.py、snap_glide.py
 │     ├─ commands/               #   actions.py、palette.py
@@ -1013,14 +1017,14 @@ QircuitStudio/
 │     ├─ dialogs/                #   settings、appearance、keymap、snippets、plugins、profile、export、
 │     │                          #   template、matrix_gate、assign_qubits、ribbon_custom
 │     ├─ widgets/                #   ribbon、apple_slider、switch、hold_confirm、progress_ring、copy_feedback、
+│     │                          #   notch_slider、odometer、hue_orbit、step_track、scroll_fade、
+│     │                          #   view_glide、mpl_view、cards、controls、data_table（所有表格）等
 │     └─ assets/                 #   qircuit.ico、qircuit.png（應用程式圖示；已進 git）
-│                                #   notch_slider、odometer、hue_orbit、step_track、scroll_fade、
-│                                #   view_glide、mpl_view、cards、controls 等
 ├─ plugins/                      # examples/（hello、gate_and_panel、quirk_export、basic_sampler）與 ibm_quantum/
 ├─ tests/                        # core、app、reference（和 Qiskit 原生比對）、acceptance（作業驗收）、gui（pytest-qt，offscreen），以及根目錄的架構／環境／打包測試
-├─ docs/                         # 使用說明.md、外掛開發指南.md、樣式片段指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、ROADMAP.md、THIRD_PARTY_NOTICES.md
-├─ tools/                        # build_exe.py、qircuit.spec、make_themes.py、make_icon.py、screenshot.py、screenshot_docs.py、bench_info_report.py、啟動.bat、建立捷徑.bat、建立捷徑_打包版.bat
-├─ .github/                      # CI（workflows/）、Issue 與 PR 樣板、CONTRIBUTING、SECURITY、CODE_OF_CONDUCT
+├─ docs/                         # 使用說明.md、擴充指南.md、screenshots/、ARCHITECTURE.md、CONVENTIONS.md、ROADMAP.md、THIRD_PARTY_NOTICES.md
+├─ tools/                        # build_exe.py、qircuit.spec、make_themes.py、make_icon.py、screenshot.py、screenshot_docs.py、record_bell.py、stress_gui.py、bench_info_report.py、啟動.bat、建立捷徑.bat、建立捷徑_打包版.bat
+├─ .github/                      # CI（workflows/：ci.yml 檢查與快速測試、gui.yml 介面測試）、Issue 與 PR 樣板、CONTRIBUTING、SECURITY、CODE_OF_CONDUCT
 ├─ main.py、pyproject.toml、requirements.txt
 └─ LICENSE、CITATION.cff、CHANGELOG.md、README.md
 ```
@@ -1059,7 +1063,7 @@ QircuitStudio\data\
 ├─ plugin-state.json             # 外掛開關
 ├─ noise_profiles\*.json         # 存檔的雜訊設定
 ├─ templates\*.qcs.json          # 使用者自存的範本
-├─ recent.json                   # 最近開啟的檔案（階段 2 起）
+├─ recent_files.json             # 最近開啟的檔案
 └─ recent_commands.json          # 命令面板的最近使用（不放進 settings.json，避免觸發設定存檔）
 ```
 

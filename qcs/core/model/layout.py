@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 
 from qcs.core.model.circuit import Operation
 
@@ -12,31 +12,39 @@ def span(op: Operation) -> range:
     return range(min(op.qubits), max(op.qubits) + 1)
 
 
+def _place(operations: Sequence[Operation]) -> Iterator[tuple[int, int]]:
+    """依序放每個閘，交出（盡量靠左會放在哪一欄, 實際放在哪一欄）。"""
+    next_free: dict[int, int] = {}
+    next_free_c: dict[int, int] = {}
+    for op in operations:
+        reads = [*op.clbits, *([op.condition[0]] if op.condition is not None else [])]
+        leftmost = max(
+            (*(next_free.get(q, 0) for q in span(op)), *(next_free_c.get(c, 0) for c in reads)),
+            default=0,
+        )
+        col = max(op.column, leftmost)
+        yield leftmost, col
+        for q in span(op):
+            next_free[q] = col + 1
+        for c in reads:
+            next_free_c[c] = col + 1
+
+
 def compute_columns(operations: Sequence[Operation]) -> list[int]:
     """每個閘所在的欄（從 0 開始）。順序在前的閘先放，盡量靠左。
 
     古典位元也算相依：條件閘一定排在寫入那個位元的測量右邊，才不會看起來「先於測量執行」。
     閘若有 column（使用者刻意留的空欄），就不會放在那一欄的左邊。
     """
-    next_free: dict[int, int] = {}
-    next_free_c: dict[int, int] = {}
-    columns: list[int] = []
-    for op in operations:
-        reads = [*op.clbits, *([op.condition[0]] if op.condition is not None else [])]
-        col = max(
-            (
-                op.column,
-                *(next_free.get(q, 0) for q in span(op)),
-                *(next_free_c.get(c, 0) for c in reads),
-            ),
-            default=0,
-        )
-        columns.append(col)
-        for q in span(op):
-            next_free[q] = col + 1
-        for c in reads:
-            next_free_c[c] = col + 1
-    return columns
+    return [col for _leftmost, col in _place(operations)]
+
+
+def needed_columns(operations: Sequence[Operation]) -> list[int]:
+    """每個閘真正要記住的 column：本來就會排到那一欄（或更右邊）的不必記，填 0。"""
+    return [
+        op.column if op.column > leftmost else 0
+        for op, (leftmost, _col) in zip(operations, _place(operations), strict=True)
+    ]
 
 
 def insertion_index(

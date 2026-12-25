@@ -240,7 +240,7 @@ def test_the_recent_row_keeps_its_height_so_buttons_do_not_jump(gui) -> None:
 # ── 逐步檢視表格：欄寬依內容，完整數值看得到 ─────────────────────
 def test_the_step_tables_size_columns_to_their_content(gui, qtbot) -> None:
     """實測：數字欄平分寬度，欄一窄值就被省略號截斷，要看完整的值得把面板拉很寬。"""
-    from PySide6.QtWidgets import QHeaderView, QTableWidget
+    from PySide6.QtWidgets import QTableWidget
 
     from qcs.app.step_inspector import READY
 
@@ -259,12 +259,14 @@ def test_the_step_tables_size_columns_to_their_content(gui, qtbot) -> None:
     QApplication.processEvents()
     tables = [t for t in panel.findChildren(QTableWidget) if t.columnCount() > 0]
     assert len(tables) >= 1  # 指標表一定有欄；相位表要有「前後」兩個狀態才會填
+    checked = 0
     for table in tables:
-        header = table.horizontalHeader()
         for column in range(table.columnCount()):
-            assert header.sectionResizeMode(column) == QHeaderView.ResizeMode.ResizeToContents
-        assert table.textElideMode() == Qt.TextElideMode.ElideNone
-        assert header.minimumSectionSize() >= 64
+            # 名稱欄放不下時可以縮短（停著看得到全文），數字欄永遠完整
+            if table.horizontalHeaderItem(column).textAlignment() & Qt.AlignmentFlag.AlignRight:
+                assert table.columnWidth(column) >= table.sizeHintForColumn(column)
+                checked += 1
+    assert checked >= 3  # 指標頁的作用前、作用後、變化
     gui.window.workspaces.switch("builtin.edit")  # 把逐步檢視收起來
     QApplication.processEvents()
 

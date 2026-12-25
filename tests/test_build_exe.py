@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -124,6 +125,19 @@ def test_portable_docs_keep_local_guides_and_pin_source_links(build_exe, tmp_pat
         roadmap.read_text("utf-8")
         == f"[Test]({base}tests/gui/a.py) [Dev]({base}.github/b.md) [Home](../README.md)"
     )
+
+
+def test_every_link_in_the_portable_docs_leads_somewhere(build_exe, tmp_path) -> None:
+    """安裝檔只附文件和外掛。連到程式碼、測試的連結要改連到 GitHub，不然點了找不到檔案。"""
+    build_exe.copy_side_files(tmp_path)
+    build_exe.link_source_files(tmp_path, "abc123")
+    broken = [
+        f"{page.name}: {link}"
+        for page in [*tmp_path.glob("*.md"), *(tmp_path / "docs").glob("*.md")]
+        for link in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", page.read_text("utf-8"))
+        if "://" not in link and not (page.parent / link).exists()
+    ]
+    assert broken == []
 
 
 def test_source_archive_does_not_need_git(build_exe, monkeypatch, tmp_path) -> None:

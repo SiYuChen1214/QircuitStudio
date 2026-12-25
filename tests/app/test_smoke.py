@@ -62,3 +62,13 @@ def test_resource_check_names_missing_style_even_when_others_load(monkeypatch) -
     monkeypatch.setattr(themes, "load_brand_themes", lambda: available)
     with pytest.raises(AssertionError, match="halo-light"):
         smoke.check_resources()
+
+
+def test_resource_check_notices_a_missing_qt_translation(monkeypatch, tmp_path: Path) -> None:
+    """少了 Qt 的翻譯檔不會有任何錯誤，只是中文介面的按鈕和右鍵選單變成英文。"""
+    from qcs import smoke
+    from qcs.gui import qt_language
+
+    monkeypatch.setattr(qt_language, "translation_file", lambda language: tmp_path / language)
+    with pytest.raises(AssertionError, match="Qt"):
+        smoke.check_resources()

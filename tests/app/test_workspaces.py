@@ -67,6 +67,10 @@ def test_names_are_validated_and_builtin_names_reserved(tmp_path) -> None:
     for bad in ("", "  ", '/\\:*?"<>|', "last", "CON"):
         with pytest.raises(ValueError, match="名稱"):
             slugify(bad)
+    for device in ("nul", "com1", "LPT9", "con.backup", "aux .old"):  # Windows 會當成裝置，不是檔案
+        with pytest.raises(ValueError, match="名稱"):
+            slugify(device)
+    assert slugify("com10") == "com10" and slugify("console") == "console"
     with pytest.raises(ValueError, match="內建"):
         store.save("編輯模式", {})
     store.save("a", {})

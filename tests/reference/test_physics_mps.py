@@ -13,6 +13,7 @@ from qiskit.quantum_info import Pauli, Statevector
 from qcs.core.model.circuit import MAX_QUBITS as CANVAS_MAX_QUBITS
 from qcs.core.model.circuit import CircuitModel
 from qcs.core.model.experiment import Experiment, NoiseProfile
+from qcs.core.physics.evolution import trotter_circuit
 from qcs.core.physics.hamiltonian import HamiltonianSpec, build_hamiltonian, local_terms
 from qcs.core.physics.mps import (
     MpsEvolutionResult,
@@ -170,6 +171,42 @@ def test_mps_matches_statevector_n10_tfim():
     assert abs(mps_res.energy[-1] - exact_e) < 1e-6
     assert abs(mps_res.magnetization_z[-1] - exact_mz) < 1e-6
     assert np.max(np.abs(mps_res.site_z[-1] - exact_z)) < 1e-6
+
+
+@pytest.mark.parametrize("order", [1, 2])
+@pytest.mark.parametrize(
+    "spec",
+    [
+        HamiltonianSpec("transverse", 5, 1.0, 0.7),
+        HamiltonianSpec("transverse", 5, 1.0, 0.7, periodic=True),
+        HamiltonianSpec("longitudinal", 5, 1.0, 0.7, g=0.35),
+        HamiltonianSpec("cluster", 5, 1.0, 0.7, g=0.35),
+        # 左右不對稱，而且頭尾各有幾項對易、中間不對易
+        HamiltonianSpec("custom", 4, expression="XXII + 0.3*IIXX - 0.7*ZIII + YIYI + 0.4*IZZI"),
+        HamiltonianSpec("custom", 3, expression="ZZI + 0.3*IZZ - 0.7*ZII"),  # 全部對易
+    ],
+    ids=lambda spec: f"{spec.kind}-{spec.qubits}-{spec.periodic}",
+)
+def test_trotter_circuit_matches_the_one_qiskit_builds(spec, order) -> None:
+    initial = "10010"[: spec.qubits]
+    ours = Statevector.from_instruction(
+        trotter_mps_circuit(spec, 0.9, initial=initial, steps=3, order=order)
+    )
+    native = trotter_circuit(build_hamiltonian(spec), 0.9, steps=3, order=order)
+    reference = Statevector.from_label(initial[::-1]).evolve(native)
+    np.testing.assert_allclose(ours.data, reference.data, atol=1e-12)
+
+
+def test_neighbouring_half_steps_are_applied_once() -> None:
+    """二階每一步的尾巴和下一步的開頭是同一組半步，正中間的兩個半步也相同。合併後每步只要
+    一輪 ZZ、一輪 X；兩位元閘每個都要做一次 SVD，少一半就快將近一倍。"""
+    circuit = trotter_mps_circuit(HamiltonianSpec("transverse", 10, 1.0, 1.0), 1.0, steps=8)
+    assert circuit.count_ops() == {"rzz": 9 * (8 + 1), "rx": 10 * 8}
+
+
+def test_commuting_terms_need_only_one_step() -> None:
+    circuit = trotter_mps_circuit(HamiltonianSpec("transverse", 10, 1.0, 0.0), 1.0, steps=8)
+    assert circuit.count_ops() == {"rzz": 9}
 
 
 def test_mps_expectation_values_asymmetric_pauli_order():

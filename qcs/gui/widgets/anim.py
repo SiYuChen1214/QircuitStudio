@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import lru_cache
+from types import MappingProxyType
 from typing import Any
 
 from PySide6.QtCore import QElapsedTimer, QObject, QTimer, Signal
@@ -21,12 +23,19 @@ from qcs.app.style.tokens import build_tokens
 TICK_MS = 16  # 約 60 Hz
 
 
+@lru_cache(maxsize=1)
+def _default_tokens() -> Mapping[str, Any]:
+    """預設的深色權杖，唯讀、只算一次。圖表外框等元件用 `space(None, …)` 量間距，開一次主視窗會問 75 次，
+    每次都從頭推一整套配色要多花 0.3 秒。"""
+    return MappingProxyType(build_tokens("dark"))
+
+
 def tokens_of(ctx: Any) -> Mapping[str, Any]:
     """目前的設計權杖。沒有主題引擎（單獨測試某個元件）就用預設的深色權杖。"""
     theme = ctx.services.get("theme") if ctx is not None else None
     if theme is not None and getattr(theme, "tokens", None):
         return theme.tokens
-    return build_tokens("dark")
+    return _default_tokens()
 
 
 def motion_profile(ctx: Any):
@@ -99,7 +108,9 @@ class SpringValue(QObject):
             self._timer.start()
 
     def _tick(self) -> None:
-        dt = self._clock.restart() / 1000.0
+        # restart() 只有整數毫秒：每拍捨去零頭，動畫就會比設定的慢，更新率越高慢越多
+        dt = self._clock.nsecsElapsed() * 1e-9
+        self._clock.start()
         self._spring.step(min(dt, 0.1))
         self.changed.emit(self._spring.value)
         if self._spring.settled:

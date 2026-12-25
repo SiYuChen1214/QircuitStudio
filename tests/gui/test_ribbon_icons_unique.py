@@ -81,3 +81,10 @@ def test_every_icon_actually_draws_something(qapp) -> None:
             if image.pixelColor(x, y).alpha() > 0
         )
         assert opaque > 10, f"{name} 畫出來是空的"
+
+
+def test_an_icon_is_drawn_once_per_colour(qapp) -> None:
+    """功能區一次要兩百多個圖示，換模式、換主題都重建；同圖示同顏色共用一張，不重畫。"""
+    first = icons._render("bell", QColor("#123456"))
+    assert icons._render("bell", QColor("#123456")).cacheKey() == first.cacheKey()
+    assert icons._render("bell", QColor("#654321")).cacheKey() != first.cacheKey()

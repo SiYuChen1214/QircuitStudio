@@ -250,6 +250,7 @@ RIBBON_TABS: tuple[Tab, ...] = (
                     "view.layout_results",
                     "view.reset_layout",
                     "view.toggle_canvas_max",
+                    "view.toggle_results_max",
                     "view.toggle_code_max",
                 ),
             ),

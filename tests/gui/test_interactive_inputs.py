@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QFocusEvent
 from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation
@@ -52,6 +53,20 @@ def test_dragging_only_previews_and_letting_go_commits_once(gui, qtbot) -> None:
     assert len(commits) == 1
     assert commits[0] == pytest.approx(0.75)  # 放開時吸到最近的刻度
     assert slider.on_notch()
+
+
+def test_losing_focus_while_dragging_counts_as_letting_go(gui, qtbot) -> None:
+    """拖到一半按 Alt+Tab：滑桿停在新的位置，電路裡卻還是舊的角度，看起來像改好了。"""
+    slider = make_slider(gui, qtbot, low=0.0, high=1.0, notch=0.25)
+    commits: list[float] = []
+    slider.committed.connect(commits.append)
+    qtbot.mousePress(slider, Qt.MouseButton.LeftButton, pos=at(slider, 0.2))
+    qtbot.mouseMove(slider, at(slider, 0.74))
+    QApplication.sendEvent(slider, QFocusEvent(QEvent.Type.FocusOut))
+    assert commits == [pytest.approx(0.75)]
+    qtbot.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=at(slider, 0.74))
+    QApplication.sendEvent(slider, QFocusEvent(QEvent.Type.FocusOut))
+    assert len(commits) == 1  # 沒有在拖的時候失去焦點，不會再送一次
 
 
 def test_program_changes_are_silent_and_do_not_snap(gui, qtbot) -> None:

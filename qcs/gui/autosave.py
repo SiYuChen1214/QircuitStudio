@@ -24,6 +24,7 @@ from qcs.app.experiment import experiment_from_settings
 from qcs.app.recovery import RecoveryInfo, RecoveryStore, restore_into
 from qcs.core.io.migrations import FormatError
 from qcs.core.model import Experiment
+from qcs.gui.dialogs import release_when_closed
 
 log = logging.getLogger("qcs")
 
@@ -101,6 +102,7 @@ class AutosaveController(QObject):
     # ── 啟動時：問要不要復原 ───────────────────────────
     def prompt_restore(self, info: RecoveryInfo) -> str:
         box = QMessageBox(self.window)
+        release_when_closed(box)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle(self.ctx.tr("file.recover.title"))
         name = (

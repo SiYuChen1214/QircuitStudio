@@ -14,6 +14,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from qcs.gui.metrics import space
+from qcs.gui.widgets.interaction import fade_popup, reset_interaction
 
 TIP_GAP = 16  # 卡片離滑鼠的距離（像素）
 
@@ -156,4 +157,10 @@ class BlochTip(QFrame):
         self.move(place_tip(self.size(), column, cursor, bounds))
         if not self.isVisible():
             self.show()
+            tokens = (self._tokens() if self._tokens is not None else None) or {}
+            fade_popup(self, str(tokens.get("motion", "off")), response=0.12)
         self.raise_()
+
+    def hideEvent(self, event) -> None:
+        reset_interaction(self)  # 淡入到一半就收起來：下次要從頭淡入，不能停在半透明
+        super().hideEvent(event)

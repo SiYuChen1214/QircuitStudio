@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import gc
+import itertools
+import json
 import os
 import sys
 
@@ -9,11 +12,14 @@ import sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication, QEvent, QRect, QStandardPaths
+from PySide6.QtGui import QFontDatabase
+from PySide6.QtWidgets import QComboBox, QStyle, QStyleOptionComboBox
 
 from qcs.app.context import AppContext
 from qcs.app.paths import AppPaths
@@ -54,6 +60,31 @@ def load_qiskit_on_the_main_thread() -> None:
     from qcs.gui.startup import load_qiskit
 
     load_qiskit()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def collect_garbage_on_the_gui_thread(qapp) -> None:
+    """和正式程式一樣。前一個測試留下的計時器與元件若在背景執行緒被回收，整個測試行程會當掉。"""
+    from qcs.gui import garbage
+
+    collector = garbage.install(qapp)
+    # 停下來三秒就重新整理的話，會走訪前面所有測試留下的物件。改由下面的 fixture 在測試之間做
+    collector.CROWD = collector.SETTLE_CHECKS = sys.maxsize
+
+
+_tests = itertools.count(1)
+
+
+@pytest.fixture(autouse=True)
+def examine_old_objects_only_between_tests(collect_garbage_on_the_gui_thread) -> Iterator[None]:
+    """測試行程會累積上百萬個前面測試留下的物件，完整回收一次要停半秒到一秒多。剛好落在測試途中，
+    看時間的測試就會以為介面卡住，或以為使用者已經停下來。正式程式在啟動完成時凍結長期物件，
+    沒有這個問題。這裡也先凍結，途中只檢查這個測試自己建立的物件；舊的每十個測試收一次。"""
+    if next(_tests) % 10 == 0:
+        gc.collect()
+    gc.freeze()
+    yield
+    gc.unfreeze()  # 這個行程還要開很多視窗，不能永久留下
 
 
 @pytest.fixture(autouse=True)
@@ -193,10 +224,13 @@ def make_gui(
     # 離屏測試沒有人可以按對話框：預設「不儲存」直接關閉（要測提示的測試自己換掉它）
     window.files.prompt_unsaved = lambda: "discard"
     # 視窗被測試框架銷毀時，主題引擎也要收掉（尤其是片段資料夾的監看計時器），
-    # 否則它會在下一個測試期間才觸發，去更新已經不存在的面板
-    window.destroyed.connect(lambda *_: theme.shutdown())
+    # 否則它會在下一個測試期間才觸發，去更新已經不存在的面板。
+    # 引擎本身也要刪：它的訊號連線握著每個面板，面板又經由 ctx 握著引擎，繞成一圈，
+    # 垃圾回收看不到 C++ 那一段，整個視窗的 Python 物件會一直留到行程結束（一個行程要開四百多個）
+    window.destroyed.connect(lambda *_: (theme.shutdown(), theme.deleteLater()))
     qtbot.addWidget(window)
     window.show()
+    gc.freeze()  # 正式程式也是視窗出現時凍結，之後的完整回收才不會走訪整個主視窗
     return Gui(ctx, window, theme)
 
 
@@ -205,18 +239,53 @@ def gui(qapp, qtbot, paths) -> Gui:
     return make_gui(qapp, qtbot, paths)
 
 
+@pytest.fixture(scope="module")
+def layout_font(qapp) -> Iterator[None]:
+    """Windows 的離屏 Qt 有時一個字型都沒有，連英文字母也用全形方塊量寬。
+    量寬度的測試用這個 fixture 借用系統字型，不能靠放寬尺寸或略過測試來掩蓋溢位。
+    """
+    if QFontDatabase.families():
+        yield
+        return
+    for name in ("NotoSansTC-VF.ttf", "IBMPlexSansTC-Regular.ttf", "msjh.ttc", "segoeui.ttf"):
+        path = QStandardPaths.locate(QStandardPaths.StandardLocation.FontsLocation, name)
+        if path and (font_id := QFontDatabase.addApplicationFont(path)) >= 0:
+            try:
+                yield
+            finally:
+                QFontDatabase.removeApplicationFont(font_id)
+            return
+    pytest.fail("Qt 找不到可用字型，無法測量停靠區寬度")
+
+
+def combo_text_rect(box: QComboBox) -> QRect:
+    """下拉選單裡可以寫字的範圍（不含內距和右邊的箭頭）。"""
+    option = QStyleOptionComboBox()
+    box.initStyleOption(option)
+    return box.style().subControlRect(
+        QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, box
+    )
+
+
 class Themed(NamedTuple):
     ctx: AppContext
     theme: ThemeEngine
 
 
-@pytest.fixture
-def themed(qapp, paths) -> Iterator[Themed]:
-    """只套用主題、不建主視窗（比 gui 快很多）。測完把樣式表清掉，不影響後面的測試。"""
+@contextmanager
+def themed_context(qapp, paths: AppPaths, **values) -> Iterator[Themed]:
+    """只套用主題、不建主視窗（比 gui 快很多）。測完把樣式表清掉，不影響後面的測試。
+
+    values：開程式之前就寫在設定檔裡的值，例如 {"ui.language": "en"}（語言要重開才會換）。"""
+    from qcs.app.settings import SETTINGS_FORMAT_VERSION
     from qcs.app.startup import load_user_data
     from qcs.gui.app import build_context
     from qcs.gui.theme.engine import ThemeEngine
 
+    if values:
+        paths.data.mkdir(parents=True, exist_ok=True)
+        content = {"format_version": SETTINGS_FORMAT_VERSION, "values": values}
+        paths.settings_file.write_text(json.dumps(content), encoding="utf-8")
     qapp.setStyle("Fusion")
     ctx, _host = build_context(paths, gui=True)
     load_user_data(ctx)
@@ -227,3 +296,9 @@ def themed(qapp, paths) -> Iterator[Themed]:
     finally:
         theme.shutdown()
         qapp.setStyleSheet("")
+
+
+@pytest.fixture
+def themed(qapp, paths) -> Iterator[Themed]:
+    with themed_context(qapp, paths) as context:
+        yield context

@@ -144,6 +144,26 @@ def noise_at(noise: NoiseProfile, name: str, value: float) -> NoiseProfile:
     return replace(noise, rules=tuple(rules))
 
 
+def fixed_noise(noise: NoiseProfile, axis: ScanAxis) -> tuple | None:
+    """這次掃描固定住的雜訊，用來判斷算好的曲線過期了沒有。關閉就是 None；假後端只看是哪一台。
+
+    正在掃的那個強度不算在內（曲線本來就涵蓋它）。只供比較，不能拿去算：規則的參數拿掉一個就不是合法的規則。"""
+    if not noise.enabled:
+        return None
+    if fake_backend_name(noise.source) is not None:
+        return (noise.source,)
+    quick = {name: getattr(noise, name) for name in ("p1", "p2", "readout")}
+    rules = [(r.channel, r.gates, r.qubits, r.enabled, r.param_dict) for r in noise.rules]
+    if axis.kind == "noise":
+        if axis.name in quick:
+            del quick[axis.name]
+        else:
+            _, index, param = axis.name.split(":")
+            if int(index) < len(rules):
+                rules[int(index)][-1].pop(param, None)
+    return noise.source, quick, rules
+
+
 # ── 讀取錯誤 ───────────────────────────────────────────────────────────
 def readout_probabilities(noise: NoiseProfile, n: int) -> tuple[list[float], list[float]]:
     """每個位元的（P(1|0), P(0|1)）。雜訊關閉就是 0。"""

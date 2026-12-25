@@ -9,6 +9,7 @@ from qcs.app.edits import AddOperation
 from qcs.app.paths import AppPaths
 from qcs.app.project import current_project
 from qcs.app.step_inspector import MODE_BEFORE_AFTER, MODE_PINNED, NOISY, inspector_of
+from qcs.core.inspector import checks
 from qcs.core.io.project import to_dict
 from qcs.gui.app import build_context
 from qcs.gui.autosave import AutosaveController
@@ -133,3 +134,53 @@ def test_pinning_does_not_accept_stale_noise_timeline(inspector):
     insp.set_pinned_kind(NOISY)
     assert insp.status == LOADING
     assert insp.timeline is old_timeline
+
+
+def test_a_full_breakpoint_list_does_not_block_assertions(inspector):
+    """兩份清單的上限各自計算（訊息也是這樣寫的）。"""
+    _ctx, insp = inspector
+    for k in range(checks.MAX_ITEMS):
+        insp.add_condition(f"S > {k / 100}")
+    with pytest.raises(ValueError):
+        insp.add_condition("S > 1")
+    with pytest.raises(ValueError):
+        insp.toggle_gate_breakpoint(1)
+    item = insp.add_assertion(1, checks.EXPECTED_TEXT, "|00>")
+    assert insp.assertions == [item]
+    assert item.id not in {bp.id for bp in insp.breakpoints}
+
+
+def test_a_job_that_ends_while_being_replaced_still_restarts(inspector, qtbot, monkeypatch):
+    """舊工作剛好在「還在跑嗎」和「結束時叫我」之間結束：不能因此永遠停在「計算中」。"""
+    import threading
+
+    from qcs.gui.jobs import inspector_job
+
+    ctx, insp = inspector
+    insp.active = True
+    runner = inspector_job.InspectorRunner(ctx)
+    started, ended = [], set()
+
+    def start(job):  # 不真的算；工作在第一次被問「還在跑嗎」時才結束
+        started.append(job)
+
+    def is_running(job):
+        if job in ended:
+            return False
+        ended.add(job)
+        worker = threading.Thread(target=job.finished.emit)
+        worker.start()
+        worker.join()
+        return True
+
+    monkeypatch.setattr(inspector_job.TimelineJob, "start", start)
+    monkeypatch.setattr(inspector_job.TimelineJob, "isRunning", is_running)
+    try:
+        runner._start()
+        ctx.document.execute(AddOperation("x", (0,)))
+        runner._timer.stop()
+        runner._start()
+        qtbot.waitUntil(lambda: len(started) == 2, timeout=2000)
+        assert started[1].revision == ctx.document.revision
+    finally:
+        runner.shutdown()

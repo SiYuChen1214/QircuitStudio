@@ -18,10 +18,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
-    QScrollArea,
     QStackedLayout,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -38,13 +35,22 @@ from qcs.core.sim.compare import (
     run_comparison,
 )
 from qcs.core.sim.worker import WorkerProcess
-from qcs.core.viz import histogram_figure
-from qcs.gui.metrics import COMPARE_LIST_MIN_HEIGHT, COMPARE_NOTE_MAX_WIDTH, space
+from qcs.core.viz import histogram_bar_at, histogram_figure
+from qcs.gui.metrics import (
+    COMPARE_LIST_MIN_HEIGHT,
+    COMPARE_NAME_CHARS,
+    COMPARE_NOTE_MAX_WIDTH,
+    RESULTS_FIGURE_MIN_HEIGHT,
+    space,
+)
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.noise_panel import FakeBackendDialog
 from qcs.gui.panels.results import current_tokens
 from qcs.gui.widgets.cards import Card, EmptyState
+from qcs.gui.widgets.column_scroll import ColumnScroll
 from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.data_table import NAME, NUMBER, DataTable
+from qcs.gui.widgets.flow_layout import FlowRow
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.result_status import set_stale_opacity
 from qcs.gui.widgets.scroll_fade import ScrollFade
@@ -166,14 +172,7 @@ class ComparePanel(QWidget):
         self.entries_layout.setContentsMargins(0, 0, 0, 0)
         self.entries_layout.setSpacing(space(self.ctx, 1))
         self.entry_boxes: dict[str, QCheckBox] = {}
-        scroll = QScrollArea()
-        scroll.setObjectName("CompareEntriesScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(self.entries_box)
-        scroll.viewport().setAutoFillBackground(False)
-        self.entries_box.setAutoFillBackground(False)
+        scroll = ColumnScroll(self.entries_box, "CompareEntriesScroll")
         scroll.setMinimumHeight(COMPARE_LIST_MIN_HEIGHT)
         left.addWidget(scroll, 1)
         self.entries_fade = ScrollFade(scroll, ctx)  # 下面還有內容時，底緣淡出提示
@@ -201,7 +200,7 @@ class ComparePanel(QWidget):
         left.addStretch(0)
 
         # ── 右：結果 ──
-        controls = QHBoxLayout()
+        controls = FlowRow()  # 放不下就換行：整列的寬度不能撐開面板，圖的右邊會被切掉
         self.basis_control = SegmentedControl([("Z", "Z"), ("X", "X")], "Z")
         self.basis_control.changed.connect(self._set_basis)
         self.mode_control = SegmentedControl(
@@ -216,8 +215,7 @@ class ComparePanel(QWidget):
         )
         self.view_control.changed.connect(self._set_view)
         controls.addWidget(self.view_control)
-        controls.addStretch(1)
-        right.addLayout(controls)
+        right.addWidget(controls)
         host = QWidget()
         self.stack = MotionStackedLayout(host, ctx)
         self.empty = EmptyState(tr("compare.empty.title"), tr("compare.empty.body"))
@@ -225,22 +223,20 @@ class ComparePanel(QWidget):
         v = QStackedLayout(result_view)
         self.result_stack = v
         self.figure = FigureView()
+        self.figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT)
         v.addWidget(self.figure)
-        self.table = QTableWidget(0, 5)
-        self.table.setObjectName("CompareTable")
-        self.table.setHorizontalHeaderLabels(
+        self.table = DataTable(
+            ctx,
+            "CompareTable",
             [
-                tr("compare.col.setting"),
-                tr("compare.col.fidelity"),
-                tr("compare.col.zz"),
-                tr("compare.col.xx"),
-                tr("compare.col.tvd"),
-            ]
+                (tr("compare.col.setting"), NAME),
+                (tr("compare.col.fidelity"), NUMBER),
+                (tr("compare.col.zz"), NUMBER),
+                (tr("compare.col.xx"), NUMBER),
+                (tr("compare.col.tvd"), NUMBER),
+            ],
         )
-        self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.table.horizontalHeader().setStretchLastSection(True)
         v.addWidget(self.table)
         self.stack.addWidget(self.empty)
         self.stack.addWidget(result_view)
@@ -256,6 +252,11 @@ class ComparePanel(QWidget):
         self._refresh_entries()
         self._sync_buttons()
         self._refresh()
+
+    def heightForWidth(self, width: int) -> int:
+        """外層的捲動區照這個決定面板多高。Qt 預設照表格的建議高度（192 px）算，面板比看得到的範圍高，
+        圖的橫軸就在畫面外；答最少要多高就好。"""
+        return self.layout().minimumHeightForWidth(width)
 
     # ── 要比較的設定 ───────────────────────────────────
     def _entry_specs(self) -> list[tuple[str, str]]:
@@ -274,8 +275,13 @@ class ComparePanel(QWidget):
             if item.widget() is not None:
                 item.widget().deleteLater()
         self.entry_boxes = {}
+        metrics = self.entries_box.fontMetrics()
+        longest = metrics.horizontalAdvance("國" * COMPARE_NAME_CHARS)
         for key, label in self._entry_specs():
-            box = QCheckBox(label)
+            # 設定檔的名稱可以很長。照全名排的話，這一欄會把右邊的圖推出畫面；頭尾都留著才分得出是哪一份
+            box = QCheckBox(metrics.elidedText(label, Qt.TextElideMode.ElideMiddle, longest))
+            if box.text() != label:
+                box.setToolTip(label)
             box.setChecked(key in checked)
             box.toggled.connect(lambda _on, b=box: self._on_entry_changed(b))
             self.entries_layout.addWidget(box)
@@ -428,6 +434,7 @@ class ComparePanel(QWidget):
 
     def _on_finished(self, job: CompareJob) -> None:
         _JOBS.discard(job)
+        self._sync_stale()  # 算的時候改了 shots 或基底：這時才能換掉「計算中」的說明
         self._sync_buttons()
 
     # ── 顯示 ───────────────────────────────────────────
@@ -506,42 +513,48 @@ class ComparePanel(QWidget):
             self.basis_control.set_value(self._basis)
         basis = self._basis
         series = {row.label: row.counts[basis] for row in result.rows if basis in row.counts}
-        extra = {"xlabel": tr("results.axis.classical")} if result.measure_bits else {}
+        order = tr("results.title.classical") if result.measure_bits else ""
         self.figure.set_figure(
             histogram_figure(
                 series,
                 result.measure_bits or result.num_qubits,
                 current_tokens(self.ctx),
-                **extra,
-                title=tr(f"results.title.{basis.lower()}"),
+                title=[tr(f"results.title.{basis.lower()}"), order],
                 mode=self._mode,
-                ylabel_counts=tr("results.mode.counts"),
-                ylabel_prob=tr("results.mode.prob"),
-                value_labels=False,  # 數值在右邊的表裡；四組長條上的數字會擠在一起
+                value_labels=False,  # 四組長條上的數字會擠在一起，滑鼠指著時由 bar_tip 顯示
+                compact=True,
             )
         )
+        self.figure.set_tips(self.bar_tip, current_tokens(self.ctx))
         self._fill_table(result, basis)
         self.stack.setCurrentWidget(self.stack.widget(1))
         self._sync_stale()
+
+    def bar_tip(self, event) -> tuple[str, str] | None:
+        """滑鼠指著的長條：（基底態, 每一種設定的次數與機率）。"""
+        found = histogram_bar_at(self.figure.figure, event.inaxes, event.xdata, event.ydata)
+        if found is None:
+            return None
+        (state, values), shots = found, self._result.shots
+        probs = {n: v if self._mode == "prob" else v / shots for n, v in values.items()}
+        return state, "\n".join(
+            self.ctx.tr("results.bar_tip", name=n, count=f"{round(p * shots):,}", prob=f"{p:.2%}")
+            for n, p in probs.items()
+        )
 
     def _fill_table(self, result: CompareResult, basis: str) -> None:
         def parity(row, b) -> str:
             return f"{row.parity[b]:+.3f}" if b in row.parity else DASH
 
-        self.table.setRowCount(len(result.rows))
-        for r, row in enumerate(result.rows):
-            cells = (
-                row.label,
-                f"{row.fidelity:.4f}" if row.fidelity is not None else DASH,
-                parity(row, "Z"),
-                parity(row, "X"),
-                f"{row.tvd[basis]:.1%}" if basis in row.tvd else DASH,
-            )
-            for c, text in enumerate(cells):
-                item = QTableWidgetItem(text)
-                if c:
-                    item.setTextAlignment(
-                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-                    )
-                self.table.setItem(r, c, item)
-        self.table.resizeColumnsToContents()
+        with self.table.filling():
+            self.table.setRowCount(len(result.rows))
+            for r, row in enumerate(result.rows):
+                cells = (
+                    row.label,
+                    f"{row.fidelity:.4f}" if row.fidelity is not None else DASH,
+                    parity(row, "Z"),
+                    parity(row, "X"),
+                    f"{row.tvd[basis]:.1%}" if basis in row.tvd else DASH,
+                )
+                for c, text in enumerate(cells):
+                    self.table.put(r, c, text)

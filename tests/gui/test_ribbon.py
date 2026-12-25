@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QToolButton
+import pytest
+from PySide6.QtWidgets import QApplication, QLabel, QToolButton
 
 from qcs.app.commands import Command
 from qcs.gui.widgets.ribbon import Ribbon, RibbonButton, short_title
@@ -101,6 +102,27 @@ def test_collapse_and_expand_change_the_height_and_notify(gui) -> None:
     assert heights == [heights[0], full] and heights[0] < full
 
 
+def test_the_strip_grows_with_the_font_so_group_names_are_not_cut(gui) -> None:
+    def label_room() -> tuple[int, int]:
+        label = next(
+            w
+            for w in ribbon(gui)._page_widgets["home"].findChildren(QLabel)
+            if w.property("qcsRole") == "ribbonGroupLabel"
+        )
+        return label.height(), label.font().pixelSize()
+
+    height, size = label_room()
+    strip = ribbon(gui).needed_height()
+    assert (height, size) == (16, 12)  # 預設字級的樣子不變
+    gui.ctx.settings.set("appearance.font_size", 20)
+    QApplication.processEvents()
+    large_height, large_size = label_room()
+    assert large_size > size
+    assert large_height / large_size == pytest.approx(height / size, abs=0.05)  # 和字一起變大
+    assert ribbon(gui).needed_height() == strip + large_height - height
+    assert gui.window.toolbar.height() == ribbon(gui).needed_height()
+
+
 def test_tab_and_collapse_state_survive_a_rebuild(gui) -> None:
     rb = ribbon(gui)
     rb.select("sim")
@@ -180,6 +202,21 @@ def test_custom_commands_follow_the_setting_in_order(gui) -> None:
     assert tail[:2] == ["file.save", "edit.undo"] and "no.such.command" not in ids
 
 
+def test_editing_the_custom_list_keeps_buttons_of_a_plugin_that_is_off(gui) -> None:
+    """外掛只是暫時沒載入（例如安全模式）：編輯「我的功能」不能把它的按鈕從清單裡弄丟。"""
+    from qcs.gui.dialogs.ribbon_custom_dialog import RibbonCustomDialog
+
+    saved = ["view.command_palette", "some.plugin.command", "edit.undo"]
+    gui.ctx.settings.set("ribbon.custom", saved)
+    RibbonCustomDialog(gui.ctx).accept()  # 什麼都沒改就按確定
+    assert gui.ctx.settings.get("ribbon.custom") == saved
+    dialog = RibbonCustomDialog(gui.ctx)
+    dialog.chosen.setCurrentRow(0)
+    dialog.remove_selected()
+    dialog.accept()
+    assert gui.ctx.settings.get("ribbon.custom") == ["some.plugin.command", "edit.undo"]
+
+
 def test_customize_dialog_adds_reorders_and_saves(gui) -> None:
     from qcs.gui.dialogs.ribbon_custom_dialog import ID_ROLE, RibbonCustomDialog
 
@@ -255,7 +292,6 @@ def test_narrow_window_clips_tabs_not_the_right_hand_controls(gui) -> None:
 
 
 def test_tabs_that_do_not_fit_move_into_the_more_menu(gui) -> None:
-    from PySide6.QtWidgets import QApplication
 
     w = gui.window
     w.show()
@@ -324,7 +360,6 @@ def test_the_toolbar_has_exactly_two_heights_and_never_scrolls(gui) -> None:
 
 def test_the_ribbon_outline_uses_the_accent_color(gui) -> None:
     """選中的功能區分頁和被點到的面板一樣，外框是主色（不是灰色）。"""
-    from PySide6.QtWidgets import QApplication
 
     from qcs.gui.docking.host import FolderOutline
 

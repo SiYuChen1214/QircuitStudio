@@ -29,6 +29,7 @@ from qcs.core.sim.backends import BackendError, check_supported, resolve_backend
 from qcs.core.sim.dispatch import mitigation_takes_long, takes_long, worker_can_run
 from qcs.core.sim.service import MAX_FIDELITY_QUBITS, MAX_STATEVECTOR_QUBITS
 from qcs.core.sim.worker import WorkerError, WorkerProcess
+from qcs.gui.dialogs import release_when_closed
 
 if TYPE_CHECKING:
     from qcs.core.mitigation import MitigationOutcome
@@ -210,7 +211,8 @@ class JobRunner(QObject):
         self._timer.setSingleShot(True)
         self._timer.setInterval(SV_DEBOUNCE_MS)
         self._timer.timeout.connect(self._start_state_job)
-        ctx.document.changed.connect(lambda _r: self.schedule_statevector())
+        self._document_revision = ctx.document.revision
+        ctx.document.changed.connect(self._on_document_changed)
         ctx.settings.changed.connect(
             lambda k: self.request_mitigation() if k == "sim.mitigate_readout" else None
         )
@@ -264,6 +266,12 @@ class JobRunner(QObject):
                 log.warning("無法預先啟動模擬行程，執行時會再試一次", exc_info=True)
 
     # ── 精確狀態向量（自動）────────────────────────────
+    def _on_document_changed(self, revision: int) -> None:
+        """存檔、改斷點也會送出 changed，但 revision 沒變：電路一樣，不必重算、面板也不必重畫。"""
+        if revision != self._document_revision:
+            self._document_revision = revision
+            self.schedule_statevector()
+
     def schedule_statevector(self) -> None:
         if not self._closed:
             self._timer.start()
@@ -296,11 +304,10 @@ class JobRunner(QObject):
     # ── 取樣＋雜訊（手動）──────────────────────────────
     def run_experiment(self) -> bool:
         # A finished thread may still have a queued result using _job_hash and _pending_run.
-        if (
-            self._closed
-            or self.ctx.results.running
-            or (self.job is not None and self.job.isRunning())
-        ):
+        if self._closed or self.ctx.results.running:
+            return False
+        # 上一次的結果已經送到，執行緒只差結束（不到一毫秒）。不等它的話，剛好這時按執行會沒有反應
+        if self.job is not None and not self.job.wait(1000):
             return False
         ctx = self.ctx
         experiment = experiment_from_settings(ctx.settings)
@@ -476,13 +483,20 @@ class JobRunner(QObject):
         self.ctx.results.set_message("status.run_cancelled")
 
     # ── 對話框（可在測試中替換）────────────────────────
+    # 訊息要指定主視窗：沒有的話，在主視窗上點一下就把它蓋到後面，看起來像按了執行卻沒有反應
     def _notify(self, title_key: str, text: str) -> None:
-        box = QMessageBox(QMessageBox.Icon.Warning, self.ctx.tr(title_key), text)
+        box = QMessageBox(
+            QMessageBox.Icon.Warning,
+            self.ctx.tr(title_key),
+            text,
+            parent=self.ctx.services.get("window"),
+        )
+        release_when_closed(box)
         box.open()
-        self._box = box
 
     def _confirm(self, title_key: str, text: str) -> bool:
-        reply = QMessageBox.question(None, self.ctx.tr(title_key), text)
+        window = self.ctx.services.get("window")
+        reply = QMessageBox.question(window, self.ctx.tr(title_key), text)
         return reply == QMessageBox.StandardButton.Yes
 
     # ── 結束 ───────────────────────────────────────────

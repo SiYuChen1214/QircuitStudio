@@ -1,7 +1,7 @@
 """相位轉盤：一個色環加兩根指針，顯示「某個基底態的相位」從前到後怎麼轉。
 
-色環和 PhaseWheel、狀態向量圖用同一個 phase_color（0 在右、逆時針增加）。after 的指針可以
-由 set_progress(0..1) 沿著**較短的那條弧**從 before 轉到 after，播放時就是連續的動畫；
+色環和 PhaseWheel、狀態向量圖用同一個 phase_color（0 在右、逆時針增加）。after 的指針轉到一半時
+畫在哪裡由 set_needle() 決定（逐步檢視用和布洛赫箭頭同一種彈簧推進），播放時就是連續的動畫；
 動畫只影響指針的畫法，數字永遠是快照的值（由面板的表格顯示）。
 """
 
@@ -13,7 +13,6 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QConicalGradient, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from qcs.core.inspector.metrics import wrap_pi
 from qcs.core.viz import phase_color
 from qcs.gui.metrics import PHASE_DIAL_MIN_SIZE
 
@@ -29,7 +28,7 @@ class PhaseDial(QWidget):
         self._muted = QColor("#888888")
         self._before: float | None = None  # 弧度；None＝沒有定義（不畫指針）
         self._after: float | None = None
-        self._progress = 1.0
+        self._needle: float | None = None  # after 的指針現在畫在哪個角度
 
     def sizeHint(self) -> QSize:
         return QSize(120, 120)
@@ -40,20 +39,18 @@ class PhaseDial(QWidget):
 
     def set_phases(self, before: float | None, after: float | None) -> None:
         self._before, self._after = before, after
-        self._progress = 1.0
+        self._needle = after
         self.update()
 
-    def set_progress(self, value: float) -> None:
-        self._progress = max(0.0, min(1.0, value))
-        self.update()
+    def set_needle(self, angle: float) -> None:
+        """動畫轉到一半：after 的指針先畫在這個角度。"""
+        if self._after is not None and angle != self._needle:
+            self._needle = angle
+            self.update()
 
     def shown_after(self) -> float | None:
-        """目前畫出的 after 指針角度：沿著較短的弧從 before 轉到 after。"""
-        if self._after is None:
-            return None
-        if self._before is None:
-            return self._after
-        return self._before + wrap_pi(self._after - self._before) * self._progress
+        """目前畫出的 after 指針角度；沒有定義時是 None。"""
+        return self._needle
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)

@@ -85,6 +85,7 @@ def boot(*, empty: bool = False) -> Env:
     from qcs.gui.app import build_context
     from qcs.gui.early import prepare_application
     from qcs.gui.main_window import MainWindow
+    from qcs.gui.qt_language import translate_qt
     from qcs.gui.theme.engine import ThemeEngine
     from tests.preset import apply_bell_noise_preset
 
@@ -97,6 +98,7 @@ def boot(*, empty: bool = False) -> Env:
     prepare_application()
     ctx, host = build_context(paths, gui=True)
     load_user_data(ctx)
+    translate_qt(app, ctx.catalog.language)
     ThemeEngine(app, ctx, watch=False).apply()
     host.discover()
     host.load_all()
@@ -379,6 +381,31 @@ def _show_page(env: Env, panel: Any, page: str) -> None:
     pump(env.app, 0.6)
 
 
+def step_overview(env: Env) -> None:
+    """前／後（README 也用這張）：Bell 電路的 CNOT 之後，指標頁。"""
+    panel = _inspector(env)
+    env.ctx.run_command("inspect.mode_before_after")
+    env.ctx.run_command("inspect.step_end")
+    _show_page(env, panel, "metrics")
+    pump(env.app, 1.5)
+    save(panel, "step-inspector.png")
+
+
+def step_phase(env: Env) -> None:
+    """相位頁：在 Bell 態後面加一個 S，|11⟩ 的相位是 π/2，轉盤才看得出角度。"""
+    from qcs.app.edits import AddOperation
+
+    env.ctx.document.execute(AddOperation("s", (1,)))
+    panel = _inspector(env)
+    env.ctx.run_command("inspect.mode_before_after")
+    env.ctx.run_command("inspect.step_end")
+    _show_page(env, panel, "phase")
+    panel.phase_table.selectRow(panel.phase_table.rowCount() - 1)
+    pump(env.app, 1.5)
+    save(panel, "step-inspector-phase.png")
+    env.ctx.run_command("edit.undo")
+
+
 def step_pinned(env: Env) -> None:
     """固定基準（階段 5f）：基準＝初始態 |00⟩，游標＝Bell 態，指標頁。"""
     panel = _inspector(env)
@@ -430,16 +457,45 @@ def step_optimize(env: Env) -> None:
     from qcs.app.edits import AddOperation
 
     panel = _inspector(env)
-    for gate, qubits, params in (
+    extra = (
         ("h", (0,), None), ("h", (0,), None), ("rz", (1,), ("0.25",)), ("rz", (1,), ("pi/4",)),
         ("s", (0,), None), ("sdg", (0,), None), ("cx", (0, 1), None),
-    ):  # fmt: skip
+    )  # fmt: skip
+    for gate, qubits, params in extra:
         env.ctx.document.execute(AddOperation(gate, qubits, params=params))
     pump(env.app, 1.0)
     _show_page(env, panel, "optimize")
     panel.optimize_page.table.selectRow(1)
     pump(env.app, 1.5)
     save(panel, "step-inspector-optimize.png")
+    for _ in extra:  # 還原成 Bell 電路，後面的圖才不會多出這些閘
+        env.ctx.run_command("edit.undo")
+
+
+def snippets(env: Env) -> None:
+    """樣式片段管理頁：已套用、已套用有提醒、有問題已略過、已關閉四種狀態。"""
+    engine = env.ctx.services["theme"]
+    engine.snippets_dir.mkdir(parents=True, exist_ok=True)
+    files = {
+        "10-headings.qss": 'QLabel[qcsRole="heading"] { color: {{color.accent-text}}; }',
+        "20-segments.qss": 'QPushButton[qcsRole="segment"] { font-weight: 600; }',
+        "30-gates.tokens.json": '{"radius.gate": 4}',
+        "40-broken.qss": "QLabel { color: red;",
+        "50-typo.qss": "QLabel { colour: red; }",
+        "60-unused.qss": "QPushButton { font-weight: 600; }",
+    }
+    for name, text in files.items():
+        (engine.snippets_dir / name).write_text(text, encoding="utf-8")
+        engine.set_snippet_enabled(name, name != "60-unused.qss")
+    env.ctx.run_command("settings.snippets")
+    dialog = env.ctx.services["snippets_dialog"]
+    dialog.reload()
+    dialog.message.clear()
+    dialog.select("40-broken.qss")
+    pump(env.app, 1.0)
+    save(dialog, "phase3b-snippets-manager.png")
+    dialog.reject()
+    engine.disable_all_snippets()
 
 
 def mps_notice(env: Env) -> None:
@@ -484,6 +540,9 @@ SHOTS: dict[str, Callable[[Env], None]] = {
     "plugin_export": plugin_export,
     "ibm_demo": ibm_demo,
     "autosave": autosave_restore,
+    "snippets": snippets,
+    "step_overview": step_overview,
+    "step_phase": step_phase,
     "step_pinned": step_pinned,
     "step_entangle": step_entangle,
     "step_checks": step_checks,

@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+from qcs.app.edits import AddOperation
 from qcs.gui.jobs import runner
 
 
@@ -77,3 +78,41 @@ def test_reenable_between_result_and_finished(ctx, qtbot, monkeypatch):
     assert ctx.results.mitigation_error is not None
     assert len(started) == 2
     jobs.shutdown()
+
+
+def test_statevector_is_only_recomputed_when_the_circuit_changes(ctx, qtbot):
+    """存檔、改斷點都會送出 changed（標題列要更新），但電路沒變，不必重算、面板也不必重畫。"""
+    jobs = runner.JobRunner(ctx)
+    try:
+        jobs._timer.stop()
+        ctx.document.mark_saved()
+        ctx.document.touch_extras()
+        ctx.document.mark_dirty()
+        assert not jobs._timer.isActive()
+        ctx.document.execute(AddOperation("h", (0,)))
+        assert jobs._timer.isActive()
+        jobs._timer.stop()
+        ctx.document.undo()
+        assert jobs._timer.isActive()
+    finally:
+        jobs.shutdown()
+
+
+def test_only_methods_that_store_the_whole_state_are_blocked_by_memory(ctx, monkeypatch):
+    """30 個位元的狀態向量要 16 GB，但矩陣乘積態只要幾 MB：選了 Aer MPS 就不該擋。"""
+    jobs = runner.JobRunner(ctx)
+    jobs._timer.stop()
+    notes = []
+    monkeypatch.setattr(jobs, "_notify", lambda title, text: notes.append(title))
+    monkeypatch.setattr(runner, "available_memory", lambda: 4 * 1024**3)
+    monkeypatch.setattr(runner.SimJob, "run", lambda job: job.was_cancelled.emit())
+    ctx.document.model.num_qubits = 30
+    try:
+        assert not jobs.run_experiment()  # 內建的 Aer：要存整個狀態向量
+        assert notes == ["memory.title"]
+        ctx.settings.set("sim.backend", "aer_mps")
+        assert jobs.run_experiment()
+        assert notes == ["memory.title"]
+        assert jobs.job.wait(5000)
+    finally:
+        jobs.shutdown()

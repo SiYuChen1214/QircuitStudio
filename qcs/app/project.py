@@ -14,7 +14,7 @@ from qcs.app.physics_model import model_of
 from qcs.app.step_inspector import inspector_of
 from qcs.core.inspector.checks import InspectorData
 from qcs.core.io.project import EXTENSION, Project, load_project, save_project
-from qcs.core.io.qasm import from_qasm
+from qcs.core.io.qasm import from_qasm, renamed_parameters
 from qcs.core.model import CircuitModel
 
 
@@ -72,7 +72,7 @@ def new_project(ctx: AppContext) -> None:
 
 def import_qasm_text(ctx: AppContext, text: str) -> list[str]:
     """用 QASM 文字取代目前的閘（可復原）。回傳匯入時的提醒。讀不懂就丟 QasmError，電路不動。"""
-    result = from_qasm(text)
+    result = from_qasm(text, renamed_parameters(ctx.document.model))
     snapshot = result.model.snapshot()
     if snapshot != ctx.document.model.snapshot():  # 一模一樣就不算編輯：不進 Undo、不標成已修改
         ctx.document.execute(ReplaceCircuit(snapshot))

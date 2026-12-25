@@ -1,6 +1,6 @@
 # Qircuit Studio
 
-[![CI](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/SiYuChen1214/QircuitStudio)](https://github.com/SiYuChen1214/QircuitStudio/releases/latest) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%2F11%20x64-blue) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![CI](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml/badge.svg)](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/ci.yml) [![GUI](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/gui.yml/badge.svg)](https://github.com/SiYuChen1214/QircuitStudio/actions/workflows/gui.yml) [![Release](https://img.shields.io/github/v/release/SiYuChen1214/QircuitStudio)](https://github.com/SiYuChen1214/QircuitStudio/releases/latest) ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%2F11%20x64-blue) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 用拖曳的方式畫量子電路，逐步觀察每個閘如何改變量子態。Qircuit Studio 是給量子計算初學者、授課教師與研究者的 Windows 桌面工具，使用 Qiskit 和 Aer 在本機模擬，提供繁體中文與英文介面。
 
@@ -77,7 +77,7 @@ python -m venv .venv
 ```
 
 - **參與開發**　[安裝、測試與打包](.github/CONTRIBUTING.md) · [專案慣例](docs/CONVENTIONS.md) · [架構](docs/ARCHITECTURE.md) · [路線圖](docs/ROADMAP.md)
-- **擴充介面**　[外掛開發指南](docs/外掛開發指南.md) · [樣式片段指南](docs/樣式片段指南.md)
+- **擴充**　[擴充指南](docs/擴充指南.md)（樣式片段與外掛）
 - **回報問題**　[錯誤與建議](https://github.com/SiYuChen1214/QircuitStudio/issues/new/choose) · [安全性通報](.github/SECURITY.md) · [行為準則](.github/CODE_OF_CONDUCT.md)
 
 本專案使用 Claude Code 與 Codex 輔助開發，透過程式碼審查、自動化測試和 Ruff 檢查變更。
@@ -96,4 +96,4 @@ Qircuit Studio is a bilingual Windows desktop app for learning and experimenting
 
 Beginner and Full modes share the same circuit and project format. The latest packaged release is [v1.0.3](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.3).
 
-[Build and test with Python 3.12](.github/CONTRIBUTING.md#english) · [User guide (繁體中文)](docs/使用說明.md) · [Roadmap (繁體中文)](docs/ROADMAP.md) · [Report an issue](https://github.com/SiYuChen1214/QircuitStudio/issues/new/choose) · [MIT license](LICENSE)
+[Build and test with Python 3.12](.github/CONTRIBUTING.md) · [User guide (繁體中文)](docs/使用說明.md) · [Roadmap (繁體中文)](docs/ROADMAP.md) · [Report an issue](https://github.com/SiYuChen1214/QircuitStudio/issues/new/choose) · [MIT license](LICENSE)

@@ -21,6 +21,7 @@ from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QRegion
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QScrollArea, QWidget
 
 from qcs.app.context import AppContext
+from qcs.gui.app_events import listen_app_events
 
 FADE_HEIGHT = 36
 DOCK_SCROLL_AREA = "dockWidgetScrollArea"  # QtAds 外層捲動區的 objectName
@@ -237,10 +238,9 @@ class _DockFadeInstaller(QObject):
 
 def install_dock_fades(window: QObject, ctx: AppContext) -> QObject | None:
     """讓所有停靠面板的外層捲動區（含之後才建立的、浮動的）內容太長時有淡出提示。
-    裝在 QApplication 上，所以浮動視窗也涵蓋；跟著 window 一起結束。"""
-    app = QApplication.instance()
-    if app is None:
+    監聽整個程式的顯示事件，所以浮動視窗也涵蓋；跟著 window 一起結束。"""
+    if QApplication.instance() is None:
         return None
     installer = _DockFadeInstaller(window, ctx)
-    app.installEventFilter(installer)
+    listen_app_events(installer, (QEvent.Type.Show,))
     return installer

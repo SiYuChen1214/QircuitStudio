@@ -1,18 +1,27 @@
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
+import symtable
 import sys
 
 import pytest
 from qiskit import QuantumCircuit
+from qiskit.quantum_info import Operator
 
 from qcs.core.analysis import odd_parity_probability, parity_expectation
 from qcs.core.convert import to_qiskit
-from qcs.core.io.codegen import generate_qiskit_code
+from qcs.core.expr import ExprError, validate_variable_name
+from qcs.core.io.codegen import (
+    generate_qiskit_circuit_code,
+    generate_qiskit_code,
+    operation_lines,
+)
 from qcs.core.io.exports import numbers_rows, write_csv
 from qcs.core.io.qasm import to_qasm2, to_qasm3
 from qcs.core.model import CircuitModel, Experiment, NoiseProfile, homework_experiment
+from qcs.core.model.experiment import NoiseRule
 from qcs.core.model.layout import compute_columns, insertion_index
 from qcs.core.resources import check_memory, estimate_bytes
 from qcs.core.sim import SimRequest, run_simulation
@@ -113,6 +122,8 @@ def test_memory_estimate_and_levels() -> None:
     assert check_memory(10, "statevector", 8 * gb).level == "ok"
     assert check_memory(29, "statevector", 8 * gb).level == "block"
     assert check_memory(27, "statevector", 8 * gb).level in ("warn", "block")
+    # 矩陣乘積態的大小跟著鍵維度走，不是 2ⁿ：30 個位元只要幾 MB
+    assert check_memory(30, "matrix_product_state", 8 * gb, bond_dimension=64).level == "ok"
 
 
 def test_noise_off_gives_ideal_only_and_no_fidelity() -> None:
@@ -210,3 +221,116 @@ def test_generated_code_matches_app_for_gates_aer_lacks(tmp_path) -> None:
     for basis in ("Z", "X"):
         assert produced["bases"][basis]["noisy_counts"] == app.bases[basis].noisy_counts
     assert produced["fidelity"] == pytest.approx(app.fidelity, abs=1e-12)
+
+
+# ── 具名參數和腳本自己的名稱 ──────────────────────────
+def _script_globals(code: str) -> set[str]:
+    """腳本最外層用到的名稱，加上函式會往外找的。函式自己的區域變數和參數同名沒關係，不算。"""
+
+    def walk(table: symtable.SymbolTable) -> set[str]:
+        outermost = table.get_type() == "module"
+        names = {s.get_name() for s in table.get_symbols() if outermost or s.is_global()}
+        return names.union(*map(walk, table.get_children()))
+
+    return walk(symtable.symtable(code, "<generated>", "exec"))
+
+
+def _allowed(name: str) -> bool:
+    try:
+        validate_variable_name(name)
+    except ExprError:
+        return False
+    return True
+
+
+def _circuit_with_custom_gates() -> CircuitModel:
+    model = build(2, [("h", (0,)), ("cx", (0, 1)), ("measure", (0,))])
+    ops = [{"gate": "h", "qubits": [0], "params": []}, {"gate": "x", "qubits": [0], "params": []}]
+    model.definitions["pair"] = {"kind": "composite", "num_qubits": 1, "operations": ops}
+    flip = [[[0.0, 0.0], [1.0, 0.0]], [[1.0, 0.0], [0.0, 0.0]]]
+    model.definitions["flip"] = {"kind": "matrix", "num_qubits": 1, "matrix": flip}
+    model.operations.insert(0, model.new_operation("custom:pair", (0,)))
+    model.operations.insert(0, model.new_operation("custom:flip", (1,)))
+    return model
+
+
+RULES = (
+    NoiseRule.make("depolarizing", p=0.01),
+    NoiseRule.make("thermal_relaxation", t1=5e-5, t2=7e-5, gate_time=5e-8),
+    NoiseRule.make("amplitude_damping", gamma=0.01),
+    NoiseRule.make("phase_damping", gamma=0.01),
+    NoiseRule.make("pauli", px=0.01, py=0.0, pz=0.0),
+    NoiseRule.make("readout", p01=0.02, p10=0.01),
+)
+
+
+@pytest.mark.parametrize("explicit", [True, False])
+@pytest.mark.parametrize(
+    "experiment",
+    [
+        Experiment(noise=NoiseProfile(True, 0.01, 0.02, 0.03)),
+        Experiment(noise=NoiseProfile(True, 0.0, 0.0, 0.0, rules=RULES)),
+        Experiment(noise=NoiseProfile(True, 0.0, 0.0, 0.0, (), "m", "fake_backend:FakeManilaV2")),
+        Experiment(noise=NoiseProfile(False), backend="aer.mps"),
+    ],
+)
+def test_parameters_never_replace_a_name_the_script_needs(experiment, explicit) -> None:
+    """參數叫 np 或 print 時，`np = 0.5` 會把腳本要用的東西蓋掉，跑到一半才壞。"""
+    model = _circuit_with_custom_gates()
+    if not explicit:
+        model.operations = [op for op in model.operations if op.gate != "measure"]
+    needed = _script_globals(generate_qiskit_code(model, experiment))
+    names = [name for name in sorted(needed) if _allowed(name)]
+    assert {"np", "print", "transpile", "gate_flip"} <= set(names)
+
+    for name in names:
+        model.set_variable(name, 0.123)
+        model.operations.append(model.new_operation("rx", (0,), (f"{name}/2",)))
+    code = generate_qiskit_code(model, experiment)
+
+    assigned = [
+        target.id
+        for node in ast.parse(code).body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Constant)
+        and node.value.value == 0.123
+        for target in node.targets
+    ]
+    assert len(assigned) == len(set(assigned)) == len(names)
+    assert not set(assigned) & needed
+    # 點選畫布上的閘時，仍要對應到腳本裡那一行
+    lines = operation_lines(model, code)
+    assert all(op.id in lines for op in model.operations)
+
+
+def test_script_with_awkward_parameter_names_runs_and_matches_the_app(tmp_path) -> None:
+    model = _circuit_with_custom_gates()
+    for name in ("np", "print", "transpile", "gate_flip"):
+        model.set_variable(name, 0.4)
+        model.operations.insert(2, model.new_operation("ry", (0,), (f"2*{name}",)))
+    exp = Experiment(bases=("Z",), shots=500, noise=NoiseProfile(True, 0.01, 0.02, 0.03))
+    script = tmp_path / "generated.py"
+    script.write_text(generate_qiskit_code(model, exp), encoding="utf-8")
+    run = subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=180,
+    )
+    assert run.returncode == 0, run.stderr
+    line = next(ln for ln in run.stdout.splitlines() if ln.startswith("RESULT_JSON "))
+    produced = json.loads(line.removeprefix("RESULT_JSON "))
+    app = run_simulation(SimRequest(model.snapshot(), exp))
+    assert produced["bases"]["Z"]["ideal_counts"] == app.bases["Z"].ideal_counts
+    assert produced["bases"]["Z"]["noisy_counts"] == app.bases["Z"].noisy_counts
+
+
+def test_the_short_circuit_code_defines_the_parameters_it_uses() -> None:
+    """「只有電路」的程式碼是給人複製去跑的：用到 theta 就要先寫出 theta 的值。"""
+    model = CircuitModel(num_qubits=1)
+    model.set_variable("theta", 0.5)
+    model.operations.append(model.new_operation("rx", (0,), ("theta/2",)))
+    scope: dict = {}
+    exec(compile(generate_qiskit_circuit_code(model), "<circuit>", "exec"), scope)
+    assert Operator(scope["qc"]) == Operator(to_qiskit(model))

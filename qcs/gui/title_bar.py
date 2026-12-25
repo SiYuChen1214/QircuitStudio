@@ -8,14 +8,91 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThread
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtCore import Property, QEvent, QObject, QRectF, Qt, QThread
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPainterPathStroker
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenuBar, QToolButton, QWidget
 
+from qcs.gui.app_events import listen_app_events
+from qcs.gui.corners import inset_radius
 from qcs.gui.metrics import control_height, space
 from qcs.gui.widgets.focus_ring import FocusRingToolButton
 
 EDGE = 6  # 視窗邊緣多少像素內算「縮放區」
+GLYPH = 10  # 視窗按鈕圖形的邊長，和 Windows 自己的視窗按鈕一樣
+GLYPH_RADIUS = 2  # 「放大」方框的圓角
+
+
+class TitleButton(FocusRingToolButton):
+    """最小化、放大、關閉。圖形是畫的，不是字元。
+
+    — ▢ ✕ 要靠系統挑備用字型來畫，不會對齊像素：100% 縮放時方框的四邊是深淺不一的灰線，換一個
+    中文字型，橫線的長短粗細也跟著變。字元仍留在 text()，螢幕閱讀器才有東西可念，只是不畫出來。"""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__()
+        self._kind = kind
+        self._hover = QColor()
+        self.setObjectName("TitleButton")
+        self.setProperty("qcsTitleButton", kind)
+
+    # 滑過時的圖形顏色，由樣式表填入。自己畫的圖形讀不到樣式表 :hover 裡的 color；沒有設定就不換色
+    def _get_hover(self) -> QColor:
+        return QColor(self._hover)
+
+    def _set_hover(self, color: QColor) -> None:
+        self._hover = QColor(color)
+        self.update()
+
+    glyphHover = Property(QColor, _get_hover, _set_hover)  # noqa: N815
+
+    def glyph_color(self) -> QColor:
+        if self._hover.isValid() and self.underMouse():
+            return QColor(self._hover)
+        return self.palette().buttonText().color()
+
+    def initStyleOption(self, option) -> None:
+        super().initStyleOption(option)
+        option.text = ""
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        to_device = painter.deviceTransform()
+        scale = to_device.m11()
+        size = max(1, round(GLYPH * scale))
+        center = to_device.map(QRectF(self.rect()).center())
+        painter.setTransform(to_device.inverted()[0])  # 之後的座標就是實際像素
+        painter.translate(round(center.x() - size / 2), round(center.y() - size / 2))
+        painter.fillPath(_glyph(self._kind, size, max(1, round(scale)), scale), self.glyph_color())
+        painter.end()
+
+
+def _glyph(kind: str, size: int, line: int, scale: float) -> QPainterPath:
+    """視窗按鈕圖形的輪廓，單位是實際像素。
+
+    用填滿的輪廓，不用畫筆：Qt 對一個像素寬的筆另有一套算法，畫出來的叉左右不對稱。"""
+    path = QPainterPath()
+    box = QRectF(0, 0, size, size)
+    if kind == "min":
+        path.addRect(0, (size - line) // 2, size, line)
+    elif kind == "max":
+        radius = GLYPH_RADIUS * scale
+        inner = inset_radius(radius, line)
+        path.addRoundedRect(box, radius, radius)
+        path.addRoundedRect(box.adjusted(line, line, -line, -line), inner, inner)
+    else:
+        half = line / 2
+        ends = box.adjusted(half, half, -half, -half)
+        path.moveTo(ends.topLeft())
+        path.lineTo(ends.bottomRight())
+        path.moveTo(ends.topRight())
+        path.lineTo(ends.bottomLeft())
+        stroker = QPainterPathStroker()
+        stroker.setWidth(line)
+        stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+        path = stroker.createStroke(path)
+    return path
 
 
 class TitleBar(QWidget):
@@ -43,9 +120,7 @@ class TitleBar(QWidget):
             ("max", "▢", self.toggle_maximized),
             ("close", "✕", window.close),
         ):
-            button = FocusRingToolButton()
-            button.setObjectName("TitleButton")
-            button.setProperty("qcsTitleButton", key)
+            button = TitleButton(key)
             button.setText(text)
             button.setFixedHeight(control_height(None, "md"))
             button.clicked.connect(lambda _checked=False, h=handler: h())
@@ -82,11 +157,13 @@ class TitleBar(QWidget):
 class EdgeResizer(QObject):
     """無邊框視窗的邊緣縮放：滑鼠靠近邊緣時換游標，按下就請系統開始縮放。"""
 
+    _KINDS = (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress)
+
     def __init__(self, window: QWidget) -> None:
         super().__init__(window)
         self._window = window
         self._cursor_set = False
-        QGuiApplication.instance().installEventFilter(self)
+        listen_app_events(self, self._KINDS)
 
     def _edges(self, p) -> Qt.Edge:
         w = self._window
@@ -123,7 +200,7 @@ class EdgeResizer(QObject):
         if not QThread.isMainThread():
             return False
         kind = event.type()
-        if kind not in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress):
+        if kind not in self._KINDS:
             return False
         if not isinstance(obj, QWidget) or obj.window() is not self._window:
             return False

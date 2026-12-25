@@ -7,12 +7,16 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QMargins, QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QMargins, QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import QLayout, QLayoutItem, QSizePolicy, QStyle, QWidget
 
 
 class FlowLayout(QLayout):
-    """由左到右排，放不下就換到下一行。間距沒指定時沿用樣式的版面間距（和 QHBoxLayout 一樣）。"""
+    """由左到右排，放不下就換到下一行。間距沒指定時沿用樣式的版面間距（和 QHBoxLayout 一樣）。
+
+    `layout.setAlignment(widget, Qt.AlignRight)`：和前面的項目同一行時靠右（標題左、按鈕右）；換行後靠左。
+    會伸展的項目（輸入框、滑桿、縮略文字）填滿那一行剩下的寬度；連最小寬度都放不下才換行。
+    """
 
     def __init__(self, parent: QWidget | None = None, spacing: int = -1) -> None:
         super().__init__(parent)
@@ -58,14 +62,23 @@ class FlowLayout(QLayout):
         return QSize(width, height).grownBy(self.contentsMargins())
 
     def minimumSize(self) -> QSize:
-        """最小寬度只到最寬的那一顆（其他的可以換行）。"""
+        """最小寬度只到最寬的那一顆（其他的可以換行）。高度和真正排版時一樣用建議高度。"""
         size = QSize()
         for item in self._items:
             if not item.isEmpty():
-                size = size.expandedTo(item.minimumSize())
+                size = size.expandedTo(QSize(item.minimumSize().width(), item.sizeHint().height()))
         return size.grownBy(self.contentsMargins())
 
     # ── 排版 ──────────────────────────────────────────
+    @staticmethod
+    def _fills(item: QLayoutItem) -> bool:
+        """這個項目要不要吃掉一行裡剩下的寬度。"""
+        widget = item.widget()
+        ignored = QSizePolicy.Policy.Ignored
+        return bool(item.expandingDirections() & Qt.Orientation.Horizontal) or (
+            widget is not None and widget.sizePolicy().horizontalPolicy() == ignored
+        )
+
     def _gap(self, orientation: Qt.Orientation) -> int:
         if self._spacing >= 0:
             return self._spacing
@@ -88,21 +101,76 @@ class FlowLayout(QLayout):
         across = self._gap(Qt.Orientation.Horizontal)
         down = self._gap(Qt.Orientation.Vertical)
         x, y, line_height = area.x(), area.y(), 0
+        line: list[tuple[QLayoutItem, int, QSize]] = []  # 這一行的（項目, x, 大小）
+
+        def place_line() -> None:
+            if apply:
+                fillers = sum(self._fills(item) for item, _left, _size in line)
+                spare = area.right() + 1 - (x - across)  # 這一行右邊還剩多少
+                shift = 0
+                for item, left, size in line:
+                    if fillers and self._fills(item):
+                        extra = spare // fillers
+                        fillers, spare = fillers - 1, spare - extra
+                        size.setWidth(size.width() + extra)
+                    else:
+                        extra = 0
+                    # 高度不同的項目（標題與按鈕）對齊中線
+                    top = y + (line_height - size.height()) // 2
+                    item.setGeometry(QRect(QPoint(left + shift, top), size))
+                    shift += extra
+            line.clear()
+
         for item in self._items:
             if item.isEmpty():  # 隱藏的按鈕不佔位置
                 continue
             hint = item.sizeHint()
-            policy = item.widget().sizePolicy() if item.widget() else None
-            if policy is not None and policy.horizontalPolicy() == QSizePolicy.Policy.Ignored:
+            if self._fills(item):
                 hint.setWidth(item.minimumSize().width())
             hint = hint.boundedTo(QSize(max(area.width(), 0), hint.height())).expandedTo(
                 item.minimumSize()
             )
             if x > area.x() and x + hint.width() > area.right() + 1:
+                place_line()
                 x, y = area.x(), y + line_height + down
                 line_height = 0
-            if apply:
-                item.setGeometry(QRect(QPoint(x, y), hint))
+            if x > area.x() and item.alignment() & Qt.AlignmentFlag.AlignRight:
+                x = area.right() + 1 - hint.width()
+            line.append((item, x, hint))
             x += hint.width() + across
             line_height = max(line_height, hint.height())
+        place_line()
         return y + line_height - rect.y() + margins.bottom()
+
+
+class FlowRow(QWidget):
+    """一列會換行的控制項，對外是固定的高度。
+
+    FlowLayout 直接放進停靠面板，整個面板就變成「高度跟著寬度」，外層的捲動區會改用建議高度，
+    面板比需要的高很多。包成元件後，高度由它自己依寬度與內容調整。"""
+
+    def __init__(self, spacing: int = -1) -> None:
+        super().__init__()
+        self.flow = FlowLayout(self, spacing)
+
+    def addWidget(self, widget: QWidget, alignment: Qt.AlignmentFlag | None = None) -> None:
+        self.flow.addWidget(widget)
+        if alignment is not None:
+            self.flow.setAlignment(widget, alignment)
+
+    def hasHeightForWidth(self) -> bool:
+        return False
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit()
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        # 有項目隱藏、顯示或變寬。還沒顯示過的不算：寬度是預設值，會算出好幾行的高度
+        if event.type() == QEvent.Type.LayoutRequest and self.isVisible():
+            self._fit()
+        return handled
+
+    def _fit(self) -> None:
+        self.setFixedHeight(self.flow.heightForWidth(self.width()))

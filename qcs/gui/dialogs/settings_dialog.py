@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QStyle,
     QStyleOptionComboBox,
@@ -33,7 +34,6 @@ from qcs.app.settings import SettingSpec, validate_value
 from qcs.app.settings_search import SettingsPage, choice_label, search, sections
 from qcs.gui.metrics import (
     SETTINGS_CHOICE_MAX,
-    SETTINGS_COLOR_FIELD_MAX_WIDTH,
     SETTINGS_EDITOR_MAX,
     SETTINGS_SWATCH_SIZE,
     SETTINGS_WIDE_ROW,
@@ -76,6 +76,21 @@ class _SettingChoice(QComboBox):
         margin = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, option, self)
         hint.setWidth(hint.width() + max(0, text_width + 2 * margin - text_area.width()))
         return hint
+
+
+class _ColorField(QLineEdit):
+    """色碼欄：至少放得下「自動」的提示，字級或語言換了也一樣。"""
+
+    def __init__(self, hint: str) -> None:
+        super().__init__()
+        self.setPlaceholderText(hint)
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self) -> QSize:
+        hint, metrics = super().sizeHint(), self.fontMetrics()
+        padding = self.minimumSizeHint().width() - metrics.maxWidth()
+        needed = metrics.horizontalAdvance(self.placeholderText()) + padding
+        return QSize(max(hint.width(), needed), hint.height())
 
 
 class SettingRow(QFrame):
@@ -127,7 +142,7 @@ class SettingRow(QFrame):
         editor_layout.setSpacing(space(ctx, 1))
         self._build_editor(editor_layout)
         title.setBuddy(self.editor)
-        self.reset_button = QPushButton(ctx.tr("settings.reset"))
+        self.reset_button = QPushButton(ctx.tr("settings.reset"), self)
         self.reset_button.setObjectName("SettingReset")
         self.reset_button.setFlat(True)
         self.reset_button.setProperty("qcsRole", "secondary-action")
@@ -228,9 +243,7 @@ class SettingRow(QFrame):
             self.swatch = QLabel()
             self.swatch.setFixedSize(SETTINGS_SWATCH_SIZE, SETTINGS_SWATCH_SIZE)
             row.addWidget(self.swatch)
-            line = QLineEdit()
-            line.setPlaceholderText(ctx.tr("settings.color.auto"))
-            line.setMaximumWidth(SETTINGS_COLOR_FIELD_MAX_WIDTH)
+            line = _ColorField(ctx.tr("settings.color.auto"))
             line.textChanged.connect(self._check_typing)
             line.editingFinished.connect(self._commit)
             self.editor = line

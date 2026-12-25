@@ -102,6 +102,7 @@ class InspectorRunner(QObject):
         self.ctx = ctx
         self.inspector = inspector_of(ctx)
         self._job: TimelineJob | None = None
+        self._restart = False  # 目前的工作結束後，再用最新的電路算一次
         self._curve_job: CurveJob | None = None
         self._noise_key: str | None = None  # 目前時間軸是用哪份雜訊設定算的
         self._timer = QTimer(self)
@@ -142,13 +143,15 @@ class InspectorRunner(QObject):
             return
         if self._job is not None and self._job.isRunning():
             self._job.cancel()  # 舊的作廢；它結束後再用最新的電路算
-            self._job.finished.connect(self.schedule)
+            self._restart = True
             return
         noise = self._noise()
         revision = self.ctx.document.revision
         job = TimelineJob(revision, self.ctx.document.model.snapshot(), noise)
         key = repr(noise)
         job.done.connect(lambda rev, tl, err, k=key: self._on_done(rev, tl, err, k))
+        # 開始前就接好：等發現「還在跑」才接，工作可能剛好在接上之前結束，就再也不會重算
+        job.finished.connect(self._on_finished)
         self._job = job
         job.start()
 
@@ -158,6 +161,11 @@ class InspectorRunner(QObject):
             if key != repr(self._noise()):  # 算的時候雜訊設定又改了：這份不是最新的，重算
                 self.inspector.invalidate()
                 self.schedule()
+
+    def _on_finished(self) -> None:
+        if self._restart:
+            self._restart = False
+            self.schedule()
 
     def ensure_curve(self) -> None:
         """「糾纏」頁要畫：目前的（時間軸, 二分）還沒有曲線、也沒有在算，就開始算。"""

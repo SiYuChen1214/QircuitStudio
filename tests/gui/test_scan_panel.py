@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import math
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionFrame
 
-from qcs.app.edits import AddOperation, SetVariable
+from qcs.app.edits import AddOperation, AddQubit, SetVariable
 from qcs.core.model.experiment import NoiseRule
 from qcs.gui.panels import noise_panel, scan_panel
 from qcs.gui.panels.scan_panel import ScanPanel
+from tests.gui.conftest import make_gui
 
 pytestmark = pytest.mark.gui
 
@@ -80,6 +82,19 @@ def test_the_axis_list_follows_the_circuit_and_the_noise(gui) -> None:
     assert not any(kind == "noise" for kind, _ in panel._axes)
 
 
+def test_the_full_name_of_the_target_is_in_the_tooltip(gui) -> None:
+    """變數名稱可以很長，選單放不下時會縮略，完整的名稱要讀得到。"""
+    gui.ctx.document.execute(SetVariable("rotation_angle_of_the_first_layer", 0.5))
+    gui.ctx.document.execute(
+        AddOperation("rx", (0,), params=("rotation_angle_of_the_first_layer",))
+    )
+    box = panel_of(gui).axis_box
+    assert box.count() > 1 and "rotation_angle" in box.itemText(0)
+    for index in (0, 1, 0):
+        box.setCurrentIndex(index)
+        assert box.toolTip() == box.currentText()
+
+
 def test_a_noise_sweep_draws_the_analytic_fidelity_curve(gui, qtbot) -> None:
     bell(gui)
     gui.ctx.settings.set("sim.p1", 0.01)
@@ -141,6 +156,19 @@ def test_the_default_range_follows_how_the_gate_writes_theta(gui) -> None:
     assert panel.stop.text() == "2*pi"
     gui.ctx.document.execute(AddOperation("ry", (1,), params=("(theta)*pi/180",)))  # 又加一個用度的
     assert "弧度" in panel.range_hint.text() and "度" in panel.range_hint.text()  # 兩種都有
+
+
+def test_the_default_observable_follows_the_number_of_qubits(gui) -> None:
+    """自動填的 ZZ 要跟著位元數變；不然加一個位元，按執行就只得到「長度不對」。"""
+    bell(gui)
+    ry(gui)
+    panel = panel_of(gui)
+    assert panel.pauli.text() == "ZZ"
+    gui.ctx.document.execute(AddQubit())
+    assert panel.pauli.text() == "ZZZ"
+    panel.pauli.setText("XXI")  # 使用者自己寫的不動
+    gui.ctx.document.execute(AddQubit())
+    assert panel.pauli.text() == "XXI"
 
 
 def test_bad_input_is_explained_on_the_panel(gui, qtbot) -> None:
@@ -222,6 +250,33 @@ def test_a_result_goes_stale_when_the_circuit_changes(gui, qtbot) -> None:
     assert panel.is_stale() and "舊的結果" in panel.note.text()
 
 
+def test_a_result_goes_stale_when_the_noise_it_was_computed_with_changes(gui, qtbot) -> None:
+    bell(gui)
+    panel = panel_of(gui)
+    pick(panel, "noise", "p2")
+    run_and_wait(panel, qtbot)
+    settings = gui.ctx.settings
+    settings.set("sim.p2", 0.2)  # 正在掃的強度：曲線本來就涵蓋它
+    settings.set("sim.shots", 512)  # 掃描是精確值，不取樣
+    assert not panel.is_stale()
+    before = settings.get("sim.p1")
+    settings.set("sim.p1", 0.2)  # 固定住的強度：曲線是用舊的值算的
+    assert panel.is_stale() and "舊的結果" in panel.note.text()
+    settings.set("sim.p1", before)  # 改回來：結果又對得上，說明也要收掉
+    assert not panel.is_stale() and "舊的結果" not in panel.note.text()
+
+
+def test_changing_the_noise_while_scanning_marks_the_result_as_old(gui, qtbot) -> None:
+    bell(gui)
+    panel = panel_of(gui)
+    pick(panel, "noise", "p2")
+    assert panel.run()
+    gui.ctx.settings.set("sim.p1", 0.2)
+    qtbot.waitUntil(lambda: not panel.running and panel._result is not None, timeout=120000)
+    QApplication.processEvents()
+    assert panel.is_stale() and "舊的結果" in panel.note.text()
+
+
 def test_the_scan_runs_in_the_worker_process_and_can_be_cancelled(gui, qtbot, monkeypatch) -> None:
     monkeypatch.setattr(ScanPanel, "USE_PROCESS", True)
     bell(gui)
@@ -239,3 +294,65 @@ def test_the_scan_runs_in_the_worker_process_and_can_be_cancelled(gui, qtbot, mo
     run_and_wait(panel, qtbot)  # 行程被結束後，下一次自動重開
     assert panel._result is not None
     panel._worker.stop()
+
+
+# ── 圖要看得到橫軸 ─────────────────────────────────────
+def scanned(gui, qtbot, window, ratio):
+    gui.window.resize(*window)
+    docking = gui.window.docking
+    docking.set_canvas_ratio(docking.CANVAS_RATIOS[ratio])
+    bell(gui)
+    ry(gui)
+    panel = panel_of(gui)
+    qtbot.wait(30)
+    empty = bottom_in(panel, panel.empty.body_label)
+    pick(panel, "parameter", "theta")
+    panel.points.setValue(5)
+    run_and_wait(panel, qtbot)
+    qtbot.wait(30)
+    assert panel.figure.isVisible()
+    return panel, empty
+
+
+def bottom_in(panel, widget) -> int:
+    return widget.mapTo(panel, widget.rect().bottomLeft()).y() + 1
+
+
+@pytest.mark.parametrize("window", [(1280, 720), (1280, 1100)])
+def test_the_curve_ends_inside_the_visible_part(gui, qtbot, window) -> None:
+    """面板多高由左邊那一長排選項決定。圖跟著變高的話只看得到上半部，橫軸在畫面外；
+    還沒掃描時，說明文字也在畫面外。"""
+    panel, empty = scanned(gui, qtbot, window, "results")
+    area = panel.parentWidget().height()
+    assert bottom_in(panel, panel.figure) <= area
+    assert empty <= area
+
+
+def test_the_curve_keeps_a_readable_height_when_there_is_little_room(gui, qtbot) -> None:
+    panel, _empty = scanned(gui, qtbot, (1280, 720), "circuit")
+    assert panel.figure.height() == scan_panel.RESULTS_FIGURE_MIN_HEIGHT
+
+
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_the_curve_is_wider_than_the_options_in_the_small_window(
+    qapp, qtbot, paths, language
+) -> None:
+    """起點、終點兩格並排，以前把選項撐到 327 像素寬，圖只分到 214 像素。短短的數字不需要那麼寬。"""
+    paths.data.mkdir(parents=True, exist_ok=True)
+    values = {"ui.language": language}
+    paths.settings_file.write_text(json.dumps({"format_version": 1, "values": values}), "utf-8")
+    panel, _empty = scanned(make_gui(qapp, qtbot, paths), qtbot, (1280, 720), "results")
+    assert panel.figure.width() > panel.axis_box.width()
+    for field in (panel.start, panel.stop):
+        room = field.style().subElementRect(
+            QStyle.SubElement.SE_LineEditContents, _option(field), field
+        )
+        assert room.width() > field.fontMetrics().horizontalAdvance("0.123*pi")
+    figure = panel.figure.canvas.figure
+    assert figure.axes[0].bbox.width > 0.55 * figure.bbox.width
+
+
+def _option(field) -> QStyleOptionFrame:
+    option = QStyleOptionFrame()
+    field.initStyleOption(option)
+    return option

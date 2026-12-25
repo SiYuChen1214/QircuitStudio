@@ -16,6 +16,10 @@ UI_FONTS = [
     "LXGW WenKai TC",
     "Segoe UI",
 ]
+# 為小字調過筆畫（hinting）的中文字型。縮放不到 125% 時，內文只有十幾個實際像素高：Noto Sans TC
+# 沒有調過，一橫會攤成兩列灰色，看起來糊
+CRISP_CJK_FONTS = ["Microsoft JhengHei UI", "Microsoft JhengHei"]
+CRISP_BELOW_SCALE = 1.25
 MONO_FONTS = [
     "SF Mono",
     "JetBrains Mono",

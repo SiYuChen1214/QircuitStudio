@@ -7,16 +7,13 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QComboBox,
     QDoubleSpinBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QPushButton,
     QSpinBox,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -28,30 +25,11 @@ from qcs.core import bitorder
 from qcs.core.analysis.reference import PLUS, ZERO
 from qcs.core.inspector import IDEAL, NOISY, checks
 from qcs.gui.metrics import space
+from qcs.gui.widgets.data_table import MARK, NAME, NUMBER, TEXT, DataTable
+from qcs.gui.widgets.flow_layout import FlowRow
 
 ID_ROLE = Qt.ItemDataRole.UserRole + 2
 CUSTOM = "text"  # 預期的態選單：自己寫
-
-
-def _table(name: str, headers: list[str]) -> QTableWidget:
-    table = QTableWidget(0, len(headers))
-    table.setObjectName(name)
-    table.setHorizontalHeaderLabels(headers)
-    table.verticalHeader().setVisible(False)
-    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-    table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-    table.setShowGrid(False)
-    table.setWordWrap(False)
-    table.setTextElideMode(Qt.TextElideMode.ElideNone)  # 預期的態、條件要看得完整，窄了就左右捲
-    table.setProperty("qcsRole", "inspect-table")
-    header = table.horizontalHeader()
-    header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-    header.setMinimumSectionSize(64)
-    header.setStretchLastSection(True)
-    header.setHighlightSections(False)
-    table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-    return table
 
 
 class ChecksPage(QWidget):
@@ -64,63 +42,72 @@ class ChecksPage(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(space(self.ctx, 1.5))
 
-        # ── 斷點 ──
-        v.addWidget(self._heading(tr("inspect.checks.breakpoints")))
-        self.bp_table = _table(
+        # ── 斷點。標題列放「對表格做的事」，輸入列放「加入」：輸入框才有足夠的寬度 ──
+        self.gate_button = QPushButton(tr("inspect.checks.gate_breakpoint"))
+        self.gate_button.setObjectName("InspectGateBreakpoint")
+        self.gate_button.setToolTip(tr("inspect.checks.gate_breakpoint.tip"))
+        self.gate_button.clicked.connect(lambda: ctx.run_command("inspect.toggle_gate_breakpoint"))
+        self.bp_remove = QPushButton(tr("inspect.checks.remove"))
+        self.bp_remove.setObjectName("InspectRemoveBreakpoint")
+        self.bp_remove.clicked.connect(self._remove_breakpoint)
+        v.addWidget(
+            self._heading(tr("inspect.checks.breakpoints"), self.gate_button, self.bp_remove)
+        )
+        self.bp_table = DataTable(
+            ctx,
             "InspectBreakpoints",
             [
-                "",
-                tr("inspect.checks.col.what"),
-                tr("inspect.checks.col.state"),
-                tr("inspect.checks.col.note"),
+                ("", MARK),
+                (tr("inspect.checks.col.what"), TEXT),
+                (tr("inspect.checks.col.state"), TEXT),
+                (tr("inspect.checks.col.note"), TEXT),
             ],
+            stretch=3,
         )
+        self.bp_table.setProperty("qcsRole", "inspect-table")
         self.bp_table.itemChanged.connect(self._bp_toggled)
         v.addWidget(self.bp_table, 1)
-        row = QHBoxLayout()
+        row = FlowRow(spacing=space(self.ctx, 2))
         self.bp_edit = QLineEdit()
         self.bp_edit.setObjectName("InspectConditionEdit")
         self.bp_edit.setPlaceholderText(tr("inspect.checks.condition.placeholder"))
         self.bp_edit.setClearButtonEnabled(True)
         self.bp_edit.textChanged.connect(self._preview_condition)
         self.bp_edit.returnPressed.connect(self._add_condition)
-        row.addWidget(self.bp_edit, 1)
+        row.addWidget(self.bp_edit)
         self.bp_state = self._state_box("InspectConditionState")
         row.addWidget(self.bp_state)
         self.bp_add = QPushButton(tr("inspect.checks.add_condition"))
         self.bp_add.setObjectName("InspectAddCondition")
         self.bp_add.clicked.connect(self._add_condition)
         row.addWidget(self.bp_add)
-        self.gate_button = QPushButton(tr("inspect.checks.gate_breakpoint"))
-        self.gate_button.setObjectName("InspectGateBreakpoint")
-        self.gate_button.setToolTip(tr("inspect.checks.gate_breakpoint.tip"))
-        self.gate_button.clicked.connect(lambda: ctx.run_command("inspect.toggle_gate_breakpoint"))
-        row.addWidget(self.gate_button)
-        self.bp_remove = QPushButton(tr("inspect.checks.remove"))
-        self.bp_remove.setObjectName("InspectRemoveBreakpoint")
-        self.bp_remove.clicked.connect(self._remove_breakpoint)
-        row.addWidget(self.bp_remove)
-        v.addLayout(row)
+        v.addWidget(row)
         self.bp_message = self._message("InspectConditionMessage")
         v.addWidget(self.bp_message)
 
         # ── 斷言 ──
-        v.addWidget(self._heading(tr("inspect.checks.assertions")))
-        self.as_table = _table(
+        self.as_remove = QPushButton(tr("inspect.checks.remove"))
+        self.as_remove.setObjectName("InspectRemoveAssertion")
+        self.as_remove.clicked.connect(self._remove_assertion)
+        v.addWidget(self._heading(tr("inspect.checks.assertions"), self.as_remove))
+        self.as_table = DataTable(
+            ctx,
             "InspectAssertions",
             [
-                "",
-                tr("inspect.checks.col.step"),
-                tr("inspect.checks.col.expected"),
-                tr("inspect.checks.col.threshold"),
-                tr("inspect.checks.col.fidelity"),
-                tr("inspect.checks.col.result"),
+                ("", MARK),
+                (tr("inspect.checks.col.step"), NUMBER),
+                (tr("inspect.checks.col.expected"), NAME),
+                (tr("inspect.checks.col.threshold"), NUMBER),
+                (tr("inspect.checks.col.fidelity"), NUMBER),
+                (tr("inspect.checks.col.result"), TEXT),
             ],
+            stretch=2,
         )
+        self.as_table.setProperty("qcsRole", "inspect-table")
         self.as_table.itemChanged.connect(self._as_toggled)
         self.as_table.itemSelectionChanged.connect(self._as_selected)
         v.addWidget(self.as_table, 1)
-        row = QHBoxLayout()
+        row = FlowRow(spacing=space(self.ctx, 2))
         row.addWidget(QLabel(tr("inspect.checks.at_step")))
         self.as_step = QSpinBox()
         self.as_step.setObjectName("InspectAssertStep")
@@ -139,9 +126,9 @@ class ChecksPage(QWidget):
         self.as_edit.setClearButtonEnabled(True)
         self.as_edit.textChanged.connect(self._preview_state)
         self.as_edit.returnPressed.connect(self._add_assertion)
-        row.addWidget(self.as_edit, 1)
-        v.addLayout(row)
-        row = QHBoxLayout()
+        row.addWidget(self.as_edit)
+        v.addWidget(row)
+        row = FlowRow(spacing=space(self.ctx, 2))
         row.addWidget(QLabel(tr("inspect.checks.col.threshold")))
         self.as_threshold = QDoubleSpinBox()
         self.as_threshold.setObjectName("InspectAssertThreshold")
@@ -152,16 +139,11 @@ class ChecksPage(QWidget):
         row.addWidget(self.as_threshold)
         self.as_state = self._state_box("InspectAssertState")
         row.addWidget(self.as_state)
-        row.addStretch(1)
         self.as_add = QPushButton(tr("inspect.checks.add_assertion"))
         self.as_add.setObjectName("InspectAddAssertion")
         self.as_add.clicked.connect(self._add_assertion)
-        row.addWidget(self.as_add)
-        self.as_remove = QPushButton(tr("inspect.checks.remove"))
-        self.as_remove.setObjectName("InspectRemoveAssertion")
-        self.as_remove.clicked.connect(self._remove_assertion)
-        row.addWidget(self.as_remove)
-        v.addLayout(row)
+        row.addWidget(self.as_add, Qt.AlignmentFlag.AlignRight)
+        v.addWidget(row)
         self.as_message = self._message("InspectAssertMessage")
         v.addWidget(self.as_message)
         self._building = False
@@ -169,10 +151,20 @@ class ChecksPage(QWidget):
         self._preview_state()
 
     # ── 建構輔助 ───────────────────────────────────────
-    def _heading(self, text: str) -> QLabel:
+    def _heading(self, text: str, *buttons: QPushButton) -> FlowRow:
+        """標題在左、按鈕在右。放不下時，按鈕整組換到下一行。"""
         label = QLabel(text)
         label.setProperty("qcsRole", "muted")
-        return label
+        group = QWidget()
+        side = QHBoxLayout(group)
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(space(self.ctx, 2))
+        for button in buttons:
+            side.addWidget(button)
+        row = FlowRow(spacing=space(self.ctx, 2))
+        row.addWidget(label)
+        row.addWidget(group, Qt.AlignmentFlag.AlignRight)
+        return row
 
     def _message(self, name: str) -> QLabel:
         label = QLabel()
@@ -314,8 +306,10 @@ class ChecksPage(QWidget):
             self.as_step.setRange(0, max(insp.num_steps, 0))
             tl = insp.timeline
             usable_tl = tl if tl is not None and tl.revision == self.ctx.document.revision else None
-            self._fill_breakpoints(usable_tl)
-            self._fill_assertions()
+            with self.bp_table.filling():
+                self._fill_breakpoints(usable_tl)
+            with self.as_table.filling():
+                self._fill_assertions()
             self.gate_button.setEnabled(insp.step >= 1)
         finally:
             self._building = False
@@ -324,33 +318,25 @@ class ChecksPage(QWidget):
         self.bp_remove.setEnabled(self.bp_table.rowCount() > 0)
         self.as_remove.setEnabled(self.as_table.rowCount() > 0)
 
-    def _check_item(self, item_id: int, enabled: bool) -> QTableWidgetItem:
-        item = QTableWidgetItem()
-        item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled
-                      | Qt.ItemFlag.ItemIsSelectable)  # fmt: skip
-        item.setCheckState(Qt.CheckState.Checked if enabled else Qt.CheckState.Unchecked)
-        item.setData(ID_ROLE, item_id)
-        return item
-
     def _fill_breakpoints(self, tl) -> None:
         tr = self.ctx.tr
         table = self.bp_table
         table.setRowCount(len(self.insp.breakpoints))
         hit = self.insp.break_hit
         for row, bp in enumerate(self.insp.breakpoints):
-            table.setItem(row, 0, self._check_item(bp.id, bp.enabled))
+            table.put_check(row, 0, bp.enabled).setData(ID_ROLE, bp.id)
             what = checks.describe_breakpoint(bp, tl, self._qubits)
             if bp.kind == checks.KIND_GATE and tl is not None and bp.op_id is not None:
                 step = tl.step_of_op(bp.op_id)
                 if step is not None:
                     what += f"（{self.ctx.gate_full(tl.steps[step - 1].gate)}）"
-            table.setItem(row, 1, QTableWidgetItem(what))
-            table.setItem(row, 2, QTableWidgetItem(tr(f"inspect.checks.state.{bp.state}")))
+            table.put(row, 1, what)
+            table.put(row, 2, tr(f"inspect.checks.state.{bp.state}"))
             problem = checks.breakpoint_problem(bp, tl, self._qubits)
             note = tr(f"inspect.checks.problem.{problem}") if problem else ""
             if hit is not None and bp.id in hit.ids:
                 note = tr("inspect.checks.stopped_here")
-            table.setItem(row, 3, QTableWidgetItem(note))
+            table.put(row, 3, note)
 
     def _fill_assertions(self) -> None:
         tr = self.ctx.tr
@@ -360,22 +346,20 @@ class ChecksPage(QWidget):
         table.setRowCount(len(self.insp.assertions))
         for row, a in enumerate(self.insp.assertions):
             r = by_id.get(a.id)
-            table.setItem(row, 0, self._check_item(a.id, a.enabled))
+            table.put_check(row, 0, a.enabled).setData(ID_ROLE, a.id)
             step = self.insp.step_of_op_id(a.op_id)
-            step_item = QTableWidgetItem(str(step) if step is not None else "?")
-            step_item.setData(ID_ROLE, step)
-            table.setItem(row, 1, step_item)
+            table.put(row, 1, str(step) if step is not None else "?").setData(ID_ROLE, step)
             if a.expected_kind == checks.EXPECTED_REF:
                 expected = tr(f"inspect.checks.preset.{a.expected}")
             else:
                 expected = a.expected
             if a.state == NOISY:
                 expected += f"  [{tr('inspect.checks.state.noisy')}]"
-            table.setItem(row, 2, QTableWidgetItem(expected))
-            table.setItem(row, 3, QTableWidgetItem(f"{a.threshold:g}"))
+            table.put(row, 2, expected)
+            table.put(row, 3, f"{a.threshold:g}")
             fidelity = f"{r.fidelity:.6f}" if r is not None and r.fidelity is not None else "—"
-            table.setItem(row, 4, QTableWidgetItem(fidelity))
-            table.setItem(row, 5, QTableWidgetItem(self._result_text(r)))
+            table.put(row, 4, fidelity)
+            table.put(row, 5, self._result_text(r))
 
     def _result_text(self, r: checks.AssertionResult | None) -> str:
         tr = self.ctx.tr

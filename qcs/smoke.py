@@ -117,6 +117,7 @@ def check_resources() -> str:
     from qcs.app.i18n import catalog
     from qcs.app.style.themes import BRAND_ORDER, load_brand_themes
     from qcs.core import messages
+    from qcs.gui import qt_language
     from qcs.gui.theme.engine import TEMPLATE_PATH
 
     langs = catalog.available_languages()
@@ -136,6 +137,9 @@ def check_resources() -> str:
         messages.set_language(messages.DEFAULT_LANGUAGE)
     if text == "core.sim.transpile_view.05":
         raise AssertionError("英文訊息檔讀不到")
+    qt_text = qt_language.translation_file("zh_TW")
+    if not qt_text.is_file():  # 少了它不會有錯誤，只是按鈕和右鍵選單變成英文
+        raise AssertionError(f"找不到 Qt 的中文翻譯檔：{qt_text}")
     themes = load_brand_themes()
     missing = [theme_id for theme_id in BRAND_ORDER if theme_id not in themes]
     if missing:

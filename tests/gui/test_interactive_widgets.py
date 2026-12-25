@@ -5,12 +5,15 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import pytest
 from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QApplication, QCheckBox, QPushButton
+from PySide6.QtGui import QImage, QMouseEvent
+from PySide6.QtWidgets import QApplication, QCheckBox, QPushButton, QWidget
 
 from qcs.gui.widgets import hold_confirm
+from qcs.gui.widgets.anim import SpringValue
 from qcs.gui.widgets.busy import BusyIndicator
 from qcs.gui.widgets.copy_feedback import flash_copied
 from qcs.gui.widgets.hold_confirm import HoldConfirmDialog, HoldToConfirmButton
@@ -68,6 +71,22 @@ def test_the_knob_slides_with_a_spring_when_motion_is_on(gui, qtbot) -> None:
     assert switch.isChecked()
     assert 0.0 <= switch.position() < 1.0  # 還在路上
     qtbot.waitUntil(lambda: switch.position() == 1.0, timeout=3000)
+
+
+def test_the_knob_follows_a_change_made_while_it_is_sliding(gui, qtbot) -> None:
+    """點了開關、圓鈕還在滑的時候，另一個地方（例如雜訊面板）把它關掉：圓鈕要跟著回到「關」，
+    不能停在「開」的樣子。面板同步數值時會擋住訊號，所以圓鈕收不到 toggled。"""
+    motion(gui, "on")
+    switch = InkSwitch("x", gui.ctx)
+    qtbot.addWidget(switch)
+    switch.show()
+    qtbot.mouseClick(switch, Qt.MouseButton.LeftButton)
+    assert switch.position() < 1.0
+    switch.blockSignals(True)
+    switch.setChecked(False)
+    switch.blockSignals(False)
+    qtbot.wait(700)
+    assert not switch.isChecked() and switch.position() == 0.0
 
 
 def test_the_switch_is_keyboard_operable(gui, qtbot) -> None:
@@ -253,6 +272,81 @@ def test_the_busy_indicator_is_still_when_motion_is_not_on(gui, qtbot) -> None:
         busy.set_active(True)
         assert busy.active() and not busy.animating()  # 看得出進行中，但不動
         busy.grab()  # 畫得出來
+
+
+def test_the_busy_wave_ticks_evenly(qtbot) -> None:
+    # 20 毫秒以上的粗略計時器在 Windows 只有 15.6 毫秒的解析度，連續的波形會忽快忽慢
+    busy = BusyIndicator()
+    qtbot.addWidget(busy)
+    assert busy._timer.timerType() == Qt.TimerType.PreciseTimer
+
+
+def test_the_busy_ring_turns_a_little_at_a_time(gui, qtbot, monkeypatch) -> None:
+    """一圈約一秒，每格只轉十幾度：看起來是連續的，不是一格一格跳。"""
+    from qcs.gui.widgets import busy as busy_module
+
+    motion(gui, "on")
+    ring = BusyIndicator(gui.ctx, style="ring")
+    qtbot.addWidget(ring)
+    assert ring.width() == ring.height()
+    ring.show()
+    ring.set_active(True)
+    now = busy_module.time.monotonic()
+    monkeypatch.setattr(busy_module.time, "monotonic", lambda: now)
+    images, turned = [], []
+    for _ in range(12):
+        images.append(ring.grab().toImage())
+        turned.append(ring.turn())
+        now += ring._timer.interval() / 1000
+    steps = [(b - a) % 1 for a, b in pairwise(turned)]
+    assert all(0.02 < step < 0.05 for step in steps), steps  # 7°～18°
+    assert all(a != b for a, b in pairwise(images))  # 每一格真的畫得不一樣
+
+
+def test_the_busy_ring_stays_round_in_a_wider_cell(gui, qtbot) -> None:
+    """結果狀態那一格要放得下最寬的記號，可能比環寬：環仍是圓的，在正中間。"""
+    ring = BusyIndicator(gui.ctx, style="ring")
+    qtbot.addWidget(ring)
+    ring.setFixedWidth(ring.height() + 6)
+    image = QImage(ring.size(), QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    ring.render(image, renderFlags=QWidget.RenderFlag.DrawChildren)  # 不畫底色，只留下環
+    inked = [
+        (x, y)
+        for x in range(image.width())
+        for y in range(image.height())
+        if image.pixelColor(x, y).alpha() > 0
+    ]
+    (left, right), (top, bottom) = ((min(v), max(v)) for v in zip(*inked, strict=True))
+    assert right - left == bottom - top
+    assert left == image.width() - 1 - right
+
+
+class _SixtyHertzClock:
+    """假的計時器：每一拍剛好 16.7 ms，和電腦忙不忙無關。"""
+
+    def start(self) -> None:
+        pass
+
+    def restart(self) -> int:
+        return 16
+
+    def nsecsElapsed(self) -> int:
+        return 16_700_000
+
+
+def test_a_spring_value_advances_by_the_real_elapsed_time(gui, monkeypatch) -> None:
+    # 每一拍都捨去不足一毫秒的零頭，動畫就會比設定的慢，更新率越高慢越多
+    gui.ctx.settings.set("appearance.motion", "on")
+    spring = SpringValue(gui.ctx, response=30.0)
+    spring._clock = _SixtyHertzClock()
+    steps = []
+    monkeypatch.setattr(spring._spring, "step", steps.append)
+    spring.retarget(1.0)
+    spring._timer.stop()
+    for _ in range(60):
+        spring._tick()
+    assert sum(steps) == pytest.approx(60 * 0.0167)
 
 
 def test_the_status_bar_shows_the_busy_indicator_while_a_run_is_in_progress(gui) -> None:

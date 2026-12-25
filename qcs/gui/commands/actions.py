@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QMainWindow, QMenu
 
 from qcs.app.context import AppContext
 from qcs.core.events import Signal
+from qcs.gui.widgets.field_state import finish_typing
 
 # 選單順序；沒列到的分類（外掛新增的）排在後面
 MENU_ORDER = [
@@ -79,6 +80,7 @@ class CommandActions:
         self.rebuilt.emit()
 
     def _trigger(self, command_id: str) -> None:
+        finish_typing()
         self.ctx.run_command(command_id)
         self.refresh_enabled()
 

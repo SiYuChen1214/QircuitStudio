@@ -14,13 +14,11 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QHBoxLayout,
-    QHeaderView,
     QInputDialog,
     QLabel,
     QMenu,
     QMessageBox,
     QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -29,8 +27,10 @@ from PySide6.QtWidgets import (
 from qcs.app.context import AppContext
 from qcs.app.style.snippets import Kind, Snippet, SnippetError
 from qcs.core.messages import lmsg
+from qcs.gui.dialogs import release_when_closed
 from qcs.gui.metrics import SNIPPETS_DETAIL_MIN_HEIGHT
 from qcs.gui.motion import MotionDialog
+from qcs.gui.widgets.data_table import MARK, NAME, TEXT, DataTable
 
 COL_ON, COL_NAME, COL_KIND, COL_STATUS, COL_EDIT = range(5)
 
@@ -92,25 +92,18 @@ class SnippetsDialog(MotionDialog):
         buttons.addWidget(self.disable_button)
         layout.addLayout(buttons)
 
-        self.table = QTableWidget(0, 5)
-        self.table.setObjectName("SnippetsTable")
-        self.table.setHorizontalHeaderLabels(
+        self.table = DataTable(
+            ctx,
+            "SnippetsTable",
             [
-                ctx.tr("snippets.col.on"),
-                ctx.tr("snippets.col.name"),
-                ctx.tr("snippets.col.kind"),
-                ctx.tr("snippets.col.status"),
-                "",
-            ]
+                (ctx.tr("snippets.col.on"), MARK),
+                (ctx.tr("snippets.col.name"), NAME),
+                (ctx.tr("snippets.col.kind"), TEXT),
+                (ctx.tr("snippets.col.status"), TEXT),
+                ("", TEXT),
+            ],
+            stretch=COL_NAME,
         )
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.verticalHeader().hide()
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
-        for col in (COL_ON, COL_KIND, COL_STATUS, COL_EDIT):
-            header.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.table.itemChanged.connect(self._item_changed)
         self.table.currentCellChanged.connect(lambda *_: self._show_detail())
         layout.addWidget(self.table, 1)
@@ -165,29 +158,21 @@ class SnippetsDialog(MotionDialog):
         snippets = self.engine.snippets
         self._syncing = True
         try:
-            self.table.setRowCount(len(snippets))
-            for row, snippet in enumerate(snippets):
-                on = QTableWidgetItem()
-                on.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-                on.setCheckState(
-                    Qt.CheckState.Checked if snippet.enabled else Qt.CheckState.Unchecked
-                )
-                on.setData(Qt.ItemDataRole.UserRole, snippet.name)
-                self.table.setItem(row, COL_ON, on)
-                name = QTableWidgetItem(snippet.name)
-                name.setToolTip(str(snippet.path))
-                self.table.setItem(row, COL_NAME, name)
-                self.table.setItem(
-                    row, COL_KIND, QTableWidgetItem(self.ctx.tr(f"snippets.kind.{snippet.kind}"))
-                )
-                code, text = self.status_of(snippet)
-                status = QTableWidgetItem(text)
-                status.setData(Qt.ItemDataRole.UserRole, code)
-                self.table.setItem(row, COL_STATUS, status)
-                edit = QPushButton(self.ctx.tr("snippets.edit"))
-                edit.setObjectName(f"SnippetEdit_{snippet.name}")
-                edit.clicked.connect(lambda _c=False, p=snippet.path: open_in_editor(p))
-                self.table.setCellWidget(row, COL_EDIT, edit)
+            with self.table.filling():
+                self.table.setRowCount(len(snippets))
+                for row, snippet in enumerate(snippets):
+                    on = self.table.put_check(row, COL_ON, snippet.enabled)
+                    on.setData(Qt.ItemDataRole.UserRole, snippet.name)
+                    name = self.table.put(row, COL_NAME, snippet.name)
+                    name.setToolTip(str(snippet.path))
+                    self.table.put(row, COL_KIND, self.ctx.tr(f"snippets.kind.{snippet.kind}"))
+                    code, text = self.status_of(snippet)
+                    status = self.table.put(row, COL_STATUS, text)
+                    status.setData(Qt.ItemDataRole.UserRole, code)
+                    edit = QPushButton(self.ctx.tr("snippets.edit"))
+                    edit.setObjectName(f"SnippetEdit_{snippet.name}")
+                    edit.clicked.connect(lambda _c=False, p=snippet.path: open_in_editor(p))
+                    self.table.put_widget(row, COL_EDIT, edit)
             self.empty_label.setVisible(not snippets)
             self.table.setVisible(bool(snippets))
             self.safe_banner.setVisible(self.engine.safe_mode)
@@ -246,6 +231,7 @@ class SnippetsDialog(MotionDialog):
             path = self.engine.create_snippet(raw_name, kind)
         except SnippetError as exc:
             box = QMessageBox(self)
+            release_when_closed(box)
             box.setIcon(QMessageBox.Icon.Warning)
             box.setWindowTitle(self.ctx.tr("snippets.new.failed"))
             box.setText(self.ctx.tr("snippets.new.failed"))

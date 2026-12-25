@@ -164,6 +164,34 @@ def test_unsupported_gate_is_reported_by_name_not_silently_dropped() -> None:
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        'OPENQASM 2.0;\ninclude "qelib1.inc";\ngate iswap a,b { h a; }\n'
+        "qreg q[2];\niswap q[0],q[1];\n",
+        'OPENQASM 2.0;\ninclude "qelib1.inc";\ngate ryy(t) a,b { rx(t) a; }\n'
+        "qreg q[2];\nryy(0.3) q[0],q[1];\n",
+        'OPENQASM 3.0;\ninclude "stdgates.inc";\ngate iswap a,b { h a; }\n'
+        "qubit[2] q;\niswap q[0],q[1];\n",
+        'OPENQASM 3.0;\ninclude "stdgates.inc";\ninput float amount;\n'
+        "gate ryy(w) a,b { rx(w) a; }\nqubit[2] q;\nryy(amount) q[0],q[1];\n",
+    ],
+)
+def test_a_gate_defined_in_the_file_is_not_swapped_for_a_builtin_with_the_same_name(text) -> None:
+    """同名不同內容：照名稱換成內建的閘，電路的物理會默默變掉。"""
+    with pytest.raises(QasmError, match="自己定義"):
+        from_qasm(text)
+
+
+def test_a_file_definition_equal_to_the_builtin_gate_is_accepted() -> None:
+    text = (
+        'OPENQASM 2.0;\ninclude "qelib1.inc";\n'
+        "gate iswap a,b { s a; s b; h a; cx a,b; cx b,a; h b; }\n"
+        "qreg q[2];\niswap q[0],q[1];\n"
+    )
+    assert [o.gate for o in from_qasm(text).model.operations] == ["iswap"]
+
+
+@pytest.mark.parametrize(
     ("text", "message"),
     [
         ("h q[0];", "檔頭"),
@@ -366,6 +394,29 @@ def test_field_for_older_versions_follows_their_shorter_limit_for_latex() -> Non
         assert from_dict(data).hamiltonian == spec
 
 
+@pytest.mark.parametrize("expression", [r"3.\pi Z_0", r"\frac{3.\pi}{2} ZZ", r"\frac{2π}{3} ZZ"])
+def test_sum_with_times_older_versions_miss_is_kept_out_of_the_field_they_read(expression) -> None:
+    """用到 LaTeX 時，v1.0.3 不會在 `3.` 後面和 `π` 前面補乘號。"""
+    spec = HamiltonianSpec("custom", 2, expression=expression)
+    data = to_dict(project_with(spec))
+    assert "hamiltonian" not in data and data["hamiltonian_full"] == asdict(spec)
+    assert from_dict(data).hamiltonian == spec
+
+
+def test_older_versions_can_open_a_file_with_omitted_times_in_the_angles() -> None:
+    """v1.0.3 和更早的程式讀到看不懂的角度，就拒絕開啟整個專案。"""
+    model = CircuitModel(num_qubits=1)
+    model.set_variable("theta", 0.5)
+    typed = ("2pi/3", r"\frac{\pi}{2}", "2(theta+pi)")
+    model.operations.append(model.new_operation("u", (0,), typed))
+    data = to_dict(Project(model, Experiment()))
+    (saved,) = data["circuit"]["operations"]
+    assert saved["params"] == ["2*pi/3", r"\frac{\pi}{2}", "2*(theta+pi)"]
+    assert model.operations[0].params == typed  # 正在編輯的電路照使用者打的
+    opened = from_dict(data).model
+    assert opened.param_values(opened.operations[0]) == model.param_values(model.operations[0])
+
+
 def test_unused_long_sum_does_not_hide_a_builtin_model_from_older_versions() -> None:
     """選內建模型時，舊版不會展開留在欄位裡的自訂式子。"""
     spec = HamiltonianSpec("transverse", 16, J=0.3, expression=ALL_PAIRS)
@@ -482,3 +533,16 @@ def test_bad_variable_does_not_replace_previous_value(value):
     with pytest.raises(ValueError):
         model.set_variable("theta", value)
     assert model.variables["theta"] == 0.25
+
+
+def test_files_starting_with_a_byte_order_mark_still_open(tmp_path) -> None:
+    """記事本（「具有 BOM 的 UTF-8」）和舊版 PowerShell 存的檔案，開頭有一個看不見的 U+FEFF。
+    以前匯入 QASM 會說「找不到檔頭」，但檔頭明明就在第一行。"""
+    model = CircuitModel(2)
+    model.operations.append(model.new_operation("h", (0,)))
+    qasm = "\ufeff" + to_qasm3(model)
+    assert [op.gate for op in from_qasm(qasm).model.operations] == ["h"]
+    path = tmp_path / "bom.qcs"
+    save_project(path, Project(model, Experiment()), "0")
+    path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8-sig")
+    assert [op.gate for op in load_project(path).model.operations] == ["h"]

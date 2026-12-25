@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QSizePolicy, QWidget
 
@@ -36,6 +36,13 @@ class _SegmentButton(QPushButton):
         self._effects: dict[str, SpringValue] = {}
         self.pressed.connect(lambda: self._retarget("press", 1))
         self.released.connect(lambda: self._retarget("press", 0))
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        if self.owner.squeeze:
+            text = self.fontMetrics().horizontalAdvance(self.text())
+            hint.setWidth(text + (hint.width() - text) // 2)
+        return hint
 
     def _retarget(self, kind: str, value: float) -> None:
         ctx = self.owner._context()
@@ -179,14 +186,22 @@ class _SegmentButton(QPushButton):
 
 
 class SegmentedControl(QWidget):
-    """一組分段按鈕共用一個 Tab 停靠點，方向鍵略過停用項目。"""
+    """一組分段按鈕共用一個 Tab 停靠點，方向鍵略過停用項目。
+
+    squeeze：空間不夠時，每一段文字兩側的留白可以縮到一半（選項多、面板窄的地方用）。"""
 
     changed = Signal(str)
 
     def __init__(
-        self, options: list[tuple[str, str]], value: str | None = None, *, chip_gap: float = 0
+        self,
+        options: list[tuple[str, str]],
+        value: str | None = None,
+        *,
+        chip_gap: float = 0,
+        squeeze: bool = False,
     ) -> None:
         super().__init__()
+        self.squeeze = squeeze
         self._chip_gap = max(0.0, chip_gap)
         self.setObjectName("SegmentedControl")
         # 軌道和按鈕同高；不跟著同一列較高的元件拉長，避免選取底上下留白。
@@ -202,6 +217,8 @@ class SegmentedControl(QWidget):
         self._sliding: SpringValue | None = None
         for i, (key, label) in enumerate(options):
             button = _SegmentButton(label, self)
+            if squeeze:
+                button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
             button.setCheckable(True)
             button.setProperty("qcsRole", "segment")
             position = "first" if i == 0 else "last" if i == len(options) - 1 else "middle"

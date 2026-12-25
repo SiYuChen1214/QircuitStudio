@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import json
+import threading
+from types import SimpleNamespace
+
 import pytest
 from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation
+from qcs.app.settings import SETTINGS_FORMAT_VERSION
 from qcs.core.model import NoiseProfile
+from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT
 from qcs.gui.panels import compare_panel
 from qcs.gui.panels.compare_panel import ComparePanel
-from tests.preset import apply_bell_noise_preset
+from tests.gui.conftest import make_gui
+from tests.gui.test_mitigation_in_process import ghz
+from tests.preset import apply_bell_noise_preset, apply_noise_preset
 
 pytestmark = pytest.mark.gui
 
@@ -78,6 +86,64 @@ def test_running_shows_ideal_plus_the_chosen_settings_side_by_side(gui, qtbot) -
     assert panel._basis == "X" and panel._mode == "counts" and panel._result is result
 
 
+def test_the_chart_leaves_the_height_to_the_bars(gui, qtbot) -> None:
+    """以前標題、圖例、軸名稱各占一排，5 個位元的標籤又是斜的，長條只剩圖高的四成。"""
+    gui.ctx.document.load(ghz(5).snapshot())
+    apply_noise_preset(gui.ctx.settings)
+    panel = panel_of(gui)
+    run_and_wait(panel, qtbot)
+    figure = panel.figure.figure
+    figure.set_size_inches(7.2, 2.0)
+    figure.canvas.draw()
+    ax = figure.axes[0]
+    assert ax.bbox.height >= 0.6 * figure.bbox.height
+    assert {label.get_rotation() for label in ax.get_xticklabels()} == {0.0}
+
+
+@pytest.mark.usefixtures("layout_font")
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_the_whole_chart_is_on_screen_in_the_small_window(qapp, qtbot, paths, language) -> None:
+    """1280×720 比較完，不用捲動就看得到整張圖，包含橫軸的狀態名稱。"""
+    paths.data.mkdir(parents=True, exist_ok=True)
+    values = {"ui.language": language}
+    paths.settings_file.write_text(
+        json.dumps({"format_version": SETTINGS_FORMAT_VERSION, "values": values}), encoding="utf-8"
+    )
+    gui = make_gui(qapp, qtbot, paths)
+    gui.window.resize(1280, 720)
+    QApplication.processEvents()  # 啟動時的版面比例在第一輪事件才套用
+    bell(gui)
+    assert gui.ctx.run_command(f"view.show_panel.{PANEL}")
+    panel = gui.window.docking.docks[PANEL].widget()
+    run_and_wait(panel, qtbot)
+    qtbot.wait(300)  # 版面排好；提早量的話，圖還是打開面板前的大小
+    shown = panel.figure.visibleRegion().boundingRect()
+    assert shown == panel.figure.rect()
+    assert shown.height() >= RESULTS_FIGURE_MIN_HEIGHT
+
+
+def test_pointing_at_a_bar_shows_the_value_of_every_setting(gui, qtbot) -> None:
+    """位元多時橫軸不會標出每一個結果。只翻轉 q0：內部是 01，介面上 q0 在最左邊，是 10。"""
+    gui.ctx.document.execute(AddOperation("x", (0,)))
+    apply_noise_preset(gui.ctx.settings)
+    panel = panel_of(gui)
+    run_and_wait(panel, qtbot)
+    ideal, noisy = (row.counts["Z"].get("01", 0) for row in panel._result.rows)
+    assert ideal == 4096 and noisy < 4096
+    for mode in ("prob", "counts"):  # 縱軸換了單位，說明一樣兩個都寫
+        panel._set_mode(mode)
+        figure = panel.figure.figure
+        figure.canvas.draw()
+        over = SimpleNamespace(inaxes=figure.axes[0], xdata=int("10", 2), ydata=1e-6)
+        title, body = panel.bar_tip(over)
+        assert title == "10"
+        assert body.splitlines() == [
+            f"理想：{ideal:,}（{ideal / 4096:.2%}）",
+            f"目前的雜訊設定：{noisy:,}（{noisy / 4096:.2%}）",
+        ]
+    assert panel.bar_tip(SimpleNamespace(inaxes=None, xdata=None, ydata=None)) is None
+
+
 def test_at_most_three_settings_can_be_compared(gui) -> None:
     for name in ("甲", "乙", "丙"):
         gui.ctx.noise_profiles.save(NoiseProfile(True, 0.01, 0.01, 0.0), name)
@@ -118,6 +184,28 @@ def test_results_go_stale_when_the_circuit_or_settings_change(gui, qtbot) -> Non
     assert panel.is_stale()
     run_and_wait(panel, qtbot)
     assert not panel.is_stale() and panel.note.text() == ""
+
+
+def test_changing_the_shots_while_comparing_marks_the_result_as_old(
+    gui, qtbot, monkeypatch
+) -> None:
+    """結果送到時執行緒常常還沒結束，要等它真的結束才能把說明換成「舊的結果」。"""
+    compute, delivered = compare_panel.CompareJob.run, threading.Event()
+
+    def finish_after_delivery(job) -> None:
+        compute(job)
+        delivered.wait(60)
+
+    monkeypatch.setattr(compare_panel.CompareJob, "run", finish_after_delivery)
+    bell(gui)
+    panel = panel_of(gui)
+    assert panel.run()
+    gui.ctx.settings.set("sim.shots", 512)
+    qtbot.waitUntil(lambda: panel._result is not None, timeout=120000)
+    delivered.set()
+    qtbot.waitUntil(lambda: not panel.running, timeout=120000)
+    QApplication.processEvents()
+    assert panel.is_stale() and "舊的結果" in panel.note.text()
 
 
 def test_changing_the_noise_profile_does_not_make_the_comparison_stale(gui, qtbot) -> None:

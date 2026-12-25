@@ -51,6 +51,7 @@ from qcs.app.spring import Spring1D
 from qcs.app.style.tokens import MOTION_SPRING
 from qcs.app.workspaces import ALL_PANELS
 from qcs.gui.corners import CANVAS_CORNER_GAP, DOCK_STROKE_INSET, inset_radius
+from qcs.gui.dialogs import release_when_closed
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,6 +63,7 @@ ENTER_BLUR = 5.0  # 新頁浮現時從柔化（模糊半徑，像素）變清楚
 SLIDE_FRACTION = 0.04  # 位移占寬度的比例
 SLIDE_MIN, SLIDE_MAX = 8.0, 24.0  # 位移的上下限（像素）
 RISE_PX = 12.0  # 對話框浮現時從下方升起的距離
+DIALOG_SCREEN_MARGIN = 56  # 對話框和螢幕上下緣之間至少留這麼多：標題列約 32，加上兩倍的升起距離
 TICK_MS = 16  # 約 60 Hz；每拍用實測的 dt 推進彈簧，所以畫面更新慢一點也不會變慢
 
 
@@ -340,6 +342,18 @@ class _WorkspaceCover(_Ghost):
     previous_content: tuple | None = None
 
 
+# 分割器的動態屬性：正在滑動（docking/splitter_glide.py），底下的東西每一格都在改大小
+GLIDING = "qcsGliding"
+
+
+def gliding(widget: QWidget) -> bool:
+    """這個元件所在的面板正在滑到新的大小。重畫很慢的東西（圖表）等停下來再照最後的大小畫。"""
+    parent = widget.parentWidget()
+    while parent is not None and not parent.property(GLIDING):
+        parent = parent.parentWidget()
+    return parent is not None
+
+
 def workspace_layout_pending(window: QWidget) -> bool:
     """舊畫面仍蓋著工作區，QtAds 還在調整各區域大小。"""
     cover = window.findChild(_WorkspaceCover, options=Qt.FindChildOption.FindDirectChildrenOnly)
@@ -443,13 +457,13 @@ def crossfade(
 
 
 # ── 切換工作區：各個面板各自的過場 ──────────────────────────────────────────────
-WORKSPACE_SLOWDOWN = 1.56  # 延長逐面板動作，不延後第一拍
+WORKSPACE_SLOWDOWN = 2.34  # 延長逐面板動作（每段約 0.43 秒），不延後第一拍
 REDUCED_WORKSPACE_SLOWDOWN = 1.3  # 「減少動態」保留原本的短淡入淡出
 WORKSPACE_PHASES = 3  # 讓位、展開、內容淡入共用一次響應時間
-PHASE_GAP = (
-    0.75  # 第二階段（變大、新出現）等第一階段（縮小、滑出）走完約 95% 才開始（響應時間的倍數）
-)
-FADE_AFTER = 0.75  # 變形的面板：外框走了這麼多（響應時間的倍數，約 95%）之後，內容才從後面慢慢出來
+# 下面兩個都是「響應時間的倍數」；0.32 倍時臨界阻尼的彈簧剛好走到六成。三段重疊：看得出先後，
+# 但不會一段停下來才換下一段，每一段也能放慢，整個切換仍約 0.7 秒
+PHASE_GAP = 0.32  # 第二階段（變大、新出現）等第一階段（縮小、滑出）走到六成就開始
+FADE_AFTER = 0.32  # 變形的面板：外框走到六成，內容就開始從後面慢慢出來
 CONTENT_FADE = 0.9  # 內容淡入的快慢（響應時間的倍數）：比外框的動作慢，是「慢慢出來」
 CARD_INSET = 6  # 清掉卡片內容時，離邊框留多少像素（不要擦到邊線與圓角）
 EDGE_SLIDE_MARGIN = 24  # 消失的面板滑出視窗邊緣外多遠
@@ -473,10 +487,11 @@ def axis_delays(
 ) -> tuple[dict[str, float], float]:
     """（x、y、w、h 各自要等多久, 舊畫面開始淡成新內容的時間）。
 
-    切換工作區分兩個階段，先後要分明：
+    切換工作區分兩個階段，看得出先後，但中間不停頓：
       第一階段：有面板消失（vacating）、或這個面板有一個方向縮小 —— 先把空間讓出來；
-      第二階段：變大（或只是移動）的方向，等第一階段走完約 95% 才開始，去填滿讓出來的空間。
-    所以「下面的面板消失」之後，上面的面板才往下延伸；「上下縮短」之後，才往右拉長。
+      第二階段：變大（或只是移動）的方向，等第一階段走到六成才開始，去填滿讓出來的空間。
+    所以先看到下面的面板離開，上面的面板接著往下延伸；先上下縮短，接著往右拉長。
+    兩段走同一條曲線、後面的晚出發，所以填空間的永遠追不上讓空間的，不會疊在一起。
     沒有任何東西在讓出空間時，全部一起動。"""
     dw = new.width() - old.width()
     dh = new.height() - old.height()
@@ -592,11 +607,15 @@ class _Sprite:
 
     - 舊畫面（kind="old"）：留下來但大小改變的面板，先動「縮小」的方向，再動「變大」的方向，
       動作走了一陣子之後淡出；消失的面板朝它貼著的那一邊滑出視窗並淡出。
-    - 新內容（kind="new"）：同一個變形過程裡，等動作大致走完才淡入；新出現的面板等第一階段走完，
-      從它貼著的那一邊浮上來。
+    - 新內容（kind="new"）：同一個變形過程裡，等外框走了大半才淡入；新出現的面板等第一階段讓出
+      空間，從它貼著的那一邊浮上來。
     圖上的字永遠不拉伸：面板變形時，邊框一圈用九宮格拉伸，裡面的內容維持原大小、貼著左上角裁切。"""
 
     FADE_FACTOR = 0.6  # 消失的面板淡出比移動快：舊內容不要拖在新內容上面
+    BODY_FADE = 0.4  # 變形的面板，舊內容在新內容開始出現（FADE_AFTER）之前就要看不見
+    # 由下往上畫：離開的、新出現的、變形的外框、變形後的內容。讓位的外框還沒退開的地方，
+    # 蓋住底下的新面板，看起來是從它下面露出來，不是兩張疊在一起
+    LEAVING, APPEARING, FRAME, CONTENT = range(4)
 
     def __init__(
         self, pixmap: QPixmap, rect: QRect, kind: str = "old", *, source_size: QSize | None = None
@@ -608,6 +627,7 @@ class _Sprite:
             source_size if source_size is not None else pixmap.deviceIndependentSize().toSize()
         )
         self.kind = kind
+        self.depth = self.FRAME if kind == "old" else self.CONTENT
         self.rect = QRect(rect)
         self.opacity = 1.0 if kind == "old" else 0.0
         self._springs: dict[str, Spring1D] = {}
@@ -637,6 +657,8 @@ class _Sprite:
         r = self.rect
         resp = _workspace_response(prof)
         leaving = exit_to is not None
+        if leaving:
+            self.depth = self.LEAVING
         t = (exit_to if leaving else target) if prof.full else r  # 減少動態：不位移也不縮放
         if t.size() != r.size():
             # 只有真的變形才掃描圖，且在開演前備好，不在第一拍阻塞繪製。
@@ -652,7 +674,7 @@ class _Sprite:
         self._delays["opacity"] = 0.0
         if not leaving and prof.full:
             delays, _fade_at = axis_delays(r, t, resp, vacating)
-            self._delays.update(delays)  # 先讓出空間的先動，去填空間的等第一階段走完
+            self._delays.update(delays)  # 讓出空間的先動，去填空間的晚一點
             # 外框（已擦掉內容）一直留著到動畫結束，內容才從它後面慢慢出來；不在這裡淡出
             self._springs["opacity"].jump(1.0)
             self._springs["opacity"].retarget(1.0)
@@ -663,14 +685,14 @@ class _Sprite:
         moving = [k for k in ("x", "y", "w", "h") if not self._springs[k].settled]
         self._delays["body"] = min((self._delays[k] for k in moving), default=0.0)
         self._springs["body"] = Spring1D(
-            1.0, eps=2e-3, response=self._springs["w"].response * self.FADE_FACTOR
+            1.0, eps=2e-3, response=self._springs["w"].response * self.BODY_FADE
         )
         self._springs["body"].retarget(0.0)
 
     def start_morph_in(
         self, prof: Profile, old: QRect, new: QRect, *, vacating: bool = False
     ) -> None:
-        """變形的面板的新內容：待在最後的位置不動，等外框移動到位，才從後面慢慢出來。"""
+        """變形的面板的新內容：待在最後的位置不動，等外框走了大半，才從後面慢慢出來。"""
         resp = _workspace_response(prof)
         self._springs_for(prof, resp, new)  # 起點就是終點：不移動、不變形
         self._springs["opacity"] = Spring1D(
@@ -680,12 +702,11 @@ class _Sprite:
             response=resp * (CONTENT_FADE if prof.full else 0.6),
         )
         self._springs["opacity"].retarget(1.0)
-        self._delays["opacity"] = (
-            axis_delays(old, new, resp, vacating)[1] if prof.full else 0.0
-        )  # 外框走完才開始
+        self._delays["opacity"] = axis_delays(old, new, resp, vacating)[1] if prof.full else 0.0
 
     def start_appear(self, prof: Profile, rect: QRect, dx: float, dy: float) -> None:
-        """新出現的面板：等第一階段走完，從它貼著的那一邊浮上來。"""
+        """新出現的面板：等第一階段讓出空間，從它貼著的那一邊浮上來。"""
+        self.depth = self.APPEARING
         resp = _workspace_response(prof)
         start = rect.translated(round(dx), round(dy)) if prof.full else rect
         self._springs_for(prof, resp, start)
@@ -822,15 +843,14 @@ class _TransitionLayer(QWidget):
         # 讓裁切區決定要重畫的範圍，不把取整後的實體像素重新縮放到邏輯矩形。
         # 否則在 175% 等非整數比例下，連沒移動的分頁文字都會隨髒區大小變糊。
         painter.drawPixmap(QPoint(), self.background)
-        for kind in ("old", "new"):  # 舊的在下、新的在上
-            for sprite in self.sprites:
-                if sprite.kind == kind and sprite.opacity > 0.003 and sprite.rect.intersects(area):
-                    painter.save()
-                    if sprite in self.tab_frames:
-                        self._paint_content(painter, sprite)
-                    else:
-                        sprite.paint(painter)
-                    painter.restore()
+        for sprite in sorted(self.sprites, key=lambda sprite: sprite.depth):
+            if sprite.opacity > 0.003 and sprite.rect.intersects(area):
+                painter.save()
+                if sprite in self.tab_frames:
+                    self._paint_content(painter, sprite)
+                else:
+                    sprite.paint(painter)
+                painter.restore()
 
     def _paint_content(self, painter: QPainter, sprite: _Sprite) -> None:
         """內容可先淡入，分頁只能有一份：外框仍在移動時跟著外框，到位後直接換成新列。"""
@@ -846,6 +866,9 @@ class _TransitionLayer(QWidget):
             painter.drawPixmap(rect.topLeft(), sprite.pixmap)
             painter.restore()
         body = rect.intersected(frame.rect).adjusted(0, height, 0, 0)
+        if frame.rect != rect:
+            # 外框還在走：內容自己的邊線先不畫，也不蓋住外框的邊線，不然會同時看到兩條
+            body = body.adjusted(CARD_INSET, 0, -CARD_INSET, -CARD_INSET)
         if not body.isEmpty():
             painter.setClipRect(body, Qt.ClipOperation.IntersectClip)
             sprite.paint(painter)
@@ -1468,7 +1491,7 @@ class _RevealFilter(QObject):
 
 
 def install_content_reveal(dock, ctx: AppContext) -> None:
-    """頁籤（CDockWidget）的底層：所有面板都從 DockingHost._make_dock 建立，在那裡呼叫一次，
+    """頁籤（CDockWidget）的底層：所有面板都由 DockingHost._fill_dock 放進去，在那裡呼叫一次，
     每個頁籤（含外掛的面板）就都有「內容從後面慢慢出來」。"""
     widget = dock.widget()
     if widget is not None:
@@ -1481,11 +1504,48 @@ class MotionDialog(QDialog):
     視窗不能縮放或模糊（那是作業系統的視窗），所以只用位置（Y 彈簧）與整體透明度。
     有 `ctx` 屬性的子類別才會動；沒有就維持原本直接顯示、直接關閉。"""
 
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        release_when_closed(self)
+        self._least_height = 0
+
     def _motion_profile(self) -> Profile | None:
         ctx = getattr(self, "ctx", None)
         return profile(ctx) if ctx is not None else None
 
+    def event(self, event) -> bool:
+        handled = super().event(event)
+        if event.type() == QEvent.Type.LayoutRequest and self.isVisible():
+            self._fit_text()  # 說明換了一段、多了錯誤訊息
+        return handled
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.isVisible() and event.size().width() != event.oldSize().width():
+            self._fit_text()
+
+    def _room(self) -> int:
+        """螢幕放得下的高度。"""
+        return self.screen().availableGeometry().height() - DIALOG_SCREEN_MARGIN
+
+    def _fit_text(self) -> None:
+        """視窗至少要高到放得下所有會換行的文字。
+
+        Qt 算視窗的最小尺寸時不管換行，大字級多出來的那幾行會被切掉，旁邊的欄位也會疊在一起。"""
+        layout = self.layout()
+        if layout is None:
+            return
+        needed = max(self._least_height, layout.totalMinimumSize().height())
+        if layout.hasHeightForWidth():
+            text = layout.totalMinimumHeightForWidth(self.width())
+            needed = max(needed, min(text, self._room()))
+        self.setMinimumHeight(needed)
+
     def showEvent(self, event) -> None:
+        self._least_height = self._least_height or self.minimumHeight()  # 子類別自己設的要保留
+        self._fit_text()  # 先決定大小，父類別才會放在主視窗正中間
+        if self.height() > self._room():  # 比螢幕高的話，最下面的按鈕按不到
+            self.resize(self.width(), self._room())
         super().showEvent(event)
         self._start_motion(entering=True)
 

@@ -42,7 +42,7 @@ TRACK_Y, TRACK_H = SPLASH_H - 32, 2  # 進度條：離文字只有一小段距�
 SPLASH_REF_SCALE = 1.75  # 字型規格是在 175% 螢幕上量的實際像素；除以它換成邏輯像素
 MAX_RADIUS = 12.0  # 視窗圓角（規格 8–12 px）
 MIN_SHOW_MS = 700  # 最短顯示時間：載入很快時也停一下，不要閃一下就不見
-FADE_MS = 180  # 結束時淡出
+FADE_MS = 260  # 結束時淡出：太短的話看起來像閃一下就不見
 
 # 啟動程序的里程碑：鍵 → 進度（0～1）。數字是實測啟動耗時的累計比例
 # （Qt 0.1 s、qiskit 0.6 s、Aer 0.1 s、matplotlib 0.3 s、應用層 0.2 s、設定與主題 0.4 s、
@@ -221,7 +221,8 @@ class Splash(QWidget):
         fade.setDuration(FADE_MS)
         fade.setStartValue(1.0)
         fade.setEndValue(0.0)
-        fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        # 前後都慢：一開始就變淡很多的曲線，看起來像直接消失
+        fade.setEasingCurve(QEasingCurve.Type.InOutQuad)
         fade.finished.connect(self.close)
         self._fade = fade
         fade.start()

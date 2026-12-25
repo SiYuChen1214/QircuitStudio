@@ -120,8 +120,8 @@ def test_tooltip_shows_gate_name_and_control_target(gui) -> None:
     view.drop_gate("cx", 0, 0)
     tip = view.tooltip_for(gui.ctx.document.model.operations[0].id)
     assert "CNOT" in tip
-    assert "q0" in tip
-    assert "q1" in tip
+    assert "控制：q[0]" in tip
+    assert "目標：q[1]" in tip
 
 
 # ── 閘清單 ───────────────────────────────────────────

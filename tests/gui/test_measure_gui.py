@@ -238,8 +238,6 @@ def test_random_seed_option_changes_the_seed_each_run(gui, qtbot) -> None:
         gui.ctx.results.result = None
         assert gui.ctx.run_command("sim.run")
         qtbot.waitUntil(lambda: gui.ctx.results.result is not None, timeout=120000)
-        # 上一次的執行緒完全結束前，不接受再執行
-        qtbot.waitUntil(lambda: not gui.window.runner.job.isRunning())
         seeds.append(gui.ctx.results.result.seed)
     assert seeds[0] != seeds[1]
     assert gui.ctx.settings.get("sim.seed") == 42  # 固定種子的設定不被改動

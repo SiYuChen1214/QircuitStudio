@@ -36,19 +36,37 @@ def _check_fits(name: str, value: int, n: int) -> None:
 
 
 # ── GHZ、W ────────────────────────────────────────────
+# 都從中間的位元出發，往兩邊接到相鄰的位元：左右同時進行，層數約為一路接到底的一半
 def ghz(v: Mapping[str, int]) -> Built:
     n = v["n"]
-    return n, [("h", (0,)), *(("cx", (0, i)) for i in range(1, n))]
+    middle = n // 2 - 1
+    ops: list[OpSpec] = [("h", (middle,))]
+    for step in range(n):
+        if (right := middle + step + 1) < n:
+            ops.append(("cx", (right - 1, right)))
+        if (left := middle - step - 1) >= 0:
+            ops.append(("cx", (left + 1, left)))
+    return n, ops
 
 
 def w_state(v: Mapping[str, int]) -> Built:
-    """從 |10…0⟩ 出發，一路把「那一個 1」按比例分給下一個位元。"""
+    """先把「那一個 1」放在中間，再按比例一路分給兩邊的位元。"""
     n = v["n"]
-    ops: list[OpSpec] = [("x", (0,))]
-    for k in range(n - 1):
-        theta = 2 * math.acos(math.sqrt(1 / (n - k)))
-        ops.append(("cry", (k, k + 1), (_angle(theta),)))
-        ops.append(("cx", (k + 1, k)))
+    middle = n // 2 - 1
+    ops: list[OpSpec] = [("x", (middle,))]
+
+    def share(source: int, to: int, keep: int, total: int) -> None:
+        """source 上的 1 要供 total 個位元平分：留下 keep 份，其餘交給 to。"""
+        theta = 2 * math.acos(math.sqrt(keep / total))
+        ops.append(("cry", (source, to), (_angle(theta),)))
+        ops.append(("cx", (to, source)))
+
+    share(middle, middle + 1, middle + 1, n)
+    for step in range(n):
+        if (right := middle + step + 2) < n:
+            share(right - 1, right, 1, n - right + 1)
+        if (left := middle - step - 1) >= 0:
+            share(left + 1, left, 1, left + 2)
     return n, ops
 
 
@@ -133,15 +151,16 @@ def simon(v: Mapping[str, int]) -> Built:
 
 
 # ── QFT、QPE ───────────────────────────────────────
-def qft_ops(qubits: list[int], inverse: bool = False) -> list[OpSpec]:
-    """在 qubits（低位在前）上做 QFT；含最後的位元反轉，所以和 Qiskit 的 QFT 完全相同。"""
+def qft_ops(qubits: list[int], inverse: bool = False, swaps: bool = True) -> list[OpSpec]:
+    """在 qubits（低位在前）上做 QFT；含最後的位元反轉時和 Qiskit 的 QFT 完全相同。"""
     n = len(qubits)
     ops: list[OpSpec] = []
     for j in range(n - 1, -1, -1):
         ops.append(("h", (qubits[j],)))
         for k in range(j - 1, -1, -1):
             ops.append(("cp", (qubits[k], qubits[j]), (_angle(math.pi / 2 ** (j - k)),)))
-    ops += [("swap", (qubits[i], qubits[n - 1 - i])) for i in range(n // 2)]
+    if swaps:
+        ops += [("swap", (qubits[i], qubits[n - 1 - i])) for i in range(n // 2)]
     if not inverse:
         return ops
     inv: list[OpSpec] = []
@@ -165,7 +184,10 @@ def _qft_template(inverse: bool):
 
 
 def qpe(v: Mapping[str, int]) -> Built:
-    """估計相位閘 P(2πφ) 的 φ，其中 φ = phase/2^m（剛好能用 m 位元表示，所以結果是確定的）。"""
+    """估計相位閘 P(2πφ) 的 φ，其中 φ = phase/2^m（剛好能用 m 位元表示，所以結果是確定的）。
+
+    受控的 U^(2ʲ) 接在第 m−1−j 個計數位元上，逆 QFT 就不必先反轉位元順序。
+    """
     m, num = v["m"], v["phase"]
     _check_fits(lmsg("core.templates.library.05"), num, m)
     target = m
@@ -173,8 +195,8 @@ def qpe(v: Mapping[str, int]) -> Built:
     ops += [("h", (q,)) for q in range(m)]
     for j in range(m):
         turns = (num * 2**j) % 2**m / 2**m  # 整圈（2π）數，先對 1 取餘數
-        ops.append(("cp", (j, target), (_angle(2 * math.pi * turns),)))
-    ops += qft_ops(list(range(m)), inverse=True)
+        ops.append(("cp", (m - 1 - j, target), (_angle(2 * math.pi * turns),)))
+    ops += qft_ops(list(range(m)), inverse=True, swaps=False)
     ops += [_measure(q, q) for q in range(m)]
     return m + 1, ops
 
@@ -217,40 +239,32 @@ def grover(v: Mapping[str, int]) -> Built:
 
 # ── 量子加法器 ──────────────────────────────────
 def adder(v: Mapping[str, int]) -> Built:
-    """Vedral–Barenco–Ekert 加法器：b ← a + b，進位位元最後放在 b 的最高位。
+    """Takahashi–Tani–Kunihiro 加法器：b ← a + b，和 Qiskit 的 HalfAdderGate 相同。
 
-    位元配置：進位 c_i＝q0…q(n-1)；a_i＝q(n)…；b_i＝q(2n)…，b 的第 n 位（和的最高位）＝q(3n)。
+    進位直接寫在下一個 a 上，用完再還原，所以不需要另外的進位位元。
+    位元配置：a_i＝q(i)；b_i＝q(n+i)；和的最高位（最後的進位）＝q(2n)。
     """
     n, a, b = v["n"], v["a"], v["b"]
     _check_fits("a", a, n)
     _check_fits("b", b, n)
-    c = list(range(n))
-    qa = [n + i for i in range(n)]
-    qb = [2 * n + i for i in range(n + 1)]
-
-    def carry(i: int) -> list[OpSpec]:
-        nxt = c[i + 1] if i + 1 < n else qb[n]
-        return [("ccx", (qa[i], qb[i], nxt)), ("cx", (qa[i], qb[i])), ("ccx", (c[i], qb[i], nxt))]
-
-    def carry_inv(i: int) -> list[OpSpec]:
-        return list(reversed(carry(i)))
-
-    def total(i: int) -> list[OpSpec]:
-        return [("cx", (qa[i], qb[i])), ("cx", (c[i], qb[i]))]
-
+    top = 2 * n
+    qa = [*range(n), top]  # 第 n 個「a」就是最後的進位
+    qb = [n + i for i in range(n)]
+    everyone = tuple(range(top + 1))
     ops: list[OpSpec] = [("x", (qa[i],)) for i in _bits(a, n)]
     ops += [("x", (qb[i],)) for i in _bits(b, n)]
-    ops.append(("barrier", tuple(range(3 * n + 1))))
-    for i in range(n):
-        ops += carry(i)
-    ops.append(("cx", (qa[n - 1], qb[n - 1])))
-    ops += total(n - 1)
-    for i in range(n - 2, -1, -1):
-        ops += carry_inv(i)
-        ops += total(i)
-    ops.append(("barrier", tuple(range(3 * n + 1))))
-    ops += [_measure(qb[i], i) for i in range(n + 1)]
-    return 3 * n + 1, ops
+    ops.append(("barrier", everyone))
+    ops += [("cx", (qa[i], qb[i])) for i in range(1, n)]
+    ops += [("cx", (qa[i], qa[i + 1])) for i in range(n - 1, 0, -1)]
+    ops += [("ccx", (qa[i], qb[i], qa[i + 1])) for i in range(n)]  # 進位由低位往高位傳
+    for i in range(n - 1, 0, -1):  # 由高位往低位：寫出和，再把借用的 a 還原
+        ops.append(("cx", (qa[i], qb[i])))
+        ops.append(("ccx", (qa[i - 1], qb[i - 1], qa[i])))
+    ops += [("cx", (qa[i], qa[i + 1])) for i in range(1, n - 1)]
+    ops += [("cx", (qa[i], qb[i])) for i in range(n)]
+    ops.append(("barrier", everyone))
+    ops += [_measure(q, i) for i, q in enumerate([*qb, top])]
+    return top + 1, ops
 
 
 _P = TemplateParam
