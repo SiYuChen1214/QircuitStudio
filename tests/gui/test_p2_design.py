@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from matplotlib.colors import to_hex
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QEnterEvent
+from PySide6.QtGui import QColor, QEnterEvent, QImage
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -28,6 +29,7 @@ from qcs.core.viz.figures import histogram_dots_figure, histogram_figure
 from qcs.gui.dialogs.settings_dialog import SettingRow
 from qcs.gui.theme.engine import tokens_from_settings
 from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.hold_confirm import HoldToConfirmButton
 
 THEMES = ("studio-light", "studio-dark", "high-contrast-light", "high-contrast-dark")
 DATA = ("chart.ideal", "chart.noisy", "chart.mitigated", "chart.reference")
@@ -199,6 +201,68 @@ def test_segment_renders_with_requested_dpi(themed, qtbot):
         sample = image.pixelColor(round(center.x() * dpr), round((center.y() - 9) * dpr))
         assert sample.name() == QColor(theme.tokens["color.accent"]).name()
         assert seg._chip_rect() == seg._button_rect(seg._buttons[key])
+
+
+# 一般的字用紅色、填色上的字用藍色，底全部是綠色：填色裡有紅色就是疊畫，綠色剩多少就是字有多濃。
+PRIMARIES = {
+    "color.text": "#ff0000",
+    **dict.fromkeys(("color.on-accent", "color.on-error"), "#0000ff"),
+    **dict.fromkeys(("color.accent", "color.error", "color.card"), "#00ff00"),
+    **dict.fromkeys(("glass.fill-strong", "color.border-strong"), "#00ff00"),
+    "radius.pill": 0,  # 選取底的左右兩邊是直線，交界在哪一欄才說得準
+}
+
+
+def _rgb(widget) -> list[np.ndarray]:
+    image = widget.grab().toImage().convertToFormat(QImage.Format.Format_RGB888)
+    rows = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), -1)
+    pixels = rows[:, : image.width() * 3].reshape(image.height(), image.width(), 3)
+    return [pixels[..., channel].copy() for channel in range(3)]
+
+
+def _assert_text_painted_once(widget, plain: list[np.ndarray], fill: QRectF) -> None:
+    """plain 是沒有填色時的畫面，每個字只用紅色畫一次。"""
+    left, right = (round(x * widget.devicePixelRatioF()) for x in (fill.left(), fill.right()))
+    body = plain[2] == 0  # 圓角外面是視窗的白底，不算
+    for edge in (left, right):  # 填色邊緣的像素本來就是兩種顏色各佔一部分
+        body[:, max(0, edge - 1) : edge + 1] = False
+    inside, outside = body.copy(), body.copy()
+    inside[:, :left] = inside[:, right:] = outside[:, left:right] = False
+    red, green, blue = _rgb(widget)
+    assert blue[inside].max() > 200  # 填色真的蓋到字
+    assert red[inside].max() == 0, "填色上的字透出一般文字的顏色"
+    assert blue[outside].max(initial=0) == 0, "填色外面的字用錯顏色"
+    assert np.array_equal(green[body], plain[1][body]), "字的濃淡和只畫一次時不同"
+
+
+@pytest.mark.parametrize("slide", [0.3, 0.6, 1])
+def test_segment_text_is_painted_once_even_while_the_chip_slides(themed, qtbot, slide):
+    """回歸：字先用一般文字色畫一次，選取底蓋到的部分再疊畫一次。字緣是半透明的，
+    底下那層會透出來：Emerald 深色的「入門｜完整」是綠底黑字，外面多一圈白邊。"""
+    ctx, theme = themed
+    ctx.settings.set("appearance.motion", "on")
+    _host, seg = _seg_host(themed, qtbot)
+    theme.tokens = {**theme.tokens, **PRIMARIES}
+    seg.clear_value()
+    plain = _rgb(seg)
+    seg.set_value("a")
+    seg.set_value("b")
+    seg._sliding.jump(slide)
+    seg._sliding.retarget(1)
+    _assert_text_painted_once(seg, plain, seg._chip_rect())
+
+
+@pytest.mark.parametrize("fraction", [0.4, 1])
+def test_hold_button_text_is_painted_once_while_it_fills(themed, qtbot, fraction):
+    ctx, theme = themed
+    button = HoldToConfirmButton("Hold to delete", ctx)
+    qtbot.addWidget(button)
+    button.show()
+    theme.tokens = {**theme.tokens, **PRIMARIES}
+    plain = _rgb(button)
+    button._fill.jump(fraction)
+    filled = QRectF(0.5, 0, (button.width() - 1) * fraction, button.height())
+    _assert_text_painted_once(button, plain, filled)
 
 
 def test_toolbar_segment_chip_gap_follows_the_button_even_when_retargeted(gui, qtbot):
