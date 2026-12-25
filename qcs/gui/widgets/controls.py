@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QPushButton, QSizePolic
 from qcs.gui.corners import inset_radius
 from qcs.gui.widgets.anim import SpringValue, animation_allowed, tokens_of
 from qcs.gui.widgets.focus_ring import KEYBOARD_REASONS
+from qcs.gui.widgets.two_tone_text import draw_two_tone_text
 
 
 def _color(value) -> QColor:
@@ -167,21 +168,15 @@ class _SegmentButton(QPushButton):
             p.translate(rect.center())
             p.scale(1 - 0.02 * press, 1 - 0.02 * press)
             p.translate(-rect.center())
-        p.setPen(
-            QColor(tokens["color.text"] if self.isEnabled() else tokens["color.text-disabled"])
-        )
-        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.text())
-        chip = owner._chip_rect()
-        if not chip.isEmpty():
-            chip.translate(-self.x(), -self.y())
-            clip = QPainterPath()
-            r = owner._radius(chip, tokens)
-            clip.addRoundedRect(chip, r, r)
-            p.setClipPath(clip)
-            selected = owner._group.checkedButton()
-            active = selected is not None and selected.isEnabled()
-            p.setPen(QColor(tokens["color.on-accent"] if active else tokens["color.text-muted"]))
-            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.text())
+        chip = owner._chip_rect().translated(-self.x(), -self.y())
+        r = owner._radius(chip, tokens)
+        fill = QPainterPath()
+        fill.addRoundedRect(chip, r, r)
+        selected = owner._group.checkedButton()
+        active = selected is not None and selected.isEnabled()
+        on_chip = QColor(tokens["color.on-accent" if active else "color.text-muted"])
+        plain = QColor(tokens["color.text" if self.isEnabled() else "color.text-disabled"])
+        draw_two_tone_text(p, rect, self.text(), fill, on_chip, plain)
         p.end()
 
 
