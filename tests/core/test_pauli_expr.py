@@ -16,6 +16,7 @@ from qcs.core.analysis.pauli_expr import (
     PauliExprError,
     parse_pauli_expression,
     parse_terms,
+    pauli_expectation,
 )
 
 
@@ -127,6 +128,30 @@ def test_the_length_limit_exists() -> None:
     assert MAX_TEXT > 100
     with pytest.raises(PauliExprError, match="太長"):
         parse_terms("Z" * (MAX_TEXT + 1), 2)
+
+
+def test_a_caller_that_checked_the_typed_text_can_lift_the_length_limit() -> None:
+    """模型面板先把 X_0 Y_1 展開成每個位元一個字母才送進來，展開後的長度不是使用者打的長度。"""
+    words = ["I" * i + "XY" + "I" * (98 - i) for i in range(99)]
+    text = "+".join(words)
+    assert len(text) > MAX_TEXT
+    with pytest.raises(PauliExprError, match="太長"):
+        parse_terms(text, 100)
+    read = parse_terms(text, 100, max_text=None)
+    assert [t.label for t in read] == [word[::-1] for word in words]
+
+
+@pytest.mark.parametrize(
+    "read",
+    [parse_pauli_expression, lambda text, n: pauli_expectation(np.array([1, 0, 0, 0]), text, n)],
+    ids=["operator", "expectation"],
+)
+def test_other_callers_keep_the_length_limit(read) -> None:
+    fits = "+".join(["ZZ"] * 667)
+    assert len(fits) == MAX_TEXT
+    read(fits, 2)
+    with pytest.raises(PauliExprError, match=f"超過 {MAX_TEXT} 個字"):
+        read(f"-{fits}", 2)
 
 
 # ── 性質測試：隨機組出來的算式，讀出來的矩陣和直接用 Qiskit 組的一樣 ────

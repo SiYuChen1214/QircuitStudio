@@ -1,13 +1,16 @@
 """以解析值、獨立稠密矩陣與 Qiskit 測試階段 8 的數值行為。"""
 
-from math import sqrt
+from itertools import combinations
+from math import pi, sqrt
 
 import numpy as np
 import pytest
 from qiskit.quantum_info import Operator, SparsePauliOp, Statevector
 from scipy.linalg import expm
 
+from qcs.core import bitorder
 from qcs.core.analysis.info import entanglement_entropy
+from qcs.core.analysis.pauli_expr import MAX_TEXT
 from qcs.core.convert import to_qiskit
 from qcs.core.io.migrations import CURRENT_VERSION
 from qcs.core.io.project import Project, from_dict, to_dict
@@ -78,6 +81,61 @@ def test_custom_latex_and_plain_strings_match_native_sparse_pauli():
         np.testing.assert_allclose(op.to_matrix(), expected.to_matrix())
     with pytest.raises(ValueError, match="9"):
         build_hamiltonian(HamiltonianSpec("custom", 3, expression="X_9"))
+
+
+@pytest.mark.parametrize(
+    ("n", "word", "pairs"),
+    [
+        (100, "ZZ", [(i, i + 1) for i in range(99)]),
+        (16, "XX", list(combinations(range(16), 2))),
+        (100, "XY", [(i, i + 1) for i in range(99)]),  # 不對稱：X 在編號小的位元，Y 在大的
+    ],
+    ids=["chain-100", "all-to-all-16", "asymmetric-100"],
+)
+def test_long_custom_sum_matches_native_sparse_pauli(n, word, pairs):
+    """長度上限只看使用者打的字。以前量的是展開後的字串，100 個位元只放得下 18 項。"""
+    first, second = word
+    expression = " + ".join(f"{k} {first}_{i} {second}_{j}" for k, (i, j) in enumerate(pairs, 1))
+    assert len(expression) <= MAX_TEXT
+    op = build_hamiltonian(HamiltonianSpec("custom", n, expression=expression), limit=n)
+    native = SparsePauliOp.from_sparse_list(
+        [(word, pair, k) for k, pair in enumerate(pairs, 1)], num_qubits=n
+    )
+    assert op.to_list() == native.to_list()
+    label = op.to_list()[0][0]
+    assert label == "I" * (n - 2) + second + first  # 內部 q0 在最右
+    assert bitorder.pauli_to_display(label) == word + "I" * (n - 2)  # 介面 q0 在最左
+
+
+def test_long_custom_sum_with_latex_coefficients_matches_native_sparse_pauli():
+    """係數用 LaTeX 時，以前展開後超過 200 個字就被拒絕，256 個位元連一項都放不下。"""
+    terms = [(rf"\frac{{{i + 1}}}{{8}}", (i + 1) / 8, i) for i in range(50)]
+    terms += [(r"\sqrt{2}", sqrt(2), 200), (r"\pi", pi, 254)]
+    expression = " + ".join(f"{latex} X_{i} Y_{{{i + 1}}}" for latex, _value, i in terms)
+    assert len(expression) <= MAX_TEXT
+    op = build_hamiltonian(HamiltonianSpec("custom", 256, expression=expression), limit=256)
+    native = SparsePauliOp.from_sparse_list(
+        [("XY", (i, i + 1), value) for _latex, value, i in terms], num_qubits=256
+    )
+    assert op.to_list() == native.to_list()
+
+
+@pytest.mark.parametrize("coefficient", ["", r"\pi "], ids=["plain", "latex"])
+@pytest.mark.parametrize("n", [1, 16, 256])
+def test_typing_past_the_limit_is_refused_with_the_same_message(n, coefficient):
+    fits = coefficient + "+".join(["X_0"] * 498).rjust(MAX_TEXT - len(coefficient))
+    assert len(fits) == MAX_TEXT
+    build_hamiltonian(HamiltonianSpec("custom", n, expression=fits), limit=n)
+    with pytest.raises(ValueError, match=rf"^算式太長了（超過 {MAX_TEXT} 個字）。$"):
+        build_hamiltonian(HamiltonianSpec("custom", n, expression=f"{fits} "), limit=n)
+
+
+def test_unfinished_long_latex_sum_does_not_print_the_expanded_text():
+    """打到一半就會驗證。以前的訊息會列出轉換後的整段算式，放寬上限後可能有上萬個字。"""
+    expression = "".join(rf"\frac{{1}}{{2}} Z_{i} Z_{i + 1} + " for i in range(50))
+    with pytest.raises(ValueError, match="突然結束") as exc:
+        build_hamiltonian(HamiltonianSpec("custom", 100, expression=expression), limit=100)
+    assert len(str(exc.value)) < 100
 
 
 def test_sparse_diagonal_handles_exact_degeneracy():

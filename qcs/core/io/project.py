@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from qcs.core.expr import to_python
 from qcs.core.gates.custom import validate_definition, validate_name
 from qcs.core.inspector import checks
 from qcs.core.io.migrations import CURRENT_VERSION, FormatError, migrate
@@ -25,6 +26,7 @@ from qcs.core.noise.profile_io import profile_from_dict, profile_to_dict
 from qcs.core.physics.hamiltonian import (
     MAX_MPS_QUBITS,
     HamiltonianSpec,
+    expand_sites,
     spec_from_dict,
     spec_to_dict,
     validate_spec,
@@ -33,8 +35,11 @@ from qcs.core.physics.hamiltonian import (
 EXTENSION = ".qcs"
 APP_NAME = "Qircuit Studio"
 _REPLACE_LOCK = threading.Lock()
-# v1.0.3 和更早的程式讀得進的模型上限。那些版本不會再變，所以不跟著 `hamiltonian.MAX_QUBITS` 改
+# v1.0.3 和更早的程式讀得進的模型上限。那些版本不會再變，所以不跟著 `hamiltonian`、`expr` 的上限改。
+# 字數量的是展開後的自訂式子（每一項都寫成完整的 Pauli 字串），不是使用者打的字
 _OLD_MODEL_QUBITS = 16
+_OLD_MODEL_TEXT = 2000
+_OLD_MODEL_LATEX = 200  # 係數用到 LaTeX 時
 
 
 @dataclass
@@ -91,24 +96,39 @@ def experiment_from_dict(data: dict[str, Any]) -> Experiment:
     )
 
 
-def _hamiltonian_to_dict(spec: HamiltonianSpec | None) -> dict[str, Any]:
-    """模型的欄位。超過 16 個位元的完整模型存在 `hamiltonian_full`。
+def _old_versions_read(spec: HamiltonianSpec) -> bool:
+    """v1.0.3 和更早的程式讀不讀得了這個模型。解析的規則從那時到現在沒變，差別只有下面這些上限。
 
-    v1.0.3 和更早的程式讀到 `hamiltonian` 超過 16 個位元，就拒絕開啟整個專案，但會忽略不認識的欄位。
-    所以 `hamiltonian` 另留一份只把位元數改成 16 的給它們看。自訂式子放不進 16 個位元時不寫這一欄，
-    舊版會當成沒有模型。
+    之後如果多認得新的寫法，這裡也要擋下來，不能只問現在的 `validate_spec`。
+    """
+    try:
+        validate_spec(spec, limit=_OLD_MODEL_QUBITS)
+        if spec.kind != "custom":
+            return True
+        text = expand_sites(spec.expression, spec.qubits).strip()
+        if any(symbol in text for symbol in "\\{}"):
+            return len(to_python(text)) <= _OLD_MODEL_LATEX  # 它們還會先用 Python 的語法檢查一次
+        return len(text) <= _OLD_MODEL_TEXT
+    except (ValueError, RecursionError):
+        return False
+
+
+def _hamiltonian_to_dict(spec: HamiltonianSpec | None) -> dict[str, Any]:
+    """模型的欄位。v1.0.3 和更早的程式讀不了的模型，存在 `hamiltonian_full`。
+
+    它們讀到不合規則的 `hamiltonian`，就拒絕開啟整個專案，但會忽略不認識的欄位。所以超過 16 個位元時，
+    `hamiltonian` 另留一份只把位元數改成 16 的給它們看。這樣還是讀不了的自訂式子就不寫這一欄，
+    它們會當成沒有模型。
     """
     if spec is None:
         return {}
-    if spec.qubits <= _OLD_MODEL_QUBITS:
+    if _old_versions_read(spec):
         return {"hamiltonian": spec_to_dict(spec)}
     fields = {"hamiltonian_full": spec_to_dict(spec)}
     reduced = replace(spec, qubits=_OLD_MODEL_QUBITS)
-    try:
-        validate_spec(reduced, limit=_OLD_MODEL_QUBITS)
-    except ValueError:
-        return fields
-    return {"hamiltonian": spec_to_dict(reduced), **fields}
+    if spec.qubits > _OLD_MODEL_QUBITS and _old_versions_read(reduced):
+        return {"hamiltonian": spec_to_dict(reduced), **fields}
+    return fields
 
 
 def _hamiltonian_from_dict(data: dict[str, Any]) -> HamiltonianSpec | None:
