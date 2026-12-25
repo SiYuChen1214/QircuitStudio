@@ -14,7 +14,15 @@ import time
 from typing import Any
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QKeyEvent, QMouseEvent, QPainter, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFontMetrics,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -28,6 +36,7 @@ from PySide6.QtWidgets import (
 from qcs.gui.metrics import HOLD_CONFIRM_BODY_MIN_WIDTH, HOLD_CONFIRM_MIN_HEIGHT, space
 from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets.anim import SpringValue, tokens_of
+from qcs.gui.widgets.two_tone_text import draw_two_tone_text
 
 HOLD_MS = 900
 TICK_MS = 16
@@ -156,28 +165,20 @@ class HoldToConfirmButton(QPushButton):
         p.setBrush(QColor(t["color.card"]))
         p.drawRoundedRect(rect, radius, radius)
         fraction = max(0.0, min(1.0, self._fill.value))
+        fill = QPainterPath()
         if fraction > 0:  # 從左到右填滿（整個形狀裁成圓角）
-            from PySide6.QtGui import QPainterPath
-
+            fill.addRect(QRectF(rect.left(), rect.top(), rect.width() * fraction, rect.height()))
             clip = QPainterPath()
             clip.addRoundedRect(rect, radius, radius)
             p.save()
             p.setClipPath(clip)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(base)
-            p.drawRect(QRectF(rect.left(), rect.top(), rect.width() * fraction, rect.height()))
+            p.fillPath(fill, base)
             p.restore()
-        # 文字：被填滿的那一段用反白色，其餘用一般文字色（兩段各畫一次、各自裁切）
-        text_rect = self.rect()
-        flag = int(Qt.AlignmentFlag.AlignCenter)
-        p.setPen(QColor(t["color.text"]))
-        p.drawText(text_rect, flag, self.text())
-        if fraction > 0:
-            p.save()
-            p.setClipRect(QRectF(0, 0, rect.width() * fraction + 0.5, self.height()))
-            p.setPen(QColor(t["color.on-error" if self._danger else "color.on-accent"]))
-            p.drawText(text_rect, flag, self.text())
-            p.restore()
+        # 文字：被填滿的那一段用反白色，其餘用一般文字色
+        on_fill = QColor(t["color.on-error" if self._danger else "color.on-accent"])
+        draw_two_tone_text(
+            p, QRectF(self.rect()), self.text(), fill, on_fill, QColor(t["color.text"])
+        )
         if self.hasFocus():
             p.setPen(QPen(QColor(t["color.accent"]), 2))
             p.setBrush(Qt.BrushStyle.NoBrush)
