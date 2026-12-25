@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from types import SimpleNamespace
 
@@ -9,9 +10,12 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation
+from qcs.app.settings import SETTINGS_FORMAT_VERSION
 from qcs.core.model import NoiseProfile
+from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT
 from qcs.gui.panels import compare_panel
 from qcs.gui.panels.compare_panel import ComparePanel
+from tests.gui.conftest import make_gui
 from tests.gui.test_mitigation_in_process import ghz
 from tests.preset import apply_bell_noise_preset, apply_noise_preset
 
@@ -94,6 +98,28 @@ def test_the_chart_leaves_the_height_to_the_bars(gui, qtbot) -> None:
     ax = figure.axes[0]
     assert ax.bbox.height >= 0.6 * figure.bbox.height
     assert {label.get_rotation() for label in ax.get_xticklabels()} == {0.0}
+
+
+@pytest.mark.usefixtures("layout_font")
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_the_whole_chart_is_on_screen_in_the_small_window(qapp, qtbot, paths, language) -> None:
+    """1280×720 比較完，不用捲動就看得到整張圖，包含橫軸的狀態名稱。"""
+    paths.data.mkdir(parents=True, exist_ok=True)
+    values = {"ui.language": language}
+    paths.settings_file.write_text(
+        json.dumps({"format_version": SETTINGS_FORMAT_VERSION, "values": values}), encoding="utf-8"
+    )
+    gui = make_gui(qapp, qtbot, paths)
+    gui.window.resize(1280, 720)
+    QApplication.processEvents()  # 啟動時的版面比例在第一輪事件才套用
+    bell(gui)
+    assert gui.ctx.run_command(f"view.show_panel.{PANEL}")
+    panel = gui.window.docking.docks[PANEL].widget()
+    run_and_wait(panel, qtbot)
+    qtbot.wait(300)  # 版面排好；提早量的話，圖還是打開面板前的大小
+    shown = panel.figure.visibleRegion().boundingRect()
+    assert shown == panel.figure.rect()
+    assert shown.height() >= RESULTS_FIGURE_MIN_HEIGHT
 
 
 def test_pointing_at_a_bar_shows_the_value_of_every_setting(gui, qtbot) -> None:

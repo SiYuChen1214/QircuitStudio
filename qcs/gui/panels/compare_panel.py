@@ -40,6 +40,7 @@ from qcs.gui.metrics import (
     COMPARE_LIST_MIN_HEIGHT,
     COMPARE_NAME_CHARS,
     COMPARE_NOTE_MAX_WIDTH,
+    RESULTS_FIGURE_MIN_HEIGHT,
     space,
 )
 from qcs.gui.motion import MotionStackedLayout
@@ -222,6 +223,7 @@ class ComparePanel(QWidget):
         v = QStackedLayout(result_view)
         self.result_stack = v
         self.figure = FigureView()
+        self.figure.setMinimumHeight(RESULTS_FIGURE_MIN_HEIGHT)
         v.addWidget(self.figure)
         self.table = DataTable(
             ctx,
@@ -250,6 +252,11 @@ class ComparePanel(QWidget):
         self._refresh_entries()
         self._sync_buttons()
         self._refresh()
+
+    def heightForWidth(self, width: int) -> int:
+        """外層的捲動區照這個決定面板多高。Qt 預設照表格的建議高度（192 px）算，面板比看得到的範圍高，
+        圖的橫軸就在畫面外；答最少要多高就好。"""
+        return self.layout().minimumHeightForWidth(width)
 
     # ── 要比較的設定 ───────────────────────────────────
     def _entry_specs(self) -> list[tuple[str, str]]:
