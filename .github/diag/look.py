@@ -126,6 +126,11 @@ def child(name: str) -> None:
         assert shown.run()
         wait(lambda: not shown.running and shown._result is not None)
 
+    def fresh() -> None:
+        """還沒有執行過模擬，直接打開「比較」。"""
+        apply_bell_noise_preset(ctx)
+        compare()
+
     def scan() -> None:
         shown = panel("results.scan")
         shown.axis_box.setCurrentIndex(shown._axes.index(("noise", "p2")))
@@ -166,7 +171,19 @@ def child(name: str) -> None:
         ctx.run_command("inspect.step_end")
         settle(1.5)
 
-    steps = (canvas, histogram, numbers, bloch, inspect, compare, scan, vqe, model, seven, info)
+    steps = (
+        canvas,
+        fresh,
+        histogram,
+        numbers,
+        bloch,
+        inspect,
+        scan,
+        vqe,
+        model,
+        seven,
+        info,
+    )
     for step in steps:
         try:
             step()
