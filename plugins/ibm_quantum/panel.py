@@ -421,7 +421,7 @@ class IBMPanel(QWidget):
             return False
         if not self.confirm_submit():
             return False
-        snapshot = model.snapshot()  # 送出當下的電路：之後比較用它，不用編輯器裡現在的
+        snapshot = model.file_snapshot()  # 送出當下的電路：之後比較用它，不用編輯器裡現在的
         shots, level = self.shots.value(), self.level.value()
         demo = self.demo.isChecked()
         self._info(self._t("submitting"))

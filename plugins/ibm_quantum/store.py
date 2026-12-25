@@ -1,7 +1,7 @@
 """工作紀錄：送出過的工作存在 `data\\ibm_jobs.json`，關掉程式再打開還能取回（真機排隊可能要幾小時）。
 
 **不含 token**：紀錄只有工作代號、後端、shots、最佳化等級、狀態、當時送出的電路（snapshot）和取回的計數。
-存電路 snapshot 的原因：之後要和模擬並排比較時，比的是「當時送出的電路」，不是編輯器裡現在的電路。
+存電路（`CircuitModel.file_snapshot()`）的原因：之後要和模擬並排比較時，比的是「當時送出的電路」，不是編輯器裡現在的電路。
 
 格式帶 `format_version`（鐵則 8）；檔案壞掉或版本太新時，不蓋掉它：改名備份，從空白開始。
 """
@@ -31,7 +31,7 @@ class JobRecord:
     demo: bool = False  # 示範模式（假後端，本機）
     depth: int = 0
     two_qubit: int = 0
-    circuit: dict[str, Any] = field(default_factory=dict)  # CircuitModel.snapshot()
+    circuit: dict[str, Any] = field(default_factory=dict)  # CircuitModel.file_snapshot()
     counts: dict[str, int] | None = None  # 取回後存在這裡；之後不必再連網路
     error: str = ""
 

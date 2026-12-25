@@ -347,6 +347,29 @@ def test_other_ways_to_write_a_number_are_not_split(text, expected) -> None:
     assert evaluate(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("typed", "saved"),
+    [
+        ("2pi/3", "2*pi/3"),
+        ("0.5π", "0.5*pi"),
+        ("2(theta+pi)", "2*(theta+pi)"),
+        (r"\frac{3.\pi}{2}", "((3.*pi)/(2))"),
+        (r"\frac{2π}{3}", "((2*pi)/(3))"),
+        (r"\frac{theta1a}{2}", "((theta1a)/(2))"),
+        # 這些它讀得懂
+        ("2*π/3", "2*π/3"),
+        (r"\frac{2\pi}{3}", r"\frac{2\pi}{3}"),
+        (r"\theta_1 \phi", r"\theta_1 \phi"),
+        (r"\sqrt{2}/2", r"\sqrt{2}/2"),
+    ],
+)
+def test_only_what_v1_0_3_cannot_read_is_rewritten_for_files(typed, saved) -> None:
+    """v1.0.3 讀到看不懂的角度，就拒絕開啟整個專案。它讀得懂的，照使用者打的存。"""
+    from qcs.core.expr import for_old_versions
+
+    assert for_old_versions(typed) == saved
+
+
 def test_matrix_elements_also_accept_digits_grouped_with_underscores() -> None:
     assert evaluate_complex("1_000i + 1_0") == 10 + 1000j
 

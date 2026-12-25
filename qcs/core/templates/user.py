@@ -129,7 +129,7 @@ def save_user_template(
     if path.exists() and not overwrite:
         raise TemplateExists(name)
     folder.mkdir(parents=True, exist_ok=True)
-    data = {"format_version": FORMAT_VERSION, "name": name, "circuit": model.snapshot()}
+    data = {"format_version": FORMAT_VERSION, "name": name, "circuit": model.file_snapshot()}
     fd, raw_path = tempfile.mkstemp(dir=folder, suffix=".tmp")
     tmp = Path(raw_path)
     try:

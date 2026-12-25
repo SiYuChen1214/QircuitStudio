@@ -86,6 +86,7 @@ def test_enabling_adds_the_panel_and_disabling_removes_it(gui, paths, monkeypatc
 def test_demo_mode_runs_the_whole_flow_and_compares_with_the_simulation(ibm_gui, qtbot) -> None:
     gui, _kr = ibm_gui
     bell(gui)
+    gui.ctx.document.execute(AddOperation("rz", (0,), params=("2pi/3",)))
     panel = panel_of(gui)
     assert not panel.submit_button.isEnabled()  # 還沒選後端
     panel.demo.setChecked(True)
@@ -98,7 +99,11 @@ def test_demo_mode_runs_the_whole_flow_and_compares_with_the_simulation(ibm_gui,
     wait_idle(panel, qtbot)
     (job,) = panel.store.jobs
     assert job.status == "DONE" and job.demo and sum(job.counts.values()) == 2000
-    assert job.circuit == gui.ctx.document.model.snapshot()  # 存下當時送出的電路
+    submitted = (
+        gui.ctx.document.model.snapshot()
+    )  # 存下當時送出的電路，角度是 v1.0.3 也讀得懂的寫法
+    submitted["operations"][2]["params"] = ["2*pi/3"]
+    assert job.circuit == submitted
     assert panel.table.rowCount() == 1 and "demo" in panel.table.item(0, 1).text()
     assert panel.table.item(0, 3).text() == panel._t("status.DONE")
     # 選到這個工作：背景算理想模擬，畫並排的直方圖

@@ -394,6 +394,29 @@ def test_field_for_older_versions_follows_their_shorter_limit_for_latex() -> Non
         assert from_dict(data).hamiltonian == spec
 
 
+@pytest.mark.parametrize("expression", [r"3.\pi Z_0", r"\frac{3.\pi}{2} ZZ", r"\frac{2π}{3} ZZ"])
+def test_sum_with_times_older_versions_miss_is_kept_out_of_the_field_they_read(expression) -> None:
+    """用到 LaTeX 時，v1.0.3 不會在 `3.` 後面和 `π` 前面補乘號。"""
+    spec = HamiltonianSpec("custom", 2, expression=expression)
+    data = to_dict(project_with(spec))
+    assert "hamiltonian" not in data and data["hamiltonian_full"] == asdict(spec)
+    assert from_dict(data).hamiltonian == spec
+
+
+def test_older_versions_can_open_a_file_with_omitted_times_in_the_angles() -> None:
+    """v1.0.3 和更早的程式讀到看不懂的角度，就拒絕開啟整個專案。"""
+    model = CircuitModel(num_qubits=1)
+    model.set_variable("theta", 0.5)
+    typed = ("2pi/3", r"\frac{\pi}{2}", "2(theta+pi)")
+    model.operations.append(model.new_operation("u", (0,), typed))
+    data = to_dict(Project(model, Experiment()))
+    (saved,) = data["circuit"]["operations"]
+    assert saved["params"] == ["2*pi/3", r"\frac{\pi}{2}", "2*(theta+pi)"]
+    assert model.operations[0].params == typed  # 正在編輯的電路照使用者打的
+    opened = from_dict(data).model
+    assert opened.param_values(opened.operations[0]) == model.param_values(model.operations[0])
+
+
 def test_unused_long_sum_does_not_hide_a_builtin_model_from_older_versions() -> None:
     """選內建模型時，舊版不會展開留在欄位裡的自訂式子。"""
     spec = HamiltonianSpec("transverse", 16, J=0.3, expression=ALL_PAIRS)

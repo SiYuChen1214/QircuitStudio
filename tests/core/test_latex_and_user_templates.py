@@ -51,6 +51,14 @@ def test_user_template_roundtrip_keeps_variables_and_columns(tmp_path) -> None:
     assert found[0].title_literal == "我的 Bell／測試" and found[0].group == "user"
 
 
+def test_older_versions_can_read_a_template_with_omitted_times_in_an_angle(tmp_path) -> None:
+    """v1.0.3 會略過角度看不懂的範本。"""
+    model = CircuitModel(num_qubits=1)
+    model.operations.append(model.new_operation("rx", (0,), ("2pi/3",)))
+    data = json.loads(save_user_template(tmp_path, "a", model).read_text(encoding="utf-8"))
+    assert data["circuit"]["operations"][0]["params"] == ["2*pi/3"]
+
+
 def test_saving_twice_with_the_same_name_overwrites(tmp_path) -> None:
     save_user_template(tmp_path, "a", bell())
     save_user_template(tmp_path, "a", CircuitModel(num_qubits=3))

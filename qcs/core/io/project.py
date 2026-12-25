@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from qcs.core.expr import to_python
+from qcs.core.expr import for_old_versions, to_python
 from qcs.core.gates.custom import validate_definition, validate_name
 from qcs.core.inspector import checks
 from qcs.core.io.migrations import CURRENT_VERSION, FormatError, migrate
@@ -97,7 +97,7 @@ def experiment_from_dict(data: dict[str, Any]) -> Experiment:
 
 
 def _old_versions_read(spec: HamiltonianSpec) -> bool:
-    """v1.0.3 和更早的程式讀不讀得了這個模型。解析的規則從那時到現在沒變，差別只有下面這些上限。
+    """v1.0.3 和更早的程式讀不讀得了這個模型。差別是下面這些上限，和用到 LaTeX 時省略的乘號。
 
     之後如果多認得新的寫法，這裡也要擋下來，不能只問現在的 `validate_spec`。
     """
@@ -107,6 +107,8 @@ def _old_versions_read(spec: HamiltonianSpec) -> bool:
             return True
         text = expand_sites(spec.expression, spec.qubits).strip()
         if any(symbol in text for symbol in "\\{}"):
+            if for_old_versions(text) != text:
+                return False
             return len(to_python(text)) <= _OLD_MODEL_LATEX  # 它們還會先用 Python 的語法檢查一次
         return len(text) <= _OLD_MODEL_TEXT
     except (ValueError, RecursionError):
@@ -142,7 +144,7 @@ def to_dict(project: Project, app_version: str = "") -> dict[str, Any]:
         "format_version": CURRENT_VERSION,
         "app": APP_NAME,
         "app_version": app_version,
-        "circuit": project.model.snapshot(),
+        "circuit": project.model.file_snapshot(),
         "experiment": experiment_to_dict(project.experiment),
         **_hamiltonian_to_dict(project.hamiltonian),
         # 沒有任何內容就不寫這個欄位：只用到基本功能的專案檔和第 5 版長得一樣

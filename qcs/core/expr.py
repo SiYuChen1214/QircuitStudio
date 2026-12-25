@@ -481,6 +481,23 @@ def to_python(text: str) -> str:
     return _normalize(text)
 
 
+# v1.0.3 和更早的程式只在用到 LaTeX 時補乘號，規則就是這一條。那些版本不會再變，所以這裡不跟著改
+_OLD_LATEX_TIMES = re.compile(r"(?<=[0-9)])(?![eE][+-]?\d)\s*(?=[A-Za-z(])")
+
+
+def for_old_versions(text: str) -> str:
+    """寫進檔案的算式：v1.0.3 和更早的程式讀起來一樣的照原文，不一樣的改成補好乘號的一般寫法。
+
+    它們讀到看不懂的角度（例如 2pi/3），就拒絕開啟整個專案。
+    """
+    plain = _normalize(text)
+    old = text.strip()
+    if _is_latex(old):
+        old = "".join([piece for piece, _start in _latex_pieces(old, 0, len(old))])
+        old = _OLD_LATEX_TIMES.sub("*", old)
+    return text if _plain_symbols(old) == plain else plain
+
+
 def validate_variable_name(name: str) -> None:
     if not name.isidentifier() or keyword.iskeyword(name):
         raise ExprError(lmsg("core.expr.20"))
