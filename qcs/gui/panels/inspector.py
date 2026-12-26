@@ -481,8 +481,8 @@ class InspectorPanel(QWidget):
             details = QWidget(self)  # 沒有啟用條件時整塊收起來，不佔位置
             details.setObjectName("ConditionDetails")
             details_layout = QVBoxLayout(details)
-            details_layout.setContentsMargins(16, 4, 0, 0)
-            details_layout.setSpacing(6)
+            details_layout.setContentsMargins(space(self.ctx, 4), space(self.ctx, 1), 0, 0)
+            details_layout.setSpacing(space(self.ctx, 1.5))
             details_layout.addLayout(self._row(tr("inspector.cond.bit"), bit_spin))
             details_layout.addLayout(self._row(tr("inspector.cond.value"), value_box))
             self.extra_box.addWidget(details)
