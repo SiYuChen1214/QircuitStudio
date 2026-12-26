@@ -10,16 +10,19 @@ from datetime import date
 from typing import Any
 
 from PySide6.QtCore import QEvent, Qt, QThread, QTimer, QUrl, Slot
-from PySide6.QtGui import QCloseEvent, QDesktopServices, QGuiApplication, QScreen
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QGuiApplication, QKeySequence, QScreen
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMenuBar,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QSizePolicy,
+    QTextEdit,
     QToolButton,
     QWidget,
 )
@@ -320,10 +323,28 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         self._place_title_bar()
 
-    # ── 螢幕縮放 ───────────────────────────────────────
+    @staticmethod
+    def _focus_has_selected_text(widget: QWidget | None) -> bool:
+        """焦點所在的唯讀文字框、輸入框或可選取標籤有沒有選取文字。"""
+        if isinstance(widget, (QPlainTextEdit, QTextEdit)):
+            return widget.textCursor().hasSelection()
+        if isinstance(widget, (QLineEdit, QLabel)):
+            return widget.hasSelectedText()
+        return False
+
+    # ── 螢幕縮放與文字複製 ───────────────────────────────
     def event(self, event: QEvent) -> bool:
         if event.type() == QEvent.Type.DevicePixelRatioChange:
             self._rescale_timer.start()
+        elif (
+            event.type() == QEvent.Type.ShortcutOverride
+            and event.matches(QKeySequence.StandardKey.Copy)
+            and self._focus_has_selected_text(self.focusWidget())
+        ):
+            # 唯讀文字框與可選取 QLabel 在有選取文字時放行 Ctrl+C 複製文字，
+            # 避免被主視窗層級的「複製閘」快捷鍵接走；未選字時維持複製閘。
+            event.accept()
+            return True
         return super().event(event)
 
     def moveEvent(self, event) -> None:
