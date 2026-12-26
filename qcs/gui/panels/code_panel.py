@@ -236,6 +236,8 @@ class CodePanel(QWidget):
                 self._set_text(edit, f"// {exc}")
         if not self._applying:
             self._show_message(self.ctx.tr("code.qasm.hint"), error=False)
+        if skip is not None:  # 套用後閘的編號會重排，舊編號可能是別的閘：改選游標那一行的
+            self._select_from_cursor(skip)
         self.highlight_selection()
 
     def _refresh_script(self) -> None:
@@ -289,17 +291,24 @@ class CodePanel(QWidget):
                         extras.append(sel)
                         first = first if first is not None else cursor
             edit.setExtraSelections(extras)
-            if first is not None:
-                self._syncing = True
-                try:
+            if first is None or (self._applying and edit is self._source):
+                continue  # 使用者正在這一份裡打字，游標和捲動位置都不要動
+            self._syncing = True
+            try:
+                # 游標已經在標示的行上就留在原處：移到行首的話，接著打的字會插錯位置，選取的文字也會不見
+                line = edit.textCursor().blockNumber()
+                if all(extra.cursor.blockNumber() != line for extra in extras):
                     edit.setTextCursor(first)
-                    edit.ensureCursorVisible()
-                finally:
-                    self._syncing = False
+                edit.ensureCursorVisible()
+            finally:
+                self._syncing = False
 
     def _select_from_cursor(self, edit: QPlainTextEdit) -> None:
         """在程式碼裡點到某一行，電路上對應的閘跟著被選取。"""
-        if self._syncing or self._programmatic or not edit.hasFocus():
+        if self._syncing or self._programmatic:
+            return
+        # 不用 hasFocus()：打完字馬上切到別的視窗，它就是 False，套用後會選到別的閘
+        if edit.window().focusWidget() is not edit:
             return
         mapping = self._line_map(edit)
         if not mapping:
