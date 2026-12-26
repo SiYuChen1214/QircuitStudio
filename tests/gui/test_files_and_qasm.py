@@ -303,3 +303,80 @@ def test_qasm_editors_are_read_only_until_qiskit_is_ready(gui) -> None:
     code = panel(gui, "code.view")
     assert code.qasm_edit.isReadOnly() and code.qasm2_edit.isReadOnly()
     assert code.qiskit_edit.isReadOnly()  # Qiskit 程式碼永遠唯讀（D3：單向）
+
+
+def test_save_flushes_pending_qasm_before_debounce_expires(gui, ready, tmp_path) -> None:
+    """剛打完合法 QASM、計時器還沒到就存檔：應先把 QASM 套用到電路再存進 .qcs。"""
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM)
+    assert code._timer.isActive()
+    assert gates(gui) == []
+
+    target = tmp_path / "fresh.qcs"
+    gui.window.files.pick_save_path = lambda *_a, **_kw: target
+    assert gui.window.files.save()
+    assert not code._timer.isActive()
+    assert gates(gui) == ["h", "cx"]
+
+    # 重新讀回來確認檔案裡存的就是剛打的 QASM 電路
+    gui.ctx.document.execute(SetVariable("theta", 0.0))  # 隨便標 dirty 再清空
+    gui.window.files.prompt_unsaved = lambda: "discard"
+    gui.window.files.open(target)
+    assert gates(gui) == ["h", "cx"]
+
+
+def test_run_simulation_flushes_pending_qasm_before_debounce_expires(gui, ready, qtbot) -> None:
+    """剛打完合法 QASM、計時器還沒到就按執行：模擬要用剛打好的電路。"""
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText('OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[1] q;\nx q[0];\n')
+    assert code._timer.isActive()
+    assert gates(gui) == []
+
+    gui.ctx.settings.set("sim.shots", 32)
+    gui.ctx.settings.set("sim.noise_enabled", False)
+    assert gui.window.runner.run_experiment()
+    assert not code._timer.isActive()
+    assert gates(gui) == ["x"]
+    qtbot.waitUntil(lambda: not gui.ctx.results.running, timeout=15000)
+    assert gui.ctx.results.result is not None
+    assert gui.ctx.results.result.bases["Z"].ideal_counts == {"1": 32}
+
+
+def test_close_flushes_pending_qasm_and_prompts_to_save(gui, ready, tmp_path) -> None:
+    """剛打完合法 QASM、計時器還沒到就關閉視窗：應套用後標記 dirty 並詢問是否存檔。"""
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM)
+    assert code._timer.isActive()
+    assert not gui.ctx.document.dirty
+
+    asked = []
+    target = tmp_path / "closed.qcs"
+    gui.window.files.pick_save_path = lambda *_a, **_kw: target
+
+    def fake_prompt() -> str:
+        asked.append(gates(gui))
+        return "save"
+
+    gui.window.files.prompt_unsaved = fake_prompt
+    assert gui.window.files.confirm_discard()
+    assert asked == [["h", "cx"]]
+    assert target.exists()
+
+
+def test_invalid_pending_qasm_does_not_crash_or_wipe_text_on_save_and_close(
+    gui, ready, tmp_path
+) -> None:
+    """剛打了還沒打完的錯誤 QASM 時存檔或關閉：顯示錯誤提示、不當機，也不清空使用者文字。"""
+    canvas(gui).drop_gate("z", column=0, qubit=0)
+    code = panel(gui, "code.view")
+    broken = "OPENQASM 3.0;\nqubit[1] q;\nnot_a_gate q[0];"
+    code.qasm_edit.setPlainText(broken)
+    assert code._timer.isActive()
+
+    target = tmp_path / "still_valid.qcs"
+    gui.window.files.pick_save_path = lambda *_a, **_kw: target
+    assert gui.window.files.save()
+    assert not code._timer.isActive()
+    assert gates(gui) == ["z"]
+    assert code.qasm_edit.toPlainText() == broken
+    assert code.message.property("qcsRole") == "warning"

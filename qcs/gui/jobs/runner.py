@@ -310,6 +310,9 @@ class JobRunner(QObject):
         if self.job is not None and not self.job.wait(1000):
             return False
         ctx = self.ctx
+        code_panel = ctx.services.get("code_panel")
+        if code_panel is not None:
+            code_panel.flush_pending()
         experiment = experiment_from_settings(ctx.settings)
         if ctx.settings.get("sim.random_seed"):
             # 每次執行換一個種子；實際用的種子會顯示在結果的數字面板，要重現就把它填回去
