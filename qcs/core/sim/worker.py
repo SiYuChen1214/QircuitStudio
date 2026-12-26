@@ -103,7 +103,8 @@ def _why_it_ended(code: int | None) -> str:
 class WorkerProcess:
     def __init__(self, *, warm: bool = True, keep_blas_threads: bool = False) -> None:
         """keep_blas_threads：OpenBLAS 的執行緒和主程式一樣多，不降成 1 個（見 start）。
-        結果要和在主程式裡算逐位元相同時才用，會多佔記憶體。"""
+        結果要盡量和在主程式裡算的一樣時才用，會多佔記憶體。仍不保證逐位元相同：兩個行程可能
+        挑到不同的 OpenBLAS 核心程式。"""
         self._ctx = mp.get_context("spawn")  # Windows 只有 spawn；明確指定讓各平台行為一致
         self._warm = warm
         self._keep_blas_threads = keep_blas_threads
