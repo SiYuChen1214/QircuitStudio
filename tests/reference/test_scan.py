@@ -306,6 +306,17 @@ def test_variable_unit_is_read_from_how_the_gates_write_it() -> None:
     assert variable_unit(own_tau, "τ") == "deg"
 
 
+@pytest.mark.parametrize("written", ["ｔｈｅｔａ", r"\theta"])
+def test_the_unit_does_not_depend_on_how_the_name_is_written(written) -> None:
+    """角度也可以寫全形的 ｔｈｅｔａ 或 LaTeX 的 \\theta，讀到的都是參數 theta。"""
+    from qcs.core.sim.scan import variable_unit
+
+    model = CircuitModel(1)
+    model.set_variable("theta", 0.0)
+    AddOperation("ry", (0,), params=(f"({written})*pi/180",)).apply(model)
+    assert variable_unit(model, "theta") == "deg"
+
+
 def test_a_degree_scan_sweeps_the_raw_variable_value() -> None:
     model = CircuitModel(1)
     model.set_variable("theta", 0.0)

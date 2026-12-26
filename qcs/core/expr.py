@@ -537,9 +537,11 @@ def free_names(text: str, variables: Container[str] = ()) -> set[str]:
 
 
 def to_python(text: str, variables: Container[str] = ()) -> str:
-    """產生程式碼時用：把 LaTeX、π、^ 等寫法換成合法的 Python 算式。"""
+    """產生程式碼時用：把 LaTeX、π、^ 等寫法換成合法的 Python 算式。
+
+    名稱也換成 Python 讀到的寫法（全形的 ｔｈｅｔａ 是 theta），才能直接拿文字比對。"""
     _parse(text, variables)  # 先驗證
-    return _normalize(text, variables)
+    return unicodedata.normalize("NFKC", _normalize(text, variables))
 
 
 # v1.0.3 和更早的程式只在用到 LaTeX 時補乘號，規則就是這一條。那些版本不會再變，所以這裡不跟著改
