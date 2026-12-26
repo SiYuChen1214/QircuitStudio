@@ -29,6 +29,12 @@ from qcs.gui.widgets.field_state import finish_typing
 SAVE, DISCARD, CANCEL = "save", "discard", "cancel"
 
 
+def _flush_pending_code(ctx: AppContext) -> None:
+    code_panel = ctx.services.get("code_panel")
+    if code_panel is not None:
+        code_panel.flush_pending()
+
+
 class FileController:
     def __init__(self, window: QWidget, ctx: AppContext) -> None:
         self.window, self.ctx = window, ctx
@@ -105,15 +111,10 @@ class FileController:
             return str(self.ctx.project_path.parent)
         return str(self.ctx.paths.output_dir)
 
-    def _flush_pending_code(self) -> None:
-        code_panel = self.ctx.services.get("code_panel")
-        if code_panel is not None:
-            code_panel.flush_pending()
-
     # ── 未存檔的處理：回傳 True 表示可以繼續 ────────────
     def confirm_discard(self) -> bool:
         finish_typing()  # 剛打的字也算未存檔的變更，不然關閉視窗時不會問就不見了
-        self._flush_pending_code()
+        _flush_pending_code(self.ctx)
         if not self.ctx.document.dirty:
             return True
         answer = self.prompt_unsaved()
@@ -149,13 +150,13 @@ class FileController:
             self.open(Path(chosen))
 
     def save(self) -> bool:
-        self._flush_pending_code()
+        _flush_pending_code(self.ctx)
         if self.ctx.project_path is None:
             return self.save_as()
         return self._save_to(self.ctx.project_path)
 
     def save_as(self) -> bool:
-        self._flush_pending_code()
+        _flush_pending_code(self.ctx)
         suggested = (self.ctx.project_path or Path(self.ctx.tr("file.untitled") + ".qcs")).name
         path = self.pick_save_path("file.dialog.save", "file.filter.project", suggested)
         return path is not None and self._save_to(path)
@@ -188,7 +189,7 @@ class FileController:
             )
 
     def export_qasm(self, version: int) -> None:
-        self._flush_pending_code()
+        _flush_pending_code(self.ctx)
         suggested = (self.ctx.project_path or Path(self.ctx.tr("file.untitled"))).stem + ".qasm"
         path = self.pick_save_path(
             "file.dialog.export_qasm", f"file.filter.qasm{version}", suggested, export=True
@@ -204,7 +205,7 @@ class FileController:
         self._notify("status.qasm_exported", path=str(path))
 
     def export_latex(self) -> None:
-        self._flush_pending_code()
+        _flush_pending_code(self.ctx)
         suggested = (self.ctx.project_path or Path(self.ctx.tr("file.untitled"))).stem + ".tex"
         path = self.pick_save_path(
             "file.dialog.export_latex", "file.filter.latex", suggested, export=True
@@ -220,7 +221,7 @@ class FileController:
 
     def export_script(self) -> None:
         """把完整的 Qiskit 腳本存成 .py，開頭附上執行紀錄。"""
-        self._flush_pending_code()
+        _flush_pending_code(self.ctx)
         stem = (self.ctx.project_path or Path(self.ctx.tr("file.untitled"))).stem
         path = self.pick_save_path(
             "file.dialog.export_script",
@@ -240,7 +241,7 @@ class FileController:
     def export_format(self, format_id: str) -> Path | None:
         """外掛註冊的匯出格式：跳出存檔視窗、寫檔、顯示結果。格式的 `build` 丟的 ValueError
         （這個電路轉不成這個格式）和寫檔失敗，都走白話的錯誤說明。回傳存好的路徑（取消或失敗是 None）。"""
-        self._flush_pending_code()
+        _flush_pending_code(self.ctx)
         fmt = EXPORTERS.get(format_id)
         if fmt is None:
             self.ctx.report_error(
