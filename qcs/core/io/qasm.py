@@ -208,7 +208,9 @@ def _qasm3_dumps(qc: QuantumCircuit) -> tuple[str, dict[str, str], dict[str, str
     text = qasm3.dumps(safe_qc)
     # Qiskit 依 qc.parameters 的順序宣告
     written = re.findall(r"^input\s+\S+\s+(\w+)\s*;", text, flags=re.MULTILINE)
-    names = dict(zip(written, (pre_params.get(p.name, p.name) for p in safe_qc.parameters), strict=True))
+    names = dict(
+        zip(written, (pre_params.get(p.name, p.name) for p in safe_qc.parameters), strict=True)
+    )
     # Qiskit 只留英文和希臘字母，其他字母逐字換成底線：角度、相位變成 ___、____0，本程式讀不回來。
     # 這些字母 QASM 3 都能用，所以換回原名。只加了編號的（t 變成 t_0）是為了避開保留的名稱，不能換
     restored = {w: n for w, n in names.items() if not w.startswith(n) and _is_qasm3_name(n)}
@@ -348,10 +350,14 @@ def _restore_qasm3_registers(
         declared: list[str],
         other_names: set[str],
     ) -> list[tuple[str, int]]:
-        raw = [
-            decl if (decl and _ASCII_IDENT.match(decl)) else name
-            for (name, _), decl in zip(regs, declared, strict=True)
-        ] if len(declared) == len(regs) else [name for name, _ in regs]
+        raw = (
+            [
+                decl if (decl and _ASCII_IDENT.match(decl)) else name
+                for (name, _), decl in zip(regs, declared, strict=True)
+            ]
+            if len(declared) == len(regs)
+            else [name for name, _ in regs]
+        )
         taken = set(other_names)
         out: list[tuple[str, int]] = []
         for idx, ((_orig_name, size), name) in enumerate(zip(regs, raw, strict=True)):
@@ -364,7 +370,10 @@ def _restore_qasm3_registers(
         return out
 
     c_raw = (
-        [d if _ASCII_IDENT.match(d) else n for (n, _), d in zip(model.cregs, declared_c, strict=True)]
+        [
+            d if _ASCII_IDENT.match(d) else n
+            for (n, _), d in zip(model.cregs, declared_c, strict=True)
+        ]
         if len(declared_c) == len(model.cregs)
         else [n for n, _ in model.cregs]
     )

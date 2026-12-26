@@ -864,7 +864,9 @@ def test_qasm3_escapes_keywords_missed_by_qiskit_for_parameters(name: str) -> No
     assert angles(back) == pytest.approx(angles(model), abs=1e-12)
 
 
-@pytest.mark.parametrize("qname", ["Data", "_buf", "True", "t", "h", "in", "readonly", "void", "im", "nop"])
+@pytest.mark.parametrize(
+    "qname", ["Data", "_buf", "True", "t", "h", "in", "readonly", "void", "im", "nop"]
+)
 def test_qasm3_roundtrip_preserves_register_names(qname: str) -> None:
     """大寫、底線開頭、與保留字／閘名重名的暫存器經 QASM 3 匯出再讀回，都不該變成 esc_ 或 _0。"""
     model = CircuitModel(num_qubits=2, qregs=[(qname, 2)], cregs=[("_Out", 2)])
