@@ -20,9 +20,10 @@ from contextlib import contextmanager
 from typing import Any
 
 from PySide6.QtCore import QEvent, QModelIndex, QSignalBlocker, Qt
-from PySide6.QtGui import QFont, QFontMetricsF, QKeyEvent, QShowEvent
+from PySide6.QtGui import QFont, QFontMetricsF, QKeyEvent, QKeySequence, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QHBoxLayout,
     QHeaderView,
     QStyle,
@@ -229,8 +230,50 @@ class DataTable(QTableWidget):
             self.show_rows(rows, exactly=exactly)
 
     # ── 事件 ───────────────────────────────────────────
+    def _selected_rows(self) -> list[int]:
+        model = self.selectionModel()
+        if model is None:
+            return []
+        return sorted({index.row() for index in model.selectedIndexes()})
+
+    def selected_rows_tsv(self) -> str:
+        """把選取列的顯示欄位文字組成 Tab 分隔（TSV）文字；沒有選取列時回傳空字串。"""
+        rows = self._selected_rows()
+        if not rows:
+            return ""
+        visible = [c for c in range(self.columnCount()) if not self.isColumnHidden(c)]
+        lines = []
+        for row in rows:
+            cells = []
+            for column in visible:
+                item = self.item(row, column)
+                cells.append("" if item is None else item.text())
+            lines.append("\t".join(cells))
+        return "\n".join(lines)
+
+    def copy_selected_rows(self) -> bool:
+        """將選取列複製成 TSV 到剪貼簿；沒有選取列時回傳 False。"""
+        text = self.selected_rows_tsv()
+        if not text:
+            return False
+        QApplication.clipboard().setText(text)
+        return True
+
+    def event(self, event: QEvent) -> bool:
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and event.matches(QKeySequence.StandardKey.Copy)
+            and bool(self._selected_rows())
+        ):
+            event.accept()
+            return True
+        return super().event(event)
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        """空白鍵勾選這一列。Qt 只在游標剛好停在勾選框那一格時才有反應，但選取是整列的。"""
+        """空白鍵勾選這一列；Ctrl+C 複製選取列為 TSV。"""
+        if event.matches(QKeySequence.StandardKey.Copy) and self.copy_selected_rows():
+            event.accept()
+            return
         row = self.currentRow()
         if event.key() == Qt.Key.Key_Space and row >= 0:
             for column in range(self.columnCount()):
