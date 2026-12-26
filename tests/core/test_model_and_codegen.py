@@ -328,6 +328,30 @@ def test_script_with_awkward_parameter_names_runs_and_matches_the_app(tmp_path) 
     assert produced["bases"]["Z"]["noisy_counts"] == app.bases["Z"].noisy_counts
 
 
+def test_a_renamed_parameter_is_also_renamed_where_the_angle_is_full_width() -> None:
+    """np 在腳本裡寫成 param_np。角度打成全形的 ｎｐ 時，也要一起改名。"""
+    model = CircuitModel(num_qubits=1)
+    model.set_variable("np", 0.4)
+    model.operations.append(model.new_operation("rx", (0,), ("ｎｐ/2",)))
+    native = QuantumCircuit(1)
+    native.rx(0.2, 0)
+    scope: dict = {}
+    exec(compile(generate_qiskit_circuit_code(model), "<circuit>", "exec"), scope)
+    assert Operator(scope["qc"]) == Operator(native)
+
+
+def test_a_parameter_never_replaces_the_name_that_python_reads_it_as() -> None:
+    """以前存的專案可能有 ｔａｕ 和 ｔｈｅｔａ。算式用不到它們，寫進程式碼卻會蓋掉 tau 和 theta。"""
+    model = CircuitModel(num_qubits=1, variables={"theta": 0.4, "ｔｈｅｔａ": 1.0, "ｔａｕ": 0.8})
+    model.operations.append(model.new_operation("rx", (0,), ("theta + tau/8",)))
+    native = QuantumCircuit(1)
+    native.rx(0.4 + math.tau / 8, 0)
+    assert Operator(to_qiskit(model)) == Operator(native)
+    scope: dict = {}
+    exec(compile(generate_qiskit_circuit_code(model), "<circuit>", "exec"), scope)
+    assert Operator(scope["qc"]) == Operator(native)
+
+
 def test_the_short_circuit_code_defines_the_parameters_it_uses() -> None:
     """「只有電路」的程式碼是給人複製去跑的：用到 theta 就要先寫出 theta 的值。"""
     model = CircuitModel(num_qubits=1)
