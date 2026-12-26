@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from matplotlib.colors import to_hex
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSizeF, Qt
 from PySide6.QtGui import QColor, QEnterEvent, QImage
 from PySide6.QtWidgets import (
     QApplication,
@@ -213,8 +213,14 @@ PRIMARIES = {
 }
 
 
-def _rgb(widget) -> list[np.ndarray]:
-    image = widget.grab().toImage().convertToFormat(QImage.Format.Format_RGB888)
+def _rgb(widget, scale: float | None = None) -> list[np.ndarray]:
+    """scale：畫面的縮放倍率，預設和元件所在的螢幕相同。"""
+    scale = scale or widget.devicePixelRatioF()
+    image = QImage((QSizeF(widget.size()) * scale).toSize(), QImage.Format.Format_RGB32)
+    image.setDevicePixelRatio(scale)
+    image.fill(Qt.GlobalColor.white)
+    widget.render(image)
+    image = image.convertToFormat(QImage.Format.Format_RGB888)
     rows = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), -1)
     pixels = rows[:, : image.width() * 3].reshape(image.height(), image.width(), 3)
     return [pixels[..., channel].copy() for channel in range(3)]
@@ -224,15 +230,15 @@ def _assert_text_painted_once(widget, plain: list[np.ndarray], fill: QRectF) -> 
     """plain 是沒有填色時的畫面，每個字只用紅色畫一次。"""
     left, right = (round(x * widget.devicePixelRatioF()) for x in (fill.left(), fill.right()))
     body = plain[2] == 0  # 圓角外面是視窗的白底，不算
-    for edge in (left, right):  # 填色邊緣的像素本來就是兩種顏色各佔一部分
+    red, green, blue = _rgb(widget)
+    assert np.array_equal(green[body], plain[1][body]), "字的濃淡和只畫一次時不同"
+    for edge in (left, right):  # 填色只蓋到一部分的像素，用哪一種顏色都對
         body[:, max(0, edge - 1) : edge + 1] = False
     inside, outside = body.copy(), body.copy()
     inside[:, :left] = inside[:, right:] = outside[:, left:right] = False
-    red, green, blue = _rgb(widget)
     assert blue[inside].max() > 200  # 填色真的蓋到字
     assert red[inside].max() == 0, "填色上的字透出一般文字的顏色"
     assert blue[outside].max(initial=0) == 0, "填色外面的字用錯顏色"
-    assert np.array_equal(green[body], plain[1][body]), "字的濃淡和只畫一次時不同"
 
 
 @pytest.mark.parametrize("slide", [0.3, 0.6, 1])
@@ -252,7 +258,40 @@ def test_segment_text_is_painted_once_even_while_the_chip_slides(themed, qtbot, 
     _assert_text_painted_once(seg, plain, seg._chip_rect())
 
 
-@pytest.mark.parametrize("fraction", [0.4, 1])
+@pytest.mark.parametrize("scale", [1, 1.25])
+def test_segment_text_changes_colour_exactly_at_the_chip_edge(themed, qtbot, scale):
+    """回歸：選取底滑過文字時，邊緣只蓋到一部分的像素，兩種顏色都畫了一次，交界多一條雜色。
+
+    有縮放時 Qt 裁切文字的結果不同，兩種都要測。"""
+    ctx, theme = themed
+    ctx.settings.set("appearance.motion", "on")
+    _host, seg = _seg_host(themed, qtbot)
+    text = {**theme.tokens, **PRIMARIES, "radius.pill": 999}  # 和畫面上一樣是膠囊形，交界是弧線
+    # 字是透明的、選取底是洋紅色：紅色有多少，就是選取底在那個像素蓋到多少
+    chip = {
+        **text,
+        **dict.fromkeys(("color.text", "color.on-accent"), "#00000000"),
+        "color.accent": "#ff00ff",
+    }
+    theme.tokens = text
+    seg.clear_value()
+    _red, once, corner = _rgb(seg, scale)
+    track = corner == 0  # 圓角外面是視窗的白底，不算
+    seg.set_value("a")
+    seg.set_value("c")
+    for slide in np.linspace(0.02, 0.98, 49):
+        seg._sliding.jump(slide)
+        seg._sliding.retarget(1)
+        theme.tokens = chip
+        covered = _rgb(seg, scale)[0] / 255
+        theme.tokens = text
+        plain, green, on_chip = _rgb(seg, scale)
+        assert np.array_equal(green[track], once[track]), f"滑到 {slide:.2f}：交界疊畫或缺了一塊"
+        assert covered[track & (on_chip > 0)].min(initial=1) > 0.4, f"滑到 {slide:.2f}：太早換色"
+        assert covered[track & (plain > 0)].max(initial=0) < 0.6, f"滑到 {slide:.2f}：太晚換色"
+
+
+@pytest.mark.parametrize("fraction", [0.4, 0.6, 1])
 def test_hold_button_text_is_painted_once_while_it_fills(themed, qtbot, fraction):
     ctx, theme = themed
     button = HoldToConfirmButton("Hold to delete", ctx)
