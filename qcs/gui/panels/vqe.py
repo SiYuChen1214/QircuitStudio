@@ -99,6 +99,7 @@ class _Value(QLabel):
     """算出來的數字。一開始就留好最長的寬度，結果出來時旁邊的欄位不會左右跳。"""
 
     def sizeHint(self) -> QSize:
+        self.ensurePolished()  # 還沒顯示過的元件沒套樣式表，量到的是系統字型的寬度
         # 最長的是捨入誤差那麼小的能量差：十七位有效數字加上指數。
         # 標籤要的寬度是無條件進位的；fontMetrics() 會四捨五入，可能少一個像素
         longest = QFontMetricsF(self.font(), self).horizontalAdvance("-1.3322676295501878e-15")
