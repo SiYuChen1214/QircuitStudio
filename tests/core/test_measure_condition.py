@@ -431,3 +431,88 @@ def test_generated_code_with_terminal_measures_only_still_reports_fidelity(tmp_p
     app = run_simulation(SimRequest(model.snapshot(), exp))
     assert app.fidelity is not None
     assert produced["fidelity"] == pytest.approx(app.fidelity, abs=1e-12)
+
+
+# ── 條件閘作用在未被測量的量子位元（Aer enable_truncation 迴歸） ──
+@pytest.mark.parametrize("backend", ["aer", "aer_mps"])
+@pytest.mark.parametrize("noise_on", [False, True])
+def test_conditional_gate_on_unmeasured_qubit_simulates_without_aer_truncation_error(
+    backend: str, noise_on: bool
+) -> None:
+    """條件閘只作用在沒有測量的位元時，Aer 預設的 enable_truncation 會誤刪 mark/jump 而報錯。"""
+    model = build(
+        2,
+        [
+            ("h", (1,)),
+            ("x", (0,), {"condition": (0, 1)}),
+            ("measure", (1,), {"clbits": (1,)}),
+        ],
+    )
+    exp = Experiment(
+        bases=("Z",),
+        shots=200,
+        seed=SEED,
+        noise=NoiseProfile(noise_on, 0.01, 0.05, 0.03),
+        backend=backend,
+    )
+    result = run_simulation(SimRequest(model.snapshot(), exp))
+    counts = result.bases["Z"].ideal_counts
+    assert sum(counts.values()) == 200
+    assert set(counts) <= {"00", "10"}
+
+
+def test_conditional_multi_qubit_gate_on_unmeasured_qubits_with_sparse_clbits() -> None:
+    """多條件閘＋高位元編號古典位元＋部分測量（重現 unordered_map::at）。"""
+    model = build(
+        4,
+        [
+            ("cswap", (2, 0, 3), {"condition": (0, 1)}),
+            ("measure", (1,), {"clbits": (5,)}),
+            ("h", (3,)),
+            ("x", (1,), {"condition": (2, 0)}),
+        ],
+    )
+    exp = Experiment(bases=("Z", "X"), shots=100, seed=SEED, noise=NoiseProfile(False))
+    result = run_simulation(SimRequest(model.snapshot(), exp))
+    assert sum(result.bases["Z"].ideal_counts.values()) == 100
+    assert sum(result.bases["X"].ideal_counts.values()) == 100
+
+
+def test_mps_truncation_check_handles_conditional_gate_on_unmeasured_qubit() -> None:
+    from qcs.core.sim.backends import mps_options
+    from qcs.core.sim.truncation import estimate_mps_fidelity
+
+    model = build(
+        2,
+        [
+            ("h", (1,)),
+            ("x", (0,), {"condition": (0, 1)}),
+            ("measure", (1,), {"clbits": (1,)}),
+        ],
+    )
+    exp = Experiment(bases=("Z",), shots=4, seed=SEED, noise=NoiseProfile(False), backend="aer_mps")
+    fid = estimate_mps_fidelity(SimRequest(model.snapshot(), exp), mps_options())
+    assert fid.ideal == pytest.approx(1.0)
+
+
+def test_generated_code_for_conditional_unmeasured_qubit_runs_cleanly(tmp_path) -> None:
+    model = build(
+        2,
+        [
+            ("h", (1,)),
+            ("x", (0,), {"condition": (0, 1)}),
+            ("measure", (1,), {"clbits": (1,)}),
+        ],
+    )
+    exp = Experiment(bases=("Z",), shots=100, seed=SEED, noise=NoiseProfile(False))
+    script = tmp_path / "cond_unmeasured.py"
+    script.write_text(generate_qiskit_code(model, exp), encoding="utf-8")
+    run = subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", str(script)],
+        capture_output=True, text=True, encoding="utf-8", timeout=180,
+    )  # fmt: skip
+    assert run.returncode == 0, run.stderr
+    line = next(ln for ln in run.stdout.splitlines() if ln.startswith("RESULT_JSON "))
+    produced = json.loads(line.removeprefix("RESULT_JSON "))
+    app = run_simulation(SimRequest(model.snapshot(), exp))
+    assert produced["bases"]["Z"]["ideal_counts"] == app.bases["Z"].ideal_counts
