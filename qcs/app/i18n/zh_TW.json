@@ -1697,8 +1697,6 @@
   "ribbon.custom.up": "上移",
   "ribbon.custom.down": "下移",
   "ribbon.more": "更多",
-  "ribbon.overflow": "其他",
-  "ribbon.more_commands": "顯示放不下的命令",
   "cmd.ribbon.toggle_density": "切換功能區：完整／精簡",
   "setting.ribbon.mode": "功能區密度",
   "setting.ribbon.mode.desc": "完整：大圖示加群組名稱；精簡：一排單行，把空間讓給電路畫布。",

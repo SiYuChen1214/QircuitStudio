@@ -33,8 +33,9 @@ from PySide6.QtWidgets import (
 )
 
 from qcs.app.context import AppContext
+from qcs.app.spring import Spring1D
 from qcs.gui.metrics import RIBBON_ICON_BUTTON_MIN_WIDTH, RIBBON_LARGE_BUTTON_MIN_WIDTH, space
-from qcs.gui.motion import crossfade, enter, switch
+from qcs.gui.motion import Ticker, crossfade, enter, switch
 from qcs.gui.ribbon_layout import (
     HELP_MENU,
     SETTINGS_MENU,
@@ -44,7 +45,7 @@ from qcs.gui.ribbon_layout import (
     Tab,
     resolved_tabs,
 )
-from qcs.gui.widgets.anim import tokens_of
+from qcs.gui.widgets.anim import animation_allowed, tokens_of
 from qcs.gui.widgets.focus_ring import FocusRingToolButton
 from qcs.gui.widgets.ribbon_icons import PanelIconMenu, glyph_for_command
 
@@ -95,9 +96,6 @@ def short_title(text: str) -> str:
     return parts[-1].strip() or text
 
 
-_DIRECT = Qt.FindChildOption.FindDirectChildrenOnly
-
-
 class _TabBox(QWidget):
     """放分頁的容器：寬度變了就通知功能區重排（放不下的分頁收進「更多」）。"""
 
@@ -126,145 +124,238 @@ class _DragRow(QWidget):
         super().mouseDoubleClickEvent(event)
 
 
-class _Strip(QScrollArea):
-    """展開區：固定一條，不捲動也不翻頁。放不下的從右邊開始收進「其他」。
+class _HScroll(QScrollArea):
+    """放不下時用滾輪左右捲，和面板的分頁列一樣：一格前進一欄按鈕，沒有箭頭也沒有捲軸。
 
-    仍是 QScrollArea：內容的最小寬度才不會把視窗撐寬，樣式選擇器 `QScrollArea#RibbonStrip` 也不變。"""
+    左邊永遠對齊一欄的左緣，右邊放不下的那一欄整個不露，按鈕和群組名稱都不會被切一半。
+    滾輪是滑過去；換分頁、改視窗大小則立刻到位。"""
+
+    SLIDE_RESPONSE = 0.22  # 臨界阻尼，約 0.2 秒看起來就停了
+    NOTCH = 120  # 滑鼠滾輪一格；觸控板把一格拆成多個事件，要累計
 
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
-        self._page: _Page | None = None
-        self._group_pad = space(ctx, 1.5)
-        self._min_pad = space(ctx, 1) // 2
+        self._ctx = ctx
+        # 捲動位置和看得到的寬度一起滑：每一欄的寬度不同，右邊剛好放得下的寬度也跟著變
+        self._slide = [Spring1D(0.0, response=self.SLIDE_RESPONSE, eps=0.4) for _ in range(2)]
+        self._ticker = Ticker(self, self._tick)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._page: QWidget | None = None
+        self._spans: list[tuple[int, int]] = []  # 各欄的左右緣；全部放得下時是空的
+        self._index = 0  # 最左邊是第幾欄
+        self._last = 0  # 捲到底時最左邊是第幾欄
+        self._wheel = 0
+        self._min_pad = space(ctx, 1) // 2
+        self._group_pad = space(ctx, 1.5)
         self._refresh = QTimer(self)
         self._refresh.setSingleShot(True)
         self._refresh.timeout.connect(self._fit)
 
-    def select_page(self, page: _Page) -> None:
-        self._page = page
-        self._fit()
+    def select_page(self, page: QWidget) -> None:
+        if self._page is not page:
+            self._page = page
+            self._index = 0  # 新的一頁從最左邊開始
+            self._wheel = 0
+            self._fit()
 
     def event(self, event) -> bool:
         result = super().event(event)
         if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
-            self._fit()  # 立刻收好，不要先畫出被切掉的按鈕
+            self._fit()  # 立刻排好，不要先畫出被切掉的按鈕
         elif event.type() == QEvent.Type.LayoutRequest:
             self._refresh.start()  # 文字或字型變了：等版面都通知完再量
         return result
 
-    def _fit(self) -> None:
-        if self._page is not None and self.isVisible():
-            self._page.fit(self.width(), self._min_pad, self._group_pad)
-
-    def wheelEvent(self, event) -> None:
-        event.ignore()
-
-
-class _Page(QWidget):
-    """一個分頁的內容：各群組，最後是平常藏著的「其他」。"""
-
-    def __init__(self, *, by_button: bool) -> None:
-        super().__init__()
-        self.setObjectName("RibbonPage")
-        self.by_button = by_button
-        self.groups: list[QWidget] = []
-        self.separators: list[QWidget] = []  # 第 i 條在第 i+1 組前面
-        self.more_group: QWidget | None = None
-        self.more_button: RibbonButton | None = None
-        self.folded: list[RibbonButton] = []  # 目前收在「其他」裡的按鈕
-        self._fitted: tuple | None = None
+    def reveal_focus(self) -> None:
+        # Qt 的預設 ensureWidgetVisible 會自己捲到任意位置，等它完成再對齊。
+        if self._spans:
+            self._refresh.start()
 
     @staticmethod
-    def buttons(group: QWidget) -> list[RibbonButton]:
-        return group.findChildren(RibbonButton)
+    def _columns(page: QWidget) -> list[tuple[int, int]]:
+        """可以停的位置。群組名稱跨到的幾欄併成一欄，名稱才不會被切斷。"""
+        spans: list[tuple[int, int]] = []
+        for group in page.findChildren(QWidget, "RibbonGroup"):
+            pieces = []
+            for button in group.findChildren(RibbonButton):
+                x = button.mapTo(page, QPoint()).x()
+                pieces.append((x, x + button.width()))
+            label = group.findChild(QLabel)
+            if label is not None:
+                width = label.sizeHint().width()
+                x = label.mapTo(page, QPoint()).x() + (label.width() - width) // 2
+                pieces.append((x, x + width))
+            for x, right in sorted(pieces):
+                if spans and x < spans[-1][1]:
+                    spans[-1] = (spans[-1][0], max(spans[-1][1], right))
+                else:
+                    spans.append((x, right))
+        return spans
 
-    def _natural(self) -> int:
-        self.layout().invalidate()
-        return self.layout().sizeHint().width()
+    def _measure(self, page: QWidget) -> int:
+        """差一點就放得下：只收窄群組內側留白，不縮按鈕、外框邊距或文字。"""
+        groups = page.findChildren(QWidget, "RibbonGroup")
+        natural = page.sizeHint().width()
+        if not groups:
+            return natural
+        current = groups[0].layout().contentsMargins().left()
+        pad = min(self._group_pad, current + (self.width() - natural) // (2 * len(groups)))
+        if pad < self._min_pad:
+            pad = self._group_pad
+        if current != pad:
+            for group in groups:
+                group.layout().setContentsMargins(pad, 0, pad, 0)
+                group.layout().activate()
+            page.layout().invalidate()
+            natural = page.sizeHint().width()
+        return natural
 
-    def _set_pad(self, pad: int) -> None:
-        for group in (*self.groups, self.more_group):
-            group.layout().setContentsMargins(pad, 0, pad, 0)
-            group.layout().activate()
-
-    def fit(self, width: int, min_pad: int, full_pad: int) -> None:
-        """先收窄群組的內側留白；還是放不下，就從最右邊開始收進「其他」：
-        完整模式整組收（只剩一組還放不下才逐顆收），精簡模式沒有群組名稱，逐顆收才不會空出一大塊。
-        按鈕本身不縮、文字不截斷。"""
-        every = [b for group in self.groups for b in self.buttons(group)]
-        # 顯示或隱藏按鈕會再觸發一次版面通知；寬度和內容都沒變就不用重排
-        state = (width, *(b.sizeHint().width() for b in (*every, self.more_button)))
-        if state == self._fitted:
+    def _fit(self) -> None:
+        page = self._page
+        if page is None or not self.isVisible():
             return
-        self._fitted = state
-        focus = self.focusWidget()
-        focused = focus is not None and focus.hasFocus()
+        # 大按鈕的 minimumSizeHint 可能只剩「…」，須保留原始文字所需的寬度。
+        natural = self._measure(page)
+        self.widget().setMinimumWidth(natural)
+        self._spans = []
+        if natural > self.width():
+            # 先把內容撐到完整寬度再量各欄的位置
+            self.widget().resize(max(natural, self.viewport().width()), self.widget().height())
+            self.widget().layout().activate()
+            page.layout().activate()
+            self._spans = self._columns(page)
+        if not self._spans:
+            self._index = self._last = 0
+            self._glide((0, 0), animate=False)
+            return
+        room = self._room()
+        end = self._spans[-1][1]
+        self._last = next(
+            (i for i, (left, _r) in enumerate(self._spans) if end - left <= room),
+            len(self._spans) - 1,
+        )
+        self._index = min(self._index, self._last)
+        focus = page.focusWidget()
+        if focus is not None and focus.hasFocus():
+            self._show_widget(focus.mapTo(page, QPoint()).x())
+        self._position(animate=False)
 
-        for widget in (*self.groups, *self.separators, *every):
-            widget.show()
-        self.more_group.hide()
-        for group in self.groups:  # 先前藏過按鈕的群組，要由內往外重算
-            for child in group.findChildren(QWidget, options=_DIRECT):
-                if child.layout() is not None:
-                    child.layout().invalidate()
-                    child.layout().activate()
-        self._set_pad(min_pad)
-        self.folded = []
-        shown = len(self.groups)
-        if self._natural() > width:
-            self.more_group.show()
-            while shown and self._natural() > width:
-                group = self.groups[shown - 1]
-                if (self.by_button or shown == 1) and self._fold_buttons(group, width):
-                    break
-                group.hide()
-                self.folded[:0] = [b for b in self.buttons(group) if b not in self.folded]
-                # 留下收起的第一組前面那條分隔線，正好隔開「其他」
-                for line in self.separators[shown - 1 :]:
-                    line.hide()
-                shown -= 1
-        spare = width - self._natural()
-        count = shown + (not self.more_group.isHidden())
-        if spare > 0 and count:
-            self._set_pad(min(full_pad, min_pad + spare // (2 * count)))
-        self._fill_menu()
-        self.layout().invalidate()
-        self.layout().activate()
-        if focused and focus in self.folded:
-            self.more_button.setFocus(Qt.FocusReason.OtherFocusReason)
+    def _inset(self) -> int:
+        """第一欄離外框的距離，捲到哪裡都一樣。"""
+        return self._spans[0][0]
 
-    def _fold_buttons(self, group: QWidget, width: int) -> bool:
-        """從最後一顆開始收，直到放得下。整組都收掉了就回傳 False。"""
-        buttons = self.buttons(group)
-        host = buttons[0].parentWidget()
-        while buttons and self._natural() > width:
-            button = buttons.pop()
-            button.hide()
-            self.folded.insert(0, button)
-            for layout in (host.layout(), group.layout()):
-                layout.invalidate()
-                layout.activate()
-        return bool(buttons)
+    def _room(self) -> int:
+        return max(1, self.width() - 2 * self._inset())
 
-    def _fill_menu(self) -> None:
-        menu = self.more_button.menu()
-        menu.clear()
-        previous = None
-        for button in self.folded:
-            group = button.parentWidget()
-            if previous is not None and group is not previous:
-                menu.addSeparator()
-            previous = group
-            if button.menu() is not None:  # 下拉按鈕：同一份選單變成子選單
-                sub = menu.addMenu(button.menu())
-                sub.setText(button.text())
-                sub.setIcon(button.icon())
-            else:
-                menu.addAction(button.defaultAction())
+    def _shown_right(self, index: int) -> int:
+        """從第 index 欄開始，最後一個放得下的欄的右緣。"""
+        left, right = self._spans[index]
+        for _l, edge in self._spans[index:]:
+            if edge - left <= self._room():
+                right = edge
+        return right
+
+    def _show_widget(self, x: int) -> None:
+        """只捲必要的距離，讓 x 所在的那一欄完整露出（鍵盤走到畫面外的按鈕）。"""
+        at = max((i for i, (left, _r) in enumerate(self._spans) if left <= x), default=0)
+        if at < self._index:
+            self._index = at
+        while self._index < at and self._spans[at][1] > self._shown_right(self._index):
+            self._index += 1
+        self._index = min(self._index, self._last)
+
+    def _position(self, *, animate: bool) -> None:
+        left = self._spans[self._index][0]
+        width = min(self._shown_right(self._index) - left, self._room())
+        goal = (left, width)
+        # 滑動途中也會重新量版面；目的地沒變就讓它繼續滑
+        if not (self._ticker.running and goal == tuple(s.target for s in self._slide)):
+            self._glide(goal, animate=animate)
+
+    def _glide(self, goal: tuple[int, int], *, animate: bool) -> None:
+        """滑到 goal（動態不是「開」就直接到位）。"""
+        for spring, value in zip(self._slide, goal, strict=True):
+            spring.retarget(value)
+        if animate and animation_allowed(self._ctx):
+            self._ticker.start()
+            return
+        self._ticker.stop()
+        for spring in self._slide:
+            spring.snap()
+        self._show_slide()
+
+    def _show_slide(self) -> None:
+        if not self._spans:
+            self.setViewportMargins(0, 0, 0, 0)
+            self.horizontalScrollBar().setValue(0)
+            return
+        at, width = (round(spring.value) for spring in self._slide)
+        inset = self._inset()
+        self.setViewportMargins(inset, 0, max(inset, self.width() - inset - width), 0)
+        self.horizontalScrollBar().setValue(at)
+
+    def _tick(self, dt: float) -> bool:
+        for spring in self._slide:
+            spring.step(dt)
+        self._show_slide()
+        return not all(spring.settled for spring in self._slide)
+
+    def _keep_focus(self) -> None:
+        """焦點不能留在捲出去的按鈕上：移到看得到的、最靠近的那一顆。"""
+        page = self._page
+        focus = page.focusWidget()
+        if focus is None or not focus.hasFocus():
+            return
+        left, right = self._spans[self._index][0], self._shown_right(self._index)
+        x = focus.mapTo(page, QPoint()).x()
+        if left <= x < right:
+            return
+        buttons = [
+            b
+            for b in page.findChildren(RibbonButton)
+            if b.isEnabled() and left <= b.mapTo(page, QPoint()).x() < right
+        ]
+        if buttons:
+            buttons[0 if x < left else -1].setFocus(Qt.FocusReason.OtherFocusReason)
+        else:
+            focus.clearFocus()
+
+    def _move(self, step: int) -> None:
+        index = min(max(self._index + step, 0), self._last)
+        if index == self._index:
+            return
+        self._index = index
+        self._position(animate=True)
+        self._keep_focus()
+
+    def wheelEvent(self, event) -> None:
+        if not self._spans:
+            event.ignore()
+            return
+        delta = event.angleDelta()
+        threshold = self.NOTCH
+        if delta.isNull():
+            delta = event.pixelDelta()
+            threshold = ROW_HEIGHT * 2
+        # 觸控板左右滑時，垂直方向常帶一點雜訊：看哪個方向動得多
+        movement = delta.x() if abs(delta.x()) > abs(delta.y()) else delta.y()
+        if event.phase() == Qt.ScrollPhase.ScrollBegin or self._wheel * movement < 0:
+            self._wheel = 0
+        self._wheel += movement
+        steps = int(self._wheel / threshold)
+        if steps:
+            self._wheel -= steps * threshold
+            self._move(-steps)
+        event.accept()
 
 
 class RibbonButton(FocusRingToolButton):
+    focus_received = Signal()
+
+    def focusInEvent(self, event) -> None:
+        super().focusInEvent(event)
+        self.focus_received.emit()
+
     CHEVRON_RIGHT = 12  # 下拉箭頭離按鈕右緣
 
     def paintEvent(self, event) -> None:
@@ -431,8 +522,8 @@ class Ribbon(QWidget):
         column.addWidget(self.tab_row)
         column.addSpacing(STRIP_GAP)
 
-        # ── 展開區：每個分頁一頁，橫向放不下的收進最右邊的「其他」 ──
-        self.strip = _Strip(ctx)
+        # ── 展開區：每個分頁一頁，橫向放不下時用滾輪左右捲 ──
+        self.strip = _HScroll(ctx)
         self.strip.setObjectName("RibbonStrip")
         self.strip.setWidgetResizable(True)
         self.strip.setFrameShape(QFrame.Shape.NoFrame)
@@ -446,7 +537,7 @@ class Ribbon(QWidget):
         self.strip.setWidget(self._stack_host)
         column.addWidget(self.strip)
 
-        self._page_widgets: dict[str, _Page] = {}
+        self._page_widgets: dict[str, QWidget] = {}
         for tab in self._tabs:
             page = self._build_page(tab)
             self._page_widgets[tab.key] = page
@@ -505,8 +596,9 @@ class Ribbon(QWidget):
             action.setToolTip(self._tooltip(action))
 
     # ── 群組與按鈕 ───────────────────────────────────────
-    def _build_page(self, tab: Tab) -> _Page:
-        page = _Page(by_button=self.mode == "compact")
+    def _build_page(self, tab: Tab) -> QWidget:
+        page = QWidget()
+        page.setObjectName("RibbonPage")
         row = QHBoxLayout(page)
         # 上下離外框線一樣遠（看得到的內容：上面是圖示頂端，下面是群組名稱的字底）：
         # 圖示上方本來就多約 3.5 px 內距，群組名稱字底下方約 2.5 px，所以上 3、下 4
@@ -519,25 +611,10 @@ class Ribbon(QWidget):
         row.setSpacing(0)
         for i, group in enumerate(tab.groups):
             if i:
-                page.separators.append(self._separator())
-                row.addWidget(page.separators[-1])
-            page.groups.append(self._build_group(group))
-            row.addWidget(page.groups[-1])
-        self._add_more(page, row)
+                row.addWidget(self._separator())
+            row.addWidget(self._build_group(group))
         row.addStretch(1)
         return page
-
-    def _add_more(self, page: _Page, row: QHBoxLayout) -> None:
-        """「其他」和一般下拉按鈕長得一樣，只是底下沒有群組名稱（不叫「更多」：分頁列和逐步檢視已經有了）。"""
-        entry = MenuItem("ribbon.overflow", (), glyph="more", large=True)
-        page.more_group = self._build_group(Group("more", (entry,)))
-        page.more_group.setObjectName("RibbonMoreGroup")
-        for label in page.more_group.findChildren(QLabel):
-            label.clear()
-        page.more_button = page.more_group.findChild(RibbonButton)
-        page.more_button.setToolTip(self.ctx.tr("ribbon.more_commands"))
-        page.more_group.hide()
-        row.addWidget(page.more_group)
 
     @staticmethod
     def _separator() -> QFrame:
@@ -593,6 +670,7 @@ class Ribbon(QWidget):
     def _make_button(self, item: Item | MenuItem, *, large: bool) -> RibbonButton:
         compact = self.mode == "compact"
         button = RibbonButton(large=large, compact=compact)
+        button.focus_received.connect(self.strip.reveal_focus)
         if isinstance(item, MenuItem):
             icon = self._glyph_for(item.glyph)
             if icon is not None:
