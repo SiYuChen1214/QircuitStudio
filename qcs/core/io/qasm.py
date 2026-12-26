@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from qcs.core.convert import to_qiskit
-from qcs.core.convert.from_qiskit import ImportFailure, ImportResult, from_qiskit
+from qcs.core.convert.from_qiskit import ImportResult, from_qiskit
 from qcs.core.gates.custom import custom_name, is_custom
 from qcs.core.messages import lmsg
 from qcs.core.model.circuit import CircuitModel
@@ -177,7 +177,7 @@ def from_qasm(text: str, names: Mapping[str, str] | None = None) -> ImportResult
         raise QasmError(lmsg("core.io.qasm.05", version=version, exc=_short(exc))) from exc
     try:
         return from_qiskit(qc, names)
-    except ImportFailure as exc:
+    except ValueError as exc:  # ImportFailure，或電路模型不收的內容（例如 ExprError）
         raise QasmError(str(exc)) from exc
 
 

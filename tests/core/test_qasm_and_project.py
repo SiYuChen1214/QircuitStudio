@@ -304,6 +304,28 @@ def test_named_parameters_become_input_in_qasm3_and_come_back_as_names() -> None
     assert "theta" in back.variables
 
 
+@pytest.mark.parametrize("name", ["ｔａｕ", "ｔｈｅｔａ"])
+def test_a_fullwidth_parameter_name_in_qasm_is_refused_with_the_reason(name) -> None:
+    """以前 ｔａｕ 讀得進來，參數的值是 0，用到它的角度卻照常數 tau 計算。"""
+    text = f'OPENQASM 3.0;\ninclude "stdgates.inc";\ninput float[64] {name};\nqubit[1] q;\n'
+    with pytest.raises(QasmError, match=f"「{name}」.*半形字母"):
+        from_qasm(text + f"rx({name}/2) q[0];\n")
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        # 匯入時 theta 先設為 0
+        ("input float[64] theta;\nqubit[1] q;\nrx(pi/theta) q[0];\n", "不能除以 0"),
+        ("bit[65] c;\nqubit[1] q;\nc[64] = measure q[0];\n", "古典位元編號超出範圍"),
+    ],
+)
+def test_what_the_circuit_model_refuses_is_reported_as_a_qasm_error(body, reason) -> None:
+    """介面只接 QasmError：漏出別的例外，「程式碼」面板就不會顯示原因。"""
+    with pytest.raises(QasmError, match=reason):
+        from_qasm('OPENQASM 3.0;\ninclude "stdgates.inc";\n' + body)
+
+
 def test_qasm2_has_no_symbols_so_names_become_numbers() -> None:
     model = CircuitModel(num_qubits=1)
     model.set_variable("theta", 0.5)

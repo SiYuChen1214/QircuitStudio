@@ -187,6 +187,7 @@
   "core.expr.19": "This expression is not linear and cannot be kept as a symbolic parameter",
   "core.expr.20": "A parameter name may only use letters, digits and underscores, and cannot start with a digit",
   "core.expr.21": "\"{name}\" is a reserved name; choose another",
+  "core.expr.22": "\"{name}\" becomes \"{normalized}\" in expressions; use half-width letters and digits instead",
   "core.gates.custom.01": "A gate name may only use letters, digits and underscores, cannot start with a digit, and is at most 32 characters long",
   "core.gates.custom.02": "\"{name}\" is already a built-in name; choose another",
   "core.gates.custom.03": "The number of qubits of a custom gate must be between 1 and {MAX_CUSTOM_QUBITS}",

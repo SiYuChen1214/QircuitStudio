@@ -9,7 +9,7 @@ QASM 編輯的做法（D3：QASM 雙向、Qiskit 程式碼單向）：
 
 from __future__ import annotations
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QPoint, QRect, QTimer
 from PySide6.QtGui import QColor, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QApplication,
@@ -56,6 +56,16 @@ def qasm2_code(ctx: AppContext) -> str:
 
 
 EDITOR_MIN_HEIGHT = 56  # 程式碼框最矮的高度：約三行字
+
+
+class _CodeEdit(QPlainTextEdit):
+    def resizeEvent(self, event) -> None:
+        """底下出現訊息時框會變矮，原本看得到的游標那一行不能跟著被切掉。
+        使用者自己捲去看別行時不動，免得畫面突然跳走。"""
+        in_view = QRect(QPoint(0, 0), event.oldSize()).contains(self.cursorRect())
+        super().resizeEvent(event)
+        if in_view:
+            self.ensureCursorVisible()
 
 
 class CodePanel(QWidget):
@@ -151,6 +161,11 @@ class CodePanel(QWidget):
         ctx.results.sample_result_changed.connect(self._refresh_script)
         self.refresh()
 
+    def heightForWidth(self, width: int) -> int:
+        """外層的捲動區照這個決定面板多高。有訊息時，Qt 預設照程式碼框的建議高度算，
+        訊息和按鈕就在畫面外；程式碼框自己會捲動，答最少要多高就好。"""
+        return self.layout().minimumHeightForWidth(width)
+
     def _tokens(self) -> dict:
         from qcs.app.style.tokens import build_tokens
 
@@ -164,7 +179,7 @@ class CodePanel(QWidget):
         self.highlight_selection()
 
     def _editor(self, *, editable: bool) -> QPlainTextEdit:
-        edit = QPlainTextEdit()
+        edit = _CodeEdit()
         edit.setReadOnly(not editable)
         edit.setProperty("qcsRole", "code")
         edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
