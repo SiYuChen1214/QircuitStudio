@@ -478,14 +478,16 @@ class InspectorPanel(QWidget):
             bit_spin.valueChanged.connect(apply)
             value_box.currentIndexChanged.connect(apply)
             self.extra_box.addWidget(check)
-            details = QWidget()  # 沒有啟用條件時整塊收起來，不佔位置
+            details = QWidget(self)  # 沒有啟用條件時整塊收起來，不佔位置
+            details.setObjectName("ConditionDetails")
             details_layout = QVBoxLayout(details)
-            details_layout.setContentsMargins(0, 0, 0, 0)
+            details_layout.setContentsMargins(16, 4, 0, 0)
+            details_layout.setSpacing(6)
             details_layout.addLayout(self._row(tr("inspector.cond.bit"), bit_spin))
             details_layout.addLayout(self._row(tr("inspector.cond.value"), value_box))
+            self.extra_box.addWidget(details)
             details.setVisible(check.isChecked())
             check.toggled.connect(details.setVisible)
-            self.extra_box.addWidget(details)
 
     def _resize(self, op, total: int) -> None:
         """改變 MCX／隔板作用的位元數：新增時取編號最小的空閒線；減少時拿掉最後一個。"""
