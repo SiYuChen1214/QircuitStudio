@@ -142,6 +142,16 @@ def _condition_of(op: object, qc: QuantumCircuit) -> tuple[int, int]:
     return bit, int(value)
 
 
+def _has_global_phase(qc: QuantumCircuit) -> bool:
+    """電路有沒有全域相位。含有還沒給值的參數也算有。
+
+    不能只看相位帶不帶參數：宣告了卻沒用到的 input，Qiskit 會以 theta - theta 記在這裡，相位其實是 0。"""
+    try:
+        return abs(float(qc.global_phase)) > 1e-12
+    except TypeError:  # 參數沒有值，換不成數字
+        return True
+
+
 def from_qiskit(qc: QuantumCircuit, names: Mapping[str, str] | None = None) -> ImportResult:
     from qiskit.circuit import ControlFlowOp, IfElseOp
 
@@ -237,6 +247,6 @@ def from_qiskit(qc: QuantumCircuit, names: Mapping[str, str] | None = None) -> I
                 IMPORTED_VARIABLE_DEFAULT=IMPORTED_VARIABLE_DEFAULT,
             )
         )
-    if abs(float(qc.global_phase)) > 1e-12:
+    if _has_global_phase(qc):
         warnings.append(lmsg("core.convert.from_qiskit.11"))
     return ImportResult(model, warnings)
