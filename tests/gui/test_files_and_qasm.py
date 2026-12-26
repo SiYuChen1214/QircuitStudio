@@ -380,3 +380,28 @@ def test_invalid_pending_qasm_does_not_crash_or_wipe_text_on_save_and_close(
     assert gates(gui) == ["z"]
     assert code.qasm_edit.toPlainText() == broken
     assert code.message.property("qcsRole") == "warning"
+
+
+def test_qasm3_panel_edit_keeps_keyword_and_uppercase_names(gui, ready) -> None:
+    """在程式碼面板編輯含大寫／關鍵字暫存器與關鍵字參數的 QASM 3，不會失敗也不會改名或歸零。"""
+    from qcs.app.edits import ReplaceCircuit
+    from qcs.core.model import CircuitModel
+
+    model = CircuitModel(num_qubits=2, qregs=[("Data", 1), ("readonly", 1)], cregs=[("_Out", 2)])
+    model.set_variable("switch", 1.25)
+    model.operations.append(model.new_operation("rx", (0,), ("switch",)))
+    model.operations.append(model.new_operation("measure", (0,), clbits=(0,)))
+    gui.ctx.document.execute(ReplaceCircuit(model.snapshot()))
+
+    code = panel(gui, "code.view")
+    qasm = code.qasm_edit.toPlainText()
+    assert "Data" in qasm and "readonly_0" in qasm and "switch_0" in qasm
+
+    code.qasm_edit.setPlainText(qasm + "x readonly_0[0];\n")
+    assert code.flush_pending()
+
+    updated = gui.ctx.document.model
+    assert updated.qregs == [("Data", 1), ("readonly", 1)]
+    assert updated.cregs == [("_Out", 2)]
+    assert updated.variables["switch"] == pytest.approx(1.25)
+    assert [op.gate for op in updated.operations] == ["rx", "measure", "x"]
