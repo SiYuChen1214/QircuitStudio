@@ -92,11 +92,24 @@ def mps_options(
     return options
 
 
-def _aer_simulator(options: AerOptions, noise_model: Any) -> Any:
+def has_control_flow(qc: Any) -> bool:
+    """電路裡有沒有控制流程（條件閘 if_test）。"""
+    from qiskit.circuit import ControlFlowOp
+
+    return any(isinstance(inst.operation, ControlFlowOp) for inst in qc.data)
+
+
+def _aer_simulator(options: AerOptions, noise_model: Any, *, control_flow: bool = False) -> Any:
     from qiskit_aer import AerSimulator
 
-    noise = {} if noise_model is None else {"noise_model": noise_model}
-    return AerSimulator(**dict(options), **noise)
+    settings = dict(options)
+    if control_flow:
+        # Aer 的 enable_truncation 會把沒量到的量子位元截掉，連帶刪掉 if_test 展開後的
+        # mark/jump 標籤而報「ERROR: Failed to load circuits: unordered_map::at」。
+        settings["enable_truncation"] = False
+    if noise_model is not None:
+        settings["noise_model"] = noise_model
+    return AerSimulator(**settings)
 
 
 def mps_simulator(
@@ -120,7 +133,7 @@ def _aer_backend(
     def run_counts(qc: Any, shots: int, seed: int, noise_model: Any) -> dict[str, int]:
         from qiskit import transpile
 
-        sim = _aer_simulator(options, noise_model)
+        sim = _aer_simulator(options, noise_model, control_flow=has_control_flow(qc))
         compiled = transpile(qc, sim, optimization_level=0)
         return sim.run(compiled, shots=shots, seed_simulator=seed).result().get_counts()
 
