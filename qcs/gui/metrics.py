@@ -81,6 +81,7 @@ SCAN_RANGE_MIN_WIDTH = 96  # 「起點」「終點」：放得下 0.123*pi 這�
 TRANSPILE_LEFT_WIDTH = 300
 VQE_SETUP_WIDTH = 264  # 左右兩欄時，設定那一欄的寬度：放得下中文的變分電路名稱
 VQE_PLOT_MIN_WIDTH = 220  # 圖分不到這麼寬就改成上下排
+VQE_OPTION_ROWS = 4  # 上下排而且有圖時，高度夠的話設定至少看得到這麼多列
 RIBBON_LARGE_BUTTON_MIN_WIDTH = 48
 RIBBON_ICON_BUTTON_MIN_WIDTH = 36
 GATE_TILE_MIN_SIZE = (44, 40)  # 閘清單的方塊

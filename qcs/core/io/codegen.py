@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import builtins
 import re
+import symtable
 from typing import Any
 
 from qcs.core.convert.to_qiskit import aer_unsupported_gates
-from qcs.core.expr import to_python
+from qcs.core.expr import CONSTANTS, FUNCTIONS, to_python
 from qcs.core.gates.custom import custom_name, is_custom
 from qcs.core.messages import lmsg
 from qcs.core.model.circuit import CircuitModel, Operation
@@ -176,12 +177,25 @@ def _circuit_lines(model: CircuitModel, var: str, mode: str) -> list[str]:
     return lines
 
 
+def _math_import(code: str) -> str:
+    """code 用到 pi、sqrt 這類名稱時，要先匯入才能執行。只匯入用到的，都沒用到就不加這一行。
+
+    用 symtable 找名稱：暫存器可以叫 tau，但那是字串，不算用到。每次編輯都會執行一次，
+    走訪 ast 要花三倍的時間。"""
+    try:
+        names = symtable.symtable(code, "<circuit>", "exec").get_identifiers()
+    except SyntaxError:  # 外掛閘的 code_template 寫錯：照樣顯示，程式碼面板才不會停在舊的電路
+        return ""
+    used = sorted({*CONSTANTS, *FUNCTIONS}.intersection(names))
+    return f"from math import {', '.join(used)}\n" if used else ""
+
+
 def generate_qiskit_circuit_code(model: CircuitModel) -> str:
     """只有「建立電路」的簡短程式碼（匯入＋參數＋自訂閘定義＋電路），方便快速核對自己放的閘。
     不含模擬、雜訊與分析；要能直接執行的完整腳本用 generate_qiskit_code。"""
     head = "from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister  # noqa: F401"
     circuit = "\n".join([*_definition_lines(model), *_circuit_lines(model, "qc", "z")])
-    return f"{head}\n\n{_variable_lines(model)}{circuit}"
+    return f"{_math_import(circuit)}{head}\n\n{_variable_lines(model)}{circuit}"
 
 
 def one_line(text: object) -> str:
