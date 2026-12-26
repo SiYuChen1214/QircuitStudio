@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtGui import QKeySequence
 
+from qcs.app.edits import AddOperation, SetVariable
 from qcs.gui.canvas.view import CircuitView
 
 pytestmark = pytest.mark.gui
@@ -181,6 +182,20 @@ def test_import_and_export_qasm_files(gui, files, tmp_path) -> None:
     assert "OPENQASM 2.0" in out2.read_text(encoding="utf-8")
 
 
+def test_an_exported_qasm3_file_keeps_chinese_parameter_names(gui, files, tmp_path) -> None:
+    gui.ctx.document.execute(SetVariable("角度", 0.7))
+    gui.ctx.document.execute(AddOperation("rx", (0,), params=("角度/2",)))
+    target = tmp_path / "角度.qasm"
+    files.pick_save_path = lambda *_a, **_k: target
+    files.export_qasm(3)
+    files.prompt_unsaved = lambda: "discard"
+    files.new()  # 另一個專案，沒有原來的參數可以對照
+    files.pick_open_path = lambda *_a: target
+    files.import_qasm()
+    assert gates(gui) == ["rx"]
+    assert gui.ctx.document.model.variables == {"角度": 0.0}  # QASM 不帶數值
+
+
 def test_import_bad_qasm_file_reports_error_and_keeps_circuit(gui, files, tmp_path) -> None:
     canvas(gui).drop_gate("z", column=0, qubit=0)
     source = tmp_path / "bad.qasm"
@@ -244,6 +259,27 @@ def test_a_fullwidth_parameter_name_shows_the_reason_and_leaves_the_circuit_alon
     shown = code.message.text()
     assert f"「{name}」" in shown and "半形字母" in shown and "電路維持原樣" in shown
     assert code.message.property("qcsRole") == "warning"
+
+
+def test_chinese_parameter_names_stay_in_the_text_after_an_edit_on_the_canvas(gui, ready) -> None:
+    """以前在畫布上改一個閘，文字裡的名稱就變成 ___，之後改哪一行都套用不了。"""
+    code = panel(gui, "code.view")
+    typed = 'OPENQASM 3.0;\ninclude "stdgates.inc";\ninput float[64] 角度;\ninput float[64] 相位;\n'
+    typed += "qubit[2] q;\nrx(角度/2) q[0];\nrz(相位) q[1];\n"
+    code.qasm_edit.setPlainText(typed)
+    code.apply_pending()
+    values = {"角度": 0.7, "相位": 1.1}
+    for name, value in values.items():
+        gui.ctx.document.execute(SetVariable(name, value))
+    canvas(gui).drop_gate("h", column=2, qubit=1)
+
+    regenerated = code.qasm_edit.toPlainText()
+    assert "input float[64] 角度;" in regenerated and "rz(相位) q[1];" in regenerated
+    code.qasm_edit.setPlainText(regenerated + "x q[0];\n")
+    code.apply_pending()
+    assert code.message.property("qcsRole") == "muted", code.message.text()  # 不是錯誤訊息
+    assert gates(gui) == ["rx", "rz", "h", "x"]
+    assert gui.ctx.document.model.variables == values
 
 
 def test_typing_is_debounced_not_applied_instantly(gui, ready, qtbot) -> None:
