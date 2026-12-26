@@ -304,6 +304,28 @@ def test_named_parameters_become_input_in_qasm3_and_come_back_as_names() -> None
     assert "theta" in back.variables
 
 
+@pytest.mark.parametrize("name", ["ｔａｕ", "ｔｈｅｔａ"])
+def test_a_fullwidth_parameter_name_in_qasm_is_refused_with_the_reason(name) -> None:
+    """以前 ｔａｕ 讀得進來，參數的值是 0，用到它的角度卻照常數 tau 計算。"""
+    text = f'OPENQASM 3.0;\ninclude "stdgates.inc";\ninput float[64] {name};\nqubit[1] q;\n'
+    with pytest.raises(QasmError, match=f"「{name}」.*半形字母"):
+        from_qasm(text + f"rx({name}/2) q[0];\n")
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        # 匯入時 theta 先設為 0
+        ("input float[64] theta;\nqubit[1] q;\nrx(pi/theta) q[0];\n", "不能除以 0"),
+        ("bit[65] c;\nqubit[1] q;\nc[64] = measure q[0];\n", "古典位元編號超出範圍"),
+    ],
+)
+def test_what_the_circuit_model_refuses_is_reported_as_a_qasm_error(body, reason) -> None:
+    """介面只接 QasmError：漏出別的例外，「程式碼」面板就不會顯示原因。"""
+    with pytest.raises(QasmError, match=reason):
+        from_qasm('OPENQASM 3.0;\ninclude "stdgates.inc";\n' + body)
+
+
 def test_qasm2_has_no_symbols_so_names_become_numbers() -> None:
     model = CircuitModel(num_qubits=1)
     model.set_variable("theta", 0.5)
@@ -327,6 +349,52 @@ def test_nonlinear_expressions_are_exported_as_numbers_in_qasm3() -> None:
     back = from_qasm(text).model
     back.variables["theta"] = 0.5  # QASM 不帶數值；設回原本的值，Operator 就要相等
     assert_same_operator(model, back)
+
+
+# ── 全域相位 ─────────────────────────────────────────
+def phase_qasm(statements: str) -> str:
+    return (
+        f'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q;\n{statements}\n'
+        "h q[0];\ncx q[0], q[1];\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "statements",
+    [
+        "gphase(0.3);",
+        "input float[64] theta; gphase(theta);",
+        "input float[64] theta; gphase(theta/2);",
+    ],
+)
+def test_global_phase_is_ignored_with_a_reminder(statements) -> None:
+    """只出現在全域相位裡的參數不列出：相位忽略之後，電路裡就沒有地方用到它。"""
+    from qiskit import qasm3
+
+    text = phase_qasm(statements)
+    result = from_qasm(text)
+    assert [(o.gate, o.qubits) for o in result.model.operations] == [("h", (0,)), ("cx", (0, 1))]
+    assert result.model.variables == {}
+    assert len(result.warnings) == 1 and "全域相位" in result.warnings[0]
+    native = qasm3.loads(text)
+    native = native.assign_parameters(dict.fromkeys(native.parameters, 0.7))
+    assert Operator(to_qiskit(result.model)).equiv(Operator(native))
+
+
+def test_a_parameter_used_by_both_a_gate_and_the_global_phase_is_listed() -> None:
+    result = from_qasm(phase_qasm("input float[64] theta; gphase(theta/2); rx(theta) q[1];"))
+    assert [o.gate for o in result.model.operations] == ["rx", "h", "cx"]
+    assert result.model.operations[0].params == ("theta",)
+    assert result.model.variables == {"theta": 0.0}
+    parameter, phase = result.warnings
+    assert "theta" in parameter and "全域相位" in phase
+
+
+@pytest.mark.parametrize("statements", ["gphase(0);", "input float[64] theta;"])
+def test_no_reminder_without_a_global_phase(statements) -> None:
+    """宣告了卻沒用到的 input，Qiskit 會以 theta - theta 記在全域相位裡：有參數，但相位是 0。"""
+    result = from_qasm(phase_qasm(statements))
+    assert result.warnings == [] and result.model.variables == {}
 
 
 # ── 專案檔 ───────────────────────────────────────────

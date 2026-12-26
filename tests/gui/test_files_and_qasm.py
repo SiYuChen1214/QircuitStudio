@@ -226,6 +226,26 @@ def test_bad_qasm_shows_message_and_leaves_circuit_and_text_alone(gui, ready) ->
     assert code.message.property("qcsRole") == "warning"
 
 
+@pytest.mark.parametrize("name", ["ｔａｕ", "ｔｈｅｔａ"])
+def test_a_fullwidth_parameter_name_shows_the_reason_and_leaves_the_circuit_alone(
+    gui, ready, name
+) -> None:
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM)
+    code.apply_pending()
+    before = gui.ctx.document.model.snapshot()
+    assert code.message.text() == "已套用到電路"  # 不能留著這一則
+    typed = 'OPENQASM 3.0;\ninclude "stdgates.inc";\n'
+    typed += f"input float[64] {name};\nqubit[1] q;\nrx({name}/2) q[0];\n"
+    code.qasm_edit.setPlainText(typed)
+    code.apply_pending()
+    assert gui.ctx.document.model.snapshot() == before
+    assert code.qasm_edit.toPlainText() == typed
+    shown = code.message.text()
+    assert f"「{name}」" in shown and "半形字母" in shown and "電路維持原樣" in shown
+    assert code.message.property("qcsRole") == "warning"
+
+
 def test_typing_is_debounced_not_applied_instantly(gui, ready, qtbot) -> None:
     code = panel(gui, "code.view")
     code.qasm_edit.setPlainText(BELL_QASM)

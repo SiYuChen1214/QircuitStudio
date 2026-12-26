@@ -95,7 +95,7 @@ def test_random_text_never_crashes_only_raises_expr_error(text) -> None:
         evaluate(text)
 
 
-@pytest.mark.parametrize("name", ["theta", "θ", "a1", "_x"])
+@pytest.mark.parametrize("name", ["theta", "θ", "τ_1", "a1", "_x"])
 def test_valid_variable_names(name) -> None:
     validate_variable_name(name)
 
@@ -103,6 +103,21 @@ def test_valid_variable_names(name) -> None:
 @pytest.mark.parametrize("name", ["", "1a", "a b", "pi", "qc", "for", "__x", "sin", "SHOTS"])
 def test_invalid_variable_names(name) -> None:
     with pytest.raises(ExprError):
+        validate_variable_name(name)
+
+
+@pytest.mark.parametrize(
+    ("name", "read_as"),
+    [
+        ("ｔａｕ", "tau"),  # 會變成常數
+        ("ｔｈｅｔａ", "theta"),
+        ("θ１", "θ1"),
+        ("\u03d5", "\u03c6"),  # 不是全形也會變：ϕ → φ
+    ],
+)
+def test_names_that_become_another_name_in_expressions_are_rejected(name, read_as) -> None:
+    """解析算式時 ｔｈｅｔａ 會變成 theta。照原樣存的參數就找不到，或對到別的參數、常數。"""
+    with pytest.raises(ExprError, match=f"「{name}」.*「{read_as}」.*半形字母"):
         validate_variable_name(name)
 
 
