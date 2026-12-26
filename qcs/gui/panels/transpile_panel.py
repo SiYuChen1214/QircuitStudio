@@ -48,6 +48,7 @@ from qcs.core.sim.transpile_view import (
     setup_from_backend,
     summary_rows,
 )
+from qcs.gui.jobs.lifetime import keep_until_finished
 from qcs.gui.metrics import TRANSPILE_LEFT_WIDTH, space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import current_tokens
@@ -427,9 +428,9 @@ class TranspilePanel(QWidget):
         job = TranspileJob(request)
         job.succeeded.connect(self._on_done)
         job.failed.connect(self._on_failed)
-        job.finished.connect(lambda j=job: self._on_finished(j))
+        job.finished.connect(self._on_finished)
         self._job = job
-        _JOBS.add(job)
+        keep_until_finished(job, _JOBS)
         self.note.setText(tr("transpile.running"))
         if self._result is None:
             self._show_pending()
@@ -463,8 +464,7 @@ class TranspilePanel(QWidget):
             self.note.setText("")
             self.ctx.report_error("transpile.run", exc)
 
-    def _on_finished(self, job: TranspileJob) -> None:
-        _JOBS.discard(job)
+    def _on_finished(self) -> None:
         if not isValid(self) or self._closing:  # 面板已經銷毀：它的計時器也沒了，不能再碰
             return
         if self._rerun:

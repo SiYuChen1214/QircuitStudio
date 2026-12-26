@@ -19,6 +19,7 @@ from qcs.app.search import best_score
 from qcs.core.messages import lmsg
 from qcs.gui.metrics import space
 from qcs.gui.motion import MotionDialog
+from qcs.gui.widgets.styling import repolish
 
 _ID_ROLE = Qt.ItemDataRole.UserRole
 
@@ -156,8 +157,7 @@ class CommandPalette(MotionDialog):
             for label in widget.findChildren(QLabel):
                 if bool(label.property("qcsSelected")) != (row == current):
                     label.setProperty("qcsSelected", row == current)
-                    label.style().unpolish(label)
-                    label.style().polish(label)
+                    repolish(label)
 
     def _row(self, cmd: Command) -> QWidget:
         row = QWidget()

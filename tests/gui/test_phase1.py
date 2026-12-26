@@ -657,9 +657,9 @@ def test_histogram_legend_toggles_and_error_ratio(ran, qapp) -> None:
     assert hist.show_noisy.isVisibleTo(hist) and "%" in hist.error_ratio.text()
     assert "奇偶" not in hist.error_ratio.text()  # 不再用只適用於 Bell 態的「奇偶錯誤」
 
-    def labels() -> list[str]:  # 點狀圖：每個系列一組點（散布圖集合），標籤就是系列名稱
+    def labels() -> list[str]:
         ax = hist.figure.figure.axes[0]
-        return [c.get_label() for c in ax.collections if not c.get_label().startswith("_")]
+        return [bars.get_label() for bars in ax.containers]
 
     assert len(labels()) == 2
     hist.show_noisy.setChecked(False)

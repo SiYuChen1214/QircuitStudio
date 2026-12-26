@@ -20,6 +20,7 @@ from qcs.app.step_inspector import CurveData, inspector_of
 from qcs.core.inspector import IDEAL, NOISY, Timeline, TimelineCancelled, build_timeline
 from qcs.core.inspector.entanglement import CurveCancelled, entanglement_curve
 from qcs.core.inspector.timeline import MAX_IDEAL_QUBITS
+from qcs.gui.jobs.lifetime import keep_until_finished
 
 log = logging.getLogger(__name__)
 
@@ -39,8 +40,7 @@ class TimelineJob(QThread):
         super().__init__()
         self.revision, self.circuit, self.noise = revision, circuit, noise
         self._cancel = False
-        _JOBS.add(self)
-        self.finished.connect(lambda: _JOBS.discard(self))
+        keep_until_finished(self, _JOBS)
 
     def cancel(self) -> None:
         self._cancel = True
@@ -68,8 +68,7 @@ class CurveJob(QThread):
         super().__init__()
         self.key, self.timeline, self.subsystem = key, timeline, subsystem
         self._cancel = False
-        _JOBS.add(self)
-        self.finished.connect(lambda: _JOBS.discard(self))
+        keep_until_finished(self, _JOBS)
 
     def cancel(self) -> None:
         self._cancel = True

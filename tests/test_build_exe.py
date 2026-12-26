@@ -133,11 +133,28 @@ def test_every_link_in_the_portable_docs_leads_somewhere(build_exe, tmp_path) ->
     build_exe.link_source_files(tmp_path, "abc123")
     broken = [
         f"{page.name}: {link}"
-        for page in [*tmp_path.glob("*.md"), *(tmp_path / "docs").glob("*.md")]
+        for page in [*tmp_path.glob("*.md"), *(tmp_path / "docs").rglob("*.md")]
         for link in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", page.read_text("utf-8"))
         if "://" not in link and not (page.parent / link).exists()
     ]
     assert broken == []
+
+
+def test_nested_guide_keeps_local_assets_and_links_to_the_matching_source(
+    build_exe, tmp_path
+) -> None:
+    page = tmp_path / "docs" / "research" / "guide.md"
+    page.parent.mkdir(parents=True)
+    local = "[Image](../screenshots/a.png) [Other](../tests/a.md) [Web](https://example.org/)"
+    page.write_text(
+        f"{local} [Code](../../tools/stress_gui.py#L1) [Settings](../../pyproject.toml#L8)",
+        encoding="utf-8",
+    )
+    build_exe.link_source_files(tmp_path, "abc123")
+    base = "https://github.com/SiYuChen1214/QircuitStudio/blob/abc123"
+    assert page.read_text("utf-8") == (
+        f"{local} [Code]({base}/tools/stress_gui.py#L1) [Settings]({base}/pyproject.toml#L8)"
+    )
 
 
 def test_source_archive_does_not_need_git(build_exe, monkeypatch, tmp_path) -> None:

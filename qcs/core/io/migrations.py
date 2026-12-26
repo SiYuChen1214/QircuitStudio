@@ -5,9 +5,8 @@
 2. 在 MIGRATIONS 加一個「從舊版升到新版」的函式（輸入輸出都是 dict）；
 3. 把舊版的範例檔放進 tests/data/projects/，並確認它還能開啟。
 
-例外：第 8 版後來多了選填的 `hamiltonian_full`（舊版讀不了的模型，見 `project._hamiltonian_to_dict`），
-沒有升版。版本一加，舊版程式就會拒絕開啟所有新存的檔案；這一欄舊版會忽略，檔案照樣打得開。
-之後的升級函式如果要改 `hamiltonian`，`hamiltonian_full` 也要一起改。
+讀取時升到目前版本。存檔時，只有超過 16 個位元的模型需要第 9 版。
+第 8 版另有選填的 `hamiltonian_full`，升級時以這個欄位的完整模型為準。
 """
 
 from __future__ import annotations
@@ -18,7 +17,10 @@ from typing import Any
 
 from qcs.core.messages import lmsg
 
-CURRENT_VERSION = 8
+# 一般專案保留第 8 版的相容性。只有大型哈密頓量需要第 9 版。
+DEFAULT_WRITE_VERSION = 8
+V8_MAX_MODEL_QUBITS = 16
+CURRENT_VERSION = 9
 
 Migration = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -102,6 +104,19 @@ def _v7_to_v8(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _v8_to_v9(data: dict[str, Any]) -> dict[str, Any]:
+    """保留第 8 版的位元順序。舊檔可能另存了給早期程式看的 16 位元副本。"""
+    if "hamiltonian_full" in data:
+        data["hamiltonian"] = data.pop("hamiltonian_full")
+        return data
+    model = data.get("hamiltonian")
+    if isinstance(model, dict):
+        size = model.get("qubits")
+        if isinstance(size, int) and size > V8_MAX_MODEL_QUBITS:
+            raise FormatError(lmsg("physics.error.spec", limit=V8_MAX_MODEL_QUBITS))
+    return data
+
+
 # 鍵是「舊版本」：MIGRATIONS[1] 把 1 版升到 2 版，依此類推。
 MIGRATIONS: dict[int, Migration] = {
     1: _v1_to_v2,
@@ -111,6 +126,7 @@ MIGRATIONS: dict[int, Migration] = {
     5: _v5_to_v6,
     6: _v6_to_v7,
     7: _v7_to_v8,
+    8: _v8_to_v9,
 }
 
 

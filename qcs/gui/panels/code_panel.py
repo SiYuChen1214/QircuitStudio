@@ -34,6 +34,7 @@ from qcs.core.messages import lmsg
 from qcs.gui.motion import motion_tabs
 from qcs.gui.widgets.copy_feedback import flash_copied
 from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.styling import repolish
 from qcs.gui.widgets.syntax import CodeHighlighter
 
 APPLY_DELAY_MS = 500  # 停止打字多久之後才解析
@@ -350,8 +351,7 @@ class CodePanel(QWidget):
             text != self.ctx.tr("code.qasm.hint")
         )  # 平常的說明文字不顯示，只顯示錯誤與套用結果
         self.message.setProperty("qcsRole", "warning" if error else "muted")
-        self.message.style().unpolish(self.message)
-        self.message.style().polish(self.message)
+        repolish(self.message)
 
     # ── 複製 ───────────────────────────────────────────
     def current_text(self) -> str:

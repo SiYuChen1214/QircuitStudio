@@ -65,7 +65,7 @@ def test_mode_changes_do_not_resample_or_lose_full_mode_choices(gui):
     assert hist.mode_control.value == "prob"
     hist.refresh()
     ax = hist.figure.figure.axes[0]
-    np.testing.assert_allclose(ax.collections[0].get_offsets()[:, 0], [0.5, 0, 0, 0.5])
+    np.testing.assert_allclose(heights(ax), [0.5, 0, 0, 0.5])
     assert "取樣估計" in ax.get_title() + ax.get_title(loc="left")
     assert ctx.results.result is result and result.bases["Z"].ideal_counts["11"] == 2048
     ctx.run_command("ui.mode.research")

@@ -55,6 +55,8 @@ class MpsEvolutionResult:
     truncation_threshold: float
     elapsed: float
     limitations: tuple[str, ...]
+    spec: HamiltonianSpec
+    initial: str
 
 
 def mps_limitations() -> tuple[str, ...]:
@@ -228,10 +230,15 @@ def mps_expectation_values(
     *,
     options: MpsOptions = MpsOptions(),
 ) -> list[float]:
-    """用 Aer MPS 計算電路末態對一組局域 Pauli 項的精確期望值 `<P_k>`。"""
+    """用 Aer MPS 計算電路末態的局域 Pauli 期望值，精度取決於鍵維度和截斷門檻。"""
     from qiskit.quantum_info import Pauli
 
     validate_mps_options(options)
+    # Aer 載入後才會替 QuantumCircuit 註冊 save_expectation_value。
+    sim = mps_simulator(
+        max_bond_dimension=options.max_bond_dimension,
+        truncation_threshold=options.truncation_threshold,
+    )
     probe = qc.copy()
     labels: list[str | None] = []
     for idx, (word, sites, _coeff) in enumerate(terms):
@@ -242,10 +249,6 @@ def mps_expectation_values(
         # Qiskit Pauli 字串最右邊對應 qubits[0]，故反轉 word 以對齊 sites 順序
         probe.save_expectation_value(Pauli(word[::-1]), list(sites), label=label)
         labels.append(label)
-    sim = mps_simulator(
-        max_bond_dimension=options.max_bond_dimension,
-        truncation_threshold=options.truncation_threshold,
-    )
     data = _run_once(sim, probe, options)
     return [1.0 if label is None else float(data[label]) for label in labels]
 
@@ -394,4 +397,6 @@ def evolve_mps(
         truncation_threshold=options.truncation_threshold,
         elapsed=elapsed,
         limitations=mps_limitations(),
+        spec=spec,
+        initial=checked_initial or "0" * n,
     )

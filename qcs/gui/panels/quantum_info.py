@@ -48,6 +48,7 @@ from qcs.core.model.experiment import NoiseProfile
 from qcs.core.sim.channel import MAX_CHANNEL_QUBITS, circuit_operator, noisy_channel
 from qcs.core.templates import TEMPLATES
 from qcs.gui.dialogs.template_dialog import template_title
+from qcs.gui.jobs.lifetime import keep_until_finished
 from qcs.gui.metrics import space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import _ResultPanel, _unavailable_text
@@ -529,8 +530,7 @@ class QuantumInfoPanel(_ResultPanel):
         self._channel_text = ""
         job = _ChannelJob(revision, ctx.document.model.snapshot(), noise)
         job.done.connect(self._channel_done)
-        job.finished.connect(lambda j=job: _JOBS.discard(j))
-        _JOBS.add(job)  # 視窗關閉、面板被銷毀時執行緒還在跑也不會被回收（見 wait_for_jobs）
+        keep_until_finished(job, _JOBS)
         self._job = job
         job.start()
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal
-from functools import partial
 
 import numpy as np
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
@@ -40,7 +39,6 @@ from qcs.core.viz import (
     bloch_figure,
     bloch_relayout,
     histogram_bar_at,
-    histogram_dots_figure,
     histogram_figure,
     histogram_title_at,
     phase_base,
@@ -118,8 +116,7 @@ def histogram_for(
     compact: bool = False,
     summary: Sequence[str] = (),
 ):
-    """compact：放在面板裡用，高度留給資料（結果少於等於 8 種時改畫橫向點狀比較圖），
-    標題後面接著 summary。匯出的圖是完整的長條圖，有標題、圖例和軸名稱。"""
+    """面板與匯出都用並排長條圖。面板用 compact 把摘要接在標題後方，匯出保留軸名稱。"""
     tr = ctx.tr
     bits = result.measure_bits or result.num_qubits
     series = series_for(ctx, result, basis, show, mitigated, show_mitigated)
@@ -141,8 +138,9 @@ def histogram_for(
         # 太窄時從前面的開始省略：基底旁邊的按鈕就看得到，古典位元的順序只寫在這裡
         order = tr("results.title.classical") if result.measure_bits else ""
         heading = [part for part in (title, sampled, *summary, order) if part]
-        draw = histogram_dots_figure if bits <= 3 else partial(histogram_figure, compact=True)
-        return draw(series, bits, tokens, title=heading, mode=mode, size=size, slots=slots)
+        return histogram_figure(
+            series, bits, tokens, title=heading, mode=mode, size=size, slots=slots, compact=True
+        )
     extra = {"xlabel": tr("results.axis.classical")} if result.measure_bits else {}
     return histogram_figure(
         series,
@@ -251,7 +249,7 @@ class _ResultPanel(QWidget):
 
 
 class HistogramPanel(_ResultPanel):
-    # 一排控制項（約 46 px）＋約 204 px 高的圖：再矮，8 個結果的那 8 列就會疊在一起
+    # 一排控制項（約 46 px）＋約 204 px 高的圖，留出標題、圖例和刻度的空間
     MIN_HEIGHT = 250
     PREFERRED_HEIGHT = 290  # 版面自己分配高度時，有空間就給這麼高
 

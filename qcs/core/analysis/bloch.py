@@ -46,12 +46,14 @@ def bloch_info(vector: tuple[float, float, float]) -> BlochInfo:
 
 def bloch_vectors(vector: np.ndarray) -> list[tuple[float, float, float]]:
     """回傳每個量子位元的 (x, y, z)，順序是 q0, q1, …（Qiskit 的 little-endian）。"""
-    from qiskit.quantum_info import Pauli, Statevector
+    from qiskit.quantum_info import Pauli
+
+    from qcs.core.analysis.info import as_statevector
 
     vec = np.asarray(vector, dtype=complex)
     if vec.ndim != 1 or vec.size == 0 or vec.size & (vec.size - 1):
         raise ValueError(lmsg("core.analysis.bloch.01"))
-    state = Statevector(np.ascontiguousarray(vec))
+    state = as_statevector(vec)
     axes = [Pauli(axis) for axis in "XYZ"]
     vectors = []
     for q in range(vec.size.bit_length() - 1):

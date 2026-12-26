@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 
 from qcs.core.viz import BLOCH_DEFAULT_VIEW, bloch_view
 from qcs.gui.commands.palette import rank_commands
+from qcs.gui.panels.results import BlochPanel
 from qcs.gui.widgets.mpl_view import FigureView
 from tests.core.test_bloch import _overlaps, _text_boxes
 
@@ -23,13 +24,27 @@ PLUS_ZERO = np.array([S, S, 0, 0], dtype=complex)  # q0 = |+>，q1 = |0>
 PARTIAL = np.array([np.cos(0.3), 0, 0, np.sin(0.3)], dtype=complex)
 
 
-def bloch_panel(gui, statevector=None):
+@pytest.fixture(name="panel")
+def standalone_bloch_panel(themed, qtbot) -> BlochPanel:
+    """只測圖和滑鼠互動時，單獨建立實際面板。命令與停駐行為仍走主視窗。"""
+    themed.ctx.settings.set("appearance.motion", "off")
+    panel = BlochPanel(themed.ctx)
+    qtbot.addWidget(panel)
+    panel.resize(900, 540)
+    panel.show()
+    return panel
+
+
+def set_state(panel: BlochPanel, statevector) -> None:
+    panel.ctx.results.statevector = statevector
+    panel.refresh()
+    panel.figure.figure.set_size_inches(8, 4)  # 夠大：θ φ 與 |r| 都顯示，不會被自動收起
+    fire_resize(panel)
+
+
+def bloch_panel(gui, statevector) -> BlochPanel:
     panel = gui.window.docking.docks["results.bloch"].widget()
-    if statevector is not None:
-        gui.ctx.results.statevector = statevector
-        panel.refresh()
-        panel.figure.figure.set_size_inches(8, 4)  # 夠大：θ φ 與 |r| 都顯示，不會被自動收起
-        fire_resize(panel)
+    set_state(panel, statevector)
     return panel
 
 
@@ -61,8 +76,8 @@ def test_bloch_panel_has_reset_and_wheel_and_reset_restores_view(gui, qtbot) -> 
 
 
 # ── 版面：名稱、|r|、θ φ，文字用翻譯 ─────────────────
-def test_each_sphere_has_header_and_footer_in_chinese(gui) -> None:
-    panel = bloch_panel(gui, PLUS_ZERO)
+def test_each_sphere_has_header_and_footer_in_chinese(panel) -> None:
+    set_state(panel, PLUS_ZERO)
     q0, q1 = panel.figure.figure._qcs_bloch
     assert (q0.name.get_text(), q1.name.get_text()) == ("q[0]", "q[1]")
     assert q0.radius.get_text() == "|r| = 1.000"
@@ -72,9 +87,9 @@ def test_each_sphere_has_header_and_footer_in_chinese(gui) -> None:
     )  # |0> 在極點：沒有方位角
 
 
-def test_bell_state_spheres_are_maximally_mixed(gui) -> None:
+def test_bell_state_spheres_are_maximally_mixed(panel) -> None:
     """糾纏態：整體是純態，但每個位元單獨看是 I/2，向量在球心、沒有箭頭、純度 1/2。"""
-    panel = bloch_panel(gui, BELL)
+    set_state(panel, BELL)
     for k, sphere in enumerate(panel.figure.figure._qcs_bloch):
         assert sphere.info.radius == pytest.approx(0.0, abs=1e-12)
         assert sphere.radius.get_text() == "|r| = 0.000"
@@ -83,8 +98,8 @@ def test_bell_state_spheres_are_maximally_mixed(gui) -> None:
         assert not [c for c in ax.collections if c.get_zorder() == 8]  # 沒有箭頭
 
 
-def test_partially_entangled_state_is_inside_the_sphere(gui) -> None:
-    panel = bloch_panel(gui, PARTIAL)
+def test_partially_entangled_state_is_inside_the_sphere(panel) -> None:
+    set_state(panel, PARTIAL)
     for sphere in panel.figure.figure._qcs_bloch:
         assert 0.0 < sphere.info.radius < 1.0 and 0.5 < sphere.info.purity < 1.0
 
@@ -111,8 +126,8 @@ def test_text_never_overlaps_in_the_real_panel_after_resizing(gui) -> None:
 
 
 # ── 顯示開關 ─────────────────────────────────────────────
-def test_all_display_options_are_on_by_default(gui) -> None:
-    panel = bloch_panel(gui, PLUS_ZERO)
+def test_all_display_options_are_on_by_default(panel) -> None:
+    set_state(panel, PLUS_ZERO)
     opts = panel.options()
     assert (opts.grid, opts.axes, opts.labels, opts.values) == (True, True, True, True)
     assert all(a.isChecked() for a in panel.display_actions.values())
@@ -251,8 +266,8 @@ def rolls(panel) -> list[float]:
     return [round(float(ax.roll), 6) for ax in axes_of(panel)]
 
 
-def test_dragging_one_sphere_rotates_all_and_is_remembered(gui) -> None:
-    panel = bloch_panel(gui, PLUS_ZERO)
+def test_dragging_one_sphere_rotates_all_and_is_remembered(panel) -> None:
+    set_state(panel, PLUS_ZERO)
     mouse_drag_from_sphere(panel, 0.0, 0.0, 30, 20)
     (view,) = views(panel)  # 兩顆球同一個視角
     assert view != BLOCH_DEFAULT_VIEW
@@ -262,8 +277,8 @@ def test_dragging_one_sphere_rotates_all_and_is_remembered(gui) -> None:
     assert views(panel) == {view}  # 重畫之後視角還在
 
 
-def test_dragging_the_second_sphere_also_rotates_all(gui) -> None:
-    panel = bloch_panel(gui, PLUS_ZERO)
+def test_dragging_the_second_sphere_also_rotates_all(panel) -> None:
+    set_state(panel, PLUS_ZERO)
     mouse_drag_from_sphere(panel, 0.0, 0.0, -25, 10, index=1)
     assert len(views(panel)) == 1 and views(panel) != {BLOCH_DEFAULT_VIEW}
 
@@ -303,10 +318,10 @@ START_VIEWS = [(30.0, -60.0, 0.0), (0.0, 0.0, 0.0), (90.0, -90.0, 0.0), (20.0, 1
 
 
 @pytest.mark.parametrize("start", START_VIEWS)
-def test_same_drag_distance_turns_the_same_angle_in_every_direction(gui, start) -> None:
+def test_same_drag_distance_turns_the_same_angle_in_every_direction(panel, start) -> None:
     """回歸：內建的軌跡球依「抓球的位置」改變轉速（0.3～1.7 度／像素）。現在每像素轉的角度固定，
     不管往哪個方向拖、從球的哪裡抓、現在轉到什麼視角。"""
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     _center, radius = sphere_geometry(panel)
     expected = math.degrees(1 / radius) * 40  # 球上的點跟著滑鼠走：拖 40 像素轉 40/半徑 弧度
     # 抓球的位置包含邊緣（0.9）與球外面的空白處（1.3）：回歸，邊緣曾經是另一種轉法，往徑向拖幾乎不轉
@@ -326,9 +341,9 @@ def test_same_drag_distance_turns_the_same_angle_in_every_direction(gui, start) 
 
 
 @pytest.mark.parametrize("start", START_VIEWS)
-def test_the_sphere_follows_the_mouse_from_any_view(gui, start) -> None:
+def test_the_sphere_follows_the_mouse_from_any_view(panel, start) -> None:
     """往右拖，球面正對你的那一點就往右移；往上拖就往上移（任何起始視角、翻滾過也一樣）。"""
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     for (dx, dy), (sx, sy) in [
         ((30, 0), (1, 0)),
         ((-30, 0), (-1, 0)),
@@ -346,10 +361,10 @@ def test_the_sphere_follows_the_mouse_from_any_view(gui, start) -> None:
         assert abs(move[0] * sy - move[1] * sx) < 0.1 * np.linalg.norm(move), (start, dx, dy, move)
 
 
-def test_the_sphere_can_be_turned_all_the_way_around_any_axis(gui) -> None:
+def test_the_sphere_can_be_turned_all_the_way_around_any_axis(panel) -> None:
     """回歸：轉盤式（z 軸固定直立、轉到兩極就停）讓球「只能繞某一條軸轉」。現在往同一個方向一直拖，
     球就一直轉：拖半圈（π×半徑）剛好轉 180 度，不會停在 90 度。"""
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     _center, radius = sphere_geometry(panel)
     for dx, dy in [(math.pi * radius, 0), (0, math.pi * radius), (0, -math.pi * radius)]:
         panel.figure.set_view(*BLOCH_DEFAULT_VIEW)
@@ -358,27 +373,27 @@ def test_the_sphere_can_be_turned_all_the_way_around_any_axis(gui) -> None:
         assert turn_between(start, full_view(panel)) == pytest.approx(180.0, abs=6.0), (dx, dy)
 
 
-def test_turning_in_two_directions_reaches_orientations_a_turntable_cannot(gui) -> None:
+def test_turning_in_two_directions_reaches_orientations_a_turntable_cannot(panel) -> None:
     """先左右再上下再左右：球會歪（翻滾不為 0）。轉盤式永遠是 0，代表它少了一個自由度。"""
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     for dx, dy in [(80, 0), (0, 70), (90, 0), (0, -50), (-60, 0), (0, 80)]:
         mouse_drag_from_sphere(panel, 0.1, 0.1, dx, dy)
     assert abs(full_view(panel)[2]) > 1.0
 
 
-def test_matplotlibs_own_mouse_handling_is_off(gui) -> None:
+def test_matplotlibs_own_mouse_handling_is_off(panel) -> None:
     """旋轉、縮放都只由 FigureView 處理（所有球同步）；內建的軌跡球、縮放、平移是每個軸各做各的，
     不能同時作用（否則會重複轉、兩顆球變得不一樣大）。"""
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     for ax in axes_of(panel):
         assert ax._rotate_btn == [] and ax._zoom_btn == [] and ax._pan_btn == []
 
 
-def test_zoom_is_shared_by_every_sphere_and_survives_a_redraw(gui) -> None:
+def test_zoom_is_shared_by_every_sphere_and_survives_a_redraw(panel) -> None:
     """滾輪（或右鍵拖曳）縮放：所有球同一個倍率；重畫（改電路）之後不會縮回預設。"""
     from qcs.core.viz import BLOCH_ZOOM_RANGE
 
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     view = panel.figure
 
     def sizes() -> set[float]:
@@ -401,10 +416,10 @@ def test_zoom_is_shared_by_every_sphere_and_survives_a_redraw(gui) -> None:
     assert view.zoom() == 1.0 and next(iter(sizes())) == pytest.approx(default, rel=1e-3)
 
 
-def test_sphere_on_screen_matches_the_drawn_sphere(gui) -> None:
+def test_sphere_on_screen_matches_the_drawn_sphere(panel) -> None:
     from qcs.gui.widgets.mpl_view import sphere_on_screen
 
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     center, radius = sphere_geometry(panel)
     box = axes_of(panel)[0].get_window_extent()
     assert box.x0 < center[0] < box.x1 and box.y0 < center[1] < box.y1
@@ -414,9 +429,9 @@ def test_sphere_on_screen_matches_the_drawn_sphere(gui) -> None:
         assert sphere_on_screen(axes_of(panel)[0])[1] == pytest.approx(radius, rel=1e-6)
 
 
-def test_dragging_around_the_view_axis_rolls_every_sphere(gui) -> None:
+def test_dragging_around_the_view_axis_rolls_every_sphere(panel) -> None:
     """回歸：同步視角時把翻滾角（roll）洗成 0，繞著視線方向的拖曳就轉不動。"""
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     assert rolls(panel) == [0.0, 0.0]
     mouse_drag_along_rim(panel, turns=0.25)  # 滑鼠繞球心逆時針 90 度
     first, second = rolls(panel)
@@ -425,8 +440,8 @@ def test_dragging_around_the_view_axis_rolls_every_sphere(gui) -> None:
     assert views(panel) == {BLOCH_DEFAULT_VIEW}  # 只翻滾，仰角與方位角沒動
 
 
-def test_roll_survives_a_redraw_and_is_shown_as_custom(gui) -> None:
-    panel = bloch_panel(gui, PLUS_ZERO)
+def test_roll_survives_a_redraw_and_is_shown_as_custom(panel) -> None:
+    set_state(panel, PLUS_ZERO)
     mouse_drag_along_rim(panel, turns=0.25)
     rolled = rolls(panel)
     panel._on_released(None)
@@ -448,19 +463,19 @@ def test_presets_and_reset_clear_the_roll(gui) -> None:
     assert rolls(panel) == [0.0, 0.0]
 
 
-def test_a_rolled_view_is_not_reported_as_a_preset(gui) -> None:
+def test_a_rolled_view_is_not_reported_as_a_preset(panel) -> None:
     """仰角、方位角剛好等於預設、但翻滾過，下拉選單要顯示「自訂」。"""
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     for ax in axes_of(panel):
         ax.view_init(elev=BLOCH_DEFAULT_VIEW[0], azim=BLOCH_DEFAULT_VIEW[1], roll=45)
     panel._on_released(None)
     assert panel.view_combo.currentData() == "custom"
 
 
-def test_moving_the_mouse_without_a_drag_does_not_rotate_or_redraw(gui, monkeypatch) -> None:
+def test_moving_the_mouse_without_a_drag_does_not_rotate_or_redraw(panel, monkeypatch) -> None:
     from matplotlib.backend_bases import MouseEvent
 
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     (cx, cy), _r = sphere_geometry(panel)
     calls: list[int] = []
     monkeypatch.setattr(panel.figure.canvas, "draw_idle", lambda: calls.append(1))
@@ -469,10 +484,10 @@ def test_moving_the_mouse_without_a_drag_does_not_rotate_or_redraw(gui, monkeypa
     assert not calls and views(panel) == {BLOCH_DEFAULT_VIEW}
 
 
-def test_only_the_left_button_rotates(gui) -> None:
+def test_only_the_left_button_rotates(panel) -> None:
     from matplotlib.backend_bases import MouseEvent
 
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     (cx, cy), _r = sphere_geometry(panel)
     canvas = panel.figure.canvas
     MouseEvent("button_press_event", canvas, cx, cy, button=3)._process()  # 右鍵
@@ -497,8 +512,8 @@ def test_back_of_the_sphere_is_fainter_than_the_front_and_follows_the_view(gui) 
     assert not np.allclose(alphas(), before)
 
 
-def test_default_view_is_the_same_for_every_sphere(gui) -> None:
-    panel = bloch_panel(gui, np.kron(PLUS_ZERO, [1, 0]).astype(complex))
+def test_default_view_is_the_same_for_every_sphere(panel) -> None:
+    set_state(panel, np.kron(PLUS_ZERO, [1, 0]).astype(complex))
     assert len(axes_of(panel)) == 3 and views(panel) == {BLOCH_DEFAULT_VIEW}
     assert bloch_view(panel.figure.figure) == BLOCH_DEFAULT_VIEW
 
@@ -513,22 +528,22 @@ def hover(panel, index: int | None, button=None, settle: bool = True) -> None:
         panel._show_tip()
 
 
-def test_hover_card_for_a_pure_state_only_adds_what_is_not_already_visible(gui) -> None:
+def test_hover_card_for_a_pure_state_only_adds_what_is_not_already_visible(panel) -> None:
     """|r| 在球上方、θ φ 在球下方已經看得到，卡片不重複，只補完整座標與純度。"""
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     card = panel.hover_card(0)
     assert (card.title, card.kind, card.kind_text) == ("q[0]", "pure", "純態")
     assert card.cells == (("X", "+1.000"), ("Y", "+0.000"), ("Z", "+0.000"))
     assert card.rows == (("純度 Tr(ρ²)", "1.000"),)
 
 
-def test_hover_card_for_entangled_states(gui) -> None:
-    panel = bloch_panel(gui, BELL)
+def test_hover_card_for_entangled_states(panel) -> None:
+    set_state(panel, BELL)
     card = panel.hover_card(0)
     assert (card.kind, card.kind_text) == ("max_mixed", "最大混合態")
     assert card.rows == (("純度 Tr(ρ²)", "0.500"),)
     assert all(value == "+0.000" for _axis, value in card.cells)
-    panel = bloch_panel(gui, PARTIAL)
+    set_state(panel, PARTIAL)
     assert (panel.hover_card(0).kind, panel.hover_card(0).kind_text) == ("mixed", "混合態")
 
 
@@ -548,8 +563,8 @@ def test_hover_card_fills_in_what_the_figure_has_hidden(gui) -> None:
     assert dict(panel.hover_card(1).rows)["θ / φ"] == "0.0° / —"
 
 
-def test_hovering_shows_the_card_and_leaving_hides_it(gui) -> None:
-    panel = bloch_panel(gui, PLUS_ZERO)
+def test_hovering_shows_the_card_and_leaving_hides_it(panel) -> None:
+    set_state(panel, PLUS_ZERO)
     hover(panel, 1)
     tip = panel.tip
     assert tip.isVisible() and tip.title.text() == "q[1]" and tip.badge.text() == "純態"
@@ -577,10 +592,10 @@ def test_the_card_fades_in_instead_of_popping_up(gui, qtbot) -> None:
     assert tip.isVisible() and tip.graphicsEffect() is None  # 關：直接出現
 
 
-def test_card_only_appears_after_hovering_for_a_moment(gui) -> None:
+def test_card_only_appears_after_hovering_for_a_moment(panel) -> None:
     from qcs.gui.panels.results import BLOCH_TIP_DELAY_MS
 
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     assert BLOCH_TIP_DELAY_MS == 400 and panel._tip_timer.interval() == 400
     hover(panel, 0, settle=False)
     assert panel._tip_timer.isActive() and not panel.tip.isVisible()  # 剛移上去：還在等
@@ -590,9 +605,9 @@ def test_card_only_appears_after_hovering_for_a_moment(gui) -> None:
     assert not panel.tip.isVisible()
 
 
-def test_moving_over_the_sphere_keeps_restarting_the_wait(gui, qtbot) -> None:
+def test_moving_over_the_sphere_keeps_restarting_the_wait(panel, qtbot) -> None:
     """在球上左右移動不會跳出卡片：每動一下就重新計時，要停住才算懸停。"""
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     timer = panel._tip_timer
     # 看計時器剩多少，不看「幾毫秒後有沒有跳出來」：電腦忙的時候一次等待可能超過整段計時
     timer.setTimerType(Qt.TimerType.PreciseTimer)  # 預設的粗略計時器會把剩餘時間取整
@@ -608,8 +623,8 @@ def test_moving_over_the_sphere_keeps_restarting_the_wait(gui, qtbot) -> None:
     assert panel.tip.title.text() == "q[0]"
 
 
-def test_card_stays_put_while_moving_inside_the_same_sphere(gui) -> None:
-    panel = bloch_panel(gui, PLUS_ZERO)
+def test_card_stays_put_while_moving_inside_the_same_sphere(panel) -> None:
+    set_state(panel, PLUS_ZERO)
     hover(panel, 0)
     position = panel.tip.pos()
     hover(panel, 0, settle=False)  # 在同一顆球裡移動
@@ -618,10 +633,10 @@ def test_card_stays_put_while_moving_inside_the_same_sphere(gui) -> None:
     assert not panel.tip.isVisible() and panel._tip_timer.isActive()
 
 
-def test_pressing_the_mouse_or_scrolling_cancels_a_pending_card(gui) -> None:
+def test_pressing_the_mouse_or_scrolling_cancels_a_pending_card(panel) -> None:
     from matplotlib.backend_bases import MouseEvent
 
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     canvas = panel.figure.canvas
     for kind in ("button_press_event", "scroll_event"):
         hover(panel, 0, settle=False)
@@ -662,11 +677,12 @@ def test_card_paints_its_own_opaque_background_in_every_theme(gui, theme_id: str
     assert corner.alpha() == 0
 
 
-def test_card_never_takes_the_mouse_or_focus(gui) -> None:
+def test_card_never_takes_the_mouse_or_focus(panel) -> None:
     """卡片浮在球上面，不能吃掉滑鼠事件，否則拖曳旋轉與懸停都會壞掉。"""
     from PySide6.QtCore import Qt
 
-    tip = bloch_panel(gui, PLUS_ZERO).tip
+    set_state(panel, PLUS_ZERO)
+    tip = panel.tip
     assert tip.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     assert tip.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
     assert tip.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
@@ -787,10 +803,10 @@ def test_view_command_without_a_panel_does_nothing_and_does_not_crash(gui) -> No
     assert gui.ctx.run_command("bloch.view.x")
 
 
-def test_dragging_near_the_edge_is_not_a_different_mode(gui) -> None:
+def test_dragging_near_the_edge_is_not_a_different_mode(panel) -> None:
     """回歸：在球邊緣（或球外面的空白處）按下去往徑向拖，曾經幾乎不轉（因為那裡是「翻滾模式」）。
     不按 Shift，不管從哪裡開始，往右拖都是同一種轉法：方位角與仰角變化相同、翻滾不變。"""
-    panel = bloch_panel(gui, PLUS_ZERO)
+    set_state(panel, PLUS_ZERO)
     results = []
     for fx, fy in [(0, 0), (0.95, 0), (-1.2, 0), (0, 1.2)]:
         panel.figure.set_view(*BLOCH_DEFAULT_VIEW)
@@ -800,8 +816,8 @@ def test_dragging_near_the_edge_is_not_a_different_mode(gui) -> None:
         assert result == pytest.approx(results[0], abs=1e-6)
 
 
-def test_only_shift_drag_rolls(gui) -> None:
-    panel = bloch_panel(gui, PLUS_ZERO)
+def test_only_shift_drag_rolls(panel) -> None:
+    set_state(panel, PLUS_ZERO)
     (cx, cy), radius = sphere_geometry(panel)
     # 沿切線方向（繞球心）拖：沒按 Shift 是一般旋轉，按住 Shift 才是純翻滾
     start = (cx + radius * 0.95, cy)
