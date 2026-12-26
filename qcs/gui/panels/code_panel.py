@@ -9,8 +9,8 @@ QASM 編輯的做法（D3：QASM 雙向、Qiskit 程式碼單向）：
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRect, QTimer
-from PySide6.QtGui import QColor, QTextCursor, QTextFormat
+from PySide6.QtCore import QEvent, QPoint, QRect, QTimer
+from PySide6.QtGui import QColor, QKeySequence, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -59,6 +59,18 @@ EDITOR_MIN_HEIGHT = 56  # 程式碼框最矮的高度：約三行字
 
 
 class _CodeEdit(QPlainTextEdit):
+    def event(self, event: QEvent) -> bool:
+        """選了文字時，Ctrl+C 複製的是文字。唯讀的編輯器 Qt 不會先留住這個按鍵，游標那一行的閘
+        又跟著被選取，按鍵就給「複製閘」接走了。沒有選取文字時照舊，複製閘。"""
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and event.matches(QKeySequence.StandardKey.Copy)
+            and self.textCursor().hasSelection()
+        ):
+            event.accept()
+            return True
+        return super().event(event)
+
     def resizeEvent(self, event) -> None:
         """底下出現訊息時框會變矮，原本看得到的游標那一行不能跟著被切掉。
         使用者自己捲去看別行時不動，免得畫面突然跳走。"""
