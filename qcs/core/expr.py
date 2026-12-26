@@ -16,6 +16,7 @@ import keyword
 import math
 import operator
 import re
+import unicodedata
 from collections.abc import Callable, Container, Mapping
 
 from qcs.core.messages import lmsg
@@ -563,3 +564,8 @@ def validate_variable_name(name: str) -> None:
         raise ExprError(lmsg("core.expr.20"))
     if name in RESERVED_NAMES or name.startswith("__"):
         raise ExprError(lmsg("core.expr.21", name=name))
+    # ast 會把算式裡的識別字正規化（全形的 ｔａｕ 變成 tau），名稱卻照原樣存。
+    # 兩邊不同時，算式會找不到這個參數，或對到別的參數與常數
+    normalized = unicodedata.normalize("NFKC", name)
+    if normalized != name:
+        raise ExprError(lmsg("core.expr.22", name=name, normalized=normalized))
