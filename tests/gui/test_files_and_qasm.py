@@ -303,3 +303,65 @@ def test_qasm_editors_are_read_only_until_qiskit_is_ready(gui) -> None:
     code = panel(gui, "code.view")
     assert code.qasm_edit.isReadOnly() and code.qasm2_edit.isReadOnly()
     assert code.qiskit_edit.isReadOnly()  # Qiskit 程式碼永遠唯讀（D3：單向）
+
+
+def test_cutting_and_pasting_qasm3_preserves_reserved_parameter_t_and_its_value(gui, ready) -> None:
+    """剪掉用到 t_0 的 QASM 並套用後再貼回，參數名稱維持 t、數值維持原值而非變成 t_0 = 0。"""
+    from qcs.app.edits import AddOperation
+
+    gui.ctx.document.execute(SetVariable("t", 1.5))
+    gui.ctx.document.execute(AddOperation("rx", (0,), params=("t",)))
+    code = panel(gui, "code.view")
+    original = code.qasm_edit.toPlainText()
+    assert "input float[64] t_0;" in original
+    assert "rx(t_0) q[0];" in original
+
+    # 1. 剪掉參數宣告與閘那兩行並套用（電路暫時沒有閘用到 t，但 variables 仍保有 t = 1.5）
+    without_t = "\n".join(ln for ln in original.splitlines() if "t_0" not in ln) + "\n"
+    code.qasm_edit.setPlainText(without_t)
+    code.apply_pending()
+    assert gates(gui) == []
+    assert gui.ctx.document.model.variables == {"t": 1.5}
+
+    # 2. 原封不動貼回剛剛剪下的 QASM 並套用：必須還原成 t = 1.5，不能多出 t_0 = 0
+    code.qasm_edit.setPlainText(original)
+    code.apply_pending()
+    assert gates(gui) == ["rx"]
+    assert gui.ctx.document.model.operations[0].params == ("t",)
+    assert gui.ctx.document.model.variables == {"t": 1.5}
+
+
+def test_cutting_only_the_gate_line_and_pasting_back_preserves_parameter_t(gui, ready) -> None:
+    """只剪掉 rx(t_0) 那一行（保留 input float[64] t_0;）再貼回，同樣保留 t 與原值。"""
+    from qcs.app.edits import AddOperation
+
+    gui.ctx.document.execute(SetVariable("t", 2.25))
+    gui.ctx.document.execute(AddOperation("rx", (0,), params=("t",)))
+    code = panel(gui, "code.view")
+    original = code.qasm_edit.toPlainText()
+
+    without_gate = (
+        "\n".join(ln for ln in original.splitlines() if not ln.strip().startswith("rx(")) + "\n"
+    )
+    code.qasm_edit.setPlainText(without_gate)
+    code.apply_pending()
+    assert gates(gui) == []
+
+    code.qasm_edit.setPlainText(original)
+    code.apply_pending()
+    assert gui.ctx.document.model.operations[0].params == ("t",)
+    assert gui.ctx.document.model.variables == {"t": 2.25}
+
+
+def test_explicit_t_0_variable_is_not_overwritten_by_unused_t_alias(gui, ready) -> None:
+    """電路同時已有具名參數 t 與 t_0 時，貼上 t_0 不會誤映回 t。"""
+    gui.ctx.document.execute(SetVariable("t", 1.5))
+    gui.ctx.document.execute(SetVariable("t_0", 0.75))
+    code = panel(gui, "code.view")
+    typed = (
+        'OPENQASM 3.0;\ninclude "stdgates.inc";\ninput float[64] t_0;\nqubit[1] q;\nrx(t_0) q[0];\n'
+    )
+    code.qasm_edit.setPlainText(typed)
+    code.apply_pending()
+    assert gui.ctx.document.model.operations[0].params == ("t_0",)
+    assert gui.ctx.document.model.variables == {"t": 1.5, "t_0": 0.75}
