@@ -11,6 +11,7 @@ import builtins
 import re
 import symtable
 from typing import Any
+from unicodedata import normalize
 
 from qcs.core.convert.to_qiskit import aer_unsupported_gates
 from qcs.core.expr import CONSTANTS, FUNCTIONS, to_python
@@ -89,6 +90,7 @@ def _variable_lines(model: CircuitModel) -> str:
     return "".join(
         lmsg("core.io.codegen.10", name=renamed.get(name, name), value=value)
         for name, value in model.variables.items()
+        if normalize("NFKC", name) == name  # Python 會把以前存的 ｔａｕ 讀成 tau，蓋掉常數
     )
 
 

@@ -59,3 +59,10 @@ def test_gui_tests_that_read_the_docs_also_run_when_only_the_docs_change() -> No
     ]
     assert readers
     assert [name for name in readers if name not in CHECKS] == []
+
+
+def test_a_release_stops_while_changelog_entries_are_still_waiting() -> None:
+    """沒併進 CHANGELOG.md 的紀錄不會放進打包版，要在打包之前就停下來。"""
+    release = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    assert "python tools/changelog.py --check" in release
+    assert release.index("tools/changelog.py --check") < release.index("tools/build_exe.py")

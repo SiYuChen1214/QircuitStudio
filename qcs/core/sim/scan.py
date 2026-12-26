@@ -93,7 +93,7 @@ def variable_unit(model: CircuitModel, name: str) -> str:
     """具名參數在電路裡是當弧度還是當度在用：
     閘裡直接寫 theta → 弧度；寫成 (theta)*pi/180（在「角度單位：度」下輸入就會這樣存）→ 度；
     兩種都有 → "mixed"。掃描掃的是變數本身的值，所以範圍要用這個單位。"""
-    from qcs.core.expr import ExprError, free_names
+    from qcs.core.expr import ExprError, free_names, to_python
 
     degrees = re.compile(rf"^\(\s*{re.escape(name)}\s*\)\s*\*\s*pi\s*/\s*180$")
     kinds: set[str] = set()
@@ -104,7 +104,7 @@ def variable_unit(model: CircuitModel, name: str) -> str:
                     continue
             except ExprError:
                 continue
-            kinds.add("deg" if degrees.match(text.strip()) else "rad")
+            kinds.add("deg" if degrees.match(to_python(text, model.variables)) else "rad")
     if kinds == {"deg"}:
         return "deg"
     if kinds == {"rad"} or not kinds:
