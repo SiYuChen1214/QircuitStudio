@@ -4,7 +4,7 @@
 
 用拖曳的方式畫量子電路，逐步觀察每個閘如何改變量子態。Qircuit Studio 是給量子計算初學者、授課教師與研究者的 Windows 桌面工具，使用 Qiskit 和 Aer 在本機模擬，提供繁體中文與英文介面。
 
-**[下載 Windows x64 版](https://github.com/SiYuChen1214/QircuitStudio/releases/latest)** · [使用說明](docs/使用說明.md) · [開發路線圖](docs/ROADMAP.md) · [English](#english)
+**[下載 Windows x64 版](https://github.com/SiYuChen1214/QircuitStudio/releases/latest)** · [使用說明](docs/使用說明.md) · [開發與貢獻](#開發與貢獻) · [開發路線圖](docs/ROADMAP.md) · [English](#english)
 
 ## 快速開始
 
@@ -13,9 +13,9 @@
 3. 按 `Ctrl+Shift+T`，選 **Bell 態 |Φ⁺⟩**，按 **載入**。範本會取代目前電路，可用 `Ctrl+Z` 復原。
 4. 按 `F5`，在「機率直方圖」選 **Z** 和 **機率**。看「理想」這一組，`00` 與 `11` 應各接近一半。含雜訊時，另一組也可能出現 `01` 與 `10`。
 
-> **版本提示**　最新公開打包版為 [v1.0.3](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.3)。入門模式會先顯示機率，完整模式可在同一份 `.qcs` 電路繼續分析。[查看變更](CHANGELOG.md)
+> **畫面與版本**　這份說明的截圖來自開發版。機率與計數一律用長條圖。公開版 [v1.0.3](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.3) 在測量位元較少時仍顯示點圖，兩版都能照上面的步驟核對結果。
 
-![入門模式的 Bell 電路。藍色圓點是理想取樣的機率，橙色方塊是含雜訊的機率。](docs/screenshots/beginner-bell.png)
+![入門模式的 Bell 電路。每個測量結果並排列出理想與含雜訊的機率，理想的 00 和 11 各接近一半。](docs/screenshots/beginner-bell.png)
 
 **自己畫一次**　從兩條空白線開始，把 H 放在 `q[0]`，再接一個 CX，控制位元選 `q[0]`、目標位元選 `q[1]`。理想狀態向量給出的精確機率是 0.5 和 0.5。直方圖來自有限次取樣，看到 0.49 和 0.51 也很正常。
 
@@ -49,7 +49,7 @@ Get-FileHash .\QircuitStudio-v1.0.3-Windows-x64.zip -Algorithm SHA256
 | 看懂每一步 | 逐步檢視、狀態向量、布洛赫球、Q-sphere、保真度與糾纏指標 |
 | 比較實驗結果 | 雜訊模型、假後端、讀取錯誤緩解、參數掃描與轉譯檢視 |
 | 分享與重現 | 儲存 `.qcs` 專案、匯出圖片、LaTeX、CSV 與可獨立重跑的 Qiskit 腳本，搭配工作區與主題 |
-| 延伸到研究 | 哈密頓量、時間演化與 VQE 仍在驗證中。使用真機需另行設定 IBM Quantum 外掛 |
+| 延伸到研究 | 用 [100 位元 Ising 範例](docs/使用說明.md#大型自旋鏈的時間演化)試跑矩陣乘積態（MPS），核對[數值誤差](docs/ROADMAP-validation.md#百位元範例的收斂檢查)。時間演化與 VQE 仍在驗證中，真機需另行設定 IBM Quantum 外掛 |
 
 <details>
 <summary>查看完整模式的淺色、深色畫面與逐步檢視</summary>
@@ -63,6 +63,14 @@ Get-FileHash .\QircuitStudio-v1.0.3-Windows-x64.zip -Algorithm SHA256
 </details>
 
 找不到功能時，按 `Ctrl+P` 搜尋命令。更多操作見[使用說明](docs/使用說明.md)。如果在課堂試用，歡迎透過 [Issues](https://github.com/SiYuChen1214/QircuitStudio/issues/new/choose) 分享在哪個步驟遇到困難。
+
+## 版本與專案檔
+
+| 你遇到的情況 | 建議做法 |
+| --- | --- |
+| Windows 模擬時意外關閉 | 若使用 v1.0.2 或更早版本，請先存檔並更新。v1.0.3 已調整 Qiskit 首次載入順序，並會在模擬前備份未儲存的改動。[驗證與復原紀錄](docs/ROADMAP-validation.md#模擬閃退與復原) |
+| 要保留超過 16 位元的模型 | v1.0.3 可執行這類模型，卻可能存到較小的位元數。開發版將 17～256 位元的模型存成 `.qcs` 第 9 版，舊程式會提示更新。一般專案維持第 8 版。[相容性與操作步驟](docs/使用說明.md#大型自旋鏈的時間演化) |
+| 想確認下載版包含的功能 | 查看[發行版](https://github.com/SiYuChen1214/QircuitStudio/releases)與[變更紀錄](CHANGELOG.md)。[路線圖](docs/ROADMAP.md)另列開發中與待驗收項目。 |
 
 ## 開發與貢獻
 
@@ -94,6 +102,8 @@ Qircuit Studio is a bilingual Windows desktop app for learning and experimenting
 2. Press `Ctrl+Shift+T`, select **Bell state |Φ⁺⟩**, and click **Load**. Press `F5`.
 3. Select **Z** and **Probability**. Ideal samples should be split roughly evenly between `00` and `11`. Noise can also produce `01` or `10`.
 
-Beginner and Full modes share the same circuit and project format. The latest packaged release is [v1.0.3](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.3).
+Beginner and Full modes share the same circuit. The screenshots show the development build, which uses grouped bars for all measurement widths. The [v1.0.3 release](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.3) includes the Windows simulation startup fix and may still show dots for small circuits.
+
+**Saving large models**  Use the development build for models over 16 qubits. Version 1.0.3 may save a smaller model. Only 17–256 qubit models need `.qcs` format 9. Older readers ask you to update. Other projects use format 8. [Example and compatibility notes (繁體中文)](docs/使用說明.md#大型自旋鏈的時間演化)
 
 [Build and test with Python 3.12](.github/CONTRIBUTING.md) · [User guide (繁體中文)](docs/使用說明.md) · [Roadmap (繁體中文)](docs/ROADMAP.md) · [Report an issue](https://github.com/SiYuChen1214/QircuitStudio/issues/new/choose) · [MIT license](LICENSE)

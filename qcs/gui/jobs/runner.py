@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QObject, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
 from PySide6.QtWidgets import QMessageBox
 
 from qcs.app.context import AppContext
@@ -365,7 +365,7 @@ class JobRunner(QObject):
         job.succeeded.connect(self._on_success)
         job.failed.connect(self._on_failure)
         job.was_cancelled.connect(self._on_cancelled)
-        job.finished.connect(lambda: self._on_finished(job))
+        job.finished.connect(self._on_finished)
         self.job = job
         self.experiment_starting.emit()
         ctx.results.set_message(None)
@@ -381,8 +381,9 @@ class JobRunner(QObject):
         if not self._closed:
             self.ctx.results.set_progress(fraction, stage)
 
-    def _on_finished(self, job: SimJob) -> None:
-        if not self._closed and self.job is job:
+    @Slot()
+    def _on_finished(self) -> None:
+        if not self._closed and self.job is self.sender():
             self.ctx.results.set_running(False)
             self._prestart()  # 取消或當掉的行程先補開
 
@@ -425,8 +426,8 @@ class JobRunner(QObject):
             return  # 算完會再檢查一次（結果可能又換了）
         circuit, experiment = self._last_run
         job = MitigationJob(circuit, experiment, result, self._last_mitigator)
-        job.done.connect(lambda outcome, j=job: self._on_mitigation_done(j, outcome))
-        job.failed.connect(lambda exc, j=job: self._on_mitigation_failed(j, exc))
+        job.done.connect(self._on_mitigation_done)
+        job.failed.connect(self._on_mitigation_failed)
         job.finished.connect(self._on_mitigation_finished)
         self._mitigation_job = job
         results.set_mitigation(None, None, running=True)
@@ -447,16 +448,20 @@ class JobRunner(QObject):
             self.ctx.settings.get("sim.mitigate_readout")
         )
 
-    def _on_mitigation_done(self, job: MitigationJob, outcome: Any) -> None:
-        if self._closed:
+    @Slot(object)
+    def _on_mitigation_done(self, outcome: Any) -> None:
+        job = self._mitigation_job
+        if self._closed or job is None or job is not self.sender():
             return
         if self._mitigation_still_valid(job):
             self.ctx.results.set_mitigation(outcome)
         else:
             self.ctx.results.set_mitigation(None)
 
-    def _on_mitigation_failed(self, job: MitigationJob, exc: Exception) -> None:
-        if self._closed:
+    @Slot(object)
+    def _on_mitigation_failed(self, exc: Exception) -> None:
+        job = self._mitigation_job
+        if self._closed or job is None or job is not self.sender():
             return
         if not self._mitigation_still_valid(job):
             self.ctx.results.set_mitigation(None)

@@ -43,6 +43,9 @@ class WhatsNewDialog(MotionDialog):
         self.scroll.setWidget(body)
         root.addWidget(self.scroll, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText(
+            ctx.tr("template.dialog.close")
+        )
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
 

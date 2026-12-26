@@ -482,7 +482,7 @@ def test_project_roundtrip_keeps_everything(tmp_path) -> None:
     assert loaded.model.snapshot() == model.snapshot()
     assert loaded.experiment == exp
     assert not list(tmp_path.glob("*.tmp"))  # 暫存檔不能留下來
-    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == CURRENT_VERSION
+    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == 8
 
 
 def test_save_overwrites_atomically_and_keeps_old_file_if_write_fails(
@@ -525,16 +525,31 @@ def test_model_above_16_qubits_survives_save_and_open(tmp_path, spec) -> None:
 
 
 @pytest.mark.parametrize("spec", LARGE_MODELS, ids=lambda s: f"{s.kind}-{s.qubits}")
-def test_older_versions_can_still_open_a_file_with_a_large_model(spec) -> None:
-    """v1.0.3 和更早的程式讀到 `hamiltonian` 超過 16 個位元，或格式版本較新，就拒絕開啟整個專案。"""
+def test_older_versions_ask_for_an_update_instead_of_using_a_smaller_model(spec) -> None:
     data = to_dict(project_with(spec))
-    assert data["format_version"] == 8
-    if "hamiltonian" in data:  # 舊版會用 16 個位元的上限驗證這一欄
-        assert spec_from_dict(data["hamiltonian"]) == replace(spec, qubits=16)
-    else:  # 放不進 16 個位元的自訂式子：舊版當成沒有模型
+    assert data["format_version"] == 9
+    assert data["hamiltonian"] == asdict(spec) and "hamiltonian_full" not in data
+    with pytest.raises(FormatError, match="請更新"):
+        migrate(data, current=8)
+
+
+@pytest.mark.parametrize("spec", LARGE_MODELS, ids=lambda s: f"{s.kind}-{s.qubits}")
+def test_version_8_reads_the_full_model_with_or_without_a_16_qubit_copy(spec) -> None:
+    """曾用第 8 版儲存的大型模型，另存時不能只剩早期程式讀得到的部分。"""
+    data = to_dict(project_with(spec))
+    data["format_version"] = 8
+    data["hamiltonian_full"] = data.pop("hamiltonian")
+    reduced = asdict(replace(spec, qubits=16))
+    try:
+        spec_from_dict(reduced)
+    except ValueError:
         assert spec.kind == "custom"
-        with pytest.raises(ValueError):
-            spec_from_dict(asdict(replace(spec, qubits=16)))
+    else:
+        data["hamiltonian"] = reduced
+    project = from_dict(data)
+    assert project.hamiltonian == spec
+    assert to_dict(project) == to_dict(project_with(spec))
+    assert data["hamiltonian_full"] == asdict(spec)
 
 
 def test_model_up_to_16_qubits_is_stored_as_before() -> None:
@@ -574,11 +589,18 @@ def test_sum_too_long_for_older_versions_survives_save_and_open(tmp_path, spec) 
 
 @pytest.mark.parametrize("spec", UNREADABLE_BEFORE, ids=UNREADABLE_IDS)
 def test_sum_too_long_for_older_versions_is_kept_out_of_the_field_they_read(spec) -> None:
-    """這種式子放在 `hamiltonian`，v1.0.3 會拒絕開啟整個專案。它會忽略 `hamiltonian_full`，當成沒有模型。"""
+    """舊版讀不了的長式子，16 位元以內沿用第 8 版的選填欄位，大型模型一律提示更新。"""
     data = to_dict(project_with(spec))
-    assert data["format_version"] == 8
-    assert "hamiltonian" not in data
-    assert data["hamiltonian_full"] == asdict(spec)
+    if spec.qubits <= 16:
+        assert data["format_version"] == 8
+        assert "hamiltonian" not in data
+        assert data["hamiltonian_full"] == asdict(spec)
+    else:
+        assert data["format_version"] == 9
+        assert "hamiltonian_full" not in data
+        assert data["hamiltonian"] == asdict(spec)
+        with pytest.raises(FormatError, match="請更新"):
+            migrate(data, current=8)
 
 
 @pytest.mark.parametrize("qubits", [16, 17])
@@ -588,8 +610,9 @@ def test_field_for_older_versions_follows_their_length_limit_exactly(qubits) -> 
     for expression, readable in ((fits, True), (fits.replace(" ", "  ", 1), False)):
         spec = HamiltonianSpec("custom", qubits, expression=expression)
         data = to_dict(project_with(spec))
-        assert ("hamiltonian" in data) is readable
-        assert ("hamiltonian_full" in data) is (not readable or qubits > 16)
+        assert data["format_version"] == (9 if qubits > 16 else 8)
+        assert ("hamiltonian" in data) is (readable or qubits > 16)
+        assert ("hamiltonian_full" in data) is (not readable and qubits <= 16)
         assert from_dict(data).hamiltonian == spec
 
 
@@ -649,10 +672,15 @@ def test_unused_long_sum_does_not_hide_a_builtin_model_from_older_versions() -> 
     assert data["hamiltonian"] == asdict(spec) and "hamiltonian_full" not in data
 
 
+@pytest.mark.parametrize("version", [8, 9])
 @pytest.mark.parametrize("qubits", [0, 257, 40.0, True, "40"])
-def test_invalid_large_model_is_rejected_with_explanation(qubits) -> None:
+def test_invalid_large_model_is_rejected_with_explanation(qubits, version) -> None:
     data = to_dict(project_with(HamiltonianSpec("transverse", 40)))
-    data["hamiltonian_full"]["qubits"] = qubits
+    data["hamiltonian"]["qubits"] = qubits
+    if version == 8:  # 完整模型壞掉時不可改用 16 位元的副本
+        data["format_version"] = 8
+        data["hamiltonian_full"] = data.pop("hamiltonian")
+        data["hamiltonian"] = asdict(HamiltonianSpec("transverse", 16))
     with pytest.raises(FormatError, match="256"):
         from_dict(data)
 

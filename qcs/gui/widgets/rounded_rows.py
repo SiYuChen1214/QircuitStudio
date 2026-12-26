@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
     QTableView,
 )
 
+from qcs.gui.widgets.styling import repolish, widget_style
+
 
 @dataclass
 class RowStyle:
@@ -86,7 +88,7 @@ class RoundedRowDelegate(QStyledItemDelegate):
     def _check_rect(self, option: QStyleOptionViewItem) -> QRect:
         view = self.parent()
         element = QStyle.SubElement.SE_ItemViewItemCheckIndicator
-        return view.style().subElementRect(element, option, view)
+        return widget_style(view).subElementRect(element, option, view)
 
     def _paint_focus(self, painter, option) -> None:
         """鍵盤焦點停在還沒選取的列：外框是整列的，形狀和選取的長條一樣。每一格只畫自己那一段。"""
@@ -189,8 +191,7 @@ def install(view: QTableView, style: RowStyle) -> bool:
     view.setShowGrid(False)  # 格線由繪製器自己畫（只有橫的細線），Qt 的格線會穿過選取的長條
     view.setProperty("qcsRoundedRows", True)
     # 屬性變了，樣式表要重新套用（QSS 的 [qcsRoundedRows="true"] 才會生效）
-    view.style().unpolish(view)
-    view.style().polish(view)
+    repolish(view)
     return True
 
 

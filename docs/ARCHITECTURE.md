@@ -445,6 +445,8 @@ class NoiseProfile:
 
 ### 5.5 背景執行與取消
 
+**載入與回收**　主執行緒先載入 Qiskit 的原生模組，才把工作交給短期執行緒。[取樣與緩解](../qcs/gui/jobs/runner.py)透過 Qt 槽接收完成訊號，核對發送者後才更新目前的工作。比較、掃描及分析面板使用[弱參照](../qcs/gui/jobs/lifetime.py)移除完成的工作。面板即使先關閉，執行中的工作仍由集合持有。[回歸測試](../tests/gui/test_job_lifetime.py)
+
 ⚖ **D2**：見第 12 節。
 
 ```
@@ -872,7 +874,12 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 | 數值 | CSV | 計數、機率、期望值、掃描結果 |
 | 電路 | OpenQASM 2、3 | `qiskit.qasm2`、`qiskit.qasm3` |
 | 程式碼 | `.py` | 可以獨立執行，包含雜訊設定 |
-| 專案 | `.qcs`（內容是 JSON） | 帶 `format_version`；模板檔才是 `.qcs.json`。v1.0.3 和更早的版本讀不了的模型存在選填的 `hamiltonian_full`：超過 16 個位元，或自訂算式的每一項都寫成完整 Pauli 字串後超過 2000 個字（係數用 LaTeX 時是 200 個字），或 LaTeX 裡有它們不會補的乘號（例如 `3.\pi`）。把位元數改成 16 就讀得了的，`hamiltonian` 另留一份給它們看。它們也讀不了閘的角度 `2pi/3`，所以寫進檔案的電路（專案、範本、IBM 工作紀錄）一律用 `CircuitModel.file_snapshot()`，存成 `2*pi/3` |
+| 專案 | `.qcs`（JSON） | 範本使用 `.qcs.json`。讀取時按 `format_version` [逐版升級](../qcs/core/io/migrations.py)。寫入格式由[專案序列化](../qcs/core/io/project.py)依模型決定，見下方相容性說明。電路、範本及 IBM 紀錄經 `CircuitModel.file_snapshot()` 將 `2pi/3` 存為舊程式可讀的 `2*pi/3` |
+
+**專案檔相容性**
+
+- 沒有模型或模型最多 16 位元時寫第 8 版，與畫布大小、模擬後端無關。保留 `hamiltonian_full` 給 v1.0.3 無法解析的自訂式子。包括展開後超過 2,000 字、LaTeX 轉成 Python 後超過 200 字、舊版無法辨識的省略乘號（如 `3.\pi`）。這類檔案在舊版只能開啟電路，另存可能丟失該模型。
+- 17～256 位元的模型寫第 9 版，只寫一份完整的 `hamiltonian`。舊版在讀取模型前就會提示更新。若讀入早期第 8 版的雙欄位檔案，以 `hamiltonian_full` 為準。完整模型損壞時報錯，避免誤用縮成 16 位元的副本。回存縮小後的模型時會重新選擇格式。[相容性測試](../tests/core/test_qasm_and_project.py)
 
 - **匯出預設組（preset）**：
   - 「A4 報告（寬 16 cm、300 DPI）」

@@ -17,7 +17,7 @@ from qiskit.quantum_info import DensityMatrix, Statevector, state_fidelity
 
 from qcs.core.convert import to_qiskit
 from qcs.core.inspector import IDEAL, NOISY, build_timeline, checks, execution_order
-from qcs.core.io.migrations import CURRENT_VERSION, FormatError
+from qcs.core.io.migrations import FormatError
 from qcs.core.io.project import Project, from_dict, load_project, save_project, to_dict
 from qcs.core.model import CircuitModel, Experiment, NoiseProfile
 from tests.reference.test_inspector_core import build, random_model
@@ -304,7 +304,7 @@ def test_project_file_v6_keeps_checks_and_stays_small_when_unused(tmp_path) -> N
     model = build(2, BELL)
     save_project(path, Project(model, Experiment(), sample()))
     saved = json.loads(path.read_text(encoding="utf-8"))
-    assert saved["format_version"] == CURRENT_VERSION and "inspector" in saved
+    assert saved["format_version"] == 8 and "inspector" in saved
     assert load_project(path).inspector == sample()
     save_project(path, Project(model, Experiment()))
     assert "inspector" not in json.loads(path.read_text(encoding="utf-8"))  # 沒用到：和第 5 版一樣
@@ -314,7 +314,7 @@ def test_historical_v5_project_opens_with_empty_inspector_data() -> None:
     project = load_project(DATA / "v5_noise_rules.qcs")
     assert project.inspector.is_empty() and project.experiment.shots == 1024
     assert project.model.num_qubits == 2 and len(project.model.operations) == 2
-    assert to_dict(project)["format_version"] == CURRENT_VERSION  # 存回去就是目前版本
+    assert to_dict(project)["format_version"] == 8  # 一般專案保留第 8 版相容性
 
 
 def test_broken_inspector_field_fails_to_open_with_a_clear_message() -> None:

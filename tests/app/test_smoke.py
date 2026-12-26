@@ -43,7 +43,9 @@ def test_smoke_passes_from_source(tmp_path: Path) -> None:
     assert [c["name"] for c in report["checks"]][:2] == ["版本", "啟動與引擎載入"]
     assert report["frozen"] is False
     detail = next(c["detail"] for c in report["checks"] if c["name"] == "主視窗與面板")
-    assert all(step in detail for step in ("Bell", ".qcs", "PNG"))
+    assert all(step in detail for step in ("Bell", ".qcs 第 8／9 版", "MPS", "PNG"))
+    assert "機率與計數長條圖" in detail
+    assert "執行紀錄與腳本" in detail
 
 
 def test_smoke_does_not_touch_real_data_folder() -> None:

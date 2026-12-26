@@ -75,7 +75,7 @@ def link_source_files(app: Path, ref: str) -> None:
             return link[0]
         return f"]({base}{target})"
 
-    for page in (*app.glob("*.md"), *(app / "docs").glob("*.md")):
+    for page in (*app.glob("*.md"), *(app / "docs").rglob("*.md")):
         folder = page.parent.relative_to(app).as_posix()
         text = page.read_text(encoding="utf-8")
         # 只看相對路徑：同一頁的錨點、網址與 mailto: 不動

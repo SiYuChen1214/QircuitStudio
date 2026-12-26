@@ -36,6 +36,7 @@ from qcs.core.sim.compare import (
 )
 from qcs.core.sim.worker import WorkerProcess
 from qcs.core.viz import histogram_bar_at, histogram_figure
+from qcs.gui.jobs.lifetime import keep_until_finished
 from qcs.gui.metrics import (
     COMPARE_LIST_MIN_HEIGHT,
     COMPARE_NAME_CHARS,
@@ -378,9 +379,10 @@ class ComparePanel(QWidget):
         job.succeeded.connect(lambda result: self._on_done(result, key))
         job.failed.connect(self._on_failed)
         job.was_cancelled.connect(lambda: self.note.setText(tr("compare.cancelled")))
-        job.finished.connect(lambda j=job: self._on_finished(j))
+        job.finished.connect(self._sync_stale)  # 計算期間可能已換過設定
+        job.finished.connect(self._sync_buttons)
         self._job = job
-        _JOBS.add(job)
+        keep_until_finished(job, _JOBS)
         self.note.setText(tr("compare.running"))
         job.start()
         self._sync_buttons()  # 要在 start() 之後：這時 running 才是 True，取消按鈕才會出現
@@ -431,11 +433,6 @@ class ComparePanel(QWidget):
     def _on_failed(self, exc: Exception) -> None:
         self.note.setText("")
         self.ctx.report_error("compare.run", exc)
-
-    def _on_finished(self, job: CompareJob) -> None:
-        _JOBS.discard(job)
-        self._sync_stale()  # 算的時候改了 shots 或基底：這時才能換掉「計算中」的說明
-        self._sync_buttons()
 
     # ── 顯示 ───────────────────────────────────────────
     def _set_basis(self, basis: str) -> None:

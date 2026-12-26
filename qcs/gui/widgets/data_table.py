@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 from qcs.gui.widgets.anim import tokens_of
 from qcs.gui.widgets.rounded_rows import DIM
 from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.styling import widget_style
 
 TEXT, NAME, NUMBER, MARK = "text", "name", "number", "mark"
 _ALIGN = {
@@ -148,7 +149,8 @@ class DataTable(QTableWidget):
     def fit(self) -> None:
         """重新量每一欄要多寬。放不下就能左右捲動，還有剩就分掉。"""
         metrics, names = QFontMetricsF(self.font()), QFontMetricsF(self._name_font())
-        margin = self.style().pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, None, self) + 1
+        margin = widget_style(self).pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, None, self)
+        margin += 1
         widgets = self._fit_widgets() if self._has_widgets else {}
         self._natural = {}
         for c in range(self.columnCount()):

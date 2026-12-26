@@ -366,10 +366,11 @@ def _centered_matrix(words: list[tuple[str, float]]):
 def pauli_expectation(state, text: str, num_qubits: int) -> PauliExpectation:
     """算式在這個態（Statevector／DensityMatrix／numpy 陣列）上的期望值。"""
     import numpy as np
-    from qiskit.quantum_info import DensityMatrix, SparsePauliOp, Statevector
+    from qiskit.quantum_info import SparsePauliOp, Statevector
 
-    if isinstance(state, np.ndarray):
-        state = DensityMatrix(state) if state.ndim == 2 else Statevector(state)
+    from qcs.core.analysis.info import _as_qiskit_state
+
+    state = _as_qiskit_state(state)
     terms = parse_terms(text, num_qubits)
     parts = tuple(
         (t.coeff, t.label, float(np.real(state.expectation_value(SparsePauliOp(t.label)))))

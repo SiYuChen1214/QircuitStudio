@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLay
 
 from qcs.gui.metrics import space
 from qcs.gui.widgets.interaction import fade_popup, reset_interaction
+from qcs.gui.widgets.styling import repolish
 
 TIP_GAP = 16  # 卡片離滑鼠的距離（像素）
 
@@ -98,8 +99,7 @@ class BlochTip(QFrame):
         self.title.setText(data.title)
         self.badge.setText(data.kind_text)
         self.badge.setProperty("qcsKind", data.kind)
-        self.badge.style().unpolish(self.badge)  # 屬性變了，樣式要重新套用
-        self.badge.style().polish(self.badge)
+        repolish(self.badge)
         self._clear(self._cell_row)
         self._clear(self._rows)
         self.cell_labels = []

@@ -42,6 +42,7 @@ from qcs.gui.metrics import (
 from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets.anim import tokens_of
 from qcs.gui.widgets.field_state import set_field_state
+from qcs.gui.widgets.styling import widget_style
 
 INT_MIN, INT_MAX = -2_147_483_648, 2_147_483_647
 
@@ -69,7 +70,7 @@ class _SettingChoice(QComboBox):
         option = QStyleOptionComboBox()
         self.initStyleOption(option)
         option.rect = QRect(0, 0, hint.width(), hint.height())
-        style = self.style()
+        style = widget_style(self)
         text_area = style.subControlRect(
             QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, self
         )
