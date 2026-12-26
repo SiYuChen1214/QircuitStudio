@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -107,13 +108,43 @@ def _name_mcx_by_size(qc: QuantumCircuit) -> QuantumCircuit:
     return renamed(qc)
 
 
+def _is_qasm3_name(name: str) -> bool:
+    """QASM 3 的名稱可以用各種文字的字母（Unicode 的這幾類）、底線和 0–9。
+
+    Python 的名稱還可以有附加符號（θ̂）和其他文字的數字，QASM 3 不行。"""
+    letters = ("Lu", "Ll", "Lt", "Lm", "Lo", "Nl")
+    return all(c in "_0123456789" or unicodedata.category(c) in letters for c in name)
+
+
+def _qasm3_parameter_names(qc: QuantumCircuit) -> tuple[str, dict[str, str]]:
+    """把含符號參數的電路轉成 QASM 3，並回傳（文字, 文字裡的參數名稱 → 原名）。"""
+    from qiskit import qasm3
+
+    text = qasm3.dumps(qc)
+    # Qiskit 依 qc.parameters 的順序宣告
+    written = re.findall(r"^input\s+\S+\s+(\w+)\s*;", text, flags=re.MULTILINE)
+    names = dict(zip(written, (p.name for p in qc.parameters), strict=True))
+    # Qiskit 只留英文和希臘字母，其他字母逐字換成底線：角度、相位變成 ___、____0，本程式讀不回來。
+    # 這些字母 QASM 3 都能用，所以換回原名。只加了編號的（t 變成 t_0）是為了避開保留的名稱，不能換
+    restored = {w: n for w, n in names.items() if not w.startswith(n) and _is_qasm3_name(n)}
+    if restored:
+        text = re.sub(r"\w+", lambda m: restored.get(m[0], m[0]), text)
+    return text, {restored.get(w, w): n for w, n in names.items()}
+
+
+def _symbolic_qasm3(model: CircuitModel) -> tuple[str, dict[str, str]]:
+    """線性的具名參數寫成 input float theta;（QASM 3 原生支援），其他算式寫成算好的數字。
+
+    回傳文字，以及每個參數在文字裡的名稱 → 電路裡的名稱。"""
+    return _qasm3_parameter_names(_qasm_circuit(model, symbolic=True))
+
+
 def to_qasm3(model: CircuitModel) -> str:
     from qiskit import qasm3
 
     try:
         try:
-            # 線性的具名參數寫成 input float theta;（QASM 3 原生支援），其他算式寫成算好的數字
-            return qasm3.dumps(_qasm_circuit(model, symbolic=True))
+            return _symbolic_qasm3(model)[0]
         except Exception:
             return qasm3.dumps(_qasm_circuit(model))  # 例如參數名稱剛好是 QASM 的關鍵字
     except Exception as exc:
@@ -140,21 +171,53 @@ def qasm_version(text: str) -> int:
     return version
 
 
+def _probe_unused_parameters(model: CircuitModel) -> dict[str, str]:
+    """查出 model.variables 裡目前沒出現在任何閘上的參數，匯出成 QASM 3 時會被改名成什麼。
+
+    使用者在 QASM 面板先剪掉用到 t_0 的那幾行、等套用後再貼回來時，電路已經沒有閘用到 t，
+    但 model.variables 還留著 t 的數值；這裡補上對照，貼回來才不會變成新的 t_0 = 0。"""
+    if not model.variables:
+        return {}
+    from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
+    from qiskit.circuit import Parameter
+
+    qregs = [QuantumRegister(size, name) for name, size in model.effective_qregs()]
+    cregs = (
+        [ClassicalRegister(size, name) for name, size in model.effective_cregs()]
+        if model.cregs
+        else []
+    )
+    probe = QuantumCircuit(*qregs, *cregs)
+    for name in model.variables:
+        probe.rx(Parameter(name), 0)
+    try:
+        _text, names = _qasm3_parameter_names(probe)
+    except Exception:
+        return {}
+    return {
+        written: name
+        for written, name in names.items()
+        if written != name and written not in model.variables
+    }
+
+
 def renamed_parameters(model: CircuitModel) -> dict[str, str]:
     """這個電路匯出成 QASM 3 時被改名的具名參數：檔案裡的名稱 → 電路裡的名稱。
 
     t、h、angle 這些名稱在 QASM 3 有別的意思，Qiskit 會寫成 t_0。使用者在程式碼面板改了一行再讀回來時
-    要換回原名，不然參數會變成另一個叫 t_0 的，數值也歸零。"""
+    要換回原名，不然參數會變成另一個叫 t_0 的，數值也歸零。θ̂ 這種 QASM 3 寫不出來的名稱（變成 _θ_）也一樣。"""
+    mapping: dict[str, str] = {}
     try:
-        text = to_qasm3(model)
-    except QasmError:
-        return {}
-    written = set(re.findall(r"^input\s+\S+\s+(\w+)\s*;", text, flags=re.MULTILINE))
-    return {
-        f"{name}_0": name
-        for name in model.variables
-        if name not in written and f"{name}_0" in written and f"{name}_0" not in model.variables
-    }
+        _text, names = _symbolic_qasm3(model)
+        mapping = {written: name for written, name in names.items() if written != name}
+    except Exception:  # 匯出時改寫成數字，或整個寫不出來：檔案裡沒有參數名稱
+        pass
+    unused = [name for name in model.variables if name not in mapping.values()]
+    if unused:
+        for written, name in _probe_unused_parameters(model).items():
+            if written not in mapping and name in unused:
+                mapping[written] = name
+    return mapping
 
 
 def from_qasm(text: str, names: Mapping[str, str] | None = None) -> ImportResult:

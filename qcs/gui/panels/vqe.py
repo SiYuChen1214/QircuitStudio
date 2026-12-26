@@ -133,6 +133,7 @@ class VqePanel(QWidget):
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self._store = model_of(ctx)
         self._obsolete = False
+        self._showing_project_limit = False
         self.project = QCheckBox(ctx.tr("vqe.project"))
         self.project.setObjectName("VqeProject")
         form.addRow(self.project)
@@ -304,17 +305,25 @@ class VqePanel(QWidget):
 
     def _project_changed(self) -> None:
         spec = self._store.spec
-        self.project.setEnabled(spec is not None)
-        self.project.setToolTip(
-            self.ctx.tr(f"physics.kind.{spec.kind}") + f" ({spec.qubits})"
-            if spec is not None
-            else self.ctx.tr("vqe.project_hint")
-        )
+        too_large = spec is not None and spec.qubits > MAX_VQE_QUBITS
+        if spec is None:
+            hint = self.ctx.tr("vqe.project_hint")
+        elif too_large:
+            hint = self.ctx.tr("vqe.project_limit", size=spec.qubits, limit=MAX_VQE_QUBITS)
+        else:
+            hint = self.ctx.tr(f"physics.kind.{spec.kind}") + f" ({spec.qubits})"
+        self.project.setEnabled(spec is not None and not too_large)
+        self.project.setToolTip(hint)
         if self.project.isChecked():
-            if spec is None:
+            if spec is None or too_large:
+                # 取消勾選同時使舊工作和已排入佇列的結果失效。
                 self.project.setChecked(False)
+                self._showing_project_limit = too_large
             else:
                 self._inputs_changed()
+        if self._showing_project_limit:
+            self._showing_project_limit = too_large
+            self.note.setText(hint if too_large else self.ctx.tr("vqe.note"))
 
     def _sync_source(self) -> None:
         manual = not self.project.isChecked()
@@ -324,6 +333,7 @@ class VqePanel(QWidget):
             coupling.setEnabled(not self.operator.text().strip())
 
     def _inputs_changed(self) -> None:
+        self._showing_project_limit = False
         self._sync_source()
         # 編輯設定或切換專案時，已排入 Qt 事件佇列的舊結果也不能再顯示。
         self._obsolete = True
@@ -351,6 +361,7 @@ class VqePanel(QWidget):
             app.aboutToQuit.connect(_shutdown)
             _CLOSE_HOOK = True
         self._obsolete = False
+        self._showing_project_limit = False
         self._reset_display()
         self.note.setText(self.ctx.tr("vqe.running"))
         job = VqeJob(

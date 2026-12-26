@@ -167,6 +167,7 @@ def from_qiskit(qc: QuantumCircuit, names: Mapping[str, str] | None = None) -> I
     unsupported: dict[str, int] = {}
     new_names: dict[str, None] = {}
     redefined: dict[tuple, bool] = {}  # （名稱, 參數, 位元數）→ 比對結果；同一種閘只比一次
+    has_phase = _has_global_phase(qc)
 
     def reject(name: str) -> None:
         unsupported[name] = unsupported.get(name, 0) + 1
@@ -224,6 +225,8 @@ def from_qiskit(qc: QuantumCircuit, names: Mapping[str, str] | None = None) -> I
                 inner.operation, ControlFlowOp
             ):
                 raise ImportFailure(lmsg("core.convert.from_qiskit.07"))
+            # if 裡的 gphase 記在區塊自己的電路上，不在 qc.global_phase
+            has_phase = has_phase or _has_global_phase(body)
             if inner.operation.name == "reset":
                 model.operations.append(
                     model.new_operation("reset", inner_qubits, condition=condition)
@@ -247,6 +250,6 @@ def from_qiskit(qc: QuantumCircuit, names: Mapping[str, str] | None = None) -> I
                 IMPORTED_VARIABLE_DEFAULT=IMPORTED_VARIABLE_DEFAULT,
             )
         )
-    if _has_global_phase(qc):
+    if has_phase:
         warnings.append(lmsg("core.convert.from_qiskit.11"))
     return ImportResult(model, warnings)

@@ -24,7 +24,6 @@ from qcs.app.edits import (
 from qcs.core.convert import lower_for_noise, to_qiskit
 from qcs.core.gates.custom import parse_complex, parse_matrix, validate_name
 from qcs.core.io.codegen import generate_qiskit_code
-from qcs.core.io.migrations import CURRENT_VERSION
 from qcs.core.io.project import Experiment, Project, load_project, save_project
 from qcs.core.io.qasm import to_qasm2, to_qasm3
 from qcs.core.model import CircuitModel
@@ -224,7 +223,7 @@ def test_project_roundtrip_keeps_definitions(tmp_path) -> None:
     doc = doc_with_both_kinds()
     path = tmp_path / "custom.qcs"
     save_project(path, Project(doc.model, Experiment()))
-    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == CURRENT_VERSION
+    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == 8
     loaded = load_project(path).model
     assert loaded.definitions == doc.model.definitions
     assert loaded.operations == doc.model.operations

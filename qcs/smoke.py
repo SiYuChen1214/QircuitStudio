@@ -248,6 +248,8 @@ def _check_bell_workflow(window: MainWindow, folder: Path) -> None:
     files.pick_save_path = lambda *_args, **_kwargs: project
     if not files.save():
         raise AssertionError("無法儲存專案")
+    if json.loads(project.read_text(encoding="utf-8"))["format_version"] != 8:
+        raise AssertionError("一般專案未保留第 8 版相容性")
     files.new()
     files.open(project)
     if ctx.project_path != project or ctx.document.model.snapshot() != snapshot:
@@ -271,11 +273,88 @@ def _check_bell_workflow(window: MainWindow, folder: Path) -> None:
     counts = result.bases["Z"].ideal_counts
     if set(counts) != {"00", "11"} or sum(counts.values()) != result.shots:
         raise AssertionError(f"開檔後理想計數不對：{counts}")
+    _check_bell_bars(window, "prob")
+    _check_script_export(window, folder)
     figures = export_figures(ctx, ExportOptions(("circuit_own", "hist_z"), dpi=96, folder=folder))
     if len(figures) != 2 or any(QImage(str(path)).isNull() for path in figures):
         raise AssertionError("電路或直方圖的 PNG 無法讀回")
     if not ctx.run_command("ui.mode.research") or ctx.document.model.snapshot() != snapshot:
         raise AssertionError("切回完整模式時電路沒有保留")
+    _check_bell_bars(window, "counts")
+
+
+def _check_bell_bars(window: MainWindow, mode: str) -> None:
+    """直接檢查面板。匯出的 PNG 正確時，少位元電路在面板裡仍可能顯示成點圖。"""
+    from PySide6.QtWidgets import QApplication
+
+    window.docking.show_panel("results.histogram")
+    QApplication.processEvents()
+    panel = window.docking.docks["results.histogram"].widget()
+    if not panel.isVisible() or panel.mode_control.value != mode:
+        raise AssertionError(f"機率直方圖未顯示預期的單位 {mode}")
+    panel.figure.canvas.draw()
+    ax = panel.figure.figure.axes[0]
+    states = ["00", "01", "10", "11"]
+    if ax.collections or [t.get_text() for t in ax.get_xticklabels()] != states:
+        raise AssertionError("Bell 直方圖沒有依照測量結果排列長條")
+    result = window.ctx.results.result
+    basis = result.bases["Z"]
+    groups = [basis.ideal_counts]
+    if basis.noisy_counts is not None:
+        groups.append(basis.noisy_counts)
+    divisor = result.shots if mode == "prob" else 1
+    for bars, group in zip(ax.containers, groups, strict=True):
+        expected = [group.get(state[::-1], 0) / divisor for state in states]
+        if bars.orientation != "vertical" or list(bars.datavalues) != expected:
+            raise AssertionError("Bell 直方圖的長條方向或數值有誤")
+
+
+def _check_script_export(window: MainWindow, folder: Path) -> None:
+    """檢查打包版的套件版本與剛執行的結果一致，目標電腦不必安裝 Python。"""
+    from qcs.core.io.run_record import HASH_LENGTH
+
+    result = window.ctx.results.result
+    path = folder / "Bell 完整腳本.py"
+    window.files.pick_save_path = lambda *_args, **_kwargs: path
+    if not window.ctx.run_command("file.export_script") or not path.is_file():
+        raise AssertionError("無法另存完整腳本")
+    script = path.read_text(encoding="utf-8")
+    compile(script, path, "exec")
+    for name in ("qiskit", "qiskit-aer"):
+        version = _version(name)
+        if result.versions.get(name) != version or f"{name}=={version}" not in script:
+            raise AssertionError(f"執行紀錄或腳本的 {name} 版本不符")
+    if not result.config_hash or result.config_hash[:HASH_LENGTH] not in script:
+        raise AssertionError("腳本沒有附上這次執行的設定指紋")
+    if f"SEED = {result.seed}\n" not in script or f"SHOTS = {result.shots}\n" not in script:
+        raise AssertionError("腳本與實際的種子或取樣次數不符")
+
+
+def _check_mps_project(window: MainWindow, folder: Path) -> None:
+    """透過模型面板跨過第 8 版的邊界，再用開回來的模型檢查 Aer MPS。"""
+    from qcs.app.physics_model import model_of
+    from qcs.core.physics.mps import evolve_mps
+
+    window.docking.show_panel("physics.model")
+    panel = window.docking.docks["physics.model"].widget()
+    panel.method.setCurrentIndex(panel.method.findData("mps"))
+    panel.qubits.setValue(17)
+    panel.h.setValue(0.71)
+    path = folder / "MPS 測試.qcs"
+    files = window.files
+    files.pick_save_path = lambda *_args, **_kwargs: path
+    if not window.ctx.document.dirty or not files.save_as():
+        raise AssertionError("大型模型的修改沒有儲存")
+    if json.loads(path.read_text(encoding="utf-8"))["format_version"] != 9:
+        raise AssertionError("大型模型需要第 9 版格式")
+    files.new()
+    files.open(path)
+    spec = model_of(window.ctx).spec
+    if spec is None or spec.qubits != 17 or spec.h != 0.71 or panel.qubits.value() != 17:
+        raise AssertionError("大型模型重新開啟後與原本不同")
+    result = evolve_mps(spec, [0.0, 0.1], initial="1" + "0" * 16, steps=2)
+    if abs(result.magnetization_z[0] - 15 / 17) > 1e-10 or not -1 <= result.site_z[1, 0] < 0:
+        raise AssertionError("MPS 的磁化或 q0 局域期望值異常")
 
 
 def check_main_window(temp_data: Path) -> str:
@@ -310,7 +389,11 @@ def check_main_window(temp_data: Path) -> str:
         if not theme.stylesheet:
             raise AssertionError("樣式表是空的")
         _check_bell_workflow(window, temp_data)
-        return f"{len(PANELS)} 個面板，Bell 範本、.qcs 存取、模擬、PNG 匯出與模式切換通過"
+        _check_mps_project(window, temp_data)
+        return (
+            f"{len(PANELS)} 個面板，Bell 範本、.qcs 第 8／9 版、MPS、模擬、"
+            "機率與計數長條圖、執行紀錄與腳本、PNG 匯出與模式切換通過"
+        )
     finally:
         window.files.prompt_unsaved = lambda: "discard"
         window.close()

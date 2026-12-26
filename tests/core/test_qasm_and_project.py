@@ -18,10 +18,18 @@ from qiskit.quantum_info import Operator
 
 from qcs.core.convert import to_qiskit
 from qcs.core.convert.from_qiskit import angle_to_expression, from_qiskit
+from qcs.core.expr import ExprError, validate_variable_name
 from qcs.core.gates import GATES
 from qcs.core.io.migrations import CURRENT_VERSION, FormatError, migrate
 from qcs.core.io.project import Project, from_dict, load_project, save_project, to_dict
-from qcs.core.io.qasm import QasmError, from_qasm, qasm_version, to_qasm2, to_qasm3
+from qcs.core.io.qasm import (
+    QasmError,
+    from_qasm,
+    qasm_version,
+    renamed_parameters,
+    to_qasm2,
+    to_qasm3,
+)
 from qcs.core.model import CircuitModel
 from qcs.core.model.experiment import Experiment, NoiseProfile
 from qcs.core.physics.hamiltonian import HamiltonianSpec, spec_from_dict
@@ -304,6 +312,69 @@ def test_named_parameters_become_input_in_qasm3_and_come_back_as_names() -> None
     assert "theta" in back.variables
 
 
+def model_with_parameters(values: dict[str, float]) -> CircuitModel:
+    """每個參數用在 q0 的 RX，以及 q1 控制 q0 的 CRZ。兩個閘不能對調，參數弄混或位元反過來，Operator 就不同。"""
+    model = CircuitModel(num_qubits=2)
+    for name, value in values.items():
+        model.set_variable(name, value)
+        model.operations.append(model.new_operation("rx", (0,), (f"{name}/2",)))
+        model.operations.append(model.new_operation("crz", (1, 0), (f"pi/3-{name}",)))
+    return model
+
+
+def angles(model: CircuitModel) -> list[float]:
+    return [value for op in model.operations for value in model.param_values(op)]
+
+
+@pytest.mark.parametrize(
+    "names", [["角度"], ["角度", "相位"], ["é", "ħ"], ["θ角", "角1_", "𠮷〇"]], ids="-".join
+)
+def test_parameter_names_in_any_script_survive_a_qasm3_roundtrip(names) -> None:
+    """Qiskit 只寫英文和希臘字母，其他字母逐字換成底線：以前角度、相位變成 ___、____0，讀不回來。"""
+    from qiskit import qasm3
+
+    values = {name: 0.7 + 0.4 * k for k, name in enumerate(names)}
+    native = QuantumCircuit(2)
+    for value in values.values():
+        native.rx(value / 2, 0)
+        native.crz(math.pi / 3 - value, 1, 0)
+    model = model_with_parameters(values)
+    text = to_qasm3(model)
+
+    back = from_qasm(text).model  # 沒有對照表，和在別的專案匯入一樣
+    assert set(back.variables) == set(names)
+    back.variables.update(values)  # QASM 不帶數值
+    assert angles(back) == pytest.approx(angles(model), abs=1e-12)
+    assert np.allclose(Operator(to_qiskit(back)).data, Operator(native).data, atol=1e-10)
+
+    loaded = qasm3.loads(text)  # 原生 Qiskit 讀到的也是原名
+    assert {p.name for p in loaded.parameters} == set(names)
+    loaded = loaded.assign_parameters(values)
+    assert np.allclose(Operator(loaded).data, Operator(native).data, atol=1e-10)
+
+
+def can_name_a_parameter(text: str) -> bool:
+    try:
+        validate_variable_name(text)
+    except ExprError:
+        return False
+    return True
+
+
+# t、h 是保留的名稱，會寫成 t_0，和真的叫 t_0 的參數互相讓位；\u0663 是阿拉伯文的 3，QASM 3 的名稱不能用
+PARAMETER_NAMES = st.text("th_01角\u0663", min_size=1, max_size=4).filter(can_name_a_parameter)
+
+
+@settings(max_examples=150, deadline=None)
+@given(st.lists(PARAMETER_NAMES, min_size=1, max_size=4, unique=True))
+def test_renamed_parameters_finds_every_original_name(names) -> None:
+    model = model_with_parameters({name: 0.3 + 0.4 * k for k, name in enumerate(names)})
+    back = from_qasm(to_qasm3(model), renamed_parameters(model)).model
+    assert set(back.variables) == set(names)
+    back.variables.update(model.variables)
+    assert angles(back) == pytest.approx(angles(model), abs=1e-12)
+
+
 @pytest.mark.parametrize("name", ["ｔａｕ", "ｔｈｅｔａ"])
 def test_a_fullwidth_parameter_name_in_qasm_is_refused_with_the_reason(name) -> None:
     """以前 ｔａｕ 讀得進來，參數的值是 0，用到它的角度卻照常數 tau 計算。"""
@@ -397,6 +468,54 @@ def test_no_reminder_without_a_global_phase(statements) -> None:
     assert result.warnings == [] and result.model.variables == {}
 
 
+def conditional_qasm(block: str, outside: str = "") -> str:
+    """block 寫在 if 裡，outside 寫在最外層。位元編號都不同，閘或條件接錯才看得出來。"""
+    return (
+        f'OPENQASM 3.0;\ninclude "stdgates.inc";\nbit[3] c;\nqubit[2] q;\n{outside}\n'
+        f"c[2] = measure q[0];\nif (c[2]) {{ {block} }}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("block", "outside", "gate"),
+    [
+        ("gphase(0.3); x q[1];", "", "x"),
+        ("gphase(theta); x q[1];", "input float[64] theta;", "x"),
+        ("gphase(0.3); reset q[1];", "", "reset"),
+    ],
+)
+def test_global_phase_inside_a_condition_is_ignored_with_a_reminder(block, outside, gate) -> None:
+    """Qiskit 把 if 裡的相位記在那個區塊自己的電路上，只看最外層會漏掉。"""
+    result = from_qasm(conditional_qasm(block, outside))
+    assert [(o.gate, o.qubits, o.condition) for o in result.model.operations] == [
+        ("measure", (0,), None),
+        (gate, (1,), (2, 1)),
+    ]
+    assert result.model.variables == {}
+    assert len(result.warnings) == 1 and "全域相位" in result.warnings[0]
+
+
+def test_global_phases_outside_and_inside_conditions_share_one_reminder() -> None:
+    """最外層和前兩個 if 都有相位。最後一個 if 沒有相位，也不能蓋掉前面的。"""
+    text = conditional_qasm("gphase(0.3); x q[1];", outside="gphase(0.2);")
+    text += "if (c[2]) { gphase(0.4); x q[1]; }\nif (c[2]) { x q[1]; }\n"
+    result = from_qasm(text)
+    assert len(result.warnings) == 1 and "全域相位" in result.warnings[0]
+
+
+@pytest.mark.parametrize(
+    ("block", "outside"),
+    [
+        ("x q[1];", ""),
+        ("gphase(0); x q[1];", ""),
+        ("gphase(theta - theta); x q[1];", "input float[64] theta;"),  # 有參數，但相位是 0
+    ],
+)
+def test_no_reminder_without_a_global_phase_inside_a_condition(block, outside) -> None:
+    result = from_qasm(conditional_qasm(block, outside))
+    assert result.warnings == [] and result.model.variables == {}
+
+
 # ── 專案檔 ───────────────────────────────────────────
 def test_project_roundtrip_keeps_everything(tmp_path) -> None:
     model = CircuitModel(num_qubits=3)
@@ -411,7 +530,7 @@ def test_project_roundtrip_keeps_everything(tmp_path) -> None:
     assert loaded.model.snapshot() == model.snapshot()
     assert loaded.experiment == exp
     assert not list(tmp_path.glob("*.tmp"))  # 暫存檔不能留下來
-    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == CURRENT_VERSION
+    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == 8
 
 
 def test_save_overwrites_atomically_and_keeps_old_file_if_write_fails(
@@ -454,16 +573,31 @@ def test_model_above_16_qubits_survives_save_and_open(tmp_path, spec) -> None:
 
 
 @pytest.mark.parametrize("spec", LARGE_MODELS, ids=lambda s: f"{s.kind}-{s.qubits}")
-def test_older_versions_can_still_open_a_file_with_a_large_model(spec) -> None:
-    """v1.0.3 和更早的程式讀到 `hamiltonian` 超過 16 個位元，或格式版本較新，就拒絕開啟整個專案。"""
+def test_older_versions_ask_for_an_update_instead_of_using_a_smaller_model(spec) -> None:
     data = to_dict(project_with(spec))
-    assert data["format_version"] == 8
-    if "hamiltonian" in data:  # 舊版會用 16 個位元的上限驗證這一欄
-        assert spec_from_dict(data["hamiltonian"]) == replace(spec, qubits=16)
-    else:  # 放不進 16 個位元的自訂式子：舊版當成沒有模型
+    assert data["format_version"] == 9
+    assert data["hamiltonian"] == asdict(spec) and "hamiltonian_full" not in data
+    with pytest.raises(FormatError, match="請更新"):
+        migrate(data, current=8)
+
+
+@pytest.mark.parametrize("spec", LARGE_MODELS, ids=lambda s: f"{s.kind}-{s.qubits}")
+def test_version_8_reads_the_full_model_with_or_without_a_16_qubit_copy(spec) -> None:
+    """曾用第 8 版儲存的大型模型，另存時不能只剩早期程式讀得到的部分。"""
+    data = to_dict(project_with(spec))
+    data["format_version"] = 8
+    data["hamiltonian_full"] = data.pop("hamiltonian")
+    reduced = asdict(replace(spec, qubits=16))
+    try:
+        spec_from_dict(reduced)
+    except ValueError:
         assert spec.kind == "custom"
-        with pytest.raises(ValueError):
-            spec_from_dict(asdict(replace(spec, qubits=16)))
+    else:
+        data["hamiltonian"] = reduced
+    project = from_dict(data)
+    assert project.hamiltonian == spec
+    assert to_dict(project) == to_dict(project_with(spec))
+    assert data["hamiltonian_full"] == asdict(spec)
 
 
 def test_model_up_to_16_qubits_is_stored_as_before() -> None:
@@ -503,11 +637,18 @@ def test_sum_too_long_for_older_versions_survives_save_and_open(tmp_path, spec) 
 
 @pytest.mark.parametrize("spec", UNREADABLE_BEFORE, ids=UNREADABLE_IDS)
 def test_sum_too_long_for_older_versions_is_kept_out_of_the_field_they_read(spec) -> None:
-    """這種式子放在 `hamiltonian`，v1.0.3 會拒絕開啟整個專案。它會忽略 `hamiltonian_full`，當成沒有模型。"""
+    """舊版讀不了的長式子，16 位元以內沿用第 8 版的選填欄位，大型模型一律提示更新。"""
     data = to_dict(project_with(spec))
-    assert data["format_version"] == 8
-    assert "hamiltonian" not in data
-    assert data["hamiltonian_full"] == asdict(spec)
+    if spec.qubits <= 16:
+        assert data["format_version"] == 8
+        assert "hamiltonian" not in data
+        assert data["hamiltonian_full"] == asdict(spec)
+    else:
+        assert data["format_version"] == 9
+        assert "hamiltonian_full" not in data
+        assert data["hamiltonian"] == asdict(spec)
+        with pytest.raises(FormatError, match="請更新"):
+            migrate(data, current=8)
 
 
 @pytest.mark.parametrize("qubits", [16, 17])
@@ -517,8 +658,9 @@ def test_field_for_older_versions_follows_their_length_limit_exactly(qubits) -> 
     for expression, readable in ((fits, True), (fits.replace(" ", "  ", 1), False)):
         spec = HamiltonianSpec("custom", qubits, expression=expression)
         data = to_dict(project_with(spec))
-        assert ("hamiltonian" in data) is readable
-        assert ("hamiltonian_full" in data) is (not readable or qubits > 16)
+        assert data["format_version"] == (9 if qubits > 16 else 8)
+        assert ("hamiltonian" in data) is (readable or qubits > 16)
+        assert ("hamiltonian_full" in data) is (not readable and qubits <= 16)
         assert from_dict(data).hamiltonian == spec
 
 
@@ -578,10 +720,15 @@ def test_unused_long_sum_does_not_hide_a_builtin_model_from_older_versions() -> 
     assert data["hamiltonian"] == asdict(spec) and "hamiltonian_full" not in data
 
 
+@pytest.mark.parametrize("version", [8, 9])
 @pytest.mark.parametrize("qubits", [0, 257, 40.0, True, "40"])
-def test_invalid_large_model_is_rejected_with_explanation(qubits) -> None:
+def test_invalid_large_model_is_rejected_with_explanation(qubits, version) -> None:
     data = to_dict(project_with(HamiltonianSpec("transverse", 40)))
-    data["hamiltonian_full"]["qubits"] = qubits
+    data["hamiltonian"]["qubits"] = qubits
+    if version == 8:  # 完整模型壞掉時不可改用 16 位元的副本
+        data["format_version"] = 8
+        data["hamiltonian_full"] = data.pop("hamiltonian")
+        data["hamiltonian"] = asdict(HamiltonianSpec("transverse", 16))
     with pytest.raises(FormatError, match="256"):
         from_dict(data)
 

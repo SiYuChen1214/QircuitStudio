@@ -113,11 +113,13 @@ def test_negative_numbers_are_drawn_with_a_minus_sign_as_wide_as_plus(table) -> 
 
 
 def test_copied_numbers_keep_the_keyboard_minus_sign(table, qtbot) -> None:
-    """− 只是畫面上的樣子。複製出去的要能貼進 Python 或試算表。"""
+    """− 只是畫面上的樣子。複製整列出去時，數值欄仍保留鍵盤減號，貼進 Python 或試算表才讀得懂。"""
     t = show(table([("名稱", TEXT), ("值", NUMBER)], [("a", "-0.5000")]))
     t.setCurrentCell(0, 1)
     qtbot.keyClick(t, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
-    assert float(QApplication.clipboard().text()) == -0.5
+    copied = QApplication.clipboard().text()
+    assert copied == "a\t-0.5000"
+    assert float(copied.split("\t")[1]) == -0.5
 
 
 def test_a_narrow_table_scrolls_instead_of_cutting_numbers(table) -> None:

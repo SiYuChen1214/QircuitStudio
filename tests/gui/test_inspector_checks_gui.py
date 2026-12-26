@@ -11,7 +11,6 @@ from qcs.app.edits import AddOperation
 from qcs.app.project import new_project, open_project_from, save_project_to
 from qcs.app.recovery import RecoveryStore
 from qcs.core.inspector import IDEAL, NOISY, checks
-from qcs.core.io.migrations import CURRENT_VERSION
 from tests.gui.test_step_inspector import bell, panel_of, wait_ready
 
 pytestmark = pytest.mark.gui
@@ -148,9 +147,8 @@ def test_project_round_trip_keeps_checks_and_base(gui, qtbot, tmp_path) -> None:
     path = tmp_path / "p.qcs"
     save_project_to(gui.ctx, path)
     saved = json.loads(path.read_text(encoding="utf-8"))
-    assert (
-        saved["format_version"] == CURRENT_VERSION and len(saved["inspector"]["breakpoints"]) == 2
-    )
+    assert saved["format_version"] == 8
+    assert len(saved["inspector"]["breakpoints"]) == 2
     want = insp.export_data()
     new_project(gui.ctx)
     assert insp.breakpoints == [] and insp.assertions == [] and not insp.base_pinned

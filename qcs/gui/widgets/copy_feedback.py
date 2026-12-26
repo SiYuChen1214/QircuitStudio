@@ -12,6 +12,8 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QAbstractButton
 from shiboken6 import isValid
 
+from qcs.gui.widgets.styling import repolish
+
 FEEDBACK_MS = 1400
 ORIGINAL = "qcsCopyOriginalText"
 
@@ -24,7 +26,7 @@ def flash_copied(button: QAbstractButton, ctx: Any, *, ms: int = FEEDBACK_MS) ->
         button.setProperty(ORIGINAL, button.text())
     button.setText("✓ " + ctx.tr("copy.done"))
     button.setProperty("qcsFeedback", "copied")
-    _repolish(button)
+    repolish(button)
     token = object()
     button._qcs_copy_token = token  # 之後又按一次：舊的計時到了不要動它
 
@@ -36,12 +38,6 @@ def flash_copied(button: QAbstractButton, ctx: Any, *, ms: int = FEEDBACK_MS) ->
             button.setText(str(original))
         button.setProperty(ORIGINAL, None)
         button.setProperty("qcsFeedback", None)
-        _repolish(button)
+        repolish(button)
 
     QTimer.singleShot(ms, restore)
-
-
-def _repolish(button: QAbstractButton) -> None:
-    style = button.style()
-    style.unpolish(button)
-    style.polish(button)
