@@ -207,6 +207,8 @@ def test_animations_outside_a_widget_are_recognised_too(gui, qtbot, play) -> Non
     gui.window.show()
     gui.window.docking.docks["results.bloch"].raise_()
     gui.ctx.settings.set("appearance.motion", "on")
+    figure = gui.window.docking.docks["results.bloch"].widget().figure
+    qtbot.waitUntil(figure.isVisible, timeout=5000)  # 球還沒畫出來時，轉視角不會有動畫
     qtbot.waitUntil(lambda: not garbage.moving(), timeout=5000)
     play(gui)
     assert garbage.moving()

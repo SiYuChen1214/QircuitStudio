@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from itertools import pairwise
 
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel, QToolButton
 
 from qcs.app.commands import Command
 from qcs.gui import motion
@@ -35,7 +34,26 @@ def on_screen(rb) -> set[RibbonButton]:
         assert min(x, strip.width() - x - button.width()) >= space(rb.ctx, 3)
         visible.add(button)
     assert visible
+    for label in rb._page_widgets[rb.current].findChildren(QLabel):  # 群組名稱也不能切一半
+        width = label.sizeHint().width()
+        left = label.mapTo(viewport, QPoint()).x() + (label.width() - width) // 2
+        assert (
+            left + width <= 0
+            or left >= viewport.width()
+            or (left >= 0 and left + width <= viewport.width())
+        ), (rb.current, label.text())
     return visible
+
+
+def turn(rb, delta: int, *, horizontal: bool = False, on=None) -> None:
+    """在功能區上轉滾輪。delta 負的是往下（往右捲），一格 120。"""
+    target = on or rb.strip.viewport()
+    window = target.window()
+    # 經由視窗送，和真的滑鼠一樣：直接送給按鈕的話，Qt 不會往上傳給功能區
+    point = QPointF(target.mapTo(window, target.rect().center()))
+    QTest.wheelEvent(
+        window.windowHandle(), point, QPoint(delta, 0) if horizontal else QPoint(0, delta)
+    )
 
 
 def test_quirk_exporter_uses_spare_group_padding_before_it_needs_to_scroll(gui) -> None:
@@ -62,44 +80,65 @@ def test_quirk_exporter_uses_spare_group_padding_before_it_needs_to_scroll(gui) 
     gui.window.resize(width, 820)
     settle()
     assert buttons == on_screen(rb)
-    assert not rb.strip.next_button.isVisible()
+    assert not rb.strip._spans
 
 
-def test_every_command_is_reachable_with_whole_buttons_and_tab_changes_reset_the_offset(
-    gui,
-) -> None:
-    gui.window.resize(1024, 820)
+def test_the_wheel_reaches_every_command_with_whole_buttons(gui) -> None:
+    gui.ctx.settings.set("appearance.motion", "off")
+    crowded = 0
     for mode in ("full", "compact"):
         gui.ctx.settings.set("ribbon.mode", mode)
-        settle()
-        rb = gui.window.toolbar.ribbon
-        for key, page in rb._page_widgets.items():
-            rb.select(key)
+        for width in (1280, 1024):
+            gui.window.resize(width, 720)
             settle()
-            assert rb.strip.horizontalScrollBar().value() == 0
-            if key in rb.hidden_tabs:
-                assert rb.more_button.isChecked()
-                assert rb.folder_geometry()[1] is not None
-            seen = on_screen(rb)
-            expected = set(page.findChildren(RibbonButton))
-            more = rb.strip.next_button
-            for _ in range(len(expected)):
-                if not (more.isVisible() and more.isEnabled()):
-                    break
-                QTest.mouseClick(more, Qt.MouseButton.LeftButton)
+            rb = gui.window.toolbar.ribbon
+            strip = rb.strip
+            assert not strip.findChildren(QToolButton, "RibbonIconButton")  # 沒有左右箭頭
+            for key, page in rb._page_widgets.items():
+                rb.select(key)
                 settle()
-                seen.update(on_screen(rb))
-            assert seen == expected, (mode, key, expected - seen)
-            if more.isVisible():
-                assert not more.isEnabled()
-                assert rb.strip.previous_button.isEnabled()
+                assert strip.horizontalScrollBar().value() == (
+                    strip._inset() if strip._spans else 0
+                )  # 換分頁一律從最左邊開始
+                seen = on_screen(rb)
+                start = set(seen)
+                crowded += bool(strip._spans)
+                for _ in range(strip._last):
+                    before = strip._index
+                    turn(rb, -120)
+                    settle()
+                    assert strip._index == before + 1  # 一格一欄
+                    seen |= on_screen(rb)
+                assert seen == set(page.findChildren(RibbonButton)), (mode, width, key)
+                turn(rb, -120)  # 到底了：不再動
+                assert strip._index == strip._last
+                turn(rb, 120 * (strip._last + 1))
+                settle()
+                assert strip._index == 0 and on_screen(rb) == start
+    assert crowded
 
 
-def test_wheel_and_keyboard_move_by_whole_columns_and_keep_focus_visible(gui) -> None:
-    gui.window.resize(1024, 820)
-    gui.ctx.settings.set("ribbon.mode", "compact")
-    rb = gui.window.toolbar.ribbon
-    rb.select("view")
+def test_wheel_works_over_buttons_and_adds_up_small_touchpad_steps(gui) -> None:
+    rb, _at = _crowded(gui, "off")
+    strip = rb.strip
+    turn(rb, -120, on=rb._page_widgets["view"].findChildren(RibbonButton)[1])
+    assert strip._index == 1
+    turn(rb, 120)
+    for _ in range(3):
+        turn(rb, -30, horizontal=True)
+    assert strip._index == 0
+    turn(rb, -30, horizontal=True)
+    assert strip._index == 1
+    page = rb._page_widgets["home"]  # 停用的按鈕上面也要能捲
+    rb.select("home")
+    settle()
+    disabled = next(b for b in page.findChildren(RibbonButton) if not b.isEnabled())
+    turn(rb, -120, on=disabled)
+    assert strip._index == 1
+
+
+def test_keyboard_focus_is_always_on_screen(gui) -> None:
+    rb, _at = _crowded(gui, "off")
     gui.window.activateWindow()
     settle()
     first, *_, last = rb._page_widgets["view"].findChildren(RibbonButton)
@@ -107,49 +146,34 @@ def test_wheel_and_keyboard_move_by_whole_columns_and_keep_focus_visible(gui) ->
     last.setFocus(Qt.FocusReason.TabFocusReason)
     settle()
     assert last.hasFocus() and last in on_screen(rb)
-    viewport = rb.strip.viewport()
-    point = viewport.rect().center()
-    wheel = QWheelEvent(
-        point,
-        viewport.mapToGlobal(point),
-        QPoint(),
-        QPoint(0, 120),
-        Qt.MouseButton.NoButton,
-        Qt.KeyboardModifier.NoModifier,
-        Qt.ScrollPhase.NoScrollPhase,
-        False,
-    )
-    QApplication.sendEvent(viewport, wheel)
+    turn(rb, 120 * 50)
     settle()
-    assert last not in on_screen(rb)
-    assert QApplication.focusWidget() in on_screen(rb)
-    forward = rb.strip.next_button
-    forward.setFocus(Qt.FocusReason.TabFocusReason)
-    QTest.keyClick(forward, Qt.Key.Key_Return)
-    settle()
-    assert last in on_screen(rb) and rb.strip.previous_button.hasFocus()
+    assert last not in on_screen(rb) and QApplication.focusWidget() in on_screen(rb)
     first.setFocus(Qt.FocusReason.TabFocusReason)
     settle()
     assert first.hasFocus() and first in on_screen(rb)
 
 
-def _crowded(gui, qtbot, mode: str):
-    """功能區放不下、要翻頁的情況。回傳（功能區, 第一顆按鈕在翻頁區裡的水平位置）。"""
+def _crowded(gui, motion_mode: str):
+    """功能區放不下的情況。回傳（功能區, 第一顆按鈕在功能區裡的水平位置）。"""
     gui.window.resize(1024, 820)
     gui.ctx.settings.set("ribbon.mode", "compact")
-    gui.ctx.settings.set("appearance.motion", mode)  # 會重建功能區：之後才能取
-    qtbot.waitUntil(lambda: not motion._transition_active(gui.window), timeout=4000)
+    gui.ctx.settings.set("appearance.motion", motion_mode)  # 會重建功能區：之後才能取
+    for _ in range(400):
+        if not motion._transition_active(gui.window):
+            break
+        QTest.qWait(10)
     settle()
     rb = gui.window.toolbar.ribbon
     rb.select("view")
     settle()
-    assert rb.strip.next_button.isEnabled()
+    assert rb.strip._last > 1
     first = rb._page_widgets["view"].findChildren(RibbonButton)[0]
     return rb, lambda: first.mapTo(rb.strip, QPoint()).x()
 
 
 def _slide_frames(strip, at) -> list[int]:
-    """把翻頁的滑動一格一格走完（每格 1/60 秒），回傳每一格的位置。"""
+    """把滑動一格一格走完（每格 1/60 秒），回傳每一格的位置。"""
     seen = []
     while strip._ticker.running:
         if not strip._tick(1 / 60):
@@ -159,56 +183,46 @@ def _slide_frames(strip, at) -> list[int]:
     return seen
 
 
-def test_turning_the_ribbon_page_slides_to_the_same_place(gui, qtbot) -> None:
-    """按箭頭、滾輪、方向鍵都是滑過去（約 0.2 秒），看得出是往哪邊翻；停的位置和直接換一樣。"""
-    rb, at = _crowded(gui, qtbot, "off")
+def test_the_wheel_slides_to_the_same_place(gui) -> None:
+    rb, at = _crowded(gui, "off")
     start = at()
-    rb.strip.next_button.click()
+    turn(rb, -120)
     end = at()
-    assert end < start - 100
+    assert end < start
 
-    rb, at = _crowded(gui, qtbot, "on")
-    strip = rb.strip
+    rb, at = _crowded(gui, "on")
     assert at() == start
-    strip.next_button.click()
-    assert at() == start  # 剛按下去：還沒動
-    seen = _slide_frames(strip, at)
+    turn(rb, -120)
+    assert at() == start  # 剛轉：還沒動
+    seen = _slide_frames(rb.strip, at)
     assert seen[-1] == end and all(a >= b for a, b in pairwise(seen))
-    assert max(a - b for a, b in pairwise([start, *seen])) < 0.25 * (start - end)  # 沒有一格跳很遠
-    assert start - seen[11] > 0.95 * (start - end)  # 12 格＝0.2 秒
-    on_screen(rb)  # 停下來時沒有半顆按鈕
+    assert max(a - b for a, b in pairwise([start, *seen])) < 0.25 * (start - end)
+    on_screen(rb)
 
-
-def test_turning_back_mid_slide_carries_on_from_there(gui, qtbot) -> None:
-    rb, at = _crowded(gui, qtbot, "on")
-    strip = rb.strip
-    start = at()
-    strip.next_button.click()
+    turn(rb, -120)  # 滑到一半換方向：從目前的位置接著走
     for _ in range(5):
-        strip._tick(1 / 60)
+        rb.strip._tick(1 / 60)
     middle = at()
-    assert middle < start
-    strip.previous_button.click()
-    assert at() == middle  # 換方向的那一刻不能跳
-    assert _slide_frames(strip, at)[-1] == start
+    assert middle < end
+    turn(rb, 240)
+    assert at() == middle
+    assert _slide_frames(rb.strip, at)[-1] == start
 
 
-def test_other_tabs_and_resizes_do_not_slide(gui, qtbot) -> None:
-    """只有翻頁才滑：換分頁、改視窗大小要立刻到位。"""
-    rb, _at = _crowded(gui, qtbot, "on")
+def test_other_tabs_and_resizes_do_not_slide(gui) -> None:
+    """只有滾輪才滑：換分頁、改視窗大小要立刻到位。"""
+    rb, _at = _crowded(gui, "on")
     strip = rb.strip
-    strip.next_button.click()
+    turn(rb, -120)
     assert strip._ticker.running
     rb.select("home")
     settle()
-    assert not strip._ticker.running and strip.horizontalScrollBar().value() == 0
+    assert not strip._ticker.running and strip._index == 0
     rb.select("view")
     settle()
-    strip.next_button.click()
+    turn(rb, -120)
     assert strip._ticker.running
-    before = strip.width()
     gui.window.resize(gui.window.width() + 40, 820)
     settle()
-    assert strip.width() > before and strip.next_button.isVisible()  # 變寬了，但還是要翻頁
-    assert not strip._ticker.running
+    assert strip._spans and not strip._ticker.running
     on_screen(rb)

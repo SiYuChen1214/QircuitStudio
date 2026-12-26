@@ -162,8 +162,6 @@ GLYPHS: dict[str, str] = {
     "restore": '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>',
     "maximize_code": '<path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/><path d="M10 10l-2 2 2 2M14 10l2 2-2 2"/>',
     "fullscreen": '<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
-    "chevron_left": '<path d="M16 4l-8 8 8 8" stroke-width="2.4"/>',
-    "chevron_right": '<path d="M8 4l8 8-8 8" stroke-width="2.4"/>',
     "chevron_up": '<path d="M4 16l8-8 8 8" stroke-width="2.4"/>',  # 左右撐滿，粗一點：小尺寸才看得清楚
     "chevron_down": '<path d="M4 8l8 8 8-8" stroke-width="2.4"/>',
     # 「顯示面板」：保留泛用分割窗給下拉按鈕及未指定圖示的外掛。
