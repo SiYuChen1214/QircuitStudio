@@ -397,6 +397,54 @@ def test_no_reminder_without_a_global_phase(statements) -> None:
     assert result.warnings == [] and result.model.variables == {}
 
 
+def conditional_qasm(block: str, outside: str = "") -> str:
+    """block 寫在 if 裡，outside 寫在最外層。位元編號都不同，閘或條件接錯才看得出來。"""
+    return (
+        f'OPENQASM 3.0;\ninclude "stdgates.inc";\nbit[3] c;\nqubit[2] q;\n{outside}\n'
+        f"c[2] = measure q[0];\nif (c[2]) {{ {block} }}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("block", "outside", "gate"),
+    [
+        ("gphase(0.3); x q[1];", "", "x"),
+        ("gphase(theta); x q[1];", "input float[64] theta;", "x"),
+        ("gphase(0.3); reset q[1];", "", "reset"),
+    ],
+)
+def test_global_phase_inside_a_condition_is_ignored_with_a_reminder(block, outside, gate) -> None:
+    """Qiskit 把 if 裡的相位記在那個區塊自己的電路上，只看最外層會漏掉。"""
+    result = from_qasm(conditional_qasm(block, outside))
+    assert [(o.gate, o.qubits, o.condition) for o in result.model.operations] == [
+        ("measure", (0,), None),
+        (gate, (1,), (2, 1)),
+    ]
+    assert result.model.variables == {}
+    assert len(result.warnings) == 1 and "全域相位" in result.warnings[0]
+
+
+def test_global_phases_outside_and_inside_conditions_share_one_reminder() -> None:
+    """最外層和前兩個 if 都有相位。最後一個 if 沒有相位，也不能蓋掉前面的。"""
+    text = conditional_qasm("gphase(0.3); x q[1];", outside="gphase(0.2);")
+    text += "if (c[2]) { gphase(0.4); x q[1]; }\nif (c[2]) { x q[1]; }\n"
+    result = from_qasm(text)
+    assert len(result.warnings) == 1 and "全域相位" in result.warnings[0]
+
+
+@pytest.mark.parametrize(
+    ("block", "outside"),
+    [
+        ("x q[1];", ""),
+        ("gphase(0); x q[1];", ""),
+        ("gphase(theta - theta); x q[1];", "input float[64] theta;"),  # 有參數，但相位是 0
+    ],
+)
+def test_no_reminder_without_a_global_phase_inside_a_condition(block, outside) -> None:
+    result = from_qasm(conditional_qasm(block, outside))
+    assert result.warnings == [] and result.model.variables == {}
+
+
 # ── 專案檔 ───────────────────────────────────────────
 def test_project_roundtrip_keeps_everything(tmp_path) -> None:
     model = CircuitModel(num_qubits=3)
