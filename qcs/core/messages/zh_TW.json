@@ -187,6 +187,7 @@
   "core.expr.19": "這個算式不是線性的，無法保留成符號參數",
   "core.expr.20": "參數名稱只能用文字、數字與底線，且不能以數字開頭",
   "core.expr.21": "「{name}」是保留名稱，請換一個",
+  "core.expr.22": "「{name}」在算式裡會變成「{normalized}」，請改用半形字母與數字",
   "core.gates.custom.01": "閘名稱只能用英文字母、數字與底線，不能以數字開頭，最長 32 個字",
   "core.gates.custom.02": "「{name}」已經是內建的名稱，請換一個",
   "core.gates.custom.03": "自訂閘的位元數要在 1～{MAX_CUSTOM_QUBITS} 之間",

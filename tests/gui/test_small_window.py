@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtCore import QPoint
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QApplication
 
 from tests.preset import apply_bell_noise_preset
@@ -117,6 +118,65 @@ def test_code_panel_buttons_stay_visible_in_a_small_window(gui, qtbot) -> None:
     viewport = panel.parentWidget()
     for button in (panel.copy_button, panel.expand_button):
         assert visible_in(button, viewport), button.text()
+
+
+def apply_qasm(gui, qtbot, text: str):
+    """在「程式碼」面板貼上 QASM 並套用，回傳面板。"""
+    panel = gui.window.docking.docks["code.view"].widget()
+    panel.qasm_edit.setPlainText(text)
+    panel.apply_pending()
+    settle(qtbot)
+    return panel
+
+
+def test_code_panel_message_is_in_view_in_a_small_window(gui, qtbot) -> None:
+    """以前訊息一出現，捲動區就照程式碼框的建議高度排，訊息和按鈕都在畫面外。"""
+    gui.window.resize(1280, 720)
+    gui.ctx.qiskit_ready = True
+    gui.ctx.qiskit_ready_changed.emit()
+    settle(qtbot)
+    header = 'OPENQASM 3.0;\ninclude "stdgates.inc";\n'
+    panel = apply_qasm(gui, qtbot, header + "qubit[1] q;\nh q[0];\n")
+    viewport = panel.parentWidget()
+    for widget in (panel.message, panel.copy_button, panel.expand_button):
+        assert visible_in(widget, viewport), widget.text()
+    apply_qasm(gui, qtbot, header + "input float[64] ｔａｕ;\nqubit[1] q;\nrx(ｔａｕ) q[0];\n")
+    assert "半形字母" in panel.message.text()
+    assert visible_in(panel.message, viewport)
+
+
+def test_the_line_being_typed_stays_in_view_when_the_message_appears(gui, qtbot) -> None:
+    """訊息出現時程式碼框會變矮，正在打的那一行不能跟著被切掉。"""
+    gui.window.resize(1280, 720)
+    gui.ctx.qiskit_ready = True
+    gui.ctx.qiskit_ready_changed.emit()
+    settle(qtbot)
+    panel = gui.window.docking.docks["code.view"].widget()
+    edit = panel.qasm_edit
+    gui.window.activateWindow()
+    edit.setFocus()
+    qtbot.waitUntil(edit.hasFocus)
+    header = 'OPENQASM 3.0;\ninclude "stdgates.inc";\n'
+    edit.setPlainText(header + "input float[64] ｔａｕ;\nqubit[1] q;\nrx(ｔａｕ) q[0];")
+    edit.moveCursor(QTextCursor.MoveOperation.End)
+    settle(qtbot, 2)
+    assert edit.viewport().rect().contains(edit.cursorRect())
+    panel.apply_pending()
+    settle(qtbot)
+    assert panel.message.isVisible() and edit.textCursor().atEnd()
+    assert edit.viewport().rect().contains(edit.cursorRect())
+
+
+def test_resizing_the_code_editor_keeps_the_place_the_user_scrolled_to(gui, qtbot) -> None:
+    """游標留在第一行、捲到下面看別行時，拉動分隔線不能把畫面拉回游標那裡。"""
+    edit = gui.window.docking.docks["code.view"].widget().qasm_edit
+    gui.window.activateWindow()
+    edit.setFocus()
+    qtbot.waitUntil(edit.hasFocus)
+    edit.setPlainText("\n".join(f"// {i}" for i in range(80)))
+    edit.verticalScrollBar().setValue(30)
+    edit.resize(edit.width(), edit.height() - 40)
+    assert edit.verticalScrollBar().value() == 30
 
 
 def test_transpile_two_qubit_header_is_not_truncated(gui, qtbot) -> None:
