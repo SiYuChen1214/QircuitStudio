@@ -37,9 +37,22 @@ def mitigated(ctx) -> bool:
 
 
 def same(a: MitigationOutcome, b: MitigationOutcome) -> bool:
-    """每個數字都完全相同，不留誤差。"""
+    """校正矩陣要完全相同，還原出來的數字最多差 1e-12（計數是機率乘上 shots，誤差也跟著放大）。
+
+    不能要求每一位都相同：兩個行程的 OpenBLAS 可能挑到不同的處理器核心程式。實測最多差 4e-16。"""
     matrices = zip(a.calibration.matrices, b.calibration.matrices, strict=True)
-    return a.bases == b.bases and all(np.array_equal(x, y) for x, y in matrices)
+    return (
+        all(np.array_equal(x, y) for x, y in matrices)
+        and a.bases.keys() == b.bases.keys()
+        and all(
+            value
+            == pytest.approx(
+                getattr(b.bases[basis], name), abs=1e-12 * (a.shots if name == "counts" else 1)
+            )
+            for basis, numbers in a.bases.items()
+            for name, value in vars(numbers).items()
+        )
+    )
 
 
 @pytest.fixture
@@ -96,18 +109,27 @@ def test_running_again_during_mitigation_gives_both_their_results(ctx, jobs, qtb
     assert same(ctx.results.mitigation, here)
 
 
-def test_the_process_gives_exactly_the_numbers_of_the_main_program(ctx, jobs, qtbot) -> None:
-    """OpenBLAS 的執行緒數不同，解方程組的最後一位就可能不同，所以要和主程式用一樣多。
+def test_another_processor_kernel_changes_only_the_last_digits(
+    ctx, jobs, qtbot, monkeypatch
+) -> None:
+    """每個行程載入 OpenBLAS 時各自挑處理器核心程式，工作行程不一定和主程式相同。這裡讓它用較舊的，一定不同。
 
-    GHZ 態試過的都剛好沒差；這個電路與種子在 Linux 上用 1 個執行緒算會差最後一位。"""
+    執行緒數不同也會差最後一位，不過這個可以控制，所以要和主程式用一樣多。"""
     request = load(ctx, random_circuit(10, 2), replace(NOISY, seed=5))
-    ctx.settings.set("sim.mitigate_readout", True)
+    with monkeypatch.context() as env:  # 只在開行程時設定，主程式之後載入的 OpenBLAS 才不會跟著變
+        env.setenv("OPENBLAS_CORETYPE", "Nehalem")
+        ctx.settings.set("sim.mitigate_readout", True)
+        qtbot.waitUntil(lambda: jobs.mitigator is not None and jobs.mitigator.alive, timeout=60000)
     assert jobs.run_experiment()
     qtbot.waitUntil(lambda: mitigated(ctx), timeout=60000)
     here = mitigate_result(request.circuit, request.experiment, ctx.results.result)
     assert same(ctx.results.mitigation, here)
-    name = "OPENBLAS_NUM_THREADS"
-    assert jobs.mitigator.run_blocking("os:getenv", (name,)) == os.environ[name]
+
+    def setting(name: str) -> str:
+        return jobs.mitigator.run_blocking("os:getenv", (name,))
+
+    assert setting("OPENBLAS_CORETYPE") == "Nehalem"
+    assert setting("OPENBLAS_NUM_THREADS") == os.environ["OPENBLAS_NUM_THREADS"]
 
 
 # ── 怎麼分 ──────────────────────────────────────────────────────────────
