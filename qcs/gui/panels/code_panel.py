@@ -87,6 +87,7 @@ class CodePanel(QWidget):
         super().__init__()
         self.setObjectName("CodePanel")
         self.ctx = ctx
+        ctx.services["code_panel"] = self
         self._programmatic = False  # 程式自己改文字時，不要當成使用者打字
         self._applying = False  # 這次電路變更是我們自己套用 QASM 造成的
         # 每個編輯器「程式最後放進去的文字」。換主題時語法上色會重畫格式、編輯器照樣發出
@@ -168,8 +169,11 @@ class CodePanel(QWidget):
         ctx.selection.changed.connect(self.highlight_selection)
         for edit in (self.qasm_edit, self.qasm2_edit, self.qiskit_circuit_edit, self.qiskit_edit):
             edit.cursorPositionChanged.connect(lambda e=edit: self._select_from_cursor(e))
-        ctx.document.changed.connect(lambda _r: self._on_document_changed())
-        ctx.settings.changed.connect(lambda k: self.refresh() if k.startswith("sim.") else None)
+        self._document_revision = ctx.document.revision
+        ctx.document.changed.connect(self._on_document_changed)
+        ctx.settings.changed.connect(
+            lambda k: self._refresh_script() if k.startswith("sim.") else None
+        )
         ctx.qiskit_ready_changed.connect(self.refresh)
         # 開著隨機種子時，每次執行的種子都不同：腳本要換成畫面上這筆結果真正用的那一個
         ctx.results.sample_result_changed.connect(self._refresh_script)
@@ -224,7 +228,10 @@ class CodePanel(QWidget):
         fmt.setLineHeight(150, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
         cursor.mergeBlockFormat(fmt)
 
-    def _on_document_changed(self) -> None:
+    def _on_document_changed(self, revision: int) -> None:
+        if revision == self._document_revision:
+            return  # 存檔（mark_saved）不會改變電路，不要蓋掉正在編輯或尚有錯誤的 QASM 文字
+        self._document_revision = revision
         self._timer.stop()  # 電路已經變了，等著套用的舊文字作廢
         self.refresh()
 
@@ -348,17 +355,27 @@ class CodePanel(QWidget):
         self._source = edit
         self._timer.start()
 
-    def apply_pending(self) -> None:
+    def flush_pending(self) -> bool:
+        """有尚未套用的 QASM 編輯時立刻同步套用（存檔、執行、關閉視窗前呼叫）。
+
+        回傳 True 表示沒有待套用內容或已套用成功；語法錯誤時保留使用者文字並回傳 False。
+        """
+        if not self._timer.isActive():
+            return True
+        self._timer.stop()
+        return self.apply_pending()
+
+    def apply_pending(self) -> bool:
         """把使用者編輯的 QASM 套用到電路。測試可以直接呼叫，不必等計時器。"""
         edit = self._source
         if edit is None or edit.isReadOnly():
-            return
+            return True
         self._applying = True
         try:
             warnings = import_qasm_text(self.ctx, edit.toPlainText())
         except QasmError as exc:
             self._show_message(self.ctx.tr("code.qasm.error", message=str(exc)), error=True)
-            return
+            return False
         finally:
             self._applying = False
         if warnings:
@@ -370,6 +387,7 @@ class CodePanel(QWidget):
             )
         else:
             self._show_message(self.ctx.tr("code.qasm.applied"), error=False)
+        return True
 
     def _show_message(self, text: str, *, error: bool) -> None:
         self.message.setText(text)
