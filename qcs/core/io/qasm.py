@@ -108,6 +108,14 @@ def _name_mcx_by_size(qc: QuantumCircuit) -> QuantumCircuit:
     return renamed(qc)
 
 
+# OpenQASM 3 詞法分析器保留、但 Qiskit qasm3.dumps() 漏掉未改名的關鍵字；
+# 直接輸出會讓 qasm3.loads() 報 parse failed，所以在匯出前先替換成不撞名的安全名稱。
+_QASM3_UNESCAPED_KEYWORDS = frozenset(
+    {"switch", "case", "default", "nop", "pragma", "readonly", "void", "true", "false", "im"}
+)
+_ASCII_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
 def _is_qasm3_name(name: str) -> bool:
     """QASM 3 的名稱可以用各種文字的字母（Unicode 的這幾類）、底線和 0–9。
 
@@ -116,20 +124,116 @@ def _is_qasm3_name(name: str) -> bool:
     return all(c in "_0123456789" or unicodedata.category(c) in letters for c in name)
 
 
-def _qasm3_parameter_names(qc: QuantumCircuit) -> tuple[str, dict[str, str]]:
-    """把含符號參數的電路轉成 QASM 3，並回傳（文字, 文字裡的參數名稱 → 原名）。"""
+def _fresh_qasm3_name(base: str, taken: set[str]) -> str:
+    i = 0
+    while f"{base}_{i}" in taken:
+        i += 1
+    chosen = f"{base}_{i}"
+    taken.add(chosen)
+    return chosen
+
+
+def _escape_qasm3_keywords(
+    qc: QuantumCircuit,
+) -> tuple[QuantumCircuit, dict[str, str], dict[str, str]]:
+    """把 Qiskit 漏掉未閃避的 QASM 3 關鍵字（參數與暫存器）先改成安全名稱，回傳（安全電路, 安全參數名→原名, 安全暫存器名→原名）。"""
+    param_hits = [p for p in qc.parameters if p.name in _QASM3_UNESCAPED_KEYWORDS]
+    qreg_hits = [r for r in qc.qregs if r.name in _QASM3_UNESCAPED_KEYWORDS]
+    creg_hits = [r for r in qc.cregs if r.name in _QASM3_UNESCAPED_KEYWORDS]
+    if not param_hits and not qreg_hits and not creg_hits:
+        return qc, {}, {}
+
+    from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
+    from qiskit.circuit import Parameter
+
+    taken = (
+        {p.name for p in qc.parameters}
+        | {r.name for r in qc.qregs}
+        | {r.name for r in qc.cregs}
+        | set(_QASM3_UNESCAPED_KEYWORDS)
+    )
+    reg_forward: dict[str, str] = {}
+    reg_back: dict[str, str] = {}
+    for r in (*qreg_hits, *creg_hits):
+        if r.name not in reg_forward:
+            safe = _fresh_qasm3_name(r.name, taken)
+            reg_forward[r.name] = safe
+            reg_back[safe] = r.name
+
+    param_back: dict[str, str] = {}
+    param_assign: dict[object, object] = {}
+    for p in param_hits:
+        safe = _fresh_qasm3_name(p.name, taken)
+        param_assign[p] = Parameter(safe)
+        param_back[safe] = p.name
+
+    out = qc
+    if reg_forward:
+        new_qregs = [
+            QuantumRegister(bits=list(r), name=reg_forward.get(r.name, r.name)) for r in qc.qregs
+        ]
+        new_cregs = [
+            ClassicalRegister(bits=list(r), name=reg_forward.get(r.name, r.name)) for r in qc.cregs
+        ]
+        rebuilt = QuantumCircuit(*new_qregs, *new_cregs)
+        rebuilt.global_phase = qc.global_phase
+        for inst in qc.data:
+            rebuilt.append(inst)
+        out = rebuilt
+    if param_assign:
+        out = out.assign_parameters(param_assign)
+    return out, param_back, reg_back
+
+
+def _qasm3_declared_registers(text: str) -> tuple[list[str], list[str]]:
+    """依宣告順序回傳 QASM 3 文字裡的（量子暫存器名稱清單, 古典暫存器名稱清單）。"""
+    from openqasm3 import ast, parser
+
+    program = parser.parse(text)
+    qnames: list[str] = []
+    cnames: list[str] = []
+    for stmt in program.statements:
+        if isinstance(stmt, ast.QubitDeclaration):
+            qnames.append(stmt.qubit.name)
+        elif isinstance(stmt, ast.ClassicalDeclaration) and isinstance(stmt.type, ast.BitType):
+            cnames.append(stmt.identifier.name)
+    return qnames, cnames
+
+
+def _qasm3_dumps(qc: QuantumCircuit) -> tuple[str, dict[str, str], dict[str, str]]:
+    """把電路轉成 QASM 3，並回傳（文字, 文字裡的參數名→原名, 文字裡的暫存器名→原名）。"""
     from qiskit import qasm3
 
-    text = qasm3.dumps(qc)
+    safe_qc, pre_params, pre_regs = _escape_qasm3_keywords(qc)
+    text = qasm3.dumps(safe_qc)
     # Qiskit 依 qc.parameters 的順序宣告
     written = re.findall(r"^input\s+\S+\s+(\w+)\s*;", text, flags=re.MULTILINE)
-    names = dict(zip(written, (p.name for p in qc.parameters), strict=True))
+    names = dict(zip(written, (pre_params.get(p.name, p.name) for p in safe_qc.parameters), strict=True))
     # Qiskit 只留英文和希臘字母，其他字母逐字換成底線：角度、相位變成 ___、____0，本程式讀不回來。
     # 這些字母 QASM 3 都能用，所以換回原名。只加了編號的（t 變成 t_0）是為了避開保留的名稱，不能換
     restored = {w: n for w, n in names.items() if not w.startswith(n) and _is_qasm3_name(n)}
     if restored:
         text = re.sub(r"\w+", lambda m: restored.get(m[0], m[0]), text)
-    return text, {restored.get(w, w): n for w, n in names.items()}
+    param_map = {restored.get(w, w): n for w, n in names.items()}
+
+    reg_map: dict[str, str] = {}
+    try:
+        written_q, written_c = _qasm3_declared_registers(text)
+    except Exception:
+        written_q, written_c = [], []
+    if len(written_q) == len(safe_qc.qregs):
+        for w, r in zip(written_q, safe_qc.qregs, strict=True):
+            reg_map[w] = pre_regs.get(r.name, r.name)
+    if len(written_c) == len(safe_qc.cregs):
+        for w, r in zip(written_c, safe_qc.cregs, strict=True):
+            reg_map[w] = pre_regs.get(r.name, r.name)
+    return text, param_map, reg_map
+
+
+def _qasm3_parameter_names(qc: QuantumCircuit) -> tuple[str, dict[str, str]]:
+    """把含符號參數的電路轉成 QASM 3，並回傳（文字, 文字裡的參數名稱 → 原名）。"""
+    text, param_map, _reg_map = _qasm3_dumps(qc)
+    return text, param_map
 
 
 def _symbolic_qasm3(model: CircuitModel) -> tuple[str, dict[str, str]]:
@@ -140,13 +244,11 @@ def _symbolic_qasm3(model: CircuitModel) -> tuple[str, dict[str, str]]:
 
 
 def to_qasm3(model: CircuitModel) -> str:
-    from qiskit import qasm3
-
     try:
         try:
             return _symbolic_qasm3(model)[0]
         except Exception:
-            return qasm3.dumps(_qasm_circuit(model))  # 例如參數名稱剛好是 QASM 的關鍵字
+            return _qasm3_dumps(_qasm_circuit(model))[0]  # 例如參數名稱無法以符號輸出時改寫數字
     except Exception as exc:
         raise QasmError(lmsg("core.io.qasm.01", exc=_short(exc))) from exc
 
@@ -220,12 +322,69 @@ def renamed_parameters(model: CircuitModel) -> dict[str, str]:
     return mapping
 
 
-def from_qasm(text: str, names: Mapping[str, str] | None = None) -> ImportResult:
+def renamed_registers(model: CircuitModel) -> dict[str, str]:
+    """這個電路匯出成 QASM 3 時被改名的暫存器：檔案裡的名稱 → 電路裡的名稱。"""
+    try:
+        _text, _params, regs = _qasm3_dumps(_qasm_circuit(model, symbolic=True))
+    except Exception:
+        try:
+            _text, _params, regs = _qasm3_dumps(_qasm_circuit(model))
+        except Exception:
+            return {}
+    return {written: name for written, name in regs.items() if written != name}
+
+
+def _restore_qasm3_registers(
+    model: CircuitModel,
+    declared_q: list[str],
+    declared_c: list[str],
+    register_names: Mapping[str, str] | None,
+) -> None:
+    """還原 Qiskit 匯入 QASM 3 時加上的 esc_ 前綴（大寫或底線開頭）與匯出時避開保留字的改名。"""
+    renames = register_names or {}
+
+    def apply(
+        regs: list[tuple[str, int]],
+        declared: list[str],
+        other_names: set[str],
+    ) -> list[tuple[str, int]]:
+        raw = [
+            decl if (decl and _ASCII_IDENT.match(decl)) else name
+            for (name, _), decl in zip(regs, declared, strict=True)
+        ] if len(declared) == len(regs) else [name for name, _ in regs]
+        taken = set(other_names)
+        out: list[tuple[str, int]] = []
+        for idx, ((_orig_name, size), name) in enumerate(zip(regs, raw, strict=True)):
+            restored = renames.get(name, name)
+            remaining_raw = set(raw[idx + 1 :])
+            if restored in taken or restored in remaining_raw:
+                restored = name
+            taken.add(restored)
+            out.append((restored, size))
+        return out
+
+    c_raw = (
+        [d if _ASCII_IDENT.match(d) else n for (n, _), d in zip(model.cregs, declared_c, strict=True)]
+        if len(declared_c) == len(model.cregs)
+        else [n for n, _ in model.cregs]
+    )
+    model.qregs = apply(model.qregs, declared_q, set(c_raw))
+    model.cregs = apply(model.cregs, declared_c, {n for n, _ in model.qregs})
+
+
+def from_qasm(
+    text: str,
+    names: Mapping[str, str] | None = None,
+    register_names: Mapping[str, str] | None = None,
+) -> ImportResult:
     """讀 QASM 文字（自動判斷 2 或 3），回傳電路模型與警告。失敗丟 QasmError。
 
-    names：檔案裡的參數名稱 → 要換成的名稱（見 renamed_parameters）。"""
+    names：檔案裡的參數名稱 → 要換成的名稱（見 renamed_parameters）。
+    register_names：檔案裡的暫存器名稱 → 要換成的名稱（見 renamed_registers）。"""
     text = text.removeprefix("\ufeff")  # 記事本、PowerShell 存的檔可能帶 BOM，看不見但檔頭會對不上
     version = qasm_version(text)
+    declared_q: list[str] = []
+    declared_c: list[str] = []
     try:
         if version == 2:
             from qiskit import qasm2
@@ -236,12 +395,16 @@ def from_qasm(text: str, names: Mapping[str, str] | None = None) -> ImportResult
             from qiskit import qasm3
 
             qc = qasm3.loads(text)
+            declared_q, declared_c = _qasm3_declared_registers(text)
     except Exception as exc:
         raise QasmError(lmsg("core.io.qasm.05", version=version, exc=_short(exc))) from exc
     try:
-        return from_qiskit(qc, names)
+        result = from_qiskit(qc, names)
     except ValueError as exc:  # ImportFailure，或電路模型不收的內容（例如 ExprError）
         raise QasmError(str(exc)) from exc
+    if version == 3:
+        _restore_qasm3_registers(result.model, declared_q, declared_c, register_names)
+    return result
 
 
 def _strip_comments(text: str) -> str:
