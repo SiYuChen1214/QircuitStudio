@@ -18,10 +18,18 @@ from qiskit.quantum_info import Operator
 
 from qcs.core.convert import to_qiskit
 from qcs.core.convert.from_qiskit import angle_to_expression, from_qiskit
+from qcs.core.expr import ExprError, validate_variable_name
 from qcs.core.gates import GATES
 from qcs.core.io.migrations import CURRENT_VERSION, FormatError, migrate
 from qcs.core.io.project import Project, from_dict, load_project, save_project, to_dict
-from qcs.core.io.qasm import QasmError, from_qasm, qasm_version, to_qasm2, to_qasm3
+from qcs.core.io.qasm import (
+    QasmError,
+    from_qasm,
+    qasm_version,
+    renamed_parameters,
+    to_qasm2,
+    to_qasm3,
+)
 from qcs.core.model import CircuitModel
 from qcs.core.model.experiment import Experiment, NoiseProfile
 from qcs.core.physics.hamiltonian import HamiltonianSpec, spec_from_dict
@@ -302,6 +310,69 @@ def test_named_parameters_become_input_in_qasm3_and_come_back_as_names() -> None
     back = from_qasm(text).model
     assert back.operations[0].params == ("2*theta",)
     assert "theta" in back.variables
+
+
+def model_with_parameters(values: dict[str, float]) -> CircuitModel:
+    """每個參數用在 q0 的 RX，以及 q1 控制 q0 的 CRZ。兩個閘不能對調，參數弄混或位元反過來，Operator 就不同。"""
+    model = CircuitModel(num_qubits=2)
+    for name, value in values.items():
+        model.set_variable(name, value)
+        model.operations.append(model.new_operation("rx", (0,), (f"{name}/2",)))
+        model.operations.append(model.new_operation("crz", (1, 0), (f"pi/3-{name}",)))
+    return model
+
+
+def angles(model: CircuitModel) -> list[float]:
+    return [value for op in model.operations for value in model.param_values(op)]
+
+
+@pytest.mark.parametrize(
+    "names", [["角度"], ["角度", "相位"], ["é", "ħ"], ["θ角", "角1_", "𠮷〇"]], ids="-".join
+)
+def test_parameter_names_in_any_script_survive_a_qasm3_roundtrip(names) -> None:
+    """Qiskit 只寫英文和希臘字母，其他字母逐字換成底線：以前角度、相位變成 ___、____0，讀不回來。"""
+    from qiskit import qasm3
+
+    values = {name: 0.7 + 0.4 * k for k, name in enumerate(names)}
+    native = QuantumCircuit(2)
+    for value in values.values():
+        native.rx(value / 2, 0)
+        native.crz(math.pi / 3 - value, 1, 0)
+    model = model_with_parameters(values)
+    text = to_qasm3(model)
+
+    back = from_qasm(text).model  # 沒有對照表，和在別的專案匯入一樣
+    assert set(back.variables) == set(names)
+    back.variables.update(values)  # QASM 不帶數值
+    assert angles(back) == pytest.approx(angles(model), abs=1e-12)
+    assert np.allclose(Operator(to_qiskit(back)).data, Operator(native).data, atol=1e-10)
+
+    loaded = qasm3.loads(text)  # 原生 Qiskit 讀到的也是原名
+    assert {p.name for p in loaded.parameters} == set(names)
+    loaded = loaded.assign_parameters(values)
+    assert np.allclose(Operator(loaded).data, Operator(native).data, atol=1e-10)
+
+
+def can_name_a_parameter(text: str) -> bool:
+    try:
+        validate_variable_name(text)
+    except ExprError:
+        return False
+    return True
+
+
+# t、h 是保留的名稱，會寫成 t_0，和真的叫 t_0 的參數互相讓位；\u0663 是阿拉伯文的 3，QASM 3 的名稱不能用
+PARAMETER_NAMES = st.text("th_01角\u0663", min_size=1, max_size=4).filter(can_name_a_parameter)
+
+
+@settings(max_examples=150, deadline=None)
+@given(st.lists(PARAMETER_NAMES, min_size=1, max_size=4, unique=True))
+def test_renamed_parameters_finds_every_original_name(names) -> None:
+    model = model_with_parameters({name: 0.3 + 0.4 * k for k, name in enumerate(names)})
+    back = from_qasm(to_qasm3(model), renamed_parameters(model)).model
+    assert set(back.variables) == set(names)
+    back.variables.update(model.variables)
+    assert angles(back) == pytest.approx(angles(model), abs=1e-12)
 
 
 @pytest.mark.parametrize("name", ["ｔａｕ", "ｔｈｅｔａ"])
