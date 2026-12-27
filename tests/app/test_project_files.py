@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from qcs.app.edits import AddOperation, SetVariable
+from qcs.app.edits import AddOperation, AddRegister, RenameRegister, SetVariable
 from qcs.app.project import (
     ensure_extension,
     import_qasm_text,
@@ -13,7 +13,7 @@ from qcs.app.project import (
     save_project_to,
 )
 from qcs.core.io.migrations import FormatError
-from qcs.core.io.qasm import QasmError, to_qasm3
+from qcs.core.io.qasm import QasmError, to_qasm2, to_qasm3
 
 BELL_QASM = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q;\nh q[0];\ncx q[0], q[1];\n'
 
@@ -140,7 +140,7 @@ def test_failed_experiment_load_preserves_unsaved_document(ctx, tmp_path, key, v
     assert ctx.settings.get("sim.shots") == 4096
 
 
-@pytest.mark.parametrize("name", ["t", "h", "angle", "τ"])
+@pytest.mark.parametrize("name", ["t", "h", "angle", "τ", "switch", "true"])
 def test_editing_qasm3_keeps_parameters_whose_name_qasm_reserves(ctx, name) -> None:
     """t、h 在 QASM 3 是閘的名稱，匯出時會寫成 t_0。改一行文字之後，參數不能變成 t_0、數值也不能歸零。"""
     doc = ctx.document
@@ -165,6 +165,7 @@ def test_editing_qasm3_keeps_parameters_whose_name_qasm_reserves(ctx, name) -> N
         {"角度": 0.7, "t": 1.1},
         {"h": 0.7, "t": 1.1},  # 第二個保留的名稱寫成 t_1
         {"t": 0.7, "t_0": 1.1},  # t 佔用 t_0，t_0 要再讓開
+        {"switch": 0.7, "switch_0": 1.1},  # 關鍵字：switch 寫成 switch_1
         {"θ\u0302": 0.7, "θ\u0303": 1.1},  # θ̂、θ̃：OpenQASM 的名稱不能有附加符號
     ],
     ids="-".join,
@@ -183,6 +184,29 @@ def test_editing_qasm3_keeps_the_name_and_value_of_every_parameter(ctx, values) 
     assert [doc.model.param_values(op) for op in rotations] == [
         [pytest.approx(value / 2)] for value in values.values()
     ]
+
+
+@pytest.mark.parametrize("export", [to_qasm2, to_qasm3])
+@pytest.mark.parametrize(
+    "names",
+    [("Data", "esc_Data"), ("_a", "A"), ("t", "h"), ("true", "im"), ("sin", "esc_data")],
+    ids="-".join,
+)
+def test_editing_qasm_keeps_the_register_names(ctx, names, export) -> None:
+    doc = ctx.document
+    doc.execute(RenameRegister("q", "q", names[0]))
+    doc.execute(AddRegister("c", names[1], 2))
+    doc.execute(AddOperation("cx", (1, 0)))
+    before, revision = doc.model.snapshot(), doc.revision
+    text = export(doc.model)
+
+    import_qasm_text(ctx, "\ufeff" + text)  # 記事本存的檔案前面有看不見的 BOM
+    assert doc.model.snapshot() == before and doc.revision == revision  # 內容一樣，不算編輯
+
+    last_line = text.strip().splitlines()[-1]
+    import_qasm_text(ctx, f"{text}\n{last_line}\n")
+    assert doc.model.qregs == [(names[0], 2)] and doc.model.cregs == [(names[1], 2)]
+    assert [(o.gate, o.qubits) for o in doc.model.operations] == [("cx", (1, 0))] * 2
 
 
 def test_a_new_parameter_that_only_looks_renamed_keeps_its_name(ctx) -> None:

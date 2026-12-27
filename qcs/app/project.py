@@ -14,7 +14,7 @@ from qcs.app.physics_model import model_of
 from qcs.app.step_inspector import inspector_of
 from qcs.core.inspector.checks import InspectorData
 from qcs.core.io.project import EXTENSION, Project, load_project, save_project
-from qcs.core.io.qasm import from_qasm, renamed_parameters, renamed_registers
+from qcs.core.io.qasm import from_qasm, qasm_version, renamed_parameters, renamed_registers
 from qcs.core.model import CircuitModel
 
 
@@ -77,7 +77,8 @@ def import_qasm_text(
 
     written_from：寫出這份文字的電路，文字裡改寫過的名稱（t 寫成 t_0）照它換回來。省略時照目前的電路。"""
     source = written_from or ctx.document.model
-    result = from_qasm(text, renamed_parameters(source), register_names=renamed_registers(source))
+    registers = renamed_registers(source, qasm_version(text))
+    result = from_qasm(text, renamed_parameters(source), register_names=registers)
     snapshot = result.model.snapshot()
     if snapshot != ctx.document.model.snapshot():  # 一模一樣就不算編輯：不進 Undo、不標成已修改
         ctx.document.execute(ReplaceCircuit(snapshot))

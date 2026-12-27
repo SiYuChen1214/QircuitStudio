@@ -87,7 +87,7 @@ def _convert(
 def _param_text(param: object, found: dict[str, None], names: Mapping[str, str]) -> str:
     """Qiskit 的參數值 → 算式文字。含未綁定的 Parameter 時，名稱記到 found（保持出現順序）。
 
-    names：檔案裡的參數名稱 → 要換成的名稱（見 io/qasm.py 的 renamed_parameters）。"""
+    names：檔案裡的名稱 → 電路裡的名稱（見 io/qasm.py 的 renamed_parameters、renamed_registers）。"""
     from qiskit.circuit import ParameterExpression
 
     if isinstance(param, ParameterExpression) and param.parameters:
@@ -153,16 +153,18 @@ def _has_global_phase(qc: QuantumCircuit) -> bool:
 
 
 def from_qiskit(qc: QuantumCircuit, names: Mapping[str, str] | None = None) -> ImportResult:
+    """names：參數和暫存器在 qc 裡的名稱 → 模型裡的名稱，沒列出的維持原樣。"""
     from qiskit.circuit import ControlFlowOp, IfElseOp
 
+    names = names or {}
     if qc.num_qubits < 1:
         raise ImportFailure(lmsg("core.convert.from_qiskit.04"))
     if qc.num_qubits > MAX_QUBITS:
         raise ImportFailure(lmsg("app.edits.01", MAX_QUBITS=MAX_QUBITS))
     table = _registry_by_qiskit_name()
     model = CircuitModel(num_qubits=qc.num_qubits)
-    model.qregs = [(r.name, r.size) for r in qc.qregs]  # 暫存器的名稱與分組
-    model.cregs = [(r.name, r.size) for r in qc.cregs]
+    model.qregs = [(names.get(r.name, r.name), r.size) for r in qc.qregs]  # 暫存器的名稱與分組
+    model.cregs = [(names.get(r.name, r.name), r.size) for r in qc.cregs]
     warnings: list[str] = []
     unsupported: dict[str, int] = {}
     new_names: dict[str, None] = {}
@@ -177,7 +179,7 @@ def from_qiskit(qc: QuantumCircuit, names: Mapping[str, str] | None = None) -> I
     ) -> None:
         name = operation.name
         try:
-            exprs = [_param_text(p, new_names, names or {}) for p in operation.params]
+            exprs = [_param_text(p, new_names, names) for p in operation.params]
         except ExprError as exc:
             raise ImportFailure(lmsg("core.convert.from_qiskit.05", exc=exc)) from exc
         except (TypeError, ValueError):
@@ -194,7 +196,7 @@ def from_qiskit(qc: QuantumCircuit, names: Mapping[str, str] | None = None) -> I
             return
         key = (name, tuple(exprs), len(qubits))
         if key not in redefined:
-            redefined[key] = _redefined(operation, gate, exprs, len(qubits), names or {})
+            redefined[key] = _redefined(operation, gate, exprs, len(qubits), names)
         if redefined[key]:
             raise ImportFailure(lmsg("core.convert.from_qiskit.12", name=name))
         model.variables.update({n: IMPORTED_VARIABLE_DEFAULT for n in new_names})
