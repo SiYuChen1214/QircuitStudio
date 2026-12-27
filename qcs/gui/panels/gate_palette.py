@@ -296,6 +296,7 @@ class GatePalette(QWidget):
 
     def _build(self) -> None:
         for tile in self.tiles:
+            tile.hide()  # 原因見 _layout_tiles
             tile.setParent(None)
             tile.deleteLater()
         self.tiles = []
@@ -337,6 +338,9 @@ class GatePalette(QWidget):
         for i in reversed(range(self.grid.count())):
             self.grid.takeAt(i)
         for w in (*self._headings, *self._recent_tiles):
+            # 剛放進版面的元件，Qt 稍後才讓它顯示。連續重排時還沒輪到就拆下來，要先明確隱藏，
+            # 不然輪到時它已經沒有父元件，會開成獨立的視窗
+            w.hide()
             w.setParent(None)
             w.deleteLater()
         self._headings, self._recent_tiles = [], []

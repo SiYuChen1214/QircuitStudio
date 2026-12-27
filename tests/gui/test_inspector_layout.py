@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from qcs.app.edits import AddOperation, AddQubit, SetCondition, SetVariable
 from qcs.gui.panels.inspector import InspectorPanel
+from tests.gui.test_startup_windows import _WindowShowSpy
 
 
 def test_empty_inspector_hides_gate_controls_and_keeps_sections_aligned(gui) -> None:
@@ -82,20 +83,21 @@ def test_nothing_is_cut_off_in_the_default_column(themed, qtbot, language, font_
     assert not cut_off
 
 
-def test_selecting_conditional_gate_does_not_open_standalone_window(gui) -> None:
+def test_selecting_conditional_gate_does_not_open_standalone_window(gui, qapp, request) -> None:
     """選取已有條件的閘時，條件細節必須內嵌在屬性面板，不得開出獨立頂層視窗。"""
     panel = gui.window.docking.docks["gate.inspector"].widget()
     QApplication.processEvents()
-    before_top = {w for w in QApplication.topLevelWidgets() if w.isVisible()}
+    # 多出來的視窗不到一毫秒就收掉，事後看 topLevelWidgets() 已經不在，要在它顯示的當下記錄
+    spy = _WindowShowSpy()
+    qapp.installEventFilter(spy)
+    request.addfinalizer(lambda: qapp.removeEventFilter(spy))
 
     edit = AddOperation("x", (0,))
     gui.ctx.document.execute(edit)
     gui.ctx.document.execute(SetCondition(edit.created_id, (0, 1)))
     gui.ctx.selection.set({edit.created_id})
     QApplication.processEvents()
-
-    after_top = {w for w in QApplication.topLevelWidgets() if w.isVisible()}
-    assert after_top <= before_top
+    assert spy.shown == []
 
     details = panel.findChild(QWidget, "ConditionDetails")
     check = panel.findChild(QCheckBox, "ConditionCheck")
@@ -113,7 +115,7 @@ def test_selecting_conditional_gate_does_not_open_standalone_window(gui) -> None
     QApplication.processEvents()
     details = panel.findChild(QWidget, "ConditionDetails")
     assert details is not None and details.isHidden()
-    assert {w for w in QApplication.topLevelWidgets() if w.isVisible()} <= before_top
+    assert spy.shown == []
 
     # 重新勾選與重新選取條件閘，皆維持內嵌展開且無額外頂層視窗。
     panel.findChild(QCheckBox, "ConditionCheck").setChecked(True)
@@ -125,4 +127,4 @@ def test_selecting_conditional_gate_does_not_open_standalone_window(gui) -> None
 
     details = panel.findChild(QWidget, "ConditionDetails")
     assert details is not None and not details.isHidden() and not details.isWindow()
-    assert {w for w in QApplication.topLevelWidgets() if w.isVisible()} <= before_top
+    assert spy.shown == []

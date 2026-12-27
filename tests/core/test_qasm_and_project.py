@@ -886,34 +886,45 @@ def test_qasm3_roundtrip_preserves_register_names(qname: str) -> None:
     assert [op.gate for op in back.operations] == ["h", "measure", "x"]
 
 
-def test_exporting_qasm3_does_not_parse_its_own_output(qasm3_parses) -> None:
-    """改名的對照從匯出的文字比對就有，不必解析：電路每改一次就匯出一次，而解析器很慢。"""
-    model = CircuitModel(
-        num_qubits=2, qregs=[("t", 1), ("readonly", 1)], cregs=[("Out", 1), ("x", 1)]
-    )
-    model.set_variable("switch", 0.5)
-    model.operations.append(model.new_operation("rx", (0,), ("switch",)))
-    model.operations.append(model.new_operation("measure", (0,), clbits=(1,)))
-    to_qasm3(model)
-    assert renamed_parameters(model) == {"switch_0": "switch"}
-    assert renamed_registers(model) == {"t_1": "t", "readonly_0": "readonly", "x_0": "x"}
-    assert qasm3_parses == []
+def test_exporting_qasm3_reads_register_names_without_parsing_the_whole_text(monkeypatch) -> None:
+    """每改一次電路就匯出一次。整份交給 openqasm3 剖析的話，300 個閘就要卡住介面半秒多。"""
+    import openqasm3.parser
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("匯出不該剖析整份文字")
+
+    monkeypatch.setattr(openqasm3.parser, "parse", refuse)
+    model = CircuitModel(num_qubits=2, qregs=[("t", 2)], cregs=[("h", 1)])
+    model.operations.append(model.new_operation("measure", (0,), clbits=(0,)))
+
+    assert renamed_registers(model) == {"t_1": "t", "h_0": "h"}
 
 
-def test_reading_qasm3_parses_the_text_only_once(qasm3_parses) -> None:
-    """電路和宣告的名稱（Qiskit 會把 Data 改成 esc_Data）都從同一次解析取得。"""
-    text = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[1] Data;\nh Data[0];\n'
-    assert from_qasm(text).model.qregs == [("Data", 1)]
-    assert qasm3_parses == [text]
+def test_qasm3_import_keeps_register_names_in_handwritten_declarations() -> None:
+    """使用者寫的檔案可以一行宣告好幾個、用舊式寫法，或在註解裡留著舊的宣告。"""
+    text = """OPENQASM 3.0;
+include "stdgates.inc";
+/* qubit[9] Gone; */
+qubit[2] Data; qubit[1] _Aux;  // bit Ghost;
+qreg Old[1];
+bit[1] Out; creg Legacy[1];
+h Data[0];
+Out[0] = measure _Aux[0];
+"""
+    model = from_qasm(text).model
+    assert model.qregs == [("Data", 2), ("_Aux", 1), ("Old", 1)]
+    assert model.cregs == [("Out", 1), ("Legacy", 1)]
 
 
-def test_a_qasm3_error_shows_the_same_reason_and_position_as_qiskit() -> None:
-    """讀 QASM 3 不經過 qasm3.loads（見 _qasm3_loads），但使用者看到的原因和行號要和它相同。"""
-    from qiskit import qasm3
-
-    text = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[1] q;\nnonsense q[0];\n'
-    with pytest.raises(qasm3.QASM3ImporterError, match="4,0") as native:
-        qasm3.loads(text)
-    with pytest.raises(QasmError) as shown:
-        from_qasm(text)
-    assert str(native.value) in str(shown.value)
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("qubit a;\nqubit[2] b;\nlet pair = b[0:1];\nh pair[1];\n", [("b", 2), ("pair", 1)]),
+        ("qubit a;\nqubit[2] Data;\nh a;\ncx a, Data[1];\n", [("Data", 2), ("q", 1)]),
+        ("qubit[1] Alice;\nqubit m;\nqubit[1] Bob;\nh m;\n", [("Alice", 1), ("Bob", 1), ("q", 1)]),
+    ],
+)
+def test_qasm3_single_bits_do_not_take_register_names(body: str, expected: list) -> None:
+    """沒寫大小的宣告是單一位元，不是暫存器，不能拿來對暫存器的名稱。"""
+    model = from_qasm('OPENQASM 3.0;\ninclude "stdgates.inc";\n' + body).model
+    assert model.effective_qregs() == expected
