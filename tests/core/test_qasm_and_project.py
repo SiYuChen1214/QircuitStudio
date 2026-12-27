@@ -884,3 +884,36 @@ def test_qasm3_roundtrip_preserves_register_names(qname: str) -> None:
     assert back.qregs == [(qname, 2)]
     assert back.cregs == [("_Out", 2)]
     assert [op.gate for op in back.operations] == ["h", "measure", "x"]
+
+
+def test_exporting_qasm3_does_not_parse_its_own_output(qasm3_parses) -> None:
+    """改名的對照從匯出的文字比對就有，不必解析：電路每改一次就匯出一次，而解析器很慢。"""
+    model = CircuitModel(
+        num_qubits=2, qregs=[("t", 1), ("readonly", 1)], cregs=[("Out", 1), ("x", 1)]
+    )
+    model.set_variable("switch", 0.5)
+    model.operations.append(model.new_operation("rx", (0,), ("switch",)))
+    model.operations.append(model.new_operation("measure", (0,), clbits=(1,)))
+    to_qasm3(model)
+    assert renamed_parameters(model) == {"switch_0": "switch"}
+    assert renamed_registers(model) == {"t_1": "t", "readonly_0": "readonly", "x_0": "x"}
+    assert qasm3_parses == []
+
+
+def test_reading_qasm3_parses_the_text_only_once(qasm3_parses) -> None:
+    """電路和宣告的名稱（Qiskit 會把 Data 改成 esc_Data）都從同一次解析取得。"""
+    text = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[1] Data;\nh Data[0];\n'
+    assert from_qasm(text).model.qregs == [("Data", 1)]
+    assert qasm3_parses == [text]
+
+
+def test_a_qasm3_error_shows_the_same_reason_and_position_as_qiskit() -> None:
+    """讀 QASM 3 不經過 qasm3.loads（見 _qasm3_loads），但使用者看到的原因和行號要和它相同。"""
+    from qiskit import qasm3
+
+    text = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[1] q;\nnonsense q[0];\n'
+    with pytest.raises(qasm3.QASM3ImporterError, match="4,0") as native:
+        qasm3.loads(text)
+    with pytest.raises(QasmError) as shown:
+        from_qasm(text)
+    assert str(native.value) in str(shown.value)

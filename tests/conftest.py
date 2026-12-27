@@ -59,6 +59,25 @@ def ctx(paths: AppPaths) -> AppContext:
     return context
 
 
+@pytest.fixture
+def qasm3_parses(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """openqasm3 解析過的每一份文字（照常解析，只多記一筆）。
+
+    這個解析器很慢，又在介面執行緒上跑，多解析一次就看得出卡頓。
+    數次數而不量時間，測試才不會隨機器的快慢時過時不過。"""
+    from openqasm3 import parser
+
+    parsed: list[str] = []
+    stream = parser.InputStream
+
+    def record(text: str):
+        parsed.append(text)
+        return stream(text)
+
+    monkeypatch.setattr(parser, "InputStream", record)
+    return parsed
+
+
 # 依 pytest --durations=40 更新。註解秒數為當時的單機參考值，速度改善後要移回日常測試。
 # 標成 slow：日常改程式用 `pytest -m "not slow"` 跳過它們，commit 前仍然跑全套（預設就是全套）。
 # 用名單集中管理，而不是在每個測試上加 @pytest.mark.slow：它們散在很多檔案，

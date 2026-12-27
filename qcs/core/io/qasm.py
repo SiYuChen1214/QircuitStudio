@@ -185,9 +185,14 @@ def _escape_qasm3_keywords(
     return out, param_back, reg_back
 
 
-def _qasm3_declared_registers(text: str) -> tuple[list[str], list[str]]:
-    """依宣告順序回傳 QASM 3 文字裡的（量子暫存器名稱清單, 古典暫存器名稱清單）。"""
+def _qasm3_loads(text: str) -> tuple[QuantumCircuit, list[str], list[str]]:
+    """讀 QASM 3，回傳（電路, 量子暫存器名稱清單, 古典暫存器名稱清單），名稱依文字裡的宣告順序。
+
+    做的事和 qiskit.qasm3.loads 相同，只是留下中間的語法樹來取名稱（Qiskit 會把 Data 改成 esc_Data）。
+    openqasm3 的解析器很慢，100 個閘要約 0.2 秒，又在介面執行緒上跑，所以同一份文字只解析一次。"""
+    import qiskit_qasm3_import
     from openqasm3 import ast, parser
+    from qiskit.qasm3 import QASM3ImporterError
 
     program = parser.parse(text)
     qnames: list[str] = []
@@ -197,7 +202,10 @@ def _qasm3_declared_registers(text: str) -> tuple[list[str], list[str]]:
             qnames.append(stmt.qubit.name)
         elif isinstance(stmt, ast.ClassicalDeclaration) and isinstance(stmt.type, ast.BitType):
             cnames.append(stmt.identifier.name)
-    return qnames, cnames
+    try:
+        return qiskit_qasm3_import.convert(program), qnames, cnames
+    except qiskit_qasm3_import.ConversionError as exc:
+        raise QASM3ImporterError(str(exc)) from exc
 
 
 def _qasm3_dumps(qc: QuantumCircuit) -> tuple[str, dict[str, str], dict[str, str]]:
@@ -218,11 +226,11 @@ def _qasm3_dumps(qc: QuantumCircuit) -> tuple[str, dict[str, str], dict[str, str
         text = re.sub(r"\w+", lambda m: restored.get(m[0], m[0]), text)
     param_map = {restored.get(w, w): n for w, n in names.items()}
 
+    # 暫存器也依 qc.qregs、qc.cregs 的順序宣告。不要為了名稱去解析文字：電路每改一次就匯出一次，
+    # 解析器又很慢（見 _qasm3_loads），每放一個閘畫面就會停一下
+    written_q = re.findall(r"^qubit\[\d+\]\s+(\w+)\s*;", text, flags=re.MULTILINE)
+    written_c = re.findall(r"^bit\[\d+\]\s+(\w+)\s*;", text, flags=re.MULTILINE)
     reg_map: dict[str, str] = {}
-    try:
-        written_q, written_c = _qasm3_declared_registers(text)
-    except Exception:
-        written_q, written_c = [], []
     if len(written_q) == len(safe_qc.qregs):
         for w, r in zip(written_q, safe_qc.qregs, strict=True):
             reg_map[w] = pre_regs.get(r.name, r.name)
@@ -401,10 +409,7 @@ def from_qasm(
             # Qiskit 自己輸出的 QASM 2 會用到 sx、rzz 等 qelib1 沒有的閘，要告訴解析器它們是什麼
             qc = qasm2.loads(text, custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS)
         else:
-            from qiskit import qasm3
-
-            qc = qasm3.loads(text)
-            declared_q, declared_c = _qasm3_declared_registers(text)
+            qc, declared_q, declared_c = _qasm3_loads(text)
     except Exception as exc:
         raise QasmError(lmsg("core.io.qasm.05", version=version, exc=_short(exc))) from exc
     try:
