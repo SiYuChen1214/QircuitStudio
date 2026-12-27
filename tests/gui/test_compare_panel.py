@@ -7,6 +7,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from qcs.app.edits import AddOperation
@@ -246,6 +247,26 @@ def test_chart_and_table_are_two_views_of_the_same_result(gui, qtbot) -> None:
     assert not panel.mode_control.isVisibleTo(panel)  # 表沒有「計數／機率」
     panel._set_view("chart")
     assert panel.result_stack.currentWidget() is panel.figure
+
+
+def test_ctrl_c_copies_the_clicked_row_of_the_table(gui, qtbot) -> None:
+    """這張表不能選取，點一列只有藍色外框。以前電路上有選取閘時，Ctrl+C 複製到的是閘。"""
+    bell(gui)
+    panel = panel_of(gui)
+    run_and_wait(panel, qtbot)
+    panel._set_view("table")
+    QApplication.processEvents()
+    table = panel.table
+    gui.window.activateWindow()
+    cell = table.visualItemRect(table.item(1, 1)).center()
+    qtbot.mouseClick(table.viewport(), Qt.MouseButton.LeftButton, pos=cell)
+    qtbot.waitUntil(table.hasFocus)
+    gui.ctx.selection.set({gui.ctx.document.model.operations[0].id})
+    QApplication.clipboard().clear()
+    qtbot.keyClick(table, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    row = [table.item(1, column).text() for column in range(table.columnCount())]
+    assert QApplication.clipboard().text() == "\t".join(row)
+    assert gui.ctx.clipboard == []
 
 
 def test_the_comparison_runs_in_the_resident_worker_process(gui, qtbot, monkeypatch) -> None:

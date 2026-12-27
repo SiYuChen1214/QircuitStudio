@@ -231,6 +231,10 @@ class DataTable(QTableWidget):
 
     # ── 事件 ───────────────────────────────────────────
     def _selected_rows(self) -> list[int]:
+        """Ctrl+C 要複製哪幾列。不能選取的表格（「比較」）點了只有藍色外框，就用外框那一列。"""
+        if self.selectionMode() == QAbstractItemView.SelectionMode.NoSelection:
+            row = self.currentRow()
+            return [row] if row >= 0 else []
         model = self.selectionModel()
         if model is None:
             return []
