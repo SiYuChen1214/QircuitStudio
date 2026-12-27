@@ -33,6 +33,17 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.gui
 
 
+@pytest.fixture(autouse=True)
+def forget_last_scroll(qapp) -> None:
+    """滾輪過濾器掛在整個 QApplication 上，會記住上次捲動面板時滑鼠的位置。不清掉的話，前一個測試
+    在相同座標捲過面板，下一個測試的欄位就收不到滾輪（結果依測試分到哪個行程而定）。"""
+    from qcs.gui.theme.engine import RoundedPopupFilter
+
+    popup_filter = qapp.findChild(RoundedPopupFilter)
+    if popup_filter is not None:
+        popup_filter._scrolled_at = None
+
+
 @pytest.fixture(scope="session", autouse=True)
 def reserve_offscreen_font_streams() -> None:
     _reserve_offscreen_font_streams(sys.platform, os.environ.get("QT_QPA_PLATFORM", ""))
