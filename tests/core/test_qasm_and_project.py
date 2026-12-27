@@ -884,3 +884,31 @@ def test_qasm3_roundtrip_preserves_register_names(qname: str) -> None:
     assert back.qregs == [(qname, 2)]
     assert back.cregs == [("_Out", 2)]
     assert [op.gate for op in back.operations] == ["h", "measure", "x"]
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("qubit a;\nqubit[2] b;\nlet pair = b[0:1];\nh pair[1];\n", [("b", 2), ("pair", 1)]),
+        ("qubit a;\nqubit[2] Data;\nh a;\ncx a, Data[1];\n", [("Data", 2), ("q", 1)]),
+        ("qubit[1] Alice;\nqubit m;\nqubit[1] Bob;\nh m;\n", [("Alice", 1), ("Bob", 1), ("q", 1)]),
+    ],
+)
+def test_qasm3_single_bits_do_not_take_register_names(body: str, expected: list) -> None:
+    """沒寫大小的宣告是單一位元，不是暫存器，不能拿來對暫存器的名稱。"""
+    model = from_qasm('OPENQASM 3.0;\ninclude "stdgates.inc";\n' + body).model
+    assert model.effective_qregs() == expected
+
+
+def test_qasm3_export_does_not_parse_its_own_text(monkeypatch) -> None:
+    """每次改電路，介面都會重新匯出；把整份文字解析一遍，300 個閘就要停半秒。"""
+    from openqasm3 import parser
+
+    model = CircuitModel(num_qubits=2, qregs=[("Data", 1), ("readonly", 1)], cregs=[("_Out", 2)])
+    model.operations.append(model.new_operation("h", (0,)))
+    parsed: list[str] = []
+    real = parser.parse
+    monkeypatch.setattr(parser, "parse", lambda text, **kw: parsed.append(text) or real(text, **kw))
+    to_qasm3(model)
+    assert renamed_registers(model)["readonly_0"] == "readonly"
+    assert not parsed

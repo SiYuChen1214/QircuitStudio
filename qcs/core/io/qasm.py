@@ -186,16 +186,21 @@ def _escape_qasm3_keywords(
 
 
 def _qasm3_declared_registers(text: str) -> tuple[list[str], list[str]]:
-    """依宣告順序回傳 QASM 3 文字裡的（量子暫存器名稱清單, 古典暫存器名稱清單）。"""
+    """依宣告順序回傳 QASM 3 文字裡的（量子暫存器名稱清單, 古典暫存器名稱清單）。
+    沒寫大小的宣告是單一位元，匯入後不是暫存器，不列。"""
     from openqasm3 import ast, parser
 
     program = parser.parse(text)
     qnames: list[str] = []
     cnames: list[str] = []
     for stmt in program.statements:
-        if isinstance(stmt, ast.QubitDeclaration):
+        if isinstance(stmt, ast.QubitDeclaration) and stmt.size is not None:
             qnames.append(stmt.qubit.name)
-        elif isinstance(stmt, ast.ClassicalDeclaration) and isinstance(stmt.type, ast.BitType):
+        elif (
+            isinstance(stmt, ast.ClassicalDeclaration)
+            and isinstance(stmt.type, ast.BitType)
+            and stmt.type.size is not None
+        ):
             cnames.append(stmt.identifier.name)
     return qnames, cnames
 
@@ -219,10 +224,9 @@ def _qasm3_dumps(qc: QuantumCircuit) -> tuple[str, dict[str, str], dict[str, str
     param_map = {restored.get(w, w): n for w, n in names.items()}
 
     reg_map: dict[str, str] = {}
-    try:
-        written_q, written_c = _qasm3_declared_registers(text)
-    except Exception:
-        written_q, written_c = [], []
+    # 文字是 Qiskit 產生的，宣告各佔一行。每次改電路都會執行到這裡，不能為了名稱解析整份文字
+    written_q = re.findall(r"^qubit\[\d+\] (\w+);$", text, flags=re.MULTILINE)
+    written_c = re.findall(r"^bit\[\d+\] (\w+);$", text, flags=re.MULTILINE)
     if len(written_q) == len(safe_qc.qregs):
         for w, r in zip(written_q, safe_qc.qregs, strict=True):
             reg_map[w] = pre_regs.get(r.name, r.name)
@@ -404,7 +408,9 @@ def from_qasm(
             from qiskit import qasm3
 
             qc = qasm3.loads(text)
-            declared_q, declared_c = _qasm3_declared_registers(text)
+            # 只有被加上 esc_ 時才需要原名，不必每次多解析一遍
+            if any(r.name.startswith("esc_") for r in (*qc.qregs, *qc.cregs)):
+                declared_q, declared_c = _qasm3_declared_registers(text)
     except Exception as exc:
         raise QasmError(lmsg("core.io.qasm.05", version=version, exc=_short(exc))) from exc
     try:
