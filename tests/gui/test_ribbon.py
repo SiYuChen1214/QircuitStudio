@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtWidgets import QApplication, QLabel, QToolButton
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QToolButton
 
 from qcs.app.commands import Command
 from qcs.gui.widgets.ribbon import Ribbon, RibbonButton, short_title
@@ -215,6 +215,30 @@ def test_editing_the_custom_list_keeps_buttons_of_a_plugin_that_is_off(gui) -> N
     dialog.remove_selected()
     dialog.accept()
     assert gui.ctx.settings.get("ribbon.custom") == ["some.plugin.command", "edit.undo"]
+
+
+@pytest.mark.parametrize("kind", ["custom", "visibility"])
+@pytest.mark.parametrize(
+    ("language", "ok", "cancel"), [("zh_TW", "確定", "取消"), ("en", "OK", "Cancel")]
+)
+def test_ribbon_dialog_buttons_follow_the_app_language(themed, qtbot, kind, language, ok, cancel):
+    from qcs.gui.dialogs.ribbon_custom_dialog import RibbonCustomDialog
+    from qcs.gui.dialogs.ribbon_visibility_dialog import RibbonVisibilityDialog
+
+    ctx = themed.ctx
+    ctx.catalog.load(language)
+    ctx.settings.set("appearance.motion", "off")
+    dialog = (RibbonCustomDialog if kind == "custom" else RibbonVisibilityDialog)(ctx)
+    qtbot.addWidget(dialog)
+    dialog.open()
+    box = dialog.findChild(QDialogButtonBox)
+    confirm = box.button(QDialogButtonBox.StandardButton.Ok)
+    dismiss = box.button(QDialogButtonBox.StandardButton.Cancel)
+    assert confirm.isVisible() and confirm.text() == ok
+    assert dismiss.isVisible() and dismiss.text() == cancel
+    with qtbot.waitSignal(dialog.rejected):
+        dismiss.click()
+    assert not dialog.isVisible()
 
 
 def test_customize_dialog_adds_reorders_and_saves(gui) -> None:

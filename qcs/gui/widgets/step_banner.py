@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 from qcs.app.context import AppContext
 from qcs.app.step_inspector import inspector_of
 from qcs.gui.metrics import space
+from qcs.gui.widgets.styling import repolish
 
 SourceFn = Callable[[], str | None]  # "ideal"／"noisy"／None（這個面板沒有這個概念）
 
@@ -79,5 +80,4 @@ class StepBanner(QWidget):
         """標籤的種類決定顏色（QSS 的 [qcsKind]）；屬性改了要重新套用樣式。"""
         if chip.property("qcsKind") != kind:
             chip.setProperty("qcsKind", kind)
-            chip.style().unpolish(chip)
-            chip.style().polish(chip)
+            repolish(chip)

@@ -263,6 +263,31 @@ class _PanelLayout(TightLayoutEngine):
                 return
 
 
+def _fit_state_ticks(ax, states: Sequence[str], *, compact: bool) -> None:
+    """只調整刻度，保留首尾結果及每根長條。尺寸用點數，匯出時不受 DPI 影響。"""
+    width, height = ax.get_figure().get_size_inches() * 72
+    bits, count = len(states[0]), len(states)
+    endpoints = min(2, count)
+    available = max(1, width - (50 if compact else 76))
+    # 面板一律水平。獨立圖片夠高時才直排，避免長字串擠壓繪圖區。
+    vertical = not compact and count > 8 and height >= 105 + 5.5 * bits
+    limit = min(8, count) if count > 64 else count
+    if vertical:
+        size = 8.5 if available >= 12 * limit else 7.5
+    else:
+        size = 8.5 if available >= 11 * bits + 12 else 7
+    # 最多有 64 個古典位元。連首尾兩個結果都放不下時，換行保留完整字串。
+    columns = bits if vertical else max(8, int((available / endpoints - 6) / (0.65 * size)))
+    spacing = size + 3 if vertical else 0.65 * size * min(bits, columns) + 9
+    stride = max(1, math.ceil(limit * spacing / available))
+    ticks = np.linspace(0, count - 1, max(endpoints, 1 + (limit - 1) // stride), dtype=int)
+    labels = []
+    for i in ticks:
+        word = states[i]
+        labels.append("\n".join(word[j : j + columns] for j in range(0, len(word), columns)))
+    ax.set_xticks(ticks, labels, rotation=90 if vertical else 0, fontsize=size)
+
+
 class _BarLayout(_PanelLayout):
     """長條圖：橫軸的基底態一律水平；長條上的數字不頂到標題；圖例比圖還寬時分成幾列。"""
 
@@ -272,12 +297,16 @@ class _BarLayout(_PanelLayout):
     ) -> None:  # fmt: skip
         super().__init__(ax, title, color)
         self._states, self._top, self._values, self._legend = states, top, values, legend
+        self._long_labels = len(states[0]) > MAX_ALL_STATES_QUBITS
         if values is not None:
             values.leave_layout()
 
     def _reset(self, ax) -> None:
-        # 只標第一個：高度照算，左右不會因為標籤多寡而留得不一樣
-        ax.set_xticks([0], self._states[:1], fontsize=STATE_LABEL_SIZES[0])
+        if self._long_labels:
+            _fit_state_ticks(ax, self._states, compact=True)
+        else:
+            # 短標籤先只標第一個，排好後再依長條寬度決定間隔
+            ax.set_xticks([0], self._states[:1], fontsize=STATE_LABEL_SIZES[0])
         ax.set_ylim(0, self._top * 1.04)
         if ax.get_legend() is not None:
             fig = ax.get_figure()
@@ -286,7 +315,8 @@ class _BarLayout(_PanelLayout):
 
     def _fit(self, ax, renderer) -> None:
         self._leave_room_for_legend(ax, renderer)
-        self._label_states(ax, renderer)
+        if not self._long_labels:
+            self._label_states(ax, renderer)
         if self._values is None:
             return
         height, room = ax.bbox.height, renderer.points_to_pixels(3 + 1.3 * VALUE_LABEL_SIZES[0])
@@ -406,6 +436,21 @@ class HeaderLayout(TightLayoutEngine):
         self._title.set_transform(_above_axes(ax, shift, base + descent))
         # 上緣只留 HEADER_MARGIN：多出來的這一列大多由原本的留白吸收，長條幾乎不會變矮
         fig.subplots_adjust(top=1 - ((base + HEADER_MARGIN) * px + title.height) / fig.bbox.height)
+
+
+class _ExportBarLayout(TightLayoutEngine):
+    """先替長刻度預留空間，再依照標題和圖例的實際寬度排版。"""
+
+    def __init__(self, states: Sequence[str], header: HeaderLayout | None) -> None:
+        super().__init__()
+        self._states, self._header = states, header
+
+    def execute(self, fig: Figure) -> None:
+        _fit_state_ticks(fig.axes[0], self._states, compact=False)
+        if self._header is None:
+            super().execute(fig)
+        else:
+            self._header.execute(fig)
 
 
 def histogram_figure(
@@ -561,14 +606,18 @@ def histogram_figure(
         # 視窗改變大小時，每次繪製都會重新排版
         if compact and states:
             fig.set_layout_engine(_BarLayout(ax, title, muted, states, top or 1.0, fitted, legend))
-        elif title and n_series > 1 and not compact:
-            fig.set_layout_engine(HeaderLayout(heading, legend))
         else:
-            fig.set_layout_engine("tight")
+            header = (
+                HeaderLayout(heading, legend) if title and n_series > 1 and not compact else None
+            )
+            if states and (len(states) > 8 or num_qubits > MAX_ALL_STATES_QUBITS):
+                fig.set_layout_engine(_ExportBarLayout(states, header))
+            else:
+                fig.set_layout_engine(header or "tight")
     return fig
 
 
-MAX_DOT_STATES = 8  # 橫向點狀比較圖最多列幾個結果（每個結果一列）；再多就退回長條圖
+MAX_DOT_STATES = 8  # 保留給直接呼叫點狀圖的程式。應用程式一律使用長條圖。
 
 
 def histogram_dots_figure(

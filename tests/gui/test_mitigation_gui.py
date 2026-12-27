@@ -43,8 +43,8 @@ def wait_mitigation(gui, qtbot) -> None:
 
 
 def legend_labels(hist) -> list[str]:
-    """圖上畫了哪幾組（點狀圖的圖例就是右側的欄標題）。"""
-    return [points.get_label() for points in hist.figure.figure.axes[0].collections]
+    """各組長條對應的系列名稱。"""
+    return [bars.get_label() for bars in hist.figure.figure.axes[0].containers]
 
 
 def test_the_setting_and_command_exist(gui) -> None:

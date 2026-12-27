@@ -43,10 +43,12 @@ def as_density(state: Any) -> DensityMatrix:
     from qiskit.quantum_info import DensityMatrix, Statevector
 
     if isinstance(state, DensityMatrix):
-        return state
+        if state.data.flags.aligned:
+            return state
+        return DensityMatrix(state.data.copy(order="F"), dims=state.dims())
     if isinstance(state, Statevector):
         return DensityMatrix(state)
-    arr = np.asarray(state, dtype=complex)
+    arr = np.require(state, dtype=complex, requirements=["A"])
     if arr.ndim == 1:
         return DensityMatrix(Statevector(arr))
     if arr.ndim == 2 and arr.shape[0] == arr.shape[1]:
@@ -58,15 +60,18 @@ def as_statevector(state: Any) -> Statevector:
     """純態才能轉成狀態向量；混合態丟白話錯誤。"""
     from qiskit.quantum_info import DensityMatrix, Statevector
 
+    # Qiskit 原生 Pauli 核心要求向量連續、起始位址對齊。矩陣的欄或反向切片常不連續。
     if isinstance(state, Statevector):
-        return state
+        if state.data.flags.c_contiguous and state.data.flags.aligned:
+            return state
+        return Statevector(state.data.copy(), dims=state.dims())
     if isinstance(state, DensityMatrix) or np.ndim(state) == 2:
         rho = as_density(state)
         if not is_pure(rho):
             raise AnalysisError(lmsg("core.analysis.info.03"))
         values, vectors = np.linalg.eigh(rho.data)
-        return Statevector(vectors[:, int(np.argmax(values))])
-    return Statevector(np.asarray(state, dtype=complex))
+        state = vectors[:, int(np.argmax(values))]
+    return Statevector(np.require(state, dtype=complex, requirements=["C", "A"]))
 
 
 def _check_qubits(qubits: Sequence[int], n: int, what: str) -> list[int]:
@@ -262,10 +267,11 @@ def _as_qiskit_state(state: Any):
     比經過矩陣平方根精確很多（差 1e-8 對 1e-16）。"""
     from qiskit.quantum_info import DensityMatrix, Statevector
 
-    if isinstance(state, Statevector | DensityMatrix):
-        return state
-    arr = np.asarray(state, dtype=complex)
-    return Statevector(arr) if arr.ndim == 1 else as_density(arr)
+    if isinstance(state, Statevector):
+        return as_statevector(state)
+    if isinstance(state, DensityMatrix):
+        return as_density(state)
+    return as_statevector(state) if np.ndim(state) == 1 else as_density(state)
 
 
 def state_fidelity(a: Any, b: Any) -> float:

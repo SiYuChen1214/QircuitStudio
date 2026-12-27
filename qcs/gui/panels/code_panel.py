@@ -9,11 +9,12 @@ QASM 編輯的做法（D3：QASM 雙向、Qiskit 程式碼單向）：
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRect, QTimer
-from PySide6.QtGui import QColor, QTextCursor, QTextFormat
+from PySide6.QtCore import QEvent, QPoint, QRect, QTimer
+from PySide6.QtGui import QColor, QKeySequence, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -34,6 +35,7 @@ from qcs.core.messages import lmsg
 from qcs.gui.motion import motion_tabs
 from qcs.gui.widgets.copy_feedback import flash_copied
 from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.styling import repolish
 from qcs.gui.widgets.syntax import CodeHighlighter
 
 APPLY_DELAY_MS = 500  # 停止打字多久之後才解析
@@ -59,6 +61,18 @@ EDITOR_MIN_HEIGHT = 56  # 程式碼框最矮的高度：約三行字
 
 
 class _CodeEdit(QPlainTextEdit):
+    def event(self, event: QEvent) -> bool:
+        """選了文字時，Ctrl+C 複製的是文字。唯讀的編輯器 Qt 不會先留住這個按鍵，游標那一行的閘
+        又跟著被選取，按鍵就給「複製閘」接走了。沒有選取文字時照舊，複製閘。"""
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and event.matches(QKeySequence.StandardKey.Copy)
+            and self.textCursor().hasSelection()
+        ):
+            event.accept()
+            return True
+        return super().event(event)
+
     def resizeEvent(self, event) -> None:
         """底下出現訊息時框會變矮，原本看得到的游標那一行不能跟著被切掉。
         使用者自己捲去看別行時不動，免得畫面突然跳走。"""
@@ -73,6 +87,7 @@ class CodePanel(QWidget):
         super().__init__()
         self.setObjectName("CodePanel")
         self.ctx = ctx
+        ctx.services["code_panel"] = self
         self._programmatic = False  # 程式自己改文字時，不要當成使用者打字
         self._applying = False  # 這次電路變更是我們自己套用 QASM 造成的
         # 每個編輯器「程式最後放進去的文字」。換主題時語法上色會重畫格式、編輯器照樣發出
@@ -154,8 +169,11 @@ class CodePanel(QWidget):
         ctx.selection.changed.connect(self.highlight_selection)
         for edit in (self.qasm_edit, self.qasm2_edit, self.qiskit_circuit_edit, self.qiskit_edit):
             edit.cursorPositionChanged.connect(lambda e=edit: self._select_from_cursor(e))
-        ctx.document.changed.connect(lambda _r: self._on_document_changed())
-        ctx.settings.changed.connect(lambda k: self.refresh() if k.startswith("sim.") else None)
+        self._document_revision = ctx.document.revision
+        ctx.document.changed.connect(self._on_document_changed)
+        ctx.settings.changed.connect(
+            lambda k: self._refresh_script() if k.startswith("sim.") else None
+        )
         ctx.qiskit_ready_changed.connect(self.refresh)
         # 開著隨機種子時，每次執行的種子都不同：腳本要換成畫面上這筆結果真正用的那一個
         ctx.results.sample_result_changed.connect(self._refresh_script)
@@ -210,7 +228,10 @@ class CodePanel(QWidget):
         fmt.setLineHeight(150, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
         cursor.mergeBlockFormat(fmt)
 
-    def _on_document_changed(self) -> None:
+    def _on_document_changed(self, revision: int) -> None:
+        if revision == self._document_revision:
+            return  # 存檔（mark_saved）不會改變電路，不要蓋掉正在編輯或尚有錯誤的 QASM 文字
+        self._document_revision = revision
         self._timer.stop()  # 電路已經變了，等著套用的舊文字作廢
         self.refresh()
 
@@ -289,13 +310,26 @@ class CodePanel(QWidget):
                         extras.append(sel)
                         first = first if first is not None else cursor
             edit.setExtraSelections(extras)
-            if first is not None:
+            if first is not None and not self._keeps_cursor(edit, extras):
                 self._syncing = True
                 try:
                     edit.setTextCursor(first)
                     edit.ensureCursorVisible()
                 finally:
                     self._syncing = False
+
+    def _keeps_cursor(self, edit: QPlainTextEdit, marked: list[QTextEdit.ExtraSelection]) -> bool:
+        """正在用的編輯器，游標本來就在那個閘的行上時不移動，不然接下來打的字會插到行首。"""
+        focus = QApplication.focusWidget()
+        if focus is None or isinstance(focus.window(), QDialog):
+            # 暫時切到別的程式，或開著命令面板、設定：回來時焦點會在這個視窗原本的地方，接著打
+            focus = edit.window().focusWidget()
+        if focus is not edit:
+            return False
+        if self._applying and edit is self._source:
+            return True  # 剛套用的就是他打的字：貼上好幾行或刪掉一行之後，選取的閘可能在別的行
+        line = edit.textCursor().blockNumber()
+        return any(sel.cursor.blockNumber() == line for sel in marked)
 
     def _select_from_cursor(self, edit: QPlainTextEdit) -> None:
         """在程式碼裡點到某一行，電路上對應的閘跟著被選取。"""
@@ -321,17 +355,27 @@ class CodePanel(QWidget):
         self._source = edit
         self._timer.start()
 
-    def apply_pending(self) -> None:
+    def flush_pending(self) -> bool:
+        """有尚未套用的 QASM 編輯時立刻同步套用（存檔、執行、關閉視窗前呼叫）。
+
+        回傳 True 表示沒有待套用內容或已套用成功；語法錯誤時保留使用者文字並回傳 False。
+        """
+        if not self._timer.isActive():
+            return True
+        self._timer.stop()
+        return self.apply_pending()
+
+    def apply_pending(self) -> bool:
         """把使用者編輯的 QASM 套用到電路。測試可以直接呼叫，不必等計時器。"""
         edit = self._source
         if edit is None or edit.isReadOnly():
-            return
+            return True
         self._applying = True
         try:
             warnings = import_qasm_text(self.ctx, edit.toPlainText())
         except QasmError as exc:
             self._show_message(self.ctx.tr("code.qasm.error", message=str(exc)), error=True)
-            return
+            return False
         finally:
             self._applying = False
         if warnings:
@@ -343,6 +387,7 @@ class CodePanel(QWidget):
             )
         else:
             self._show_message(self.ctx.tr("code.qasm.applied"), error=False)
+        return True
 
     def _show_message(self, text: str, *, error: bool) -> None:
         self.message.setText(text)
@@ -350,8 +395,7 @@ class CodePanel(QWidget):
             text != self.ctx.tr("code.qasm.hint")
         )  # 平常的說明文字不顯示，只顯示錯誤與套用結果
         self.message.setProperty("qcsRole", "warning" if error else "muted")
-        self.message.style().unpolish(self.message)
-        self.message.style().polish(self.message)
+        repolish(self.message)
 
     # ── 複製 ───────────────────────────────────────────
     def current_text(self) -> str:

@@ -30,6 +30,7 @@ from qcs.app.physics_model import model_of
 from qcs.core import bitorder
 from qcs.core.analysis.pauli_expr import MAX_TERMS, MAX_TEXT
 from qcs.core.io.exports import write_csv
+from qcs.core.io.migrations import V8_MAX_MODEL_QUBITS
 from qcs.core.model.circuit import MAX_QUBITS as CANVAS_MAX_QUBITS
 from qcs.core.physics.hamiltonian import (
     MAX_MPS_QUBITS,
@@ -68,6 +69,17 @@ _MPS_TRUNCATION_PRESETS: tuple[tuple[str, float], ...] = (
     ("1e-6", 1e-6),
     ("0", 0.0),
 )
+
+
+def _model_row(spec: HamiltonianSpec) -> list[str]:
+    """記錄實際計算的模型，不匯出隱藏欄位中其他模型的草稿。"""
+    row = ["# model", f"kind={spec.kind}"]
+    if spec.kind == "custom":
+        return [*row, f"expression={spec.expression}"]
+    row.extend((f"J={spec.J}", f"h={spec.h}", f"periodic={str(spec.periodic).lower()}"))
+    if spec.kind in ("cluster", "longitudinal"):
+        row.append(f"g={spec.g}")
+    return row
 
 
 def wait_for_model_jobs() -> None:
@@ -316,6 +328,8 @@ class ModelPanel(QWidget):
         self._loading = True
         self.kind.setCurrentIndex(self.kind.findData(spec.kind))
         self.qubits.setValue(spec.qubits)
+        if spec.qubits > MAX_QUBITS:
+            self.method.setCurrentIndex(self.method.findData("mps"))
         self._precision_errors.clear()
         for name, field, value in (
             ("j", self.j, spec.J),
@@ -437,6 +451,10 @@ class ModelPanel(QWidget):
             for action in ("ground", "scan", "entropy", "circuit"):
                 self.buttons[action].setToolTip(tr(f"physics.action.{action}.tip"))
 
+        notice = tr("physics.mps.notice")
+        if n > V8_MAX_MODEL_QUBITS:
+            notice += "\n" + tr("physics.mps.large_project")
+        self.mps_notice.setText(notice)
         self.mps_notice.setVisible(mps or over_exact)
         custom = self.kind.currentData() == "custom"
         self._form.setRowVisible(self.expr, custom)
@@ -644,7 +662,11 @@ class ModelPanel(QWidget):
                     f"chi={chi_label}",
                     f"truncation={mps_result.truncation_threshold:g}",
                     f"elapsed_s={mps_result.elapsed:.4f}",
+                    f"steps={mps_result.steps}",
+                    f"trotter_order={mps_result.trotter_order}",
+                    f"initial_q0_first={mps_result.initial}",
                 ],
+                _model_row(mps_result.spec),
                 *[[f"# limitation: {note}"] for note in mps_result.limitations],
             ]
             self._rows = [
@@ -676,6 +698,7 @@ class ModelPanel(QWidget):
         if not self._rows:
             return
         if path is None:
+            version = self._version
             tr = self.ctx.tr
             selected, _filter = QFileDialog.getSaveFileName(
                 self,
@@ -684,6 +707,10 @@ class ModelPanel(QWidget):
                 tr("scan.csv_filter"),
             )
             if not selected:
+                return
+            # 檔案對話框會處理 Qt 事件。期間若換了專案或模型，舊結果已經失效。
+            if version != self._version:
+                self.status.setText(tr("physics.export_changed"))
                 return
             path = Path(selected)
         try:

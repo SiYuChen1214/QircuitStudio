@@ -16,7 +16,6 @@ from qcs.app.experiment import (
 )
 from qcs.app.noise_profiles import NoiseProfileStore, read_profile, slugify
 from qcs.core.io.codegen import generate_qiskit_code
-from qcs.core.io.migrations import CURRENT_VERSION
 from qcs.core.io.project import Project, load_project, save_project
 from qcs.core.model import CircuitModel, Experiment, NoiseProfile, homework_experiment
 from qcs.core.model.experiment import NoiseRule
@@ -79,7 +78,7 @@ def test_project_file_keeps_the_rules(tmp_path) -> None:
     exp = Experiment(bases=("Z",), shots=100, seed=3, noise=RICH)
     save_project(path, Project(CircuitModel(num_qubits=2), exp))
     assert load_project(path).experiment == exp
-    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == CURRENT_VERSION
+    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == 8
 
 
 def test_historical_v4_project_opens_with_only_quick_settings() -> None:

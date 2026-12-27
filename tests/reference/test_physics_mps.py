@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -209,6 +212,31 @@ def test_commuting_terms_need_only_one_step() -> None:
     assert circuit.count_ops() == {"rzz": 9}
 
 
+def test_mps_expectations_work_without_an_earlier_aer_simulation():
+    # Aer 會把 save_expectation_value 註冊到 QuantumCircuit。
+    # 在獨立行程直接呼叫，避免其他案例先載入 Aer 而掩蓋初始化問題。
+    code = """
+from qiskit import QuantumCircuit
+from qcs.core.physics.mps import mps_expectation_values
+
+qc = QuantumCircuit(2)
+qc.x(0)
+values = mps_expectation_values(qc, [("Z", (0,), 1.0), ("Z", (1,), 1.0)])
+assert abs(values[0] + 1.0) < 1e-12 and abs(values[1] - 1.0) < 1e-12, values
+assert len(qc.data) == 1
+"""
+    proc = subprocess.run(
+        [sys.executable, "-B", "-c", code],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=90,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
 def test_mps_expectation_values_asymmetric_pauli_order():
     qc = QuantumCircuit(3)
     qc.h(0)  # <X_0> = +1, <Z_0> = 0
@@ -313,16 +341,54 @@ def test_mps_matches_statevector_up_to_n20(qubits: int):
     assert np.max(np.abs(mps_res.site_z[-1] - exact_z)) < 1e-6
 
 
+def _ising_quench_z(qubits: int, times: np.ndarray) -> np.ndarray:
+    """全零初態、開放鏈、J = h = 1，直接算連續時間的各站磁化。推導見 ROADMAP-validation。"""
+    from scipy.linalg import expm
+
+    # Majorana 算符的演化生成矩陣與初始關聯。X 場與 ZZ 鍵在鏈上交替排列。
+    size = 2 * qubits
+    upper = np.diag(np.full(size - 1, -2.0), k=1)
+    bonds = np.diag(np.arange(size - 1) % 2, k=1)
+    result = np.empty((len(times), qubits))
+    for i, t in enumerate(times):
+        rotation = expm((upper - upper.T) * t)
+        corr = rotation @ (bonds - bonds.T) @ rotation.T
+        # 把一點函數放在首列，各站 Z 是前 2、4、…、2n 階主子矩陣的 Pfaffian。
+        matrix = np.zeros((size, size))
+        matrix[0, 1:] = rotation[:-1, 0]
+        matrix[1:, 0] = -matrix[0, 1:]
+        matrix[1:, 1:] = corr[:-1, :-1]
+        value = 1.0
+        for j in range(qubits):
+            pivot = matrix[0, 1]
+            assert abs(pivot) > 1e-6  # 這組時間點可依序消去，不適用於樞紐接近零的情況
+            value *= pivot
+            result[i, j] = value
+            cross = np.outer(matrix[0, 2:], matrix[1, 2:])
+            matrix = matrix[2:, 2:] - (cross - cross.T) / pivot
+    return result
+
+
+def test_ising_quench_reference_matches_full_time_evolution():
+    from scipy.linalg import expm
+
+    # 先以小系統的完整矩陣驗證兩端、內部各站與符號，避免只檢查磁化的絕對值。
+    spec = HamiltonianSpec("transverse", qubits=6, J=1.0, h=1.0)
+    times = np.linspace(0.0, 1.0, 11)
+    hamiltonian = build_hamiltonian(spec).to_matrix()
+    exact = []
+    for t in times:
+        state = Statevector(expm(-1j * t * hamiltonian)[:, 0].copy())
+        exact.append([state.expectation_value(Pauli("Z"), [q]).real for q in range(spec.qubits)])
+    np.testing.assert_allclose(_ising_quench_z(spec.qubits, times), exact, rtol=0, atol=1e-11)
+
+
 @pytest.mark.slow
 def test_mps_tfim_quench_n100_benchmark():
     spec = HamiltonianSpec("transverse", qubits=100, J=1.0, h=1.0)
     times = np.linspace(0.0, 1.0, 11)
-    result = evolve_mps(
-        spec,
-        times,
-        steps=2,
-        options=MpsOptions(max_bond_dimension=32, truncation_threshold=1e-12, trotter_order=2),
-    )
+    options = MpsOptions(max_bond_dimension=32, truncation_threshold=1e-12, trotter_order=2)
+    result = evolve_mps(spec, times, steps=2, options=options)
     assert result.qubits == 100
     assert result.site_z.shape == (11, 100)
     assert np.all(np.isfinite(result.magnetization_z))
@@ -330,3 +396,22 @@ def test_mps_tfim_quench_n100_benchmark():
     assert np.all((result.magnetization_z >= -1.0 - 1e-9) & (result.magnetization_z <= 1.0 + 1e-9))
     assert result.magnetization_z[0] == pytest.approx(1.0, abs=1e-12)
     assert result.magnetization_z[-1] < 0.7
+
+    # 平均磁化、每一站及能量密度都必須接近連續時間的解。能量守恆，初態有 99 個 ZZ 鍵。
+    exact = _ising_quench_z(spec.qubits, times)
+
+    def max_errors(data: MpsEvolutionResult) -> np.ndarray:
+        return np.array(
+            [
+                np.max(np.abs(data.magnetization_z - exact.mean(axis=1))),
+                np.max(np.abs(data.site_z - exact)),
+                np.max(np.abs(data.energy_density + 0.99)),
+            ]
+        )
+
+    coarse = max_errors(result)
+    assert np.all(coarse < [1.1e-3, 1.1e-3, 2.2e-3]), coarse
+    refined = evolve_mps(spec, times, steps=4, options=options)
+    # 二階分步的步長減半，這組參數的最大誤差應降至約四分之一。
+    fine = max_errors(refined)
+    assert np.all(fine < 0.3 * coarse), (coarse, fine)

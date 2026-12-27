@@ -3,12 +3,27 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QDialogButtonBox, QLabel
 
 from qcs import __version__
 from qcs.gui.dialogs.whats_new_dialog import WhatsNewDialog
 
 pytestmark = pytest.mark.gui
+
+
+@pytest.mark.parametrize(("language", "caption"), [("zh_TW", "關閉"), ("en", "Close")])
+def test_close_button_follows_the_app_language(themed, qtbot, language, caption):
+    ctx = themed.ctx
+    ctx.catalog.load(language)
+    ctx.settings.set("appearance.motion", "off")
+    dialog = WhatsNewDialog(ctx)
+    qtbot.addWidget(dialog)
+    dialog.open()
+    close = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Close)
+    assert close.isVisible() and close.text() == caption
+    with qtbot.waitSignal(dialog.rejected):
+        close.click()
+    assert not dialog.isVisible()
 
 
 def test_command_opens_the_dialog_and_records_the_version(gui, monkeypatch) -> None:
@@ -65,8 +80,21 @@ def test_reminder_comes_after_an_upgrade(gui) -> None:
     )
 
 
-def test_the_app_startup_offers_the_notes() -> None:
-    from pathlib import Path
+def test_the_app_startup_offers_the_notes_once_per_version(qapp, qtbot, paths, monkeypatch):
+    from qcs.app.paths import resolve_paths
+    from tests.gui.test_autosave import RESTORE, run_startup
 
-    source = (Path(__file__).parents[2] / "qcs" / "gui" / "app.py").read_text(encoding="utf-8")
-    assert "window.offer_whats_new()" in source
+    # 用已存在的資料夾重現升級，不讓首次使用的模式選擇遮住狀態列。
+    paths.ensure_dirs()
+    upgraded = resolve_paths(program=paths.program)
+    assert not upgraded.first_run
+    window, _ = run_startup(qapp, qtbot, upgraded, monkeypatch, RESTORE)
+    assert window.whatsnew_button.isVisibleTo(window.statusBar())
+    opened = []
+    monkeypatch.setattr(WhatsNewDialog, "exec", lambda dialog: opened.append(dialog))
+    window.whatsnew_button.click()
+    assert len(opened) == 1 and not window.whatsnew_button.isVisibleTo(window.statusBar())
+    assert window.close()
+    again, _ = run_startup(qapp, qtbot, upgraded, monkeypatch, RESTORE)
+    assert again.ctx.settings.get("whatsnew.seen") == __version__
+    assert not again.whatsnew_button.isVisibleTo(again.statusBar())

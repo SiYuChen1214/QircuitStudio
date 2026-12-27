@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtGui import QKeySequence
 
+from qcs.app.edits import AddOperation, SetVariable
 from qcs.gui.canvas.view import CircuitView
 
 pytestmark = pytest.mark.gui
@@ -181,6 +182,20 @@ def test_import_and_export_qasm_files(gui, files, tmp_path) -> None:
     assert "OPENQASM 2.0" in out2.read_text(encoding="utf-8")
 
 
+def test_an_exported_qasm3_file_keeps_chinese_parameter_names(gui, files, tmp_path) -> None:
+    gui.ctx.document.execute(SetVariable("角度", 0.7))
+    gui.ctx.document.execute(AddOperation("rx", (0,), params=("角度/2",)))
+    target = tmp_path / "角度.qasm"
+    files.pick_save_path = lambda *_a, **_k: target
+    files.export_qasm(3)
+    files.prompt_unsaved = lambda: "discard"
+    files.new()  # 另一個專案，沒有原來的參數可以對照
+    files.pick_open_path = lambda *_a: target
+    files.import_qasm()
+    assert gates(gui) == ["rx"]
+    assert gui.ctx.document.model.variables == {"角度": 0.0}  # QASM 不帶數值
+
+
 def test_import_bad_qasm_file_reports_error_and_keeps_circuit(gui, files, tmp_path) -> None:
     canvas(gui).drop_gate("z", column=0, qubit=0)
     source = tmp_path / "bad.qasm"
@@ -246,6 +261,27 @@ def test_a_fullwidth_parameter_name_shows_the_reason_and_leaves_the_circuit_alon
     assert code.message.property("qcsRole") == "warning"
 
 
+def test_chinese_parameter_names_stay_in_the_text_after_an_edit_on_the_canvas(gui, ready) -> None:
+    """以前在畫布上改一個閘，文字裡的名稱就變成 ___，之後改哪一行都套用不了。"""
+    code = panel(gui, "code.view")
+    typed = 'OPENQASM 3.0;\ninclude "stdgates.inc";\ninput float[64] 角度;\ninput float[64] 相位;\n'
+    typed += "qubit[2] q;\nrx(角度/2) q[0];\nrz(相位) q[1];\n"
+    code.qasm_edit.setPlainText(typed)
+    code.apply_pending()
+    values = {"角度": 0.7, "相位": 1.1}
+    for name, value in values.items():
+        gui.ctx.document.execute(SetVariable(name, value))
+    canvas(gui).drop_gate("h", column=2, qubit=1)
+
+    regenerated = code.qasm_edit.toPlainText()
+    assert "input float[64] 角度;" in regenerated and "rz(相位) q[1];" in regenerated
+    code.qasm_edit.setPlainText(regenerated + "x q[0];\n")
+    code.apply_pending()
+    assert code.message.property("qcsRole") == "muted", code.message.text()  # 不是錯誤訊息
+    assert gates(gui) == ["rx", "rz", "h", "x"]
+    assert gui.ctx.document.model.variables == values
+
+
 def test_typing_is_debounced_not_applied_instantly(gui, ready, qtbot) -> None:
     code = panel(gui, "code.view")
     code.qasm_edit.setPlainText(BELL_QASM)
@@ -267,3 +303,105 @@ def test_qasm_editors_are_read_only_until_qiskit_is_ready(gui) -> None:
     code = panel(gui, "code.view")
     assert code.qasm_edit.isReadOnly() and code.qasm2_edit.isReadOnly()
     assert code.qiskit_edit.isReadOnly()  # Qiskit 程式碼永遠唯讀（D3：單向）
+
+
+def test_save_flushes_pending_qasm_before_debounce_expires(gui, ready, tmp_path) -> None:
+    """剛打完合法 QASM、計時器還沒到就存檔：應先把 QASM 套用到電路再存進 .qcs。"""
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM)
+    assert code._timer.isActive()
+    assert gates(gui) == []
+
+    target = tmp_path / "fresh.qcs"
+    gui.window.files.pick_save_path = lambda *_a, **_kw: target
+    assert gui.window.files.save()
+    assert not code._timer.isActive()
+    assert gates(gui) == ["h", "cx"]
+
+    # 重新讀回來確認檔案裡存的就是剛打的 QASM 電路
+    gui.ctx.document.execute(SetVariable("theta", 0.0))  # 隨便標 dirty 再清空
+    gui.window.files.prompt_unsaved = lambda: "discard"
+    gui.window.files.open(target)
+    assert gates(gui) == ["h", "cx"]
+
+
+def test_run_simulation_flushes_pending_qasm_before_debounce_expires(gui, ready, qtbot) -> None:
+    """剛打完合法 QASM、計時器還沒到就按執行：模擬要用剛打好的電路。"""
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText('OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[1] q;\nx q[0];\n')
+    assert code._timer.isActive()
+    assert gates(gui) == []
+
+    gui.ctx.settings.set("sim.shots", 32)
+    gui.ctx.settings.set("sim.noise_enabled", False)
+    assert gui.window.runner.run_experiment()
+    assert not code._timer.isActive()
+    assert gates(gui) == ["x"]
+    qtbot.waitUntil(lambda: not gui.ctx.results.running, timeout=15000)
+    assert gui.ctx.results.result is not None
+    assert gui.ctx.results.result.bases["Z"].ideal_counts == {"1": 32}
+
+
+def test_close_flushes_pending_qasm_and_prompts_to_save(gui, ready, tmp_path) -> None:
+    """剛打完合法 QASM、計時器還沒到就關閉視窗：應套用後標記 dirty 並詢問是否存檔。"""
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM)
+    assert code._timer.isActive()
+    assert not gui.ctx.document.dirty
+
+    asked = []
+    target = tmp_path / "closed.qcs"
+    gui.window.files.pick_save_path = lambda *_a, **_kw: target
+
+    def fake_prompt() -> str:
+        asked.append(gates(gui))
+        return "save"
+
+    gui.window.files.prompt_unsaved = fake_prompt
+    assert gui.window.files.confirm_discard()
+    assert asked == [["h", "cx"]]
+    assert target.exists()
+
+
+def test_invalid_pending_qasm_does_not_crash_or_wipe_text_on_save_and_close(
+    gui, ready, tmp_path
+) -> None:
+    """剛打了還沒打完的錯誤 QASM 時存檔或關閉：顯示錯誤提示、不當機，也不清空使用者文字。"""
+    canvas(gui).drop_gate("z", column=0, qubit=0)
+    code = panel(gui, "code.view")
+    broken = "OPENQASM 3.0;\nqubit[1] q;\nnot_a_gate q[0];"
+    code.qasm_edit.setPlainText(broken)
+    assert code._timer.isActive()
+
+    target = tmp_path / "still_valid.qcs"
+    gui.window.files.pick_save_path = lambda *_a, **_kw: target
+    assert gui.window.files.save()
+    assert not code._timer.isActive()
+    assert gates(gui) == ["z"]
+    assert code.qasm_edit.toPlainText() == broken
+    assert code.message.property("qcsRole") == "warning"
+
+
+def test_qasm3_panel_edit_keeps_keyword_and_uppercase_names(gui, ready) -> None:
+    """在程式碼面板編輯含大寫／關鍵字暫存器與關鍵字參數的 QASM 3，不會失敗也不會改名或歸零。"""
+    from qcs.app.edits import ReplaceCircuit
+    from qcs.core.model import CircuitModel
+
+    model = CircuitModel(num_qubits=2, qregs=[("Data", 1), ("readonly", 1)], cregs=[("_Out", 2)])
+    model.set_variable("switch", 1.25)
+    model.operations.append(model.new_operation("rx", (0,), ("switch",)))
+    model.operations.append(model.new_operation("measure", (0,), clbits=(0,)))
+    gui.ctx.document.execute(ReplaceCircuit(model.snapshot()))
+
+    code = panel(gui, "code.view")
+    qasm = code.qasm_edit.toPlainText()
+    assert "Data" in qasm and "readonly_0" in qasm and "switch_0" in qasm
+
+    code.qasm_edit.setPlainText(qasm + "x readonly_0[0];\n")
+    assert code.flush_pending()
+
+    updated = gui.ctx.document.model
+    assert updated.qregs == [("Data", 1), ("readonly", 1)]
+    assert updated.cregs == [("_Out", 2)]
+    assert updated.variables["switch"] == pytest.approx(1.25)
+    assert [op.gate for op in updated.operations] == ["rx", "measure", "x"]

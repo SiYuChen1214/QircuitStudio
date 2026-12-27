@@ -157,6 +157,34 @@ def test_editing_qasm3_keeps_parameters_whose_name_qasm_reserves(ctx, name) -> N
     assert not any(f"{name}_0" in w for w in warnings)
 
 
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"角度": 0.7},
+        {"角度": 0.7, "相位": 1.1},  # 字數相同，Qiskit 寫成 ___ 和 ____0
+        {"角度": 0.7, "t": 1.1},
+        {"h": 0.7, "t": 1.1},  # 第二個保留的名稱寫成 t_1
+        {"t": 0.7, "t_0": 1.1},  # t 佔用 t_0，t_0 要再讓開
+        {"θ\u0302": 0.7, "θ\u0303": 1.1},  # θ̂、θ̃：OpenQASM 的名稱不能有附加符號
+    ],
+    ids="-".join,
+)
+def test_editing_qasm3_keeps_the_name_and_value_of_every_parameter(ctx, values) -> None:
+    doc = ctx.document
+    for name, value in values.items():
+        doc.execute(SetVariable(name, value))
+        doc.execute(AddOperation("rx", (0,), params=(f"{name}/2",)))
+
+    import_qasm_text(ctx, to_qasm3(doc.model) + "x q[1];\n")
+
+    assert doc.model.variables == values
+    *rotations, added = doc.model.operations
+    assert added.gate == "x"
+    assert [doc.model.param_values(op) for op in rotations] == [
+        [pytest.approx(value / 2)] for value in values.values()
+    ]
+
+
 def test_a_new_parameter_that_only_looks_renamed_keeps_its_name(ctx) -> None:
     text = BELL_QASM.replace("qubit[2] q;", "input float[64] w_0;\nqubit[2] q;") + "rx(w_0) q[0];\n"
     ctx.document.execute(SetVariable("w", 0.7))  # w 不是保留字，和檔案裡的 w_0 沒有關係

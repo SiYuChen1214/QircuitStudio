@@ -35,11 +35,12 @@ def accept(ctx, n: int, *, noisy: bool = True, **extra) -> SimResult:
     while ctx.document.model.num_qubits < n:
         ctx.document.execute(AddQubit())
     QApplication.processEvents()  # 畫布先照新的位元數排好，和實際操作一樣
+    bits = extra.get("measure_bits") or n
     bases = {
         basis: BasisResult(
             basis=basis,
-            ideal_counts=counts(n, seed),
-            noisy_counts=counts(n, seed + 10) if noisy else None,
+            ideal_counts=counts(bits, seed),
+            noisy_counts=counts(bits, seed + 10) if noisy else None,
             ideal_parity=1.0,
             noisy_parity=0.8 if noisy else None,
             noisy_odd_probability=0.1 if noisy else None,
@@ -260,12 +261,16 @@ def test_the_heading_says_which_basis_and_how_many_shots(themed, qtbot) -> None:
     assert title().startswith("X 基底測量 · 4,096 次取樣 · ")
 
 
-def test_classical_bits_say_which_end_is_c0(themed, qtbot) -> None:
+@pytest.mark.parametrize("qubits", [2, 4])
+def test_classical_bits_say_which_end_is_c0(themed, qtbot, qubits) -> None:
     """電路自己有測量元件時，標籤是古典位元。軸名稱收起來了，順序要另外寫在標題。"""
-    accept(themed.ctx, 2, measure_bits=2)
+    accept(themed.ctx, qubits, measure_bits=2)
     panel = shown_panel(themed.ctx, qtbot, 900)
     plot(panel)
-    assert "最左邊是 c0" in panel.figure.figure.axes[0].get_title(loc="left")
+    ax = panel.figure.figure.axes[0]
+    assert "最左邊是 c0" in ax.get_title(loc="left")
+    assert [len(bars) for bars in ax.containers] == [4, 4]
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["00", "01", "10", "11"]
 
 
 @pytest.mark.parametrize("language", ["zh_TW", "en"])
@@ -318,6 +323,32 @@ def hover(panel, state: str, value: float | None = None):
     plot(panel)
     ax = panel.figure.figure.axes[0]
     return SimpleNamespace(inaxes=ax, xdata=int(state, 2), ydata=value or 1e-6, x=0, y=0)
+
+
+@pytest.mark.parametrize("n", [1, 2, 3, 4, 5])
+def test_small_and_large_results_use_grouped_bars_in_both_modes(themed, qtbot, n) -> None:
+    """切換單位與基底都維持長條圖。每組依畫面順序排列，q0 在最左邊。"""
+    ctx = themed.ctx
+    result = accept(ctx, n)
+    panel = shown_panel(ctx, qtbot)
+    for mode, basis in (("counts", "Z"), ("prob", "X")):
+        panel.mode_control._buttons[mode].click()
+        panel.basis_control._buttons[basis].click()
+        ax = panel.figure.figure.axes[0]
+        assert not ax.collections
+        assert [bars.get_label() for bars in ax.containers] == [
+            ctx.tr("results.ideal"),
+            ctx.tr("results.noisy"),
+        ]
+        data = result.bases[basis]
+        for bars, counts in zip(ax.containers, (data.ideal_counts, data.noisy_counts), strict=True):
+            assert bars.orientation == "vertical"
+            divisor = result.shots if mode == "prob" else 1
+            expected = [counts[format(i, f"0{n}b")[::-1]] / divisor for i in range(2**n)]
+            np.testing.assert_allclose(bars.datavalues, expected)
+        state = "1".ljust(n, "0")
+        title, body = panel.bar_tip(hover(panel, state))
+        assert title == state and f"{data.ideal_counts[state[::-1]]:,}" in body
 
 
 def test_pointing_at_a_bar_shows_every_value_it_stands_for(themed, qtbot) -> None:

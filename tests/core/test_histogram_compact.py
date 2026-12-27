@@ -1,6 +1,6 @@
-"""結果面板裡的直方圖：標題、圖例、欄標題併成一排，高度留給資料。
+"""結果面板裡的長條圖：標題、圖例併成一排，高度留給資料。
 
-點狀圖（3 個位元以內）只用在面板裡，一律這樣排；長條圖加上 compact=True 才是，匯出的圖維持完整。
+匯出維持完整的長條圖。另外檢查繪圖函式庫仍提供的獨立點狀圖。
 """
 
 from __future__ import annotations
@@ -40,11 +40,8 @@ def counts(n: int, names=TWO) -> dict[str, dict[str, int]]:
 
 
 def panel_figure(n: int, size=PANEL, names=TWO, **kw):
-    if n <= 3:
-        fig = histogram_dots_figure(counts(n, names), n, TOKENS, size=size, title=TITLE, **kw)
-    else:
-        kw.setdefault("compact", True)
-        fig = histogram_figure(counts(n, names), n, TOKENS, size=size, title=TITLE, **kw)
+    kw.setdefault("compact", True)
+    fig = histogram_figure(counts(n, names), n, TOKENS, size=size, title=TITLE, **kw)
     FigureCanvasAgg(fig).draw()
     return fig
 
@@ -172,8 +169,14 @@ def test_a_wrapped_legend_returns_to_one_row_when_there_is_room() -> None:
 
 
 # ── 點狀圖：每一列都讀得到 ───────────────────────────────────────
+def dots_figure(n: int, size=PANEL, names=TWO):
+    fig = histogram_dots_figure(counts(n, names), n, TOKENS, size=size, title=TITLE)
+    FigureCanvasAgg(fig).draw()
+    return fig
+
+
 def test_rows_never_overlap_at_the_smallest_height() -> None:
-    ax = panel_figure(3, (5.92, 1.7)).axes[0]
+    ax = dots_figure(3, (5.92, 1.7)).axes[0]
     cells = [box(t) for t in ax.texts if t.get_fontfamily() == ["monospace"]]
     assert len(cells) == 8 * 3
     column = sorted((b for b in cells if abs(b.x1 - cells[0].x1) < 1), key=lambda b: b.y0)
@@ -184,7 +187,7 @@ def test_rows_never_overlap_at_the_smallest_height() -> None:
 
 
 def test_the_marks_in_the_heading_match_the_points() -> None:
-    fig = panel_figure(2, names=THREE)
+    fig = dots_figure(2, names=THREE)
     marks = [a.offsetbox.get_children()[0] for a in fig.axes[0].artists]
     points = fig.axes[0].collections
     assert len(marks) == len(points) == 3
@@ -196,7 +199,7 @@ def test_the_marks_in_the_heading_match_the_points() -> None:
 
 # ── 長條圖：橫軸標籤一律水平 ─────────────────────────────────────
 @pytest.mark.parametrize("width", [3.4, 5.92, 12.0])
-@pytest.mark.parametrize("n", [4, 5, 6])
+@pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6])
 def test_state_labels_are_level_and_apart(n: int, width: float) -> None:
     fig = panel_figure(n, (width, 2.07))
     ax = fig.axes[0]

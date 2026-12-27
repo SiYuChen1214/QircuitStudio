@@ -22,6 +22,8 @@ from qcs.gui.jobs import runner
 from tests.gui.test_run_in_process import NOISY, finish, load, random_circuit
 
 MITIGATE = "qcs.core.mitigation.service:mitigate_result"
+# 不同的 OpenBLAS 核心程式實測最多差 5e-16，用錯種子或電路則差 1e-4 以上
+TOLERANCE = 1e-12
 
 
 def ghz(qubits: int) -> CircuitModel:
@@ -36,10 +38,23 @@ def mitigated(ctx) -> bool:
     return ctx.results.current_mitigation() is not None
 
 
+def numbers(outcome: MitigationOutcome) -> dict[tuple[str, str, str], float]:
+    """每個基底的所有數字，攤平成一層。計數是機率 × shots，除回去才能用同一個容許誤差。"""
+    flat: dict[tuple[str, str, str], float] = {}
+    for basis, values in outcome.bases.items():
+        for name, value in vars(values).items():
+            items = value if isinstance(value, dict) else {"": value}
+            scale = outcome.shots if name == "counts" else 1
+            flat |= {(basis, name, state): number / scale for state, number in items.items()}
+    return flat
+
+
 def same(a: MitigationOutcome, b: MitigationOutcome) -> bool:
-    """每個數字都完全相同，不留誤差。"""
+    """校正矩陣由計數算出，要完全相同。其他數字最多差 TOLERANCE：每個行程載入 OpenBLAS 時
+    各自挑選核心程式，挑得不同，最後幾位就不同。有些數字接近 0，所以看絕對誤差。"""
     matrices = zip(a.calibration.matrices, b.calibration.matrices, strict=True)
-    return a.bases == b.bases and all(np.array_equal(x, y) for x, y in matrices)
+    exact = a.shots == b.shots and all(np.array_equal(x, y) for x, y in matrices)
+    return exact and numbers(a) == pytest.approx(numbers(b), abs=TOLERANCE)
 
 
 @pytest.fixture
@@ -97,9 +112,9 @@ def test_running_again_during_mitigation_gives_both_their_results(ctx, jobs, qtb
 
 
 def test_the_process_gives_exactly_the_numbers_of_the_main_program(ctx, jobs, qtbot) -> None:
-    """OpenBLAS 的執行緒數不同，解方程組的最後一位就可能不同，所以要和主程式用一樣多。
+    """OpenBLAS 的執行緒數不同，解方程組的最後一位就可能不同，所以和主程式用一樣多。
 
-    GHZ 態試過的都剛好沒差；這個電路與種子在 Linux 上用 1 個執行緒算會差最後一位。"""
+    這種差別在 `same` 的容許範圍內，所以另外直接檢查工作行程用幾個。"""
     request = load(ctx, random_circuit(10, 2), replace(NOISY, seed=5))
     ctx.settings.set("sim.mitigate_readout", True)
     assert jobs.run_experiment()
@@ -108,6 +123,19 @@ def test_the_process_gives_exactly_the_numbers_of_the_main_program(ctx, jobs, qt
     assert same(ctx.results.mitigation, here)
     name = "OPENBLAS_NUM_THREADS"
     assert jobs.mitigator.run_blocking("os:getenv", (name,)) == os.environ[name]
+
+
+def test_the_process_may_pick_another_blas_kernel(ctx, jobs, qtbot, monkeypatch) -> None:
+    """Windows 的 CI 遇過一次：同一台機器的兩個行程差了最後一位，和挑到不同核心程式時一樣。
+
+    主程式已經載入 OpenBLAS，這裡設的只影響之後開的工作行程。每顆 x86-64 處理器都能用 Prescott。"""
+    monkeypatch.setenv("OPENBLAS_CORETYPE", "Prescott")
+    request = load(ctx, ghz(10), replace(NOISY, seed=7))
+    ctx.settings.set("sim.mitigate_readout", True)
+    assert jobs.run_experiment()
+    qtbot.waitUntil(lambda: mitigated(ctx), timeout=60000)
+    here = mitigate_result(request.circuit, request.experiment, ctx.results.result)
+    assert same(ctx.results.mitigation, here)
 
 
 # ── 怎麼分 ──────────────────────────────────────────────────────────────

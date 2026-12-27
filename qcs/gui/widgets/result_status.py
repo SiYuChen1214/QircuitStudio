@@ -25,6 +25,7 @@ from qcs.app.context import AppContext
 from qcs.gui.metrics import space
 from qcs.gui.widgets.anim import SpringValue, animation_allowed
 from qcs.gui.widgets.busy import RING_SIZE, BusyIndicator
+from qcs.gui.widgets.styling import repolish
 
 STALE_OPACITY = (
     0.6  # 要明顯看得出是舊的，但座標、刻度、數值、圖例還讀得到；右上角另有「上次執行結果」標籤
@@ -182,8 +183,7 @@ class ResultStatusBar(QWidget):
             return
         self.icon.setText(self.MARKS[self.state])
         self.icon.setProperty("qcsRole", "success" if self.state == "valid" else "warning")
-        self.icon.style().unpolish(self.icon)
-        self.icon.style().polish(self.icon)
+        repolish(self.icon)
 
     def _fit_marks(self) -> None:
         """轉圈的環和記號一樣寬，切換時後面的字才不會左右跳。記號由字型畫，寬度隨字型不同，
