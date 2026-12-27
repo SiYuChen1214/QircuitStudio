@@ -10,6 +10,8 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, QMargins, QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import QLayout, QLayoutItem, QSizePolicy, QStyle, QWidget
 
+from qcs.gui.widgets.styling import widget_style
+
 
 class FlowLayout(QLayout):
     """由左到右排，放不下就換到下一行。間距沒指定時沿用樣式的版面間距（和 QHBoxLayout 一樣）。
@@ -89,7 +91,7 @@ class FlowLayout(QLayout):
                 if orientation == Qt.Orientation.Horizontal
                 else QStyle.PixelMetric.PM_LayoutVerticalSpacing
             )
-            return parent.style().pixelMetric(metric, None, parent)
+            return widget_style(parent).pixelMetric(metric, None, parent)
         if isinstance(parent, QLayout):
             return parent.spacing()
         return 0

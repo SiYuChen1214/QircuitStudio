@@ -6,6 +6,7 @@ import pytest
 from PySide6.QtWidgets import QLabel
 
 from qcs.core.sim.backends import MPS_BACKEND
+from qcs.core.sim.service import BasisResult, SimResult
 from qcs.core.sim.truncation import MpsFidelity
 from qcs.gui.panels.experiment_card import stage_text
 from tests.gui.test_lazy_result_panels import show
@@ -69,6 +70,35 @@ def test_warning_does_not_squash_the_histogram(gui, qtbot, mode) -> None:
     assert panel.figure.height() >= min(before, 200)  # 再矮，標題、圖例與長條上的數字會疊在一起
     for label in panel.mps_notice.findChildren(QLabel):  # 換行後的文字沒有被切掉
         assert label.height() >= label.heightForWidth(label.width()) or not label.text()
+
+
+def test_long_measurement_labels_leave_room_for_bars_below_the_warning(gui, qtbot) -> None:
+    """畫布本身夠高時，傾斜的 14 位元標籤仍可能把繪圖區擠成一條線。"""
+    gui.window.resize(1280, 720)
+    gui.ctx.run_command("ui.mode.beginner")
+    panel = show(gui, "results.histogram")
+    counts = {f"{i:014b}": 1 for i in range(200)}
+    revision = gui.ctx.document.revision
+    result = SimResult(
+        revision=revision,
+        num_qubits=14,
+        shots=200,
+        seed=42,
+        noise_enabled=False,
+        statevector=None,
+        fidelity=None,
+        bases={"Z": BasisResult("Z", counts, None, 0.0, None, None)},
+        backend=MPS_BACKEND,
+        mps_fidelity=MpsFidelity(0.91, None),
+    )
+    assert gui.ctx.results.accept_result(result, revision)
+    settle(qtbot, 3)
+    assert panel.mps_notice.isVisible()
+    panel.figure.canvas.draw()
+    fig = panel.figure.figure
+    ax = fig.axes[0]
+    assert len(ax.collections[0].get_paths()) == len(counts)
+    assert ax.bbox.height >= 0.30 * fig.bbox.height
 
 
 def test_checking_stage_has_a_name(ctx) -> None:

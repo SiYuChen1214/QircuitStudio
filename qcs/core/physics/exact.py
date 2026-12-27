@@ -91,7 +91,8 @@ def _solve_eigenpairs(op: SparsePauliOp, k: int, method: str) -> tuple[np.ndarra
     rows, cols = matrix.nonzero()
     if np.array_equal(rows, cols):
         order = np.argsort(diagonal.real, kind="stable")[:k]
-        vectors = np.zeros((dim, k), dtype=complex)
+        # 每一欄都是可直接交給 Qiskit 的連續狀態向量。
+        vectors = np.zeros((dim, k), dtype=complex, order="F")
         vectors[order, np.arange(k)] = 1
         return diagonal.real[order], vectors
     # ARPACK 一次求 k 個值可能會跳過同一能階中的獨立本徵態。例如 n=9 的

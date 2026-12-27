@@ -22,19 +22,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from qcs.gui.widgets.styling import repolish
+
 FieldState = Literal["invalid", "inactive"]
 STATE_PROPERTY = "qcsState"
 HOVER_PROPERTY = "qcsHover"  # 數字框滑鼠在上面（樣式表的 :hover 到不了上下箭頭那兩個小按鈕）
 _ORIGINAL_TIP = "qcsStateOriginalTip"
 _ORIGINAL_DESCRIPTION = "qcsStateOriginalDescription"
-
-
-def repolish(widget: QWidget) -> None:
-    """動態屬性改了，樣式表要重新套用才看得到（Qt 不會自己重算屬性選擇器）。"""
-    style = widget.style()
-    style.unpolish(widget)
-    style.polish(widget)
-    widget.update()
 
 
 def set_role(widget: QWidget, role: str) -> None:
@@ -96,8 +90,6 @@ def finish_typing() -> None:
         field.interpretText()
     elif isinstance(field, QLineEdit) and field.isModified() and field.hasAcceptableInput():
         field.editingFinished.emit()
-    elif hasattr(field, "typing_finished"):  # 程式碼面板的 QASM 編輯器
-        field.typing_finished.emit()
 
 
 def set_spin_hover(spin: QAbstractSpinBox, hovered: bool) -> None:

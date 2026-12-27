@@ -12,6 +12,7 @@ from qcs.gui.ribbon_layout import hidden_setting_key
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.ribbon import ITEM_HEIGHT, Ribbon
 from qcs.gui.widgets.ribbon_icons import command_icon, glyph_icon
+from qcs.gui.widgets.styling import repolish
 
 TOOLBAR_COMMANDS = ("edit.undo", "edit.redo", "sim.run", "sim.cancel")
 # 切換鈕 → 內建工作區（命令 view.workspace.<key>）。「報告截圖」是特殊用途，仍從檢視選單進去。
@@ -213,9 +214,7 @@ class ToolbarPanel(QWidget):
         for button in self.findChildren(QToolButton):
             if button.defaultAction() is not None and button.defaultAction() is action:
                 button.setProperty("qcsVariant", "danger" if running else "")
-                style = button.style()
-                style.unpolish(button)
-                style.polish(button)
+                repolish(button)
 
     # ── 工作區三段切換跟著目前的工作區 ───────────────────────
     def _workspaces(self):

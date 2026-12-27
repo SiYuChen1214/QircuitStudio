@@ -210,7 +210,9 @@ def _gate_list(names: tuple[str, ...]) -> str:
     return lmsg("app.style.themes.05").join(n.upper().replace("ISWAP", "iSWAP") for n in names)
 
 
-def _sampler_parts(backend_id: str, title: str | None) -> dict[str, Any]:
+def _sampler_parts(
+    backend_id: str, title: str | None, *, has_condition: bool = False
+) -> dict[str, Any]:
     """模板裡和取樣後端有關的幾段，參數取自後端註冊時的 `aer_options`，和程式執行時是同一份。
 
     預設的 Aer 維持最簡單的寫法。外掛的後端沒有 `aer_options`，沒辦法重現：腳本改用 Aer，
@@ -224,7 +226,12 @@ def _sampler_parts(backend_id: str, title: str | None) -> dict[str, Any]:
         "backend_notice": "",
         "backend_reminder": "",
         "sampler_constants": "",
-        "simulator": "AerSimulator(noise_model=noise_model) if noise_model else AerSimulator()",
+        "simulator": (
+            "AerSimulator(noise_model=noise_model, enable_truncation=False) "
+            "if noise_model else AerSimulator(enable_truncation=False)"
+            if has_condition
+            else "AerSimulator(noise_model=noise_model) if noise_model else AerSimulator()"
+        ),
         "aer_unsupported": lacking,
         "density_unsupported": density,
         "unsupported_note": lmsg("core.io.codegen.21", names=_gate_list(lacking))
@@ -244,7 +251,11 @@ def _sampler_parts(backend_id: str, title: str | None) -> dict[str, Any]:
         rows = "".join(f"    {key!r}: {value!r},\n" for key, value in options)
         head = lmsg("core.io.codegen.20", backend=name)
         parts["sampler_constants"] = f"{head}\nSAMPLER = {{\n{rows}}}\n"
-        parts["simulator"] = "AerSimulator(noise_model=noise_model, **SAMPLER)"
+        parts["simulator"] = (
+            "AerSimulator(noise_model=noise_model, enable_truncation=False, **SAMPLER)"
+            if has_condition
+            else "AerSimulator(noise_model=noise_model, **SAMPLER)"
+        )
     return parts
 
 
@@ -301,7 +312,11 @@ def generate_qiskit_code(
         variable_lines=_variable_lines(model),
         one_qubit_names=one,
         two_qubit_names=two,
-        **_sampler_parts(experiment.backend, backend_title),
+        **_sampler_parts(
+            experiment.backend,
+            backend_title,
+            has_condition=any(op.condition is not None for op in model.operations),
+        ),
     )
 
 

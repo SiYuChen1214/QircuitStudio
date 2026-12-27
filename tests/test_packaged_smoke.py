@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -72,7 +73,9 @@ def test_every_check_passes(report: dict) -> None:
     assert report["ok"] is True
     assert [c["name"] for c in report["checks"]][:2] == ["版本", "啟動與引擎載入"]
     detail = next(c["detail"] for c in report["checks"] if c["name"] == "主視窗與面板")
-    assert all(step in detail for step in ("Bell", ".qcs", "PNG"))
+    assert all(step in detail for step in ("Bell", ".qcs 第 8／9 版", "MPS", "PNG"))
+    assert "機率與計數長條圖" in detail
+    assert "執行紀錄與腳本" in detail
 
 
 def test_plugins_and_docs_are_beside_the_exe() -> None:
@@ -84,13 +87,39 @@ def test_plugins_and_docs_are_beside_the_exe() -> None:
     assert not list((APP / "plugins").rglob("__pycache__"))
 
 
-@pytest.mark.parametrize("name", ["README.md", "docs/ROADMAP.md"])
+def test_release_notes_are_bundled_with_both_translations() -> None:
+    files = list(APP.rglob("whats_new.json"))
+    assert len(files) == 1
+    notes = json.loads(files[0].read_text(encoding="utf-8"))
+    source = ROOT / "qcs" / "app" / "whats_new.json"
+    assert notes == json.loads(source.read_text(encoding="utf-8"))
+    assert notes and all(
+        note[lang].get("new") or note[lang].get("fixed")
+        for note in notes
+        for lang in ("zh_TW", "en")
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "README.md",
+        "CHANGELOG.md",
+        *(p.relative_to(ROOT).as_posix() for p in sorted((ROOT / "docs").rglob("*.md"))),
+    ],
+)
 def test_portable_docs_have_no_broken_local_links(name: str) -> None:
     page = APP / name
+    assert page.is_file()
     links = re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", page.read_text(encoding="utf-8"))
-    local = [link for link in links if "://" not in link]
-    assert local
-    assert not [link for link in local if not (page.parent / link).exists()]
+    local = [
+        unquote(link) for link in links if "://" not in link and not link.startswith("mailto:")
+    ]
+    if name in {"README.md", "docs/ROADMAP.md"}:
+        assert local
+    for link in local:
+        target = (page.parent / link).resolve()
+        assert target.is_relative_to(APP.resolve()) and target.exists(), link
 
 
 def test_smoke_did_not_create_data_folder_beside_exe(report: dict) -> None:

@@ -437,13 +437,16 @@ class NoiseProfile:
   - 4 和 2 是程式設的預設值，設定時另外記在環境變數 `QCS_OPENBLAS_DEFAULT`。`WorkerProcess.start()` 靠它分辨：沒設或還是預設值才改成 1，使用者自己設的數字照用（剛好也是 4 時一樣照用）。記號要放在環境變數，因為「重新啟動」開的新行程會繼承舊行程的 4，不能把它當成使用者設的。
   - 子行程繼承啟動當下的環境變數，所以只在 `start()` 期間改，之後還原。環境變數是整個行程共用的，介面執行緒和背景工作可能同時開行程，所以用鎖排隊；不排隊的話，後開的會把暫時的 1 當成原來的值還原。
   - 執行緒數不同時，NumPy 與 SciPy 線性代數（解方程組、求特徵值）的最後一、兩位可能不同。計數、保真度與掃描曲線逐位元比對過，不受影響；量子模型的能量會。
-  - **緩解讀取錯誤的行程和主程式用一樣多的執行緒**（`WorkerProcess(keep_blas_threads=True)`）。它在執行緒或在行程裡算，結果要逐位元相同；改成 1 個的話，`quasi_negative`（用 `np.linalg.solve` 算）在 7～10 個位元時有些會差最後一位，其他欄位不變。
+  - **緩解讀取錯誤的行程和主程式用一樣多的執行緒**（`WorkerProcess(keep_blas_threads=True)`）。它有時在執行緒、有時在行程裡算，兩邊的數字要盡量一樣；改成 1 個的話，`quasi_negative`（用 `np.linalg.solve` 算）在 7～10 個位元時有些會差最後一位，其他欄位不變。
+  - 執行緒數相同，緩解的結果仍**不保證逐位元相同**：每個行程載入 OpenBLAS 時各自挑選處理器的核心程式，挑得不同時（例如一邊用 AVX2、一邊用 AVX-512）最後幾位會不同。所以要求是：校正矩陣（由計數算出）完全相同，機率、⟨σ⊗…⊗σ⟩、`quasi_negative`、`residual` 最多差 1e-12，計數最多差 1e-12 × shots（`tests/gui/test_mitigation_in_process.py`）。用絕對誤差，因為有些數字接近 0，相對誤差沒有上限。Linux 上比較過 5 種核心、315 組分布，最多差 5e-16。不用 `OPENBLAS_CORETYPE` 指定核心：它同時影響 numpy 和 scipy 各自的 OpenBLAS，而主程式的兩份不一定用同一種。
 - **測試用的 Bell 雜訊參考設定**（正式版已移除「作業預設」命令；只在 `tests/preset.py` 與驗收測試使用）：
   - 單位元閘去極化 p₁ = 0.01
   - CNOT 去極化 p₂ = 0.05
   - 讀取錯誤 e = 0.03
 
 ### 5.5 背景執行與取消
+
+**載入與回收**　主執行緒先載入 Qiskit 的原生模組，才把工作交給短期執行緒。[取樣與緩解](../qcs/gui/jobs/runner.py)透過 Qt 槽接收完成訊號，核對發送者後才更新目前的工作。比較、掃描及分析面板使用[弱參照](../qcs/gui/jobs/lifetime.py)移除完成的工作。面板即使先關閉，執行中的工作仍由集合持有。[回歸測試](../tests/gui/test_job_lifetime.py)
 
 ⚖ **D2**：見第 12 節。
 
@@ -540,7 +543,7 @@ SimulationService.schedule(revision)     （依「即時更新」策略 ⚖ D4�
 ### 6.2 反向流程：QASM 編輯 → 電路
 
 ```
-程式碼面板的 QASM 編輯器有變動 → 防抖 500 ms（執行命令、關閉視窗、離開編輯器時不等）
+程式碼面板的 QASM 編輯器有變動 → 防抖 500 ms（存檔、匯出、執行、關閉視窗時不等）
   → qiskit.qasm2.loads 或 qiskit.qasm3.loads
       ├─ 失敗：在對應行號顯示白話錯誤，模型不動
       └─ 成功：from_qiskit → 產生 ReplaceCircuit(new_model) 命令 → Document.execute（可以復原）
@@ -872,7 +875,12 @@ QWidget[qcsDensity="compact"] QLabel { padding: 2px; }
 | 數值 | CSV | 計數、機率、期望值、掃描結果 |
 | 電路 | OpenQASM 2、3 | `qiskit.qasm2`、`qiskit.qasm3` |
 | 程式碼 | `.py` | 可以獨立執行，包含雜訊設定 |
-| 專案 | `.qcs`（內容是 JSON） | 帶 `format_version`；模板檔才是 `.qcs.json`。v1.0.3 和更早的版本讀不了的模型存在選填的 `hamiltonian_full`：超過 16 個位元，或自訂算式的每一項都寫成完整 Pauli 字串後超過 2000 個字（係數用 LaTeX 時是 200 個字），或 LaTeX 裡有它們不會補的乘號（例如 `3.\pi`）。把位元數改成 16 就讀得了的，`hamiltonian` 另留一份給它們看。它們也讀不了閘的角度 `2pi/3`，所以寫進檔案的電路（專案、範本、IBM 工作紀錄）一律用 `CircuitModel.file_snapshot()`，存成 `2*pi/3` |
+| 專案 | `.qcs`（JSON） | 範本使用 `.qcs.json`。讀取時按 `format_version` [逐版升級](../qcs/core/io/migrations.py)。寫入格式由[專案序列化](../qcs/core/io/project.py)依模型決定，見下方相容性說明。電路、範本及 IBM 紀錄經 `CircuitModel.file_snapshot()` 將 `2pi/3` 存為舊程式可讀的 `2*pi/3` |
+
+**專案檔相容性**
+
+- 沒有模型或模型最多 16 位元時寫第 8 版，與畫布大小、模擬後端無關。保留 `hamiltonian_full` 給 v1.0.3 無法解析的自訂式子。包括展開後超過 2,000 字、LaTeX 轉成 Python 後超過 200 字、舊版無法辨識的省略乘號（如 `3.\pi`）。這類檔案在舊版只能開啟電路，另存可能丟失該模型。
+- 17～256 位元的模型寫第 9 版，只寫一份完整的 `hamiltonian`。舊版在讀取模型前就會提示更新。若讀入早期第 8 版的雙欄位檔案，以 `hamiltonian_full` 為準。完整模型損壞時報錯，避免誤用縮成 16 位元的副本。回存縮小後的模型時會重新選擇格式。[相容性測試](../tests/core/test_qasm_and_project.py)
 
 - **匯出預設組（preset）**：
   - 「A4 報告（寬 16 cm、300 DPI）」

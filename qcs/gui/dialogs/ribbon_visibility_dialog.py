@@ -63,6 +63,8 @@ class RibbonVisibilityDialog(MotionDialog):
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText(ctx.tr("dialog.ok"))
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(ctx.tr("dialog.cancel"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)

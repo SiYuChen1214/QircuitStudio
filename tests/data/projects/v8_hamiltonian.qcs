@@ -1,0 +1,21 @@
+{
+  "format_version": 8,
+  "app": "Qircuit Studio",
+  "app_version": "1.0.2",
+  "circuit": {
+    "num_qubits": 2,
+    "operations": [{"id": 1, "gate": "x", "qubits": [0]}],
+    "next_id": 2,
+    "variables": {}
+  },
+  "experiment": {"bases": ["Z"], "shots": 337, "seed": 7},
+  "hamiltonian": {
+    "kind": "custom",
+    "qubits": 2,
+    "J": 1.0,
+    "h": 1.0,
+    "g": 1.0,
+    "periodic": false,
+    "expression": "-ZI + 0.5*X_1"
+  }
+}

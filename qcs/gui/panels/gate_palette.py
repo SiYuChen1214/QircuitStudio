@@ -31,6 +31,7 @@ from qcs.gui.canvas.view import MIME_GATE, MIME_MOVE, default_qubits
 from qcs.gui.corners import inset_radius
 from qcs.gui.metrics import GATE_TILE_MIN_SIZE, space
 from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.styling import repolish
 
 COLUMNS = 4  # 緊湊方塊：每列四個
 TILE_HINT_WIDTH = 60  # 方塊的建議寬度（最小寬度仍是 44）
@@ -275,8 +276,7 @@ class GatePalette(QWidget):
             for name, value in (("qcsUsed", spec.id in used), ("qcsPicked", spec.id in selected)):
                 if bool(tile.property(name)) != value:
                     tile.setProperty(name, value)
-                    tile.style().unpolish(tile)
-                    tile.style().polish(tile)
+                    repolish(tile)
             tile.update()
 
     def _definition_signature(self) -> tuple:
@@ -423,8 +423,7 @@ class GatePalette(QWidget):
             self.hint.setText(self.ctx.tr("gates.drop_delete"))
             self.hint.setVisible(True)
             self.hint.setProperty("qcsRole", "warning")
-            self.hint.style().unpolish(self.hint)
-            self.hint.style().polish(self.hint)
+            repolish(self.hint)
             event.acceptProposedAction()
         else:
             event.ignore()
@@ -457,8 +456,7 @@ class GatePalette(QWidget):
         self.hint.setText(self.ctx.tr("gates.hint"))
         self.hint.setVisible(False)
         self.hint.setProperty("qcsRole", "muted")
-        self.hint.style().unpolish(self.hint)
-        self.hint.style().polish(self.hint)
+        repolish(self.hint)
 
     def note_used(self, gate: str) -> None:
         """記下最近用過的閘（從清單按下或拖到畫布都會呼叫），重新排列「最近使用」。"""

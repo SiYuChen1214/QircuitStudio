@@ -47,6 +47,7 @@ from qcs.core.sim.scan import (
 )
 from qcs.core.sim.worker import WorkerProcess
 from qcs.core.viz.scan_plot import available_metrics, scan_figure
+from qcs.gui.jobs.lifetime import keep_until_finished
 from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT, SCAN_NOTE_MAX_WIDTH, SCAN_RANGE_MIN_WIDTH
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import current_tokens
@@ -388,9 +389,9 @@ class ScanPanel(QWidget):
         job.succeeded.connect(lambda result: self._on_done(result, noise))
         job.failed.connect(self._on_failed)
         job.was_cancelled.connect(lambda: self.note.setText(tr("scan.cancelled")))
-        job.finished.connect(lambda j=job: self._on_finished(j))
+        job.finished.connect(self._sync_stale)  # 計算期間可能已換過設定
         self._job = job
-        _JOBS.add(job)
+        keep_until_finished(job, _JOBS)
         self.note.setText(tr("scan.running"))
         job.start()
         self._sync_buttons()  # start() 之後 running 才是 True，取消按鈕才會出現
@@ -442,10 +443,6 @@ class ScanPanel(QWidget):
         else:
             self.note.setText("")
             self.ctx.report_error("scan.run", exc)
-
-    def _on_finished(self, job: ScanJob) -> None:
-        _JOBS.discard(job)
-        self._sync_stale()  # 算的時候改了雜訊：這時才能換掉「計算中」的說明
 
     # ── 顯示 ───────────────────────────────────────────
     def _set_metric(self, metric: str) -> None:

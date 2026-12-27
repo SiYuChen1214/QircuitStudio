@@ -20,7 +20,6 @@ from qcs.app.project import save_project_to
 from qcs.core.io.project import load_project
 from qcs.core.physics.hamiltonian import HamiltonianSpec
 from qcs.gui.file_actions import CANCEL
-from qcs.gui.panels.gate_palette import GateTile
 
 pytestmark = pytest.mark.gui
 
@@ -187,7 +186,7 @@ def test_the_run_shortcut_uses_the_qasm_just_typed(qasm, qtbot) -> None:
 
 
 def test_the_rerun_button_uses_the_qasm_just_typed(qasm, qtbot) -> None:
-    """面板上的按鈕直接執行命令，不經過快捷鍵和選單那條路，靠焦點離開編輯器時套用。"""
+    """面板上的按鈕直接執行命令，不經過快捷鍵和選單那條路。"""
     ctx = qasm.ctx
     assert ctx.run_command("sim.run")
     qtbot.waitUntil(lambda: ctx.result_state() == "valid", timeout=30000)
@@ -198,15 +197,6 @@ def test_the_rerun_button_uses_the_qasm_just_typed(qasm, qtbot) -> None:
     QTest.mouseClick(rerun, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(lambda: ctx.result_state() == "valid", timeout=30000)
     assert set(ctx.results.result.bases["Z"].ideal_counts) == {"10", "11"}
-
-
-def test_clicking_a_gate_tile_keeps_the_qasm_just_typed(qasm) -> None:
-    """按下去焦點就離開編輯器：先套用剛打的那一行，再加閘。以前那一行直接被新的電路蓋掉。"""
-    tiles = qasm.window.findChildren(GateTile, "GateTile_z")
-    tile = next(tile for tile in tiles if tile.isVisible())
-    QTest.keyClicks(qasm.edit, "x q[1];")
-    QTest.mouseClick(tile, Qt.MouseButton.LeftButton)
-    assert qasm.gates() == ["h", "x", "z"]
 
 
 def test_closing_the_window_asks_about_the_qasm_just_typed(qasm, monkeypatch) -> None:

@@ -14,7 +14,6 @@ from qcs.core import bitorder
 from qcs.core.analysis.info import entanglement_entropy
 from qcs.core.analysis.pauli_expr import MAX_TEXT
 from qcs.core.convert import to_qiskit
-from qcs.core.io.migrations import CURRENT_VERSION
 from qcs.core.io.project import Project, from_dict, to_dict
 from qcs.core.messages import set_language
 from qcs.core.model import CircuitModel
@@ -321,7 +320,7 @@ def test_exact_dynamics_and_entropy_curve_match_each_state():
 def test_project_round_trip_and_old_version():
     spec = HamiltonianSpec(kind="custom", qubits=2, expression="-Z_0 Z_1")
     payload = to_dict(Project(CircuitModel(), Experiment(), hamiltonian=spec))
-    assert payload["format_version"] == CURRENT_VERSION
+    assert payload["format_version"] == 8
     assert from_dict(payload).hamiltonian == spec
     legacy = dict(payload, format_version=6)
     del legacy["hamiltonian"]

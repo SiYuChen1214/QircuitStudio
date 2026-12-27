@@ -27,6 +27,7 @@ from qcs.core.inspector import IDEAL, NOISY, checks
 from qcs.gui.metrics import space
 from qcs.gui.widgets.data_table import MARK, NAME, NUMBER, TEXT, DataTable
 from qcs.gui.widgets.flow_layout import FlowRow
+from qcs.gui.widgets.styling import repolish
 
 ID_ROLE = Qt.ItemDataRole.UserRole + 2
 CUSTOM = "text"  # 預期的態選單：自己寫
@@ -183,8 +184,7 @@ class ChecksPage(QWidget):
     def _say(self, label: QLabel, text: str, error: bool = False) -> None:
         label.setText(text)
         label.setProperty("qcsRole", "error" if error else "muted")
-        label.style().unpolish(label)
-        label.style().polish(label)
+        repolish(label)
 
     @property
     def _qubits(self) -> int:

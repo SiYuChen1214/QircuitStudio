@@ -80,7 +80,7 @@ def test_histogram_title_row_is_readable_in_a_small_window(gui, qtbot) -> None:
     panel = panel if isinstance(panel, HistogramPanel) else panel.findChild(HistogramPanel)
     # 有的 Linux 把 matplotlib 預設成 200 dpi，同樣大的面板只剩一半的吋數；Windows 是 100
     with matplotlib.rc_context({"figure.dpi": 100}):
-        for qubits in (2, 5):  # 兩個位元是點狀圖，五個位元是長條圖
+        for qubits in (2, 5):  # 結果少、結果多都要給三組長條留足空間
             ctx.document.load(ghz(qubits).snapshot())
             assert ctx.run_command("sim.run")
             qtbot.waitUntil(
@@ -93,6 +93,7 @@ def test_histogram_title_row_is_readable_in_a_small_window(gui, qtbot) -> None:
             settle(qtbot)
             panel.figure.canvas.draw()
             fig = panel.figure.figure
+            assert [len(bars) for bars in fig.axes[0].containers] == [2**qubits] * 3
             shown = {item.get_text() for item, _ in header_boxes(fig) if hasattr(item, "get_text")}
             assert shown >= {ctx.tr(f"results.{k}") for k in ("ideal", "noisy", "mitigated")}
             assert header_overlaps(fig) == [], qubits

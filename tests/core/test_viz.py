@@ -241,6 +241,40 @@ def test_dense_histogram_preserves_each_series_and_outcome(mode: str) -> None:
     ]
 
 
+@pytest.mark.parametrize("compact", [False, True], ids=["export", "panel"])
+@pytest.mark.parametrize(
+    ("bits", "count"), [(6, 64), (14, 198), (30, 2), (30, 200), (64, 1), (64, 200)]
+)
+def test_histogram_keeps_readable_ticks_and_all_bars_on_resize(bits, count, compact) -> None:
+    # 用不對稱字串，同時確認刻度位置、首尾結果與 q0 在左的顯示順序。
+    counts = {f"{i:0{bits}b}": 1 + (i % 2) for i in range(count)}
+    states = sorted(bitorder.display_counts(counts))
+    fig = histogram_figure(
+        {"理想": counts}, bits, TOKENS, mode="prob", title="Z 基底測量", compact=compact
+    )
+    canvas = FigureCanvasAgg(fig)
+    ax = fig.axes[0]
+    for size in [(5.53, 2.07), (12, 5), (3.82, 2.03), (9.67, 2.07)]:
+        fig.set_size_inches(*size)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            canvas.draw()
+        renderer = canvas.get_renderer()
+        ticks = ax.get_xticklabels()
+        labels = [tick.get_text().replace("\n", "") for tick in ticks]
+        assert labels == [states[i] for i in ax.get_xticks().astype(int)]
+        if compact and bits <= 6:
+            assert labels[0] == states[0]  # 面板對完整的狀態集合以 2 的冪次為間距
+        else:
+            assert (labels[0], labels[-1]) == (states[0], states[-1])
+        assert len(ax.collections[0].get_paths() if count > 64 else ax.patches) == count
+        boxes = [tick.get_window_extent(renderer) for tick in ticks]
+        assert all(a.x1 < b.x0 for a, b in itertools.pairwise(boxes))
+        assert ax.bbox.height >= 0.30 * fig.bbox.height
+        bounds = ax.get_tightbbox(renderer)
+        assert fig.bbox.contains(*bounds.min) and fig.bbox.contains(*bounds.max)
+
+
 def test_probability_mode_normalizes_by_shots() -> None:
     fig = histogram_figure({"含雜訊": COUNTS}, 2, TOKENS, mode="prob")
     heights = sorted(p.get_height() for p in fig.axes[0].patches)

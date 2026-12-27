@@ -1,20 +1,20 @@
 """程式碼面板：OpenQASM 3／2（可以直接編輯，電路圖跟著更新）與即時產生的 Qiskit 程式碼（唯讀）。
 
 QASM 編輯的做法（D3：QASM 雙向、Qiskit 程式碼單向）：
-- 打字時不馬上套用（打到一半一定讀不懂），停手約 0.5 秒才解析。存檔、執行、離開編輯器時不等，
-  當場解析；
+- 打字時不馬上套用（打到一半一定讀不懂），停手約 0.5 秒才解析；
 - 解析成功 → 用「套用 OpenQASM」編輯取代電路（可以 Ctrl+Z 復原）；
 - 讀不懂 → 只顯示原因，電路維持原樣，你的文字也不會被覆蓋；
-- 電路從別的地方改變（拖閘、復原、開啟檔案）時，才用電路重新產生文字。
+- 電路從別的地方改變（拖閘、復原）時，才用電路重新產生文字。
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRect, QTimer, Signal
-from PySide6.QtGui import QColor, QTextCursor, QTextFormat
+from PySide6.QtCore import QEvent, QPoint, QRect, QTimer
+from PySide6.QtGui import QColor, QKeySequence, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -35,6 +35,7 @@ from qcs.core.messages import lmsg
 from qcs.gui.motion import motion_tabs
 from qcs.gui.widgets.copy_feedback import flash_copied
 from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.styling import repolish
 from qcs.gui.widgets.syntax import CodeHighlighter
 
 APPLY_DELAY_MS = 500  # 停止打字多久之後才解析
@@ -60,11 +61,17 @@ EDITOR_MIN_HEIGHT = 56  # 程式碼框最矮的高度：約三行字
 
 
 class _CodeEdit(QPlainTextEdit):
-    typing_finished = Signal()  # 離開這一格，或 finish_typing() 要求先套用
-
-    def focusOutEvent(self, event) -> None:
-        super().focusOutEvent(event)
-        self.typing_finished.emit()
+    def event(self, event: QEvent) -> bool:
+        """選了文字時，Ctrl+C 複製的是文字。唯讀的編輯器 Qt 不會先留住這個按鍵，游標那一行的閘
+        又跟著被選取，按鍵就給「複製閘」接走了。沒有選取文字時照舊，複製閘。"""
+        if (
+            event.type() == QEvent.Type.ShortcutOverride
+            and event.matches(QKeySequence.StandardKey.Copy)
+            and self.textCursor().hasSelection()
+        ):
+            event.accept()
+            return True
+        return super().event(event)
 
     def resizeEvent(self, event) -> None:
         """底下出現訊息時框會變矮，原本看得到的游標那一行不能跟著被切掉。
@@ -80,12 +87,12 @@ class CodePanel(QWidget):
         super().__init__()
         self.setObjectName("CodePanel")
         self.ctx = ctx
+        ctx.services["code_panel"] = self
         self._programmatic = False  # 程式自己改文字時，不要當成使用者打字
         self._applying = False  # 這次電路變更是我們自己套用 QASM 造成的
         # 每個編輯器「和電路一致的文字」：程式放進去的，或使用者寫的、已經套用的。換主題時語法上色會
         # 重畫格式、編輯器照樣發出 textChanged，但文字沒變：拿這份比對，才不會當成使用者改了 QASM
         self._shown: dict[int, str] = {}
-        self._document_revision = -1  # 編輯器裡的文字對應電路的哪一版
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
@@ -156,14 +163,14 @@ class CodePanel(QWidget):
         self._source: QPlainTextEdit | None = None  # 使用者改過、還沒套用成功的編輯器
         for edit in (self.qasm_edit, self.qasm2_edit):
             edit.textChanged.connect(lambda e=edit: self._on_user_text(e))
-            edit.typing_finished.connect(self._finish_typing)
 
         # 選取的閘 ↔ 程式碼對應的那一行
         self._syncing = False
         ctx.selection.changed.connect(self.highlight_selection)
         for edit in (self.qasm_edit, self.qasm2_edit, self.qiskit_circuit_edit, self.qiskit_edit):
             edit.cursorPositionChanged.connect(lambda e=edit: self._select_from_cursor(e))
-        ctx.document.changed.connect(lambda _r: self._on_document_changed())
+        self._document_revision = ctx.document.revision
+        ctx.document.changed.connect(self._on_document_changed)
         ctx.settings.changed.connect(
             lambda k: self._refresh_script() if k.startswith("sim.") else None
         )
@@ -221,17 +228,16 @@ class CodePanel(QWidget):
         fmt.setLineHeight(150, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
         cursor.mergeBlockFormat(fmt)
 
-    def _on_document_changed(self) -> None:
-        if self.ctx.document.revision == self._document_revision:
-            # 電路沒有變（存檔、改斷點）：使用者寫的 QASM 和註解留著。停用外掛也會走到這裡，電路還在用
-            # 它的閘就不能停用，所以 QASM 一樣不變；完整腳本列出的閘名會少掉它的，還是要更新
+    def _on_document_changed(self, revision: int) -> None:
+        if revision == self._document_revision:
+            # 電路沒有變（存檔、改斷點）：QASM 文字留著。停用外掛也走到這裡，完整腳本列的閘名會變
             self._refresh_script()
             return
+        self._document_revision = revision
         self._timer.stop()  # 電路已經變了，等著套用的舊文字作廢
         self.refresh()
 
     def refresh(self) -> None:
-        self._document_revision = self.ctx.document.revision
         self._set_text(self.qiskit_circuit_edit, qiskit_circuit_code(self.ctx))
         ready = self.ctx.qiskit_ready
         self._sync_buttons()
@@ -306,16 +312,27 @@ class CodePanel(QWidget):
                         sel.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
                         extras.append(sel)
                         first = first if first is not None else cursor
-            if self._applying and edit is self._source:
-                first = None  # 使用者正在這裡打字，游標留在原位
             edit.setExtraSelections(extras)
-            if first is not None:
+            if first is not None and not self._keeps_cursor(edit, extras):
                 self._syncing = True
                 try:
                     edit.setTextCursor(first)
                     edit.ensureCursorVisible()
                 finally:
                     self._syncing = False
+
+    def _keeps_cursor(self, edit: QPlainTextEdit, marked: list[QTextEdit.ExtraSelection]) -> bool:
+        """正在用的編輯器，游標本來就在那個閘的行上時不移動，不然接下來打的字會插到行首。"""
+        focus = QApplication.focusWidget()
+        if focus is None or isinstance(focus.window(), QDialog):
+            # 暫時切到別的程式，或開著命令面板、設定：回來時焦點會在這個視窗原本的地方，接著打
+            focus = edit.window().focusWidget()
+        if focus is not edit:
+            return False
+        if self._applying and edit is self._source:
+            return True  # 剛套用的就是他打的字：貼上好幾行或刪掉一行之後，選取的閘可能在別的行
+        line = edit.textCursor().blockNumber()
+        return any(sel.cursor.blockNumber() == line for sel in marked)
 
     def _select_from_cursor(self, edit: QPlainTextEdit) -> None:
         """在程式碼裡點到某一行，電路上對應的閘跟著被選取。"""
@@ -346,24 +363,28 @@ class CodePanel(QWidget):
         self._source = edit
         self._timer.start()
 
-    def _finish_typing(self) -> None:
-        # 沒有新打的字就不套用：QASM 來回一趟不一定和原本相同，光是離開編輯器會改到電路
-        if self._timer.isActive():
-            self.apply_pending()
+    def flush_pending(self) -> bool:
+        """有尚未套用的 QASM 編輯時立刻同步套用（存檔、執行、關閉視窗前呼叫）。
 
-    def apply_pending(self) -> None:
+        回傳 True 表示沒有待套用內容或已套用成功；語法錯誤時保留使用者文字並回傳 False。
+        """
+        if not self._timer.isActive():
+            return True
+        self._timer.stop()
+        return self.apply_pending()
+
+    def apply_pending(self) -> bool:
         """把使用者編輯的 QASM 套用到電路。測試可以直接呼叫，不必等計時器。"""
         edit = self._source
         if edit is None or edit.isReadOnly():
-            return
-        self._timer.stop()
+            return True
         text = edit.toPlainText()
         self._applying = True
         try:
             warnings = import_qasm_text(self.ctx, text)
         except QasmError as exc:
             self._show_message(self.ctx.tr("code.qasm.error", message=str(exc)), error=True)
-            return
+            return False
         finally:
             self._applying = False
         self._source = None
@@ -377,6 +398,7 @@ class CodePanel(QWidget):
             )
         else:
             self._show_message(self.ctx.tr("code.qasm.applied"), error=False)
+        return True
 
     def _show_message(self, text: str, *, error: bool) -> None:
         self.message.setText(text)
@@ -384,8 +406,7 @@ class CodePanel(QWidget):
             text != self.ctx.tr("code.qasm.hint")
         )  # 平常的說明文字不顯示，只顯示錯誤與套用結果
         self.message.setProperty("qcsRole", "warning" if error else "muted")
-        self.message.style().unpolish(self.message)
-        self.message.style().polish(self.message)
+        repolish(self.message)
 
     # ── 複製 ───────────────────────────────────────────
     def current_text(self) -> str:
