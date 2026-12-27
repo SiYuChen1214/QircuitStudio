@@ -914,3 +914,17 @@ Out[0] = measure _Aux[0];
     model = from_qasm(text).model
     assert model.qregs == [("Data", 2), ("_Aux", 1), ("Old", 1)]
     assert model.cregs == [("Out", 1), ("Legacy", 1)]
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("qubit a;\nqubit[2] b;\nlet pair = b[0:1];\nh pair[1];\n", [("b", 2), ("pair", 1)]),
+        ("qubit a;\nqubit[2] Data;\nh a;\ncx a, Data[1];\n", [("Data", 2), ("q", 1)]),
+        ("qubit[1] Alice;\nqubit m;\nqubit[1] Bob;\nh m;\n", [("Alice", 1), ("Bob", 1), ("q", 1)]),
+    ],
+)
+def test_qasm3_single_bits_do_not_take_register_names(body: str, expected: list) -> None:
+    """沒寫大小的宣告是單一位元，不是暫存器，不能拿來對暫存器的名稱。"""
+    model = from_qasm('OPENQASM 3.0;\ninclude "stdgates.inc";\n' + body).model
+    assert model.effective_qregs() == expected

@@ -185,10 +185,11 @@ def _escape_qasm3_keywords(
     return out, param_back, reg_back
 
 
-# 一個暫存器宣告：`qubit[2] a;`、`bit b;`，或舊式的 `qreg a[2];`。要在行首或前一個敘述之後，
-# `input bit x;` 這種就不算
+# 一個暫存器宣告：`qubit[2] a;`、`bit[1] b;`，或舊式的 `qreg a[2];`。要在行首或前一個敘述之後，
+# `input bit x;` 這種就不算。沒寫大小的是單一位元，匯入後不是暫存器，也不算
 _REGISTER_DECLARATION = re.compile(
-    r"(?:^|[;}])\s*(qubit|qreg|bit|creg)(?:\s*\[[^\]]*\]\s*|\s+)(\w+)", flags=re.MULTILINE
+    r"(?:^|[;}])\s*(?:(qubit|bit)\s*\[[^\]]*\]\s*(\w+)|(qreg|creg)\s+(\w+)\s*\[)",
+    flags=re.MULTILINE,
 )
 
 
@@ -197,7 +198,8 @@ def _qasm3_declared_registers(text: str) -> tuple[list[str], list[str]]:
 
     只找宣告，不把整份交給 openqasm3 剖析：每改一次電路就要匯出一次，剖析整份的話，
     300 個閘就要卡住介面半秒多。"""
-    found = _REGISTER_DECLARATION.findall(_strip_comments(text))
+    matches = _REGISTER_DECLARATION.findall(_strip_comments(text))
+    found = [(m[0] or m[2], m[1] or m[3]) for m in matches]
     qnames = [name for kind, name in found if kind in ("qubit", "qreg")]
     cnames = [name for kind, name in found if kind in ("bit", "creg")]
     return qnames, cnames
