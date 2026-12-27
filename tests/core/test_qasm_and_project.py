@@ -376,6 +376,33 @@ def test_renamed_parameters_finds_every_original_name(names) -> None:
     assert angles(back) == pytest.approx(angles(model), abs=1e-12)
 
 
+@pytest.mark.parametrize("name", ["switch", "true", "iswap", "rzz"])
+def test_a_parameter_named_like_a_keyword_or_a_gate_matches_qiskit_after_qasm3(name) -> None:
+    """參數和電路用到的閘同名時，Qiskit 改的是閘的名稱（iswap_0），本程式就認不出是哪個閘。"""
+    from qiskit import qasm3
+
+    native = QuantumCircuit(2)
+    native.rx(0.7 / 2, 0)
+    native.crz(math.pi / 3 - 0.7, 1, 0)
+    native.iswap(1, 0)
+    native.rzz(0.7, 0, 1)
+    native.rx(0.7, 1)
+    model = model_with_parameters({name: 0.7})
+    model.operations.append(model.new_operation("iswap", (1, 0)))
+    model.operations.append(model.new_operation("rzz", (0, 1), (name,)))
+    model.operations.append(model.new_operation("rx", (1,), (name,)))
+    text = to_qasm3(model)
+
+    back = from_qasm(text, renamed_parameters(model)).model
+    assert back.variables == {name: 0.0}  # QASM 不帶數值
+    back.variables[name] = 0.7
+    assert angles(back) == pytest.approx(angles(model), abs=1e-12)
+    assert np.allclose(Operator(to_qiskit(back)).data, Operator(native).data, atol=1e-10)
+
+    loaded = qasm3.loads(text).assign_parameters([0.7])  # 匯出的檔案，原生 Qiskit 也要讀得懂
+    assert np.allclose(Operator(loaded).data, Operator(native).data, atol=1e-10)
+
+
 @pytest.mark.parametrize("name", ["ｔａｕ", "ｔｈｅｔａ"])
 def test_a_fullwidth_parameter_name_in_qasm_is_refused_with_the_reason(name) -> None:
     """以前 ｔａｕ 讀得進來，參數的值是 0，用到它的角度卻照常數 tau 計算。"""
@@ -396,6 +423,198 @@ def test_what_the_circuit_model_refuses_is_reported_as_a_qasm_error(body, reason
     """介面只接 QasmError：漏出別的例外，「程式碼」面板就不會顯示原因。"""
     with pytest.raises(QasmError, match=reason):
         from_qasm('OPENQASM 3.0;\ninclude "stdgates.inc";\n' + body)
+
+
+# ── QASM 往返：暫存器的名稱 ──────────────────────────
+EXPORTS = {2: to_qasm2, 3: to_qasm3}
+
+
+def model_with_registers(first: str, second: str, classical: str) -> CircuitModel:
+    """first 有 q0、q1，second 有 q2。三個位元怎麼對調，Operator 都不同。"""
+    model = CircuitModel(num_qubits=3)
+    model.qregs = [(first, 2), (second, 1)]
+    model.cregs = [(classical, 2)]
+    for gate, qubits, params in (
+        ("h", (0,), ()),
+        ("crz", (2, 0), ("0.7",)),
+        ("iswap", (1, 2), ()),
+        ("rx", (1,), ("-0.4",)),
+    ):
+        model.operations.append(model.new_operation(gate, qubits, params))
+    return model
+
+
+def same_registers_in_qiskit() -> Operator:
+    native = QuantumCircuit(3)
+    native.h(0)
+    native.crz(0.7, 2, 0)
+    native.iswap(1, 2)
+    native.rx(-0.4, 1)
+    return Operator(native)
+
+
+def layout(model: CircuitModel) -> tuple:
+    operations = [(o.gate, o.qubits, o.clbits, o.condition) for o in model.operations]
+    return model.qregs, model.cregs, operations
+
+
+def reread(model: CircuitModel, version: int = 3) -> CircuitModel:
+    text = EXPORTS[version](model)
+    return from_qasm(text, renamed_parameters(model), renamed_registers(model, version)).model
+
+
+@pytest.mark.parametrize("version", [2, 3])
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("Data", "esc_Data", "_a"),  # 讀 QASM 3 時會加上 esc_，兩個就變成同名
+        ("esc_data", "reg_Data", "Data"),  # 真的這樣取名的不能被改掉
+        ("t", "h", "t_0"),  # 閘的名稱：t 寫成 t_0，真的叫 t_0 的要再讓開
+        ("true", "im", "true_0"),
+        ("false", "nop", "void"),
+        ("readonly", "sin", "ln"),
+        ("iswap", "iswap_0", "crz"),
+        ("c", "q", "c"),  # 量子暫存器先改名成 c，之後才加測量：預設的古典暫存器也叫 c
+    ],
+    ids="-".join,
+)
+def test_register_names_survive_a_qasm_roundtrip(names, version) -> None:
+    model = model_with_registers(*names)
+    back = reread(model, version)
+    assert layout(back) == layout(model)
+    assert np.allclose(Operator(to_qiskit(back)).data, same_registers_in_qiskit().data, atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    ("name", "version"),
+    [("true", 3), ("im", 3), ("t", 3), ("t", 2), ("sin", 2), ("iswap", 2)],
+)
+def test_a_register_name_qasm_cannot_use_is_numbered_in_the_file(name, version) -> None:
+    """關鍵字、函式和閘的名稱不能拿來宣告。寫法和 Qiskit 一樣是加上編號，原生 Qiskit 也讀得懂。"""
+    from qiskit import qasm2, qasm3
+
+    text = EXPORTS[version](model_with_registers(name, "work", "out"))
+    if version == 2:
+        native = qasm2.loads(text, custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS)
+    else:
+        native = qasm3.loads(text)
+    assert [r.name for r in (*native.qregs, *native.cregs)] == [f"{name}_0", "work", "out"]
+    assert np.allclose(Operator(native).data, same_registers_in_qiskit().data, atol=1e-10)
+
+
+@pytest.mark.parametrize("names", [("Data", "esc_Data", "_a"), ("t", "h", "t_0"), ("a", "b", "c")])
+def test_register_names_qasm3_can_use_are_written_exactly_as_qiskit_does(names) -> None:
+    from qiskit import qasm3
+
+    model = model_with_registers(*names)
+    assert to_qasm3(model) == qasm3.dumps(to_qiskit(model, named_cregs=True))
+
+
+def test_measurements_and_conditions_follow_the_renamed_registers() -> None:
+    model = CircuitModel(num_qubits=3)
+    model.qregs = [("Data", 2), ("true", 1)]
+    model.cregs = [("_out", 1), ("false", 2)]
+    for gate, qubits, extra in (
+        ("h", (1,), {}),
+        ("measure", (1,), {"clbits": (2,)}),
+        ("x", (2,), {"condition": (2, 0)}),
+        ("barrier", (0, 2), {}),
+        ("measure", (2,), {"clbits": (0,)}),
+        ("reset", (0,), {}),
+    ):
+        model.operations.append(model.new_operation(gate, qubits, **extra))
+    assert layout(reread(model)) == layout(model)
+
+
+def test_register_names_in_a_file_are_read_as_written() -> None:
+    """別的程式寫的檔案。閘的定義裡也有叫 Data 的位元，和暫存器無關。"""
+    text = (
+        'OPENQASM 3.0;\ninclude "stdgates.inc";\n'
+        "gate iswap Data, b { s Data; s b; h Data; cx Data, b; cx b, Data; h b; }\n"
+        "qubit[2] Data;\nqreg esc_Data[1];\nqubit[1] 資料;\nbit[2] _out;\n"
+        "iswap Data[1], esc_Data[0];\ncx 資料[0], Data[0];\n"
+        "_out = measure Data;\nif (_out[1]) { x 資料[0]; }\n"
+    )
+    model = from_qasm(text).model
+    assert layout(model) == (
+        [("Data", 2), ("esc_Data", 1), ("資料", 1)],
+        [("_out", 2)],
+        [
+            ("iswap", (1, 2), (), None),
+            ("cx", (3, 0), (), None),
+            ("measure", (0,), (0,), None),
+            ("measure", (1,), (1,), None),
+            ("x", (3,), (), (1, 1)),
+        ],
+    )
+    assert layout(reread(model)) == layout(model)
+
+
+def test_an_error_about_a_register_shows_the_name_and_line_in_the_file() -> None:
+    text = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[1] Data;\nData Data[0];\n'
+    with pytest.raises(QasmError, match="4,0: 'Data'"):
+        from_qasm(text)
+
+
+def test_a_register_is_not_renamed_to_one_the_file_already_has() -> None:
+    """匯出後使用者又在文字裡加了一個叫 q 的：兩個都叫 q 的話，電路就轉不成 Qiskit。"""
+    text = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q_0;\nqubit[1] q;\nh q[0];\n'
+    model = from_qasm(text, register_names={"q_0": "q"}).model
+    assert model.qregs == [("q_0", 2), ("q", 1)]
+
+
+def test_no_word_the_qasm3_grammar_reserves_is_written_as_a_name() -> None:
+    """Qiskit 避開的關鍵字不完整，缺的由本程式補上。套件更新後文法多了關鍵字，這裡會失敗。"""
+    from openqasm3._antlr.qasm3Lexer import qasm3Lexer
+
+    words = {word.strip("'") for word in qasm3Lexer.literalNames} | {"true", "false", "pragma"}
+    names = sorted(filter(can_name_a_parameter, words))
+    assert len(names) > 40
+    for k in range(0, len(names), 20):  # 最多 30 個量子位元
+        some = names[k : k + 20]
+        model = model_with_parameters(dict.fromkeys(some, 0.3))
+        model.num_qubits = len(some)
+        model.qregs = [(name, 1) for name in some]
+        back = reread(model)
+        assert back.qregs == model.qregs and set(back.variables) == set(some)
+
+
+def test_exporting_does_not_parse_the_text(monkeypatch) -> None:
+    """每次改電路，程式碼面板都會重新匯出。解析 300 個閘的文字要半秒，介面會跟著卡住。"""
+    import openqasm3
+
+    parsed = []
+    for module in (openqasm3, openqasm3.parser):
+        monkeypatch.setattr(module, "parse", lambda text: parsed.append(text))
+    model = model_with_registers("Data", "true", "t")
+    model.set_variable("switch", 0.7)
+    model.operations.append(model.new_operation("rx", (0,), ("switch",)))
+    for export in EXPORTS.values():
+        export(model)
+    assert parsed == []
+
+
+# 會被改名的名稱，以及改名之後剛好撞上的名稱
+NAMES = ["Data", "esc_Data", "reg_Data", "_a", "t", "t_0", "h", "switch", "true", "true_0"]
+NAMES += ["iswap", "iswap_0", "q", "q_0", "c"]
+
+
+@settings(max_examples=150, deadline=None)
+@given(
+    st.sampled_from([2, 3]),
+    st.lists(st.sampled_from(NAMES), min_size=3, max_size=3, unique=True),
+    st.lists(st.sampled_from(NAMES), max_size=3, unique=True),  # 參數可以和暫存器同名
+)
+def test_any_mix_of_names_survives_a_qasm_roundtrip(version, registers, parameters) -> None:
+    model = model_with_registers(*registers)
+    for k, name in enumerate(parameters):
+        model.set_variable(name, 0.3 + 0.4 * k)
+        model.operations.append(model.new_operation("ry", (k,), (f"pi/3-{name}",)))
+    back = reread(model, version)
+    assert layout(back) == layout(model)
+    assert set(back.variables) == (set(parameters) if version == 3 else set())
+    back.variables.update(model.variables)
+    assert angles(back) == pytest.approx(angles(model), abs=1e-12)
 
 
 def test_qasm2_has_no_symbols_so_names_become_numbers() -> None:

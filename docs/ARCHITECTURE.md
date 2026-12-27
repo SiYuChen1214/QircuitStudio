@@ -544,7 +544,7 @@ SimulationService.schedule(revision)     （依「即時更新」策略 ⚖ D4�
 
 ```
 程式碼面板的 QASM 編輯器有變動 → 防抖 500 ms（存檔、匯出、執行、關閉視窗時不等）
-  → qiskit.qasm2.loads 或 qiskit.qasm3.loads
+  → qiskit.qasm2.loads，或 openqasm3.parse ＋ qiskit_qasm3_import.convert
       ├─ 失敗：在對應行號顯示白話錯誤，模型不動
       └─ 成功：from_qiskit → 產生 ReplaceCircuit(new_model) 命令 → Document.execute（可以復原）
 ```
@@ -1181,6 +1181,6 @@ IBM Quantum 的 API token **只存在 Windows 認證管理員**（透過 `keyrin
 | 啟動速度與穩定性 | Qiskit 與 Aer 匯入耗時，原生配置器的初始化執行緒也必須長期存活 | 先顯示啟動畫面，再由主執行緒載入 Qiskit，接著讓 Aer 與介面並行載入。模擬工作仍在背景執行 |
 | 打包體積 | PySide6、Qiskit、Aer、SciPy、matplotlib 加起來，.exe 資料夾解壓後約 360 MB（v1.0.1 的 ZIP 約 145 MB） | 用 PyInstaller 的 onedir 模式，排除用不到的 Qt 模組；只裝 `PySide6-Essentials`，不裝 Addons |
 | QtAds 版本相依 | QtAds 的 Python 綁定要和 PySide6 版本相容 | `requirements.txt` 鎖定兩者版本；升級時先跑 GUI 測試 |
-| QASM 3 匯入 | `qiskit.qasm3.loads` 需要額外的 `qiskit-qasm3-import` 套件，且不支援所有語法 | 匯入失敗時，白話說明是哪一行、哪種語法不支援 |
+| QASM 3 匯入 | 需要額外的 `qiskit-qasm3-import` 套件，且不支援所有語法 | 匯入失敗時，白話說明是哪一行、哪種語法不支援 |
 | 大量位元 | 密度矩陣在 14 位元時就要 4 GB | 記憶體估算加警告；建議改用 MPS 或 stabilizer |
 | 控制流程 | 只支援 `if_test`（沒有 else） | while、for、switch 在匯入時明確拒絕，不會默默出錯 |
