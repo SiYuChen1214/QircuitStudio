@@ -32,6 +32,7 @@ from qcs.core.io.codegen import generate_qiskit_circuit_code
 from qcs.core.io.codegen import operation_lines as qiskit_operation_lines
 from qcs.core.io.qasm import QasmError, operation_lines, to_qasm2, to_qasm3
 from qcs.core.messages import lmsg
+from qcs.core.model import CircuitModel
 from qcs.gui.motion import motion_tabs
 from qcs.gui.widgets.copy_feedback import flash_copied
 from qcs.gui.widgets.scroll_fade import ScrollFade
@@ -92,6 +93,9 @@ class CodePanel(QWidget):
         # 每個編輯器「和電路一致的文字」：程式放進去的，或使用者寫的、已經套用的。換主題時語法上色會
         # 重畫格式、編輯器照樣發出 textChanged，但文字沒變：拿這份比對，才不會當成使用者改了 QASM
         self._shown: dict[int, str] = {}
+        # 寫出這份 OpenQASM 3 文字的電路。使用者改完套用後，文字不會重新產生：h、t 寫成 h_0、t_1，
+        # 剪下 h 那一行後 t 還是 t_1，照剪完的電路對照卻是 t_0。所以名稱都照這個電路換回來
+        self._written_from = ctx.document.model.snapshot()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
@@ -249,6 +253,8 @@ class CodePanel(QWidget):
             return
         self._set_text(self.qiskit_edit, qiskit_code(self.ctx))
         skip = self._source if self._applying else None  # 剛套用的那份文字保持使用者寫的樣子
+        if skip is not self.qasm_edit:
+            self._written_from = self.ctx.document.model.snapshot()
         for edit, make in ((self.qasm_edit, qasm_code), (self.qasm2_edit, qasm2_code)):
             if edit is skip:
                 continue
@@ -381,9 +387,10 @@ class CodePanel(QWidget):
         if edit is None or edit.isReadOnly():
             return True
         text = edit.toPlainText()
+        written_from = CircuitModel.from_snapshot(self._written_from)
         self._applying = True
         try:
-            warnings = import_qasm_text(self.ctx, text)
+            warnings = import_qasm_text(self.ctx, text, written_from)
         except QasmError as exc:
             self._show_message(self.ctx.tr("code.qasm.error", message=str(exc)), error=True)
             return False
