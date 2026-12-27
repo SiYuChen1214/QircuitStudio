@@ -62,12 +62,15 @@ def _explain(exc: BaseException) -> ErrorInfo:
             message,
         )
 
+    from qcs.core.sim.backends import SimulationFailed
     from qcs.core.sim.worker import (
         WorkerError,
     )  # 延遲 import：worker 模組不需要在載入錯誤說明時就讀進來
 
     if isinstance(exc, MemoryError):
         return info("memory")
+    if isinstance(exc, SimulationFailed):  # Aer 回報的原因直接顯示，不只藏在技術細節
+        return info("memory" if _says_out_of_memory(exc) else "qiskit", _short(exc))
     if isinstance(exc, WorkerError):
         if exc.original is not None:  # 說明和在主程式裡出錯時一樣，技術細節多了背景行程的 traceback
             return replace(_explain(exc.original), detail=detail)

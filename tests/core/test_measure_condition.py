@@ -516,3 +516,112 @@ def test_generated_code_for_conditional_unmeasured_qubit_runs_cleanly(tmp_path) 
     produced = json.loads(line.removeprefix("RESULT_JSON "))
     app = run_simulation(SimRequest(model.snapshot(), exp))
     assert produced["bases"]["Z"]["ideal_counts"] == app.bases["Z"].ideal_counts
+
+
+# ── 失敗才重跑：本來能跑的電路，計數和原生 Qiskit 逐項相同 ──
+ISSUE = [
+    ("h", (1,)),
+    ("measure", (1,), {"clbits": (1,)}),
+    ("x", (0,), {"condition": (1, 1)}),
+    ("h", (1,)),
+    ("measure", (1,), {"clbits": (1,)}),
+]
+UNMEASURED_BIT = [("measure", (1,), {"clbits": (1,)}), ("x", (0,), {"condition": (0, 1)})]
+# 原本就能執行，而且關掉截斷的話，同一個種子的計數會不同
+ALREADY_WORKED = [
+    ("h", (1,)),
+    ("measure", (1,), {"clbits": (1,)}),
+    ("x", (1,), {"condition": (1, 1)}),
+    ("h", (1,)),
+    ("measure", (0,), {"clbits": (0,)}),
+]
+NOISE = NoiseProfile(True, 0.01, 0.05, 0.03)
+
+
+def native_sampled(model: CircuitModel, basis: str, noisy: bool, **options) -> dict[str, int]:
+    """直接用原生 Qiskit 取樣（X 基底的 H 也套雜訊），不經過本程式的後端。"""
+    from qiskit_aer.noise import NoiseModel, ReadoutError, depolarizing_error
+
+    qc = to_qiskit(model, basis=basis)
+    if noisy:
+        noise = NoiseModel()
+        noise.add_all_qubit_quantum_error(depolarizing_error(0.01, 1), ["h", "x"])
+        noise.add_all_qubit_readout_error(ReadoutError([[0.97, 0.03], [0.03, 0.97]]))
+        options["noise_model"] = noise
+    sim = AerSimulator(**options)
+    run = sim.run(transpile(qc, sim, optimization_level=0), shots=200, seed_simulator=SEED)
+    result = run.result()
+    assert result.success, result.status
+    return {k.replace(" ", ""): v for k, v in result.get_counts().items()}
+
+
+@pytest.mark.parametrize("noisy", [False, True])
+@pytest.mark.parametrize("ops", [ISSUE, UNMEASURED_BIT], ids=["issue", "unmeasured_bit"])
+def test_circuit_aer_cannot_load_runs_with_truncation_off(ops, noisy) -> None:
+    model = build(2, ops)
+    result = simulate(model, bases=("Z", "X"), shots=200, noise=NOISE if noisy else None)
+    for basis, br in result.bases.items():
+        got = br.noisy_counts if noisy else br.ideal_counts
+        assert got == native_sampled(model, basis, noisy, enable_truncation=False), basis
+
+
+@pytest.mark.parametrize("noisy", [False, True])
+def test_conditional_circuit_that_already_ran_keeps_its_counts(noisy) -> None:
+    model = build(2, ALREADY_WORKED)
+    result = simulate(model, shots=200, noise=NOISE if noisy else None)
+    br = result.bases["Z"]
+    got = br.noisy_counts if noisy else br.ideal_counts
+    assert got == native_sampled(model, "Z", noisy)
+    assert got != native_sampled(model, "Z", noisy, enable_truncation=False)
+
+
+def test_comparison_runs_the_circuit_aer_cannot_load() -> None:
+    from qcs.core.sim.compare import CompareEntry, run_comparison
+
+    model = build(2, ISSUE)
+    exp = Experiment(bases=("Z",), shots=200, seed=SEED, noise=NoiseProfile(False))
+    result = run_comparison(
+        SimRequest(model.snapshot(), exp), [CompareEntry("noisy", NOISE)], "ideal"
+    )
+    assert result.rows[0].counts["Z"] == native_sampled(model, "Z", False, enable_truncation=False)
+
+
+@pytest.mark.parametrize("backend", ["aer", "aer_mps"])
+def test_failure_after_the_rerun_says_what_aer_reported(backend, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from qcs.app.errors import explain
+    from qcs.core.sim.backends import SimulationFailed
+
+    calls = []
+
+    def fail(self, *args, **kwargs):
+        calls.append(kwargs.get("enable_truncation", True))
+        failed = SimpleNamespace(success=False, status="ERROR: boom", get_counts=list)
+        return SimpleNamespace(result=lambda: failed)
+
+    monkeypatch.setattr(AerSimulator, "run", fail)
+    exp = Experiment(bases=("Z",), shots=10, noise=NoiseProfile(False), backend=backend)
+    with pytest.raises(SimulationFailed, match="boom") as caught:
+        run_simulation(SimRequest(build(2, ISSUE).snapshot(), exp))
+    assert calls == [True, False]  # 只重跑一次
+    assert "boom" in explain(caught.value).message
+
+
+@pytest.mark.parametrize("ops", [ISSUE, ALREADY_WORKED], ids=["issue", "already_worked"])
+def test_generated_code_reruns_only_like_the_app(tmp_path, ops) -> None:
+    model = build(2, ops)
+    exp = Experiment(bases=("Z", "X"), shots=200, seed=SEED, noise=NOISE)
+    script = tmp_path / "rerun.py"
+    script.write_text(generate_qiskit_code(model, exp), encoding="utf-8")
+    run = subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", str(script)],
+        capture_output=True, text=True, encoding="utf-8", timeout=180,
+    )  # fmt: skip
+    assert run.returncode == 0, run.stderr
+    line = next(ln for ln in run.stdout.splitlines() if ln.startswith("RESULT_JSON "))
+    produced = json.loads(line.removeprefix("RESULT_JSON "))
+    app = run_simulation(SimRequest(model.snapshot(), exp))
+    for basis, br in app.bases.items():
+        assert produced["bases"][basis]["ideal_counts"] == br.ideal_counts
+        assert produced["bases"][basis]["noisy_counts"] == br.noisy_counts

@@ -23,7 +23,7 @@ from qcs.core.convert.to_qiskit import aer_unsupported_gates
 from qcs.core.messages import lmsg
 from qcs.core.model.circuit import CircuitModel
 from qcs.core.noise import build_noise_model
-from qcs.core.sim.backends import AerOptions, has_control_flow
+from qcs.core.sim.backends import AerOptions, run_checked
 from qcs.core.sim.service import SimRequest, sampled_circuit
 
 TRAJECTORIES = 8  # 單條軌跡的保真度起伏實測最多約 0.24（標準差），平均 8 條就分得出有沒有失真
@@ -64,15 +64,13 @@ def _mean_fidelity(qc: Any, options: AerOptions, noise_model: Any, seed: int, sh
 
     # 檢查和真正的取樣同時進行，只用 1 個執行緒，盡量不和它搶核心
     settings = {**dict(options), "mps_log_data": True, "max_parallel_threads": 1}
-    if has_control_flow(qc):
-        settings["enable_truncation"] = False
     if noise_model is not None:
         settings["noise_model"] = noise_model
     sim = AerSimulator(**settings)
 
     def log_after(circuit: Any, shot_seed: int) -> str:
         # 一次只跑一條軌跡：好幾條同時寫那份共用的記錄會寫壞記憶體（實測每次都當掉）
-        result = sim.run(circuit, shots=1, seed_simulator=shot_seed).result()
+        result = run_checked(sim, circuit, shots=1, seed=shot_seed)
         return result.results[0].metadata["MPS_log_data"].strip("{}")
 
     compiled = transpile(qc, sim, optimization_level=0)

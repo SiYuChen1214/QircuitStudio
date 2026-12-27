@@ -22,6 +22,7 @@ from qcs.core.sim.backends import (
     DEFAULT_MPS_MAX_BOND_DIMENSION,
     DEFAULT_MPS_TRUNCATION_THRESHOLD,
     mps_simulator,
+    run_checked,
 )
 
 if TYPE_CHECKING:
@@ -271,7 +272,7 @@ def mps_sample_counts(
         noise_model=noise_model,
     )
     compiled = transpile(qc, sim, optimization_level=0)
-    return sim.run(compiled, shots=shots, seed_simulator=seed).result().get_counts()
+    return run_checked(sim, compiled, shots=shots, seed=seed).get_counts()
 
 
 def _save_snapshot(
