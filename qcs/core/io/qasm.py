@@ -185,18 +185,23 @@ def _escape_qasm3_keywords(
     return out, param_back, reg_back
 
 
-def _qasm3_declared_registers(text: str) -> tuple[list[str], list[str]]:
-    """依宣告順序回傳 QASM 3 文字裡的（量子暫存器名稱清單, 古典暫存器名稱清單）。"""
-    from openqasm3 import ast, parser
+# 一個暫存器宣告：`qubit[2] a;`、`bit[1] b;`，或舊式的 `qreg a[2];`。要在行首或前一個敘述之後，
+# `input bit x;` 這種就不算。沒寫大小的是單一位元，匯入後不是暫存器，也不算
+_REGISTER_DECLARATION = re.compile(
+    r"(?:^|[;}])\s*(?:(qubit|bit)\s*\[[^\]]*\]\s*(\w+)|(qreg|creg)\s+(\w+)\s*\[)",
+    flags=re.MULTILINE,
+)
 
-    program = parser.parse(text)
-    qnames: list[str] = []
-    cnames: list[str] = []
-    for stmt in program.statements:
-        if isinstance(stmt, ast.QubitDeclaration):
-            qnames.append(stmt.qubit.name)
-        elif isinstance(stmt, ast.ClassicalDeclaration) and isinstance(stmt.type, ast.BitType):
-            cnames.append(stmt.identifier.name)
+
+def _qasm3_declared_registers(text: str) -> tuple[list[str], list[str]]:
+    """依宣告順序回傳 QASM 3 文字裡的（量子暫存器名稱清單, 古典暫存器名稱清單）。
+
+    只找宣告，不把整份交給 openqasm3 剖析：每改一次電路就要匯出一次，剖析整份的話，
+    300 個閘就要卡住介面半秒多。"""
+    matches = _REGISTER_DECLARATION.findall(_strip_comments(text))
+    found = [(m[0] or m[2], m[1] or m[3]) for m in matches]
+    qnames = [name for kind, name in found if kind in ("qubit", "qreg")]
+    cnames = [name for kind, name in found if kind in ("bit", "creg")]
     return qnames, cnames
 
 
