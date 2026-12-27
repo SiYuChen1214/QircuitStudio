@@ -549,6 +549,8 @@ SimulationService.schedule(revision)     （依「即時更新」策略 ⚖ D4�
       └─ 成功：from_qiskit → 產生 ReplaceCircuit(new_model) 命令 → Document.execute（可以復原）
 ```
 
+匯出時改寫過的參數與暫存器名稱（例如 `t` 寫成 `t_0`），照「寫出這份文字的電路」換回來。套用使用者的編輯後文字不會重新產生，所以面板沿用同一份電路，直到文字重新產生為止。
+
 Qiskit Python 程式碼是否也要能反向編輯：⚖ **D3**。
 
 ### 6.3 錯誤流程
