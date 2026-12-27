@@ -210,6 +210,23 @@ def _gate_list(names: tuple[str, ...]) -> str:
     return lmsg("app.style.themes.05").join(n.upper().replace("ISWAP", "iSWAP") for n in names)
 
 
+def _run_lines(has_condition: bool) -> str:
+    """腳本的 run_counts 裡執行的那幾行。有條件閘時，失敗才關掉截斷重跑，和 run_checked 同一個做法。"""
+    run = "sim.run(compiled, shots=SHOTS, seed_simulator=SEED"
+    if not has_condition:
+        return f"    counts = {run}).result().get_counts()"
+    return "\n".join(
+        [
+            f"    result = {run}).result()",
+            "    if not result.success:",
+            f"        {lmsg('core.io.codegen.23')}",
+            f"        print({lmsg('core.io.codegen.24')!r})",
+            f"        result = {run}, enable_truncation=False).result()",
+            "    counts = result.get_counts()",
+        ]
+    )
+
+
 def _sampler_parts(
     backend_id: str, title: str | None, *, has_condition: bool = False
 ) -> dict[str, Any]:
@@ -226,12 +243,8 @@ def _sampler_parts(
         "backend_notice": "",
         "backend_reminder": "",
         "sampler_constants": "",
-        "simulator": (
-            "AerSimulator(noise_model=noise_model, enable_truncation=False) "
-            "if noise_model else AerSimulator(enable_truncation=False)"
-            if has_condition
-            else "AerSimulator(noise_model=noise_model) if noise_model else AerSimulator()"
-        ),
+        "simulator": "AerSimulator(noise_model=noise_model) if noise_model else AerSimulator()",
+        "run_lines": _run_lines(has_condition),
         "aer_unsupported": lacking,
         "density_unsupported": density,
         "unsupported_note": lmsg("core.io.codegen.21", names=_gate_list(lacking))
@@ -251,11 +264,7 @@ def _sampler_parts(
         rows = "".join(f"    {key!r}: {value!r},\n" for key, value in options)
         head = lmsg("core.io.codegen.20", backend=name)
         parts["sampler_constants"] = f"{head}\nSAMPLER = {{\n{rows}}}\n"
-        parts["simulator"] = (
-            "AerSimulator(noise_model=noise_model, enable_truncation=False, **SAMPLER)"
-            if has_condition
-            else "AerSimulator(noise_model=noise_model, **SAMPLER)"
-        )
+        parts["simulator"] = "AerSimulator(noise_model=noise_model, **SAMPLER)"
     return parts
 
 
