@@ -9,6 +9,7 @@ import pytest
 from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QFontMetricsF, QHelpEvent, QImage
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QCheckBox,
     QPushButton,
@@ -120,6 +121,13 @@ def test_copied_numbers_keep_the_keyboard_minus_sign(table, qtbot) -> None:
     copied = QApplication.clipboard().text()
     assert copied == "a\t-0.5000"
     assert float(copied.split("\t")[1]) == -0.5
+
+
+def test_an_empty_table_that_cannot_be_selected_has_no_row_to_copy(table) -> None:
+    """沒有目前的列時不能算成第 -1 列，複製出一串空白的 Tab。"""
+    t = show(table([("名稱", TEXT), ("值", NUMBER)]))
+    t.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+    assert t.selected_rows_tsv() == ""
 
 
 def test_a_narrow_table_scrolls_instead_of_cutting_numbers(table) -> None:

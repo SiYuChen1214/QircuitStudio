@@ -63,11 +63,10 @@ EDITOR_MIN_HEIGHT = 56  # 程式碼框最矮的高度：約三行字
 
 class _CodeEdit(QPlainTextEdit):
     def event(self, event: QEvent) -> bool:
-        """Ctrl+A 選取的是文字，選了文字時 Ctrl+C 複製的也是文字。唯讀的編輯器 Qt 不會先留住這兩個
-        按鍵，會給電路的「全選」和「複製閘」接走。沒有選取文字時，Ctrl+C 照舊複製閘。"""
-        if event.type() == QEvent.Type.ShortcutOverride and (
-            event.matches(QKeySequence.StandardKey.SelectAll)
-            or (event.matches(QKeySequence.StandardKey.Copy) and self.textCursor().hasSelection())
+        """Ctrl+A 選取的是文字。唯讀的編輯器 Qt 不會先留住這個按鍵，會給電路的「全選」接走。
+        Ctrl+C 不用在這裡處理：主視窗看到有選取文字就會放行。"""
+        if event.type() == QEvent.Type.ShortcutOverride and event.matches(
+            QKeySequence.StandardKey.SelectAll
         ):
             event.accept()
             return True
