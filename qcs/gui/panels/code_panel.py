@@ -89,8 +89,8 @@ class CodePanel(QWidget):
         ctx.services["code_panel"] = self
         self._programmatic = False  # 程式自己改文字時，不要當成使用者打字
         self._applying = False  # 這次電路變更是我們自己套用 QASM 造成的
-        # 每個編輯器「程式最後放進去的文字」。換主題時語法上色會重畫格式、編輯器照樣發出
-        # textChanged，但文字沒變：拿這份比對，才不會把它當成使用者改了 QASM
+        # 每個編輯器「和電路一致的文字」：程式放進去的，或使用者寫的、已經套用的。換主題時語法上色會
+        # 重畫格式、編輯器照樣發出 textChanged，但文字沒變：拿這份比對，才不會當成使用者改了 QASM
         self._shown: dict[int, str] = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -159,7 +159,7 @@ class CodePanel(QWidget):
         self._timer.setSingleShot(True)
         self._timer.setInterval(APPLY_DELAY_MS)
         self._timer.timeout.connect(self.apply_pending)
-        self._source: QPlainTextEdit | None = None  # 最近一次被使用者改過的編輯器
+        self._source: QPlainTextEdit | None = None  # 使用者改過、還沒套用成功的編輯器
         for edit in (self.qasm_edit, self.qasm2_edit):
             edit.textChanged.connect(lambda e=edit: self._on_user_text(e))
 
@@ -229,7 +229,9 @@ class CodePanel(QWidget):
 
     def _on_document_changed(self, revision: int) -> None:
         if revision == self._document_revision:
-            return  # 存檔（mark_saved）不會改變電路，不要蓋掉正在編輯或尚有錯誤的 QASM 文字
+            # 電路沒有變（存檔、改斷點）：QASM 文字留著。停用外掛也走到這裡，完整腳本列的閘名會變
+            self._refresh_script()
+            return
         self._document_revision = revision
         self._timer.stop()  # 電路已經變了，等著套用的舊文字作廢
         self.refresh()
@@ -259,7 +261,8 @@ class CodePanel(QWidget):
         self.highlight_selection()
 
     def _refresh_script(self) -> None:
-        """有新結果時只更新完整腳本。使用者可能正在另一格打 QASM，其他編輯器一律不碰。"""
+        """電路沒有變，只更新完整腳本：種子、模擬設定、閘名都寫在裡面。使用者可能正在另一格打
+        QASM，其他編輯器一律不碰。"""
         if not self.ctx.qiskit_ready:
             return
         edit = self.qiskit_edit
@@ -268,7 +271,7 @@ class CodePanel(QWidget):
         self._set_text(edit, qiskit_code(self.ctx))
         self._highlight((edit,))
         for bar, position in zip(bars, positions, strict=True):
-            bar.setValue(position)  # 只有種子那一行不同，正在看的地方不要跳回開頭
+            bar.setValue(position)  # 只差幾行，正在看的地方不要跳回開頭
 
     # ── 選取的閘 ↔ 程式碼的那一行 ───────────────────────
     def _line_map(self, edit: QPlainTextEdit) -> dict[int, tuple[int, ...]] | None:
@@ -353,7 +356,12 @@ class CodePanel(QWidget):
         if self._programmatic or edit.isReadOnly():
             return
         if edit.toPlainText() == self._shown.get(id(edit)):
-            return  # 只有格式變了（例如換主題重新上色），文字和程式放進去的一樣
+            # 只有格式變了（例如換主題重新上色），或使用者把打的字又刪掉了：沒有東西要套用
+            if edit is self._source:
+                self._source = None
+                self._timer.stop()
+                self._show_message(self.ctx.tr("code.qasm.hint"), error=False)
+            return
         self._source = edit
         self._timer.start()
 
@@ -372,14 +380,17 @@ class CodePanel(QWidget):
         edit = self._source
         if edit is None or edit.isReadOnly():
             return True
+        text = edit.toPlainText()
         self._applying = True
         try:
-            warnings = import_qasm_text(self.ctx, edit.toPlainText())
+            warnings = import_qasm_text(self.ctx, text)
         except QasmError as exc:
             self._show_message(self.ctx.tr("code.qasm.error", message=str(exc)), error=True)
             return False
         finally:
             self._applying = False
+        self._source = None
+        self._shown[id(edit)] = text  # 之後刪回原本產生的文字，也是一次編輯
         if warnings:
             self._show_message(
                 self.ctx.tr(

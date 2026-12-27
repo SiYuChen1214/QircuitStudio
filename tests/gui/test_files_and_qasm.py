@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import QKeySequence, QTextCursor
 
 from qcs.app.edits import AddOperation, SetVariable
+from qcs.app.physics_model import model_of
+from qcs.app.step_inspector import inspector_of
+from qcs.core.physics.hamiltonian import HamiltonianSpec
 from qcs.gui.canvas.view import CircuitView
 
 pytestmark = pytest.mark.gui
@@ -218,6 +221,7 @@ def test_editing_qasm3_updates_the_circuit_and_keeps_the_users_text(gui, ready) 
     )  # 另一個版本的 QASM 跟著更新
     gui.ctx.run_command("edit.undo")
     assert gates(gui) == []  # 套用 QASM 也能復原
+    assert "cx" not in code.qasm_edit.toPlainText()  # 電路真的變了，文字跟著重新產生
 
 
 def test_editing_qasm2_tab_works_too(gui, ready) -> None:
@@ -295,6 +299,55 @@ def test_circuit_change_regenerates_qasm_and_cancels_pending_text(gui, ready) ->
     canvas(gui).drop_gate("h", column=0, qubit=0)  # 但使用者先拖了一個閘
     assert not code._timer.isActive()
     assert "h q[0];" in code.qasm_edit.toPlainText()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda ctx: ctx.settings.set("sim.shots", 2000),
+        lambda ctx: model_of(ctx).set(HamiltonianSpec(qubits=3)),
+        lambda ctx: inspector_of(ctx).toggle_gate_breakpoint(1),
+        lambda ctx: ctx.document.mark_dirty(),
+    ],
+    ids=["simulation-setting", "physics-model", "breakpoint", "marked-unsaved"],
+)
+def test_changes_outside_the_circuit_leave_the_typed_qasm_alone(gui, ready, change) -> None:
+    """這些改動也會通知面板，但電路沒有變：註解、游標和訊息都要留著。"""
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM + "// 我的註解")
+    code.apply_pending()
+    gui.ctx.selection.set({gui.ctx.document.model.operations[0].id})
+    code.qasm_edit.moveCursor(QTextCursor.MoveOperation.End)
+
+    def on_screen() -> tuple:
+        edit = code.qasm_edit
+        return edit.toPlainText(), edit.textCursor().position(), code.message.text()
+
+    before = on_screen()
+    change(gui.ctx)
+    assert on_screen() == before
+
+
+def test_changing_a_setting_does_not_drop_qasm_waiting_to_be_applied(gui, ready, qtbot) -> None:
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM)
+    gui.ctx.settings.set("sim.shots", 2000)
+    qtbot.waitUntil(lambda: gates(gui) == ["h", "cx"], timeout=5000)
+
+
+def test_opening_a_file_regenerates_the_qasm_even_for_the_same_circuit(
+    gui, ready, files, tmp_path
+) -> None:
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM + "// 我的註解")
+    code.apply_pending()
+    target = tmp_path / "bell.qcs"
+    files.pick_save_path = lambda *_a, **_k: target
+    files.save()
+    files.pick_open_path = lambda *_a: target
+    files.open()
+    assert gates(gui) == ["h", "cx"]
+    assert "// 我的註解" not in code.qasm_edit.toPlainText()  # 檔案裡沒有註解
 
 
 def test_qasm_editors_are_read_only_until_qiskit_is_ready(gui) -> None:
@@ -405,3 +458,65 @@ def test_qasm3_panel_edit_keeps_keyword_and_uppercase_names(gui, ready) -> None:
     assert updated.cregs == [("_Out", 2)]
     assert updated.variables["switch"] == pytest.approx(1.25)
     assert [op.gate for op in updated.operations] == ["rx", "measure", "x"]
+
+
+def test_cutting_and_pasting_qasm3_preserves_reserved_parameter_t_and_its_value(gui, ready) -> None:
+    """剪掉用到 t_0 的 QASM 並套用後再貼回，參數名稱維持 t、數值維持原值而非變成 t_0 = 0。"""
+    from qcs.app.edits import AddOperation
+
+    gui.ctx.document.execute(SetVariable("t", 1.5))
+    gui.ctx.document.execute(AddOperation("rx", (0,), params=("t",)))
+    code = panel(gui, "code.view")
+    original = code.qasm_edit.toPlainText()
+    assert "input float[64] t_0;" in original
+    assert "rx(t_0) q[0];" in original
+
+    # 1. 剪掉參數宣告與閘那兩行並套用（電路暫時沒有閘用到 t，但 variables 仍保有 t = 1.5）
+    without_t = "\n".join(ln for ln in original.splitlines() if "t_0" not in ln) + "\n"
+    code.qasm_edit.setPlainText(without_t)
+    code.apply_pending()
+    assert gates(gui) == []
+    assert gui.ctx.document.model.variables == {"t": 1.5}
+
+    # 2. 原封不動貼回剛剛剪下的 QASM 並套用：必須還原成 t = 1.5，不能多出 t_0 = 0
+    code.qasm_edit.setPlainText(original)
+    code.apply_pending()
+    assert gates(gui) == ["rx"]
+    assert gui.ctx.document.model.operations[0].params == ("t",)
+    assert gui.ctx.document.model.variables == {"t": 1.5}
+
+
+def test_cutting_only_the_gate_line_and_pasting_back_preserves_parameter_t(gui, ready) -> None:
+    """只剪掉 rx(t_0) 那一行（保留 input float[64] t_0;）再貼回，同樣保留 t 與原值。"""
+    from qcs.app.edits import AddOperation
+
+    gui.ctx.document.execute(SetVariable("t", 2.25))
+    gui.ctx.document.execute(AddOperation("rx", (0,), params=("t",)))
+    code = panel(gui, "code.view")
+    original = code.qasm_edit.toPlainText()
+
+    without_gate = (
+        "\n".join(ln for ln in original.splitlines() if not ln.strip().startswith("rx(")) + "\n"
+    )
+    code.qasm_edit.setPlainText(without_gate)
+    code.apply_pending()
+    assert gates(gui) == []
+
+    code.qasm_edit.setPlainText(original)
+    code.apply_pending()
+    assert gui.ctx.document.model.operations[0].params == ("t",)
+    assert gui.ctx.document.model.variables == {"t": 2.25}
+
+
+def test_explicit_t_0_variable_is_not_overwritten_by_unused_t_alias(gui, ready) -> None:
+    """電路同時已有具名參數 t 與 t_0 時，貼上 t_0 不會誤映回 t。"""
+    gui.ctx.document.execute(SetVariable("t", 1.5))
+    gui.ctx.document.execute(SetVariable("t_0", 0.75))
+    code = panel(gui, "code.view")
+    typed = (
+        'OPENQASM 3.0;\ninclude "stdgates.inc";\ninput float[64] t_0;\nqubit[1] q;\nrx(t_0) q[0];\n'
+    )
+    code.qasm_edit.setPlainText(typed)
+    code.apply_pending()
+    assert gui.ctx.document.model.operations[0].params == ("t_0",)
+    assert gui.ctx.document.model.variables == {"t": 1.5, "t_0": 0.75}
