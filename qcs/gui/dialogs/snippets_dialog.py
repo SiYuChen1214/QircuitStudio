@@ -64,8 +64,9 @@ class SnippetsDialog(MotionDialog):
         self.safe_banner.setObjectName("SnippetsSafeBanner")
         self.safe_banner.setWordWrap(True)
         self.safe_banner.setProperty("qcsRole", "warning")
-        self.safe_banner.setVisible(self.engine.safe_mode)
+        # 先放進對話框再決定顯不顯示：還沒有父元件就設成可見，會先開成獨立的視窗
         layout.addWidget(self.safe_banner)
+        self.safe_banner.setVisible(self.engine.safe_mode)
 
         buttons = QHBoxLayout()
         self.new_button = QPushButton(ctx.tr("snippets.new"))
