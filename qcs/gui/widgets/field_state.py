@@ -96,6 +96,8 @@ def finish_typing() -> None:
         field.interpretText()
     elif isinstance(field, QLineEdit) and field.isModified() and field.hasAcceptableInput():
         field.editingFinished.emit()
+    elif hasattr(field, "typing_finished"):  # 程式碼面板的 QASM 編輯器
+        field.typing_finished.emit()
 
 
 def set_spin_hover(spin: QAbstractSpinBox, hovered: bool) -> None:

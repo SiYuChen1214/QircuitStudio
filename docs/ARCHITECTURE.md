@@ -540,7 +540,7 @@ SimulationService.schedule(revision)     （依「即時更新」策略 ⚖ D4�
 ### 6.2 反向流程：QASM 編輯 → 電路
 
 ```
-程式碼面板的 QASM 編輯器有變動 → 防抖 400 ms
+程式碼面板的 QASM 編輯器有變動 → 防抖 500 ms（執行命令、關閉視窗、離開編輯器時不等）
   → qiskit.qasm2.loads 或 qiskit.qasm3.loads
       ├─ 失敗：在對應行號顯示白話錯誤，模型不動
       └─ 成功：from_qiskit → 產生 ReplaceCircuit(new_model) 命令 → Document.execute（可以復原）

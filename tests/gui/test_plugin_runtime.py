@@ -219,6 +219,21 @@ def test_disabling_is_refused_while_the_circuit_uses_the_gate_and_nothing_change
     assert PANEL not in docking.docks
 
 
+def test_disabling_updates_the_script_but_leaves_the_typed_qasm_alone(plug) -> None:
+    """電路沒有變，使用者寫的 QASM 要留著；完整腳本會列出每個閘的名稱，少了外掛的就要重新產生。"""
+    gui, host = plug
+    gui.window._on_qiskit_ready("test", "test")
+    host.enable(PLUGIN)
+    code = gui.window.docking.docks["code.view"].widget()
+    typed = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q;\nx q[1]; // 我的註解'
+    code.qasm_edit.setPlainText(typed)
+    code.apply_pending()
+    assert "'dcx'" in code.qiskit_edit.toPlainText()
+    host.disable(PLUGIN)
+    assert "'dcx'" not in code.qiskit_edit.toPlainText()
+    assert code.qasm_edit.toPlainText() == typed
+
+
 # ── 版面：存、還原、重設 ─────────────────────────────────
 def test_a_saved_layout_with_the_plugin_panel_restores_only_when_the_panel_exists(plug) -> None:
     gui, host = plug

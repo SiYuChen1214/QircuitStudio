@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtGui import QKeySequence
+from PySide6.QtGui import QKeySequence, QTextCursor
 
+from qcs.app.physics_model import model_of
+from qcs.app.step_inspector import inspector_of
+from qcs.core.physics.hamiltonian import HamiltonianSpec
 from qcs.gui.canvas.view import CircuitView
 
 pytestmark = pytest.mark.gui
@@ -203,6 +206,7 @@ def test_editing_qasm3_updates_the_circuit_and_keeps_the_users_text(gui, ready) 
     )  # 另一個版本的 QASM 跟著更新
     gui.ctx.run_command("edit.undo")
     assert gates(gui) == []  # 套用 QASM 也能復原
+    assert "cx" not in code.qasm_edit.toPlainText()  # 電路真的變了，文字跟著重新產生
 
 
 def test_editing_qasm2_tab_works_too(gui, ready) -> None:
@@ -259,6 +263,55 @@ def test_circuit_change_regenerates_qasm_and_cancels_pending_text(gui, ready) ->
     canvas(gui).drop_gate("h", column=0, qubit=0)  # 但使用者先拖了一個閘
     assert not code._timer.isActive()
     assert "h q[0];" in code.qasm_edit.toPlainText()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda ctx: ctx.settings.set("sim.shots", 2000),
+        lambda ctx: model_of(ctx).set(HamiltonianSpec(qubits=3)),
+        lambda ctx: inspector_of(ctx).toggle_gate_breakpoint(1),
+        lambda ctx: ctx.document.mark_dirty(),
+    ],
+    ids=["simulation-setting", "physics-model", "breakpoint", "marked-unsaved"],
+)
+def test_changes_outside_the_circuit_leave_the_typed_qasm_alone(gui, ready, change) -> None:
+    """這些改動也會通知面板，但電路沒有變：註解、游標和訊息都要留著。"""
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM + "// 我的註解")
+    code.apply_pending()
+    gui.ctx.selection.set({gui.ctx.document.model.operations[0].id})
+    code.qasm_edit.moveCursor(QTextCursor.MoveOperation.End)
+
+    def on_screen() -> tuple:
+        edit = code.qasm_edit
+        return edit.toPlainText(), edit.textCursor().position(), code.message.text()
+
+    before = on_screen()
+    change(gui.ctx)
+    assert on_screen() == before
+
+
+def test_changing_a_setting_does_not_drop_qasm_waiting_to_be_applied(gui, ready, qtbot) -> None:
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM)
+    gui.ctx.settings.set("sim.shots", 2000)
+    qtbot.waitUntil(lambda: gates(gui) == ["h", "cx"], timeout=5000)
+
+
+def test_opening_a_file_regenerates_the_qasm_even_for_the_same_circuit(
+    gui, ready, files, tmp_path
+) -> None:
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM + "// 我的註解")
+    code.apply_pending()
+    target = tmp_path / "bell.qcs"
+    files.pick_save_path = lambda *_a, **_k: target
+    files.save()
+    files.pick_open_path = lambda *_a: target
+    files.open()
+    assert gates(gui) == ["h", "cx"]
+    assert "// 我的註解" not in code.qasm_edit.toPlainText()  # 檔案裡沒有註解
 
 
 def test_qasm_editors_are_read_only_until_qiskit_is_ready(gui) -> None:
