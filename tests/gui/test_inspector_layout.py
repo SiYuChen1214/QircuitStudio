@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtWidgets import QApplication, QCheckBox, QFrame, QScrollArea
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QScrollArea,
+    QSpinBox,
+    QWidget,
+)
 
-from qcs.app.edits import AddOperation, AddQubit, SetVariable
+from qcs.app.edits import AddOperation, AddQubit, SetCondition, SetVariable
 from qcs.gui.panels.inspector import InspectorPanel
 
 
@@ -72,3 +80,49 @@ def test_nothing_is_cut_off_in_the_default_column(themed, qtbot, language, font_
     ctx.document.execute(SetVariable("theta", 1.0))
     check("variable")
     assert not cut_off
+
+
+def test_selecting_conditional_gate_does_not_open_standalone_window(gui) -> None:
+    """選取已有條件的閘時，條件細節必須內嵌在屬性面板，不得開出獨立頂層視窗。"""
+    panel = gui.window.docking.docks["gate.inspector"].widget()
+    QApplication.processEvents()
+    before_top = {w for w in QApplication.topLevelWidgets() if w.isVisible()}
+
+    edit = AddOperation("x", (0,))
+    gui.ctx.document.execute(edit)
+    gui.ctx.document.execute(SetCondition(edit.created_id, (0, 1)))
+    gui.ctx.selection.set({edit.created_id})
+    QApplication.processEvents()
+
+    after_top = {w for w in QApplication.topLevelWidgets() if w.isVisible()}
+    assert after_top <= before_top
+
+    details = panel.findChild(QWidget, "ConditionDetails")
+    check = panel.findChild(QCheckBox, "ConditionCheck")
+    bit_spin = panel.findChild(QSpinBox, "ConditionBitSpin")
+    value_box = panel.findChild(QComboBox, "ConditionValueBox")
+    assert details is not None and check is not None
+    assert bit_spin is not None and value_box is not None
+    assert not details.isWindow()
+    assert details.window() is panel.window()
+    assert check.isChecked()
+    assert not details.isHidden()
+
+    # 取消勾選立即就地收合，不應殘留任何獨立視窗。
+    check.setChecked(False)
+    QApplication.processEvents()
+    details = panel.findChild(QWidget, "ConditionDetails")
+    assert details is not None and details.isHidden()
+    assert {w for w in QApplication.topLevelWidgets() if w.isVisible()} <= before_top
+
+    # 重新勾選與重新選取條件閘，皆維持內嵌展開且無額外頂層視窗。
+    panel.findChild(QCheckBox, "ConditionCheck").setChecked(True)
+    QApplication.processEvents()
+    gui.ctx.selection.set(set())
+    QApplication.processEvents()
+    gui.ctx.selection.set({edit.created_id})
+    QApplication.processEvents()
+
+    details = panel.findChild(QWidget, "ConditionDetails")
+    assert details is not None and not details.isHidden() and not details.isWindow()
+    assert {w for w in QApplication.topLevelWidgets() if w.isVisible()} <= before_top

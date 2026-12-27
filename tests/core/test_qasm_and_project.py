@@ -27,6 +27,7 @@ from qcs.core.io.qasm import (
     from_qasm,
     qasm_version,
     renamed_parameters,
+    renamed_registers,
     to_qasm2,
     to_qasm3,
 )
@@ -847,3 +848,39 @@ def test_files_starting_with_a_byte_order_mark_still_open(tmp_path) -> None:
     save_project(path, Project(model, Experiment()), "0")
     path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8-sig")
     assert [op.gate for op in load_project(path).model.operations] == ["h"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["switch", "case", "default", "nop", "pragma", "readonly", "void", "true", "false", "im"],
+)
+def test_qasm3_escapes_keywords_missed_by_qiskit_for_parameters(name: str) -> None:
+    """Qiskit qasm3.dumps() 漏掉這幾個 OpenQASM 3 關鍵字；匯出前先閃避，讀回來時換回原名。"""
+    model = model_with_parameters({name: 1.25, f"{name}_0": 0.5})
+    qasm = to_qasm3(model)
+    back = from_qasm(qasm, renamed_parameters(model)).model
+    assert set(back.variables) == {name, f"{name}_0"}
+    back.variables.update(model.variables)
+    assert angles(back) == pytest.approx(angles(model), abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    "qname", ["Data", "_buf", "True", "t", "h", "in", "readonly", "void", "im", "nop"]
+)
+def test_qasm3_roundtrip_preserves_register_names(qname: str) -> None:
+    """大寫、底線開頭、與保留字／閘名重名的暫存器經 QASM 3 匯出再讀回，都不該變成 esc_ 或 _0。"""
+    model = CircuitModel(num_qubits=2, qregs=[(qname, 2)], cregs=[("_Out", 2)])
+    model.operations.append(model.new_operation("h", (0,)))
+    model.operations.append(model.new_operation("measure", (0,), clbits=(0,)))
+    model.operations.append(model.new_operation("x", (1,), condition=(0, 1)))
+
+    qasm = to_qasm3(model)
+    plain = from_qasm(qasm).model
+    if qname in ("Data", "_buf", "True"):
+        assert plain.qregs == [(qname, 2)]
+    assert plain.cregs == [("_Out", 2)]
+
+    back = from_qasm(qasm, register_names=renamed_registers(model)).model
+    assert back.qregs == [(qname, 2)]
+    assert back.cregs == [("_Out", 2)]
+    assert [op.gate for op in back.operations] == ["h", "measure", "x"]
