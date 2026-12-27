@@ -1,4 +1,4 @@
-"""在「程式碼」面板按 Ctrl+C：選了文字就複製文字，沒有選取文字才複製電路上選取的閘。"""
+"""在「程式碼」面板按 Ctrl+C 和 Ctrl+A：用在文字上。沒有選取文字時，Ctrl+C 才複製選取的閘。"""
 
 from __future__ import annotations
 
@@ -44,8 +44,15 @@ def _drag_over(editor, text: str) -> None:
     assert editor.textCursor().selectedText() == text
 
 
-def _press_ctrl_c(widget) -> None:
-    QTest.keyClick(widget, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+def _press_ctrl(widget, key: Qt.Key) -> None:
+    QTest.keyClick(widget, key, Qt.KeyboardModifier.ControlModifier)
+
+
+def _go_to_canvas(gui, qtbot):
+    canvas = gui.ctx.services["canvas_view"]
+    canvas.setFocus()
+    qtbot.waitUntil(canvas.hasFocus)
+    return canvas
 
 
 def _copied_gates(gui) -> list[str]:
@@ -58,14 +65,14 @@ def test_ctrl_c_copies_the_text_selected_in_the_qiskit_code(gui, qtbot, name) ->
     editor = _open_code(gui, qtbot, name)
     _drag_over(editor, "qc.z(0)")
     assert gui.ctx.selection.ids  # 沒有選取閘時 Ctrl+C 本來就正常，測不出這個問題
-    _press_ctrl_c(editor)
+    _press_ctrl(editor, Qt.Key.Key_C)
     assert QApplication.clipboard().text() == "qc.z(0)"
     assert _copied_gates(gui) == []
 
 
 def test_ctrl_c_in_the_code_without_selected_text_copies_the_gate(gui, qtbot) -> None:
     editor = _open_code(gui, qtbot, "qiskit_circuit_edit")
-    _press_ctrl_c(editor)
+    _press_ctrl(editor, Qt.Key.Key_C)
     assert _copied_gates(gui) == ["z"]
     assert QApplication.clipboard().text() == BEFORE
 
@@ -74,9 +81,23 @@ def test_ctrl_c_on_the_canvas_copies_the_gate_even_if_text_is_still_selected(gui
     """看的是鍵盤焦點在哪裡，不是程式碼裡有沒有留著選取的文字。"""
     editor = _open_code(gui, qtbot, "qiskit_circuit_edit")
     _drag_over(editor, "qc.z(0)")
-    canvas = gui.ctx.services["canvas_view"]
-    canvas.setFocus()
-    qtbot.waitUntil(canvas.hasFocus)
-    _press_ctrl_c(canvas)
+    canvas = _go_to_canvas(gui, qtbot)
+    _press_ctrl(canvas, Qt.Key.Key_C)
     assert _copied_gates(gui) == ["z"]
     assert QApplication.clipboard().text() == BEFORE
+
+
+@pytest.mark.parametrize("name", ["qiskit_circuit_edit", "qiskit_edit", "qasm_edit", "qasm2_edit"])
+def test_ctrl_a_in_the_code_selects_all_the_text_and_no_gate(gui, qtbot, name) -> None:
+    """全選時游標停在最後一行。那一行的閘不能跟著被選取，不然接著按 Delete 會刪掉它。"""
+    editor = _open_code(gui, qtbot, name)
+    gui.ctx.selection.set({gui.ctx.document.model.operations[0].id})
+    _press_ctrl(editor, Qt.Key.Key_A)
+    assert editor.textCursor().selection().toPlainText() == editor.toPlainText()
+    assert gui.ctx.selection.ids == set()
+
+
+def test_ctrl_a_on_the_canvas_selects_every_gate(gui, qtbot) -> None:
+    _open_code(gui, qtbot, "qiskit_circuit_edit")
+    _press_ctrl(_go_to_canvas(gui, qtbot), Qt.Key.Key_A)
+    assert gui.ctx.selection.ids == {op.id for op in gui.ctx.document.model.operations}

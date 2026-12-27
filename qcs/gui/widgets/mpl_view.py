@@ -327,6 +327,9 @@ class FigureView(QWidget):
         """relayout：圖的大小改變（視窗縮放）時要呼叫的函式 relayout(fig)，用來重新排版文字。"""
         if self.canvas is not None:
             self._layout.removeWidget(self.canvas)
+            # 剛放進版面的畫布，Qt 稍後才讓它顯示。連續換圖時還沒輪到就拆下來，要先明確隱藏，
+            # 不然輪到時它已經沒有父元件，會開成獨立的視窗，搶走主視窗的焦點
+            self.canvas.hide()
             self.canvas.setParent(None)
             self.canvas.deleteLater()
         self.figure = fig

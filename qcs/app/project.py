@@ -70,13 +70,14 @@ def new_project(ctx: AppContext) -> None:
     ctx.project_path = None
 
 
-def import_qasm_text(ctx: AppContext, text: str) -> list[str]:
-    """用 QASM 文字取代目前的閘（可復原）。回傳匯入時的提醒。讀不懂就丟 QasmError，電路不動。"""
-    result = from_qasm(
-        text,
-        renamed_parameters(ctx.document.model),
-        register_names=renamed_registers(ctx.document.model),
-    )
+def import_qasm_text(
+    ctx: AppContext, text: str, written_from: CircuitModel | None = None
+) -> list[str]:
+    """用 QASM 文字取代目前的閘（可復原）。回傳匯入時的提醒。讀不懂就丟 QasmError，電路不動。
+
+    written_from：寫出這份文字的電路，文字裡改寫過的名稱（t 寫成 t_0）照它換回來。省略時照目前的電路。"""
+    source = written_from or ctx.document.model
+    result = from_qasm(text, renamed_parameters(source), register_names=renamed_registers(source))
     snapshot = result.model.snapshot()
     if snapshot != ctx.document.model.snapshot():  # 一模一樣就不算編輯：不進 Undo、不標成已修改
         ctx.document.execute(ReplaceCircuit(snapshot))

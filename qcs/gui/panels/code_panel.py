@@ -9,8 +9,8 @@ QASM 編輯的做法（D3：QASM 雙向、Qiskit 程式碼單向）：
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRect, QTimer
-from PySide6.QtGui import QColor, QTextCursor, QTextFormat
+from PySide6.QtCore import QEvent, QPoint, QRect, QTimer
+from PySide6.QtGui import QColor, QKeySequence, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -32,6 +32,7 @@ from qcs.core.io.codegen import generate_qiskit_circuit_code
 from qcs.core.io.codegen import operation_lines as qiskit_operation_lines
 from qcs.core.io.qasm import QasmError, operation_lines, to_qasm2, to_qasm3
 from qcs.core.messages import lmsg
+from qcs.core.model import CircuitModel
 from qcs.gui.motion import motion_tabs
 from qcs.gui.widgets.copy_feedback import flash_copied
 from qcs.gui.widgets.scroll_fade import ScrollFade
@@ -61,6 +62,16 @@ EDITOR_MIN_HEIGHT = 56  # 程式碼框最矮的高度：約三行字
 
 
 class _CodeEdit(QPlainTextEdit):
+    def event(self, event: QEvent) -> bool:
+        """Ctrl+A 選取的是文字。唯讀的編輯器 Qt 不會先留住這個按鍵，會給電路的「全選」接走。
+        Ctrl+C 不用在這裡處理：主視窗看到有選取文字就會放行。"""
+        if event.type() == QEvent.Type.ShortcutOverride and event.matches(
+            QKeySequence.StandardKey.SelectAll
+        ):
+            event.accept()
+            return True
+        return super().event(event)
+
     def resizeEvent(self, event) -> None:
         """底下出現訊息時框會變矮，原本看得到的游標那一行不能跟著被切掉。
         使用者自己捲去看別行時不動，免得畫面突然跳走。"""
@@ -78,9 +89,12 @@ class CodePanel(QWidget):
         ctx.services["code_panel"] = self
         self._programmatic = False  # 程式自己改文字時，不要當成使用者打字
         self._applying = False  # 這次電路變更是我們自己套用 QASM 造成的
-        # 每個編輯器「程式最後放進去的文字」。換主題時語法上色會重畫格式、編輯器照樣發出
-        # textChanged，但文字沒變：拿這份比對，才不會把它當成使用者改了 QASM
+        # 每個編輯器「和電路一致的文字」：程式放進去的，或使用者寫的、已經套用的。換主題時語法上色會
+        # 重畫格式、編輯器照樣發出 textChanged，但文字沒變：拿這份比對，才不會當成使用者改了 QASM
         self._shown: dict[int, str] = {}
+        # 寫出這份 OpenQASM 3 文字的電路。使用者改完套用後，文字不會重新產生：h、t 寫成 h_0、t_1，
+        # 剪下 h 那一行後 t 還是 t_1，照剪完的電路對照卻是 t_0。所以名稱都照這個電路換回來
+        self._written_from = ctx.document.model.snapshot()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
@@ -148,7 +162,7 @@ class CodePanel(QWidget):
         self._timer.setSingleShot(True)
         self._timer.setInterval(APPLY_DELAY_MS)
         self._timer.timeout.connect(self.apply_pending)
-        self._source: QPlainTextEdit | None = None  # 最近一次被使用者改過的編輯器
+        self._source: QPlainTextEdit | None = None  # 使用者改過、還沒套用成功的編輯器
         for edit in (self.qasm_edit, self.qasm2_edit):
             edit.textChanged.connect(lambda e=edit: self._on_user_text(e))
 
@@ -218,7 +232,9 @@ class CodePanel(QWidget):
 
     def _on_document_changed(self, revision: int) -> None:
         if revision == self._document_revision:
-            return  # 存檔（mark_saved）不會改變電路，不要蓋掉正在編輯或尚有錯誤的 QASM 文字
+            # 電路沒有變（存檔、改斷點）：QASM 文字留著。停用外掛也走到這裡，完整腳本列的閘名會變
+            self._refresh_script()
+            return
         self._document_revision = revision
         self._timer.stop()  # 電路已經變了，等著套用的舊文字作廢
         self.refresh()
@@ -236,6 +252,8 @@ class CodePanel(QWidget):
             return
         self._set_text(self.qiskit_edit, qiskit_code(self.ctx))
         skip = self._source if self._applying else None  # 剛套用的那份文字保持使用者寫的樣子
+        if skip is not self.qasm_edit:
+            self._written_from = self.ctx.document.model.snapshot()
         for edit, make in ((self.qasm_edit, qasm_code), (self.qasm2_edit, qasm2_code)):
             if edit is skip:
                 continue
@@ -248,7 +266,8 @@ class CodePanel(QWidget):
         self.highlight_selection()
 
     def _refresh_script(self) -> None:
-        """有新結果時只更新完整腳本。使用者可能正在另一格打 QASM，其他編輯器一律不碰。"""
+        """電路沒有變，只更新完整腳本：種子、模擬設定、閘名都寫在裡面。使用者可能正在另一格打
+        QASM，其他編輯器一律不碰。"""
         if not self.ctx.qiskit_ready:
             return
         edit = self.qiskit_edit
@@ -257,7 +276,7 @@ class CodePanel(QWidget):
         self._set_text(edit, qiskit_code(self.ctx))
         self._highlight((edit,))
         for bar, position in zip(bars, positions, strict=True):
-            bar.setValue(position)  # 只有種子那一行不同，正在看的地方不要跳回開頭
+            bar.setValue(position)  # 只差幾行，正在看的地方不要跳回開頭
 
     # ── 選取的閘 ↔ 程式碼的那一行 ───────────────────────
     def _line_map(self, edit: QPlainTextEdit) -> dict[int, tuple[int, ...]] | None:
@@ -326,8 +345,11 @@ class CodePanel(QWidget):
         mapping = self._line_map(edit)
         if not mapping:
             return
-        line = edit.textCursor().blockNumber()
+        cursor = edit.textCursor()
+        line = cursor.blockNumber()
         ids = {op_id for op_id, lines in mapping.items() if line in lines}
+        if cursor.anchor() == 0 and cursor.atEnd():
+            ids = set()  # 全選文字時游標只是停在最後一行，不是點到那一行的閘
         self._syncing = True
         try:
             self.ctx.selection.set(ids)
@@ -339,7 +361,12 @@ class CodePanel(QWidget):
         if self._programmatic or edit.isReadOnly():
             return
         if edit.toPlainText() == self._shown.get(id(edit)):
-            return  # 只有格式變了（例如換主題重新上色），文字和程式放進去的一樣
+            # 只有格式變了（例如換主題重新上色），或使用者把打的字又刪掉了：沒有東西要套用
+            if edit is self._source:
+                self._source = None
+                self._timer.stop()
+                self._show_message(self.ctx.tr("code.qasm.hint"), error=False)
+            return
         self._source = edit
         self._timer.start()
 
@@ -358,14 +385,18 @@ class CodePanel(QWidget):
         edit = self._source
         if edit is None or edit.isReadOnly():
             return True
+        text = edit.toPlainText()
+        written_from = CircuitModel.from_snapshot(self._written_from)
         self._applying = True
         try:
-            warnings = import_qasm_text(self.ctx, edit.toPlainText())
+            warnings = import_qasm_text(self.ctx, text, written_from)
         except QasmError as exc:
             self._show_message(self.ctx.tr("code.qasm.error", message=str(exc)), error=True)
             return False
         finally:
             self._applying = False
+        self._source = None
+        self._shown[id(edit)] = text  # 之後刪回原本產生的文字，也是一次編輯
         if warnings:
             self._show_message(
                 self.ctx.tr(
