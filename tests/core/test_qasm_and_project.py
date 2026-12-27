@@ -884,3 +884,33 @@ def test_qasm3_roundtrip_preserves_register_names(qname: str) -> None:
     assert back.qregs == [(qname, 2)]
     assert back.cregs == [("_Out", 2)]
     assert [op.gate for op in back.operations] == ["h", "measure", "x"]
+
+
+def test_exporting_qasm3_reads_register_names_without_parsing_the_whole_text(monkeypatch) -> None:
+    """每改一次電路就匯出一次。整份交給 openqasm3 剖析的話，300 個閘就要卡住介面半秒多。"""
+    import openqasm3.parser
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("匯出不該剖析整份文字")
+
+    monkeypatch.setattr(openqasm3.parser, "parse", refuse)
+    model = CircuitModel(num_qubits=2, qregs=[("t", 2)], cregs=[("h", 1)])
+    model.operations.append(model.new_operation("measure", (0,), clbits=(0,)))
+
+    assert renamed_registers(model) == {"t_1": "t", "h_0": "h"}
+
+
+def test_qasm3_import_keeps_register_names_in_handwritten_declarations() -> None:
+    """使用者寫的檔案可以一行宣告好幾個、用舊式寫法，或在註解裡留著舊的宣告。"""
+    text = """OPENQASM 3.0;
+include "stdgates.inc";
+/* qubit[9] Gone; */
+qubit[2] Data; qubit[1] _Aux;  // bit Ghost;
+qreg Old[1];
+bit[1] Out; creg Legacy[1];
+h Data[0];
+Out[0] = measure _Aux[0];
+"""
+    model = from_qasm(text).model
+    assert model.qregs == [("Data", 2), ("_Aux", 1), ("Old", 1)]
+    assert model.cregs == [("Out", 1), ("Legacy", 1)]
