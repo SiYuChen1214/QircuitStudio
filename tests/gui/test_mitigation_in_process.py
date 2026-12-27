@@ -17,7 +17,7 @@ import pytest
 from qcs.core.mitigation import MitigationError, MitigationOutcome, mitigate_result
 from qcs.core.model.circuit import CircuitModel
 from qcs.core.sim import SimCancelled
-from qcs.core.sim.worker import WorkerError, _portable, _resolve
+from qcs.core.sim.worker import WorkerError, WorkerProcess, _portable, _resolve
 from qcs.gui.jobs import runner
 from tests.gui.test_run_in_process import NOISY, finish, load, random_circuit
 
@@ -128,14 +128,20 @@ def test_the_process_gives_exactly_the_numbers_of_the_main_program(ctx, jobs, qt
 def test_the_process_may_pick_another_blas_kernel(ctx, jobs, qtbot, monkeypatch) -> None:
     """Windows 的 CI 遇過一次：同一台機器的兩個行程差了最後一位，和挑到不同核心程式時一樣。
 
-    主程式已經載入 OpenBLAS，這裡設的只影響之後開的工作行程。每顆 x86-64 處理器都能用 Prescott。"""
-    monkeypatch.setenv("OPENBLAS_CORETYPE", "Prescott")
+    只在開行程時設定：主程式的 SciPy 另有一份 OpenBLAS，用到才載入。一直設著的話它也會換掉，
+    同一個測試行程後面的測試都受影響。每顆 x86-64 處理器都能用 Prescott。"""
+    name = "OPENBLAS_CORETYPE"
+    jobs.mitigator = WorkerProcess(keep_blas_threads=True)
+    with monkeypatch.context() as env:
+        env.setenv(name, "Prescott")
+        jobs.mitigator.start()
     request = load(ctx, ghz(10), replace(NOISY, seed=7))
     ctx.settings.set("sim.mitigate_readout", True)
     assert jobs.run_experiment()
     qtbot.waitUntil(lambda: mitigated(ctx), timeout=60000)
     here = mitigate_result(request.circuit, request.experiment, ctx.results.result)
     assert same(ctx.results.mitigation, here)
+    assert jobs.mitigator.run_blocking("os:getenv", (name,)) == "Prescott"  # 用的就是上面開的那一個
 
 
 # ── 怎麼分 ──────────────────────────────────────────────────────────────
