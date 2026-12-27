@@ -185,23 +185,23 @@ def _escape_qasm3_keywords(
     return out, param_back, reg_back
 
 
+# 一個暫存器宣告：`qubit[2] a;`、`bit[1] b;`，或舊式的 `qreg a[2];`。要在行首或前一個敘述之後，
+# `input bit x;` 這種就不算。沒寫大小的是單一位元，匯入後不是暫存器，也不算
+_REGISTER_DECLARATION = re.compile(
+    r"(?:^|[;}])\s*(?:(qubit|bit)\s*\[[^\]]*\]\s*(\w+)|(qreg|creg)\s+(\w+)\s*\[)",
+    flags=re.MULTILINE,
+)
+
+
 def _qasm3_declared_registers(text: str) -> tuple[list[str], list[str]]:
     """依宣告順序回傳 QASM 3 文字裡的（量子暫存器名稱清單, 古典暫存器名稱清單）。
-    沒寫大小的宣告是單一位元，匯入後不是暫存器，不列。"""
-    from openqasm3 import ast, parser
 
-    program = parser.parse(text)
-    qnames: list[str] = []
-    cnames: list[str] = []
-    for stmt in program.statements:
-        if isinstance(stmt, ast.QubitDeclaration) and stmt.size is not None:
-            qnames.append(stmt.qubit.name)
-        elif (
-            isinstance(stmt, ast.ClassicalDeclaration)
-            and isinstance(stmt.type, ast.BitType)
-            and stmt.type.size is not None
-        ):
-            cnames.append(stmt.identifier.name)
+    只找宣告，不把整份交給 openqasm3 剖析：每改一次電路就要匯出一次，剖析整份的話，
+    300 個閘就要卡住介面半秒多。"""
+    matches = _REGISTER_DECLARATION.findall(_strip_comments(text))
+    found = [(m[0] or m[2], m[1] or m[3]) for m in matches]
+    qnames = [name for kind, name in found if kind in ("qubit", "qreg")]
+    cnames = [name for kind, name in found if kind in ("bit", "creg")]
     return qnames, cnames
 
 
@@ -224,9 +224,10 @@ def _qasm3_dumps(qc: QuantumCircuit) -> tuple[str, dict[str, str], dict[str, str
     param_map = {restored.get(w, w): n for w, n in names.items()}
 
     reg_map: dict[str, str] = {}
-    # 文字是 Qiskit 產生的，宣告各佔一行。每次改電路都會執行到這裡，不能為了名稱解析整份文字
-    written_q = re.findall(r"^qubit\[\d+\] (\w+);$", text, flags=re.MULTILINE)
-    written_c = re.findall(r"^bit\[\d+\] (\w+);$", text, flags=re.MULTILINE)
+    try:
+        written_q, written_c = _qasm3_declared_registers(text)
+    except Exception:
+        written_q, written_c = [], []
     if len(written_q) == len(safe_qc.qregs):
         for w, r in zip(written_q, safe_qc.qregs, strict=True):
             reg_map[w] = pre_regs.get(r.name, r.name)
@@ -408,9 +409,7 @@ def from_qasm(
             from qiskit import qasm3
 
             qc = qasm3.loads(text)
-            # 只有被加上 esc_ 時才需要原名，不必每次多解析一遍
-            if any(r.name.startswith("esc_") for r in (*qc.qregs, *qc.cregs)):
-                declared_q, declared_c = _qasm3_declared_registers(text)
+            declared_q, declared_c = _qasm3_declared_registers(text)
     except Exception as exc:
         raise QasmError(lmsg("core.io.qasm.05", version=version, exc=_short(exc))) from exc
     try:

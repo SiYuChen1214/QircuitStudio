@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox, QGraphicsSimpleTextItem, QSpinBox
 
 from qcs.gui.canvas.view import CircuitView, default_qubits
@@ -112,6 +113,44 @@ def test_retired_condition_editors_cannot_edit_the_new_selection(gui) -> None:
     old_bit.setValue(4)
     old_check.setChecked(False)
     assert [op.condition for op in ops(gui)] == [(0, 1), None]
+
+
+CONDITIONAL_QASM = """\
+OPENQASM 3.0;
+include "stdgates.inc";
+bit[1] c;
+qubit[2] q;
+h q[0];
+if (c[0]) {
+  x q[1];
+}
+z q[0];
+"""
+
+
+def test_clicking_a_conditional_line_keeps_the_focus_and_the_cursor(gui, qapp, qtbot) -> None:
+    """條件欄位以前會先開成獨立的視窗：主視窗變成非作用中，程式碼編輯器失去焦點。"""
+    insp = inspector(gui)
+    gui.ctx.qiskit_ready = True
+    code = panel(gui, "code.view")
+    code.refresh()  # Qiskit 載入完才能編輯
+    edit = code.qasm_edit
+    edit.setPlainText(CONDITIONAL_QASM)
+    code.apply_pending()
+    gui.window.activateWindow()
+    edit.setFocus()
+    qtbot.waitUntil(edit.hasFocus)
+    line = edit.document().find("if (c[0])")
+    edit.verticalScrollBar().setValue(line.blockNumber())  # 框很矮，先捲到那一行
+    at = edit.cursorRect(line).center()
+    clicked = edit.cursorForPosition(at).position()
+    qtbot.mouseClick(edit.viewport(), Qt.MouseButton.LeftButton, pos=at)
+    # 等欄位出現在面板裡。主視窗要是被搶走作用中，這時也已經收到通知
+    qtbot.waitUntil(lambda: insp.findChild(QSpinBox, "ConditionBitSpin").isVisible())
+    qapp.processEvents()
+    assert gui.ctx.selection.ids == {ops(gui)[1].id}
+    assert gui.window.isActiveWindow() and edit.hasFocus()
+    assert edit.textCursor().position() == clicked
 
 
 def test_inspector_hides_condition_for_measure_and_barrier(gui) -> None:
