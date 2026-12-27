@@ -88,7 +88,10 @@ def _explain(exc: BaseException) -> ErrorInfo:
         # 我們自己丟的 ValueError 訊息是寫給人看的：直接顯示
         return info("invalid", _short(exc), extra=f"{exc}\n\n")
     if _from_qiskit(exc):
-        return info("memory") if _says_out_of_memory(exc) else info("qiskit")
+        if _says_out_of_memory(exc):
+            return info("memory")
+        # Aer 算不出來時，原因直接顯示（其他 Qiskit 例外的訊息是寫給開發者的，維持收在技術細節）
+        return info("qiskit", exc.message if type(exc).__name__ == "AerError" else "")
     return info("unexpected")
 
 
