@@ -62,12 +62,11 @@ EDITOR_MIN_HEIGHT = 56  # 程式碼框最矮的高度：約三行字
 
 class _CodeEdit(QPlainTextEdit):
     def event(self, event: QEvent) -> bool:
-        """選了文字時，Ctrl+C 複製的是文字。唯讀的編輯器 Qt 不會先留住這個按鍵，游標那一行的閘
-        又跟著被選取，按鍵就給「複製閘」接走了。沒有選取文字時照舊，複製閘。"""
-        if (
-            event.type() == QEvent.Type.ShortcutOverride
-            and event.matches(QKeySequence.StandardKey.Copy)
-            and self.textCursor().hasSelection()
+        """Ctrl+A 選取的是文字，選了文字時 Ctrl+C 複製的也是文字。唯讀的編輯器 Qt 不會先留住這兩個
+        按鍵，會給電路的「全選」和「複製閘」接走。沒有選取文字時，Ctrl+C 照舊複製閘。"""
+        if event.type() == QEvent.Type.ShortcutOverride and (
+            event.matches(QKeySequence.StandardKey.SelectAll)
+            or (event.matches(QKeySequence.StandardKey.Copy) and self.textCursor().hasSelection())
         ):
             event.accept()
             return True
@@ -338,8 +337,11 @@ class CodePanel(QWidget):
         mapping = self._line_map(edit)
         if not mapping:
             return
-        line = edit.textCursor().blockNumber()
+        cursor = edit.textCursor()
+        line = cursor.blockNumber()
         ids = {op_id for op_id, lines in mapping.items() if line in lines}
+        if cursor.anchor() == 0 and cursor.atEnd():
+            ids = set()  # 全選文字時游標只是停在最後一行，不是點到那一行的閘
         self._syncing = True
         try:
             self.ctx.selection.set(ids)
