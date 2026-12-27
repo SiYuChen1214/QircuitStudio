@@ -600,3 +600,19 @@ def test_explicit_t_0_variable_is_not_overwritten_by_unused_t_alias(gui, ready) 
     code.apply_pending()
     assert gui.ctx.document.model.operations[0].params == ("t_0",)
     assert gui.ctx.document.model.variables == {"t": 1.5, "t_0": 0.75}
+
+
+def test_dropping_a_gate_does_not_parse_qasm3(gui, ready, qasm3_parses) -> None:
+    """面板每次改電路都會重寫 QASM。連匯出的文字也解析的話，100 個閘的電路每放一個閘就停約 0.2 秒。"""
+    canvas(gui).drop_gate("h", column=0, qubit=0)
+    assert "h q[0];" in panel(gui, "code.view").qasm_edit.toPlainText()
+    assert qasm3_parses == []
+
+
+def test_applying_a_qasm3_edit_parses_the_text_only_once(gui, ready, qasm3_parses) -> None:
+    """使用者打的文字一定要解析，但一次就夠。曾經要 4 次，改一行就多停三倍的時間。"""
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM)
+    assert code.flush_pending()
+    assert gates(gui) == ["h", "cx"]
+    assert qasm3_parses == [BELL_QASM]
