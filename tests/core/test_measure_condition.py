@@ -583,3 +583,14 @@ def test_a_run_aer_cannot_do_reports_aers_reason() -> None:
     with pytest.raises(AerError, match=r"(?i)memory") as caught:
         backend.run_counts(qc, 10, SEED, None)
     assert explain(caught.value).title_key == "error.memory.title"
+
+
+def test_a_failed_run_shows_aers_reason_in_the_dialog_message() -> None:
+    """原因不能只收在「技術細節」裡。"""
+    from qiskit_aer import AerError
+
+    from qcs.app.errors import explain
+
+    info = explain(AerError("ERROR: Failed to load circuits: boom"))
+    assert info.title_key == "error.qiskit.title"
+    assert info.message == "ERROR: Failed to load circuits: boom"
