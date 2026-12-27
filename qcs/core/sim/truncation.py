@@ -70,7 +70,7 @@ def _mean_fidelity(qc: Any, options: AerOptions, noise_model: Any, seed: int, sh
 
     def log_after(circuit: Any, shot_seed: int) -> str:
         # 一次只跑一條軌跡：好幾條同時寫那份共用的記錄會寫壞記憶體（實測每次都當掉）
-        result = run_checked(sim, circuit, shots=1, seed=shot_seed)
+        result = run_checked(sim, circuit, shots=1, seed_simulator=shot_seed)
         return result.results[0].metadata["MPS_log_data"].strip("{}")
 
     compiled = transpile(qc, sim, optimization_level=0)

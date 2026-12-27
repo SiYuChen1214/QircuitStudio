@@ -8,6 +8,7 @@ from PySide6.QtGui import QKeySequence, QTextCursor
 from qcs.app.edits import AddOperation, SetVariable
 from qcs.app.physics_model import model_of
 from qcs.app.step_inspector import inspector_of
+from qcs.core.model import CircuitModel
 from qcs.core.physics.hamiltonian import HamiltonianSpec
 from qcs.gui.canvas.view import CircuitView
 
@@ -286,6 +287,86 @@ def test_chinese_parameter_names_stay_in_the_text_after_an_edit_on_the_canvas(gu
     assert gui.ctx.document.model.variables == values
 
 
+def rotate_by(gui, **values: float) -> None:
+    """每個參數接一個 RX(名稱/2)。h、t 是 OpenQASM 3 保留的名稱，文字裡寫成 h_0、t_1。"""
+    for name, value in values.items():
+        gui.ctx.document.execute(SetVariable(name, value))
+        gui.ctx.document.execute(AddOperation("rx", (0,), params=(f"{name}/2",)))
+
+
+def angles(gui) -> list[float]:
+    model = gui.ctx.document.model
+    return [value for op in model.operations for value in model.param_values(op)]
+
+
+def cut_line(edit, line: str) -> None:
+    """選取一整行（含換行）後剪下。"""
+    cursor = edit.document().find(line)
+    cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock)
+    cursor.movePosition(QTextCursor.MoveOperation.NextBlock, QTextCursor.MoveMode.KeepAnchor)
+    edit.setTextCursor(cursor)
+    edit.cut()
+
+
+@pytest.mark.parametrize("moved", [False, True], ids=["same place", "moved"])
+def test_cutting_a_line_and_pasting_it_back_keeps_both_reserved_names(
+    gui, ready, qtbot, moved
+) -> None:
+    """剪下 h 那一行後，t 在文字裡還是 t_1，照剪完的電路對照卻是 t_0：以前 t_1 變成數值 0 的新參數。"""
+    rotate_by(gui, h=0.7, t=1.1)
+    code = panel(gui, "code.view")
+    cut_line(code.qasm_edit, "rx(0.5*h_0) q[0];")
+    qtbot.waitUntil(lambda: gates(gui) == ["rx"], timeout=5000)  # 等面板自動套用
+    if moved:
+        code.qasm_edit.moveCursor(QTextCursor.MoveOperation.End)
+    code.qasm_edit.paste()
+    qtbot.waitUntil(lambda: gates(gui) == ["rx", "rx"], timeout=5000)
+    assert gui.ctx.document.model.variables == {"h": 0.7, "t": 1.1}
+    assert angles(gui) == pytest.approx([0.55, 0.35] if moved else [0.35, 0.55])
+
+
+def test_cutting_a_line_does_not_reset_the_parameters_on_other_lines(gui, ready) -> None:
+    rotate_by(gui, h=0.7, t=1.1)
+    code = panel(gui, "code.view")
+    cut_line(code.qasm_edit, "rx(0.5*h_0) q[0];")
+    code.apply_pending()
+    code.qasm_edit.appendPlainText("x q[0];")
+    code.apply_pending()
+    assert gates(gui) == ["rx", "x"]
+    assert gui.ctx.document.model.variables == {"h": 0.7, "t": 1.1}
+    assert angles(gui) == pytest.approx([0.55])
+
+
+def test_names_are_looked_up_again_after_the_text_is_rewritten(gui, ready) -> None:
+    """在畫布上改電路後文字重新產生，t 改寫成 t_0，不能再照剪下之前的電路對照。"""
+    rotate_by(gui, h=0.7, t=1.1)
+    code = panel(gui, "code.view")
+    cut_line(code.qasm_edit, "rx(0.5*h_0) q[0];")
+    code.apply_pending()
+    canvas(gui).drop_gate("x", column=2, qubit=1)
+    assert "rx(0.5*t_0) q[0];" in code.qasm_edit.toPlainText()
+    code.qasm_edit.appendPlainText("z q[1];")
+    code.apply_pending()
+    assert gates(gui) == ["rx", "x", "z"]
+    assert gui.ctx.document.model.variables == {"h": 0.7, "t": 1.1}
+    assert angles(gui) == pytest.approx([0.55])
+
+
+def test_cutting_a_line_does_not_rename_a_register_on_the_next_edit(gui, ready) -> None:
+    """暫存器 t、參數 h：剪下 h 那一行後，文字裡的 t_1 仍然是暫存器 t。"""
+    snapshot = CircuitModel(num_qubits=2).snapshot()
+    snapshot["qregs"] = [["t", 2]]
+    gui.ctx.document.load(snapshot)
+    rotate_by(gui, h=0.7)
+    code = panel(gui, "code.view")
+    cut_line(code.qasm_edit, "rx(0.5*h_0) t_1[0];")
+    code.apply_pending()
+    code.qasm_edit.appendPlainText("x t_1[1];")
+    code.apply_pending()
+    assert gates(gui) == ["x"]
+    assert gui.ctx.document.model.qregs == [("t", 2)]
+
+
 def test_typing_is_debounced_not_applied_instantly(gui, ready, qtbot) -> None:
     code = panel(gui, "code.view")
     code.qasm_edit.setPlainText(BELL_QASM)
@@ -438,7 +519,6 @@ def test_invalid_pending_qasm_does_not_crash_or_wipe_text_on_save_and_close(
 def test_qasm3_panel_edit_keeps_keyword_and_uppercase_names(gui, ready) -> None:
     """在程式碼面板編輯含大寫／關鍵字暫存器與關鍵字參數的 QASM 3，不會失敗也不會改名或歸零。"""
     from qcs.app.edits import ReplaceCircuit
-    from qcs.core.model import CircuitModel
 
     model = CircuitModel(num_qubits=2, qregs=[("Data", 1), ("readonly", 1)], cregs=[("_Out", 2)])
     model.set_variable("switch", 1.25)
@@ -520,3 +600,19 @@ def test_explicit_t_0_variable_is_not_overwritten_by_unused_t_alias(gui, ready) 
     code.apply_pending()
     assert gui.ctx.document.model.operations[0].params == ("t_0",)
     assert gui.ctx.document.model.variables == {"t": 1.5, "t_0": 0.75}
+
+
+def test_dropping_a_gate_does_not_parse_qasm3(gui, ready, qasm3_parses) -> None:
+    """面板每次改電路都會重寫 QASM。連匯出的文字也解析的話，100 個閘的電路每放一個閘就停約 0.2 秒。"""
+    canvas(gui).drop_gate("h", column=0, qubit=0)
+    assert "h q[0];" in panel(gui, "code.view").qasm_edit.toPlainText()
+    assert qasm3_parses == []
+
+
+def test_applying_a_qasm3_edit_parses_the_text_only_once(gui, ready, qasm3_parses) -> None:
+    """使用者打的文字一定要解析，但一次就夠。曾經要 4 次，改一行就多停三倍的時間。"""
+    code = panel(gui, "code.view")
+    code.qasm_edit.setPlainText(BELL_QASM)
+    assert code.flush_pending()
+    assert gates(gui) == ["h", "cx"]
+    assert qasm3_parses == [BELL_QASM]

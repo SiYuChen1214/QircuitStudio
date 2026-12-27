@@ -74,10 +74,6 @@ class BackendError(ValueError):
     """選的後端不能用在目前的實驗（雜訊、位元數…）。訊息是白話。"""
 
 
-class SimulationFailed(RuntimeError):
-    """Aer 沒有算出結果。訊息帶有 Aer 自己回報的原因。"""
-
-
 def mps_options(
     *,
     max_bond_dimension: int | None = DEFAULT_MPS_MAX_BOND_DIMENSION,
@@ -96,27 +92,34 @@ def mps_options(
     return options
 
 
+def has_control_flow(qc: Any) -> bool:
+    """電路裡有沒有控制流程（條件閘 if_test）。"""
+    from qiskit.circuit import ControlFlowOp
+
+    return any(isinstance(inst.operation, ControlFlowOp) for inst in qc.data)
+
+
+def run_checked(sim: Any, compiled: Any, **run_options: Any) -> Any:
+    """執行並確認成功，回傳 Aer 的結果；失敗就丟帶著 Aer 原訊息的 AerError。
+
+    Aer 的 enable_truncation 會把沒量到的量子位元截掉，有些條件電路因此連 if_test 展開後的跳轉標籤
+    也被刪掉（「Failed to load circuits: unordered_map::at」）。失敗時才關掉它、用同樣的 seed 再跑一次：
+    一律關掉的話，本來就能跑的電路，含雜訊的計數會和以前、和原生 Qiskit 不同。"""
+    from qiskit_aer import AerError
+
+    result = sim.run(compiled, **run_options).result()
+    if not result.success and has_control_flow(compiled):
+        result = sim.run(compiled, **run_options, enable_truncation=False).result()
+    if not result.success:
+        raise AerError(str(result.status))
+    return result
+
+
 def _aer_simulator(options: AerOptions, noise_model: Any) -> Any:
     from qiskit_aer import AerSimulator
 
     noise = {} if noise_model is None else {"noise_model": noise_model}
     return AerSimulator(**dict(options), **noise)
-
-
-def run_checked(sim: Any, circuit: Any, *, shots: int, seed: int) -> Any:
-    """執行已轉譯的電路，回傳成功的 Aer 結果。
-
-    Aer 預設的電路截斷（enable_truncation）遇到某些含 if 的電路會載入失敗
-    （「Failed to load circuits: unordered_map::at」）。只在沒有成功時關掉它、用同一個種子重跑一次：
-    一律關掉的話，有些本來就能執行的電路，同一個種子的計數會改變。
-    """
-    result = sim.run(circuit, shots=shots, seed_simulator=seed).result()
-    if result.success:
-        return result
-    result = sim.run(circuit, shots=shots, seed_simulator=seed, enable_truncation=False).result()
-    if not result.success:
-        raise SimulationFailed(lmsg("core.sim.backends.04", status=result.status))
-    return result
 
 
 def mps_simulator(
@@ -142,7 +145,7 @@ def _aer_backend(
 
         sim = _aer_simulator(options, noise_model)
         compiled = transpile(qc, sim, optimization_level=0)
-        return run_checked(sim, compiled, shots=shots, seed=seed).get_counts()
+        return run_checked(sim, compiled, shots=shots, seed_simulator=seed).get_counts()
 
     return SamplingBackend(
         backend_id,
