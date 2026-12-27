@@ -99,17 +99,27 @@ def has_control_flow(qc: Any) -> bool:
     return any(isinstance(inst.operation, ControlFlowOp) for inst in qc.data)
 
 
-def _aer_simulator(options: AerOptions, noise_model: Any, *, control_flow: bool = False) -> Any:
+def run_checked(sim: Any, compiled: Any, **run_options: Any) -> Any:
+    """執行並確認成功，回傳 Aer 的結果；失敗就丟帶著 Aer 原訊息的 AerError。
+
+    Aer 的 enable_truncation 會把沒量到的量子位元截掉，有些條件電路因此連 if_test 展開後的跳轉標籤
+    也被刪掉（「Failed to load circuits: unordered_map::at」）。失敗時才關掉它、用同樣的 seed 再跑一次：
+    一律關掉的話，本來就能跑的電路，含雜訊的計數會和以前、和原生 Qiskit 不同。"""
+    from qiskit_aer import AerError
+
+    result = sim.run(compiled, **run_options).result()
+    if not result.success and has_control_flow(compiled):
+        result = sim.run(compiled, **run_options, enable_truncation=False).result()
+    if not result.success:
+        raise AerError(str(result.status))
+    return result
+
+
+def _aer_simulator(options: AerOptions, noise_model: Any) -> Any:
     from qiskit_aer import AerSimulator
 
-    settings = dict(options)
-    if control_flow:
-        # Aer 的 enable_truncation 會把沒量到的量子位元截掉，連帶刪掉 if_test 展開後的
-        # mark/jump 標籤而報「ERROR: Failed to load circuits: unordered_map::at」。
-        settings["enable_truncation"] = False
-    if noise_model is not None:
-        settings["noise_model"] = noise_model
-    return AerSimulator(**settings)
+    noise = {} if noise_model is None else {"noise_model": noise_model}
+    return AerSimulator(**dict(options), **noise)
 
 
 def mps_simulator(
@@ -133,9 +143,9 @@ def _aer_backend(
     def run_counts(qc: Any, shots: int, seed: int, noise_model: Any) -> dict[str, int]:
         from qiskit import transpile
 
-        sim = _aer_simulator(options, noise_model, control_flow=has_control_flow(qc))
+        sim = _aer_simulator(options, noise_model)
         compiled = transpile(qc, sim, optimization_level=0)
-        return sim.run(compiled, shots=shots, seed_simulator=seed).result().get_counts()
+        return run_checked(sim, compiled, shots=shots, seed_simulator=seed).get_counts()
 
     return SamplingBackend(
         backend_id,

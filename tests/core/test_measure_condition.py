@@ -22,6 +22,7 @@ from qcs.core.io.codegen import generate_qiskit_code
 from qcs.core.io.qasm import QasmError, from_qasm, to_qasm2, to_qasm3
 from qcs.core.model import CircuitModel, Operation
 from qcs.core.model.experiment import Experiment, NoiseProfile
+from qcs.core.noise import build_noise_model
 from qcs.core.sim import SimRequest, compute_statevector, run_simulation
 
 SEED = 42
@@ -516,3 +517,69 @@ def test_generated_code_for_conditional_unmeasured_qubit_runs_cleanly(tmp_path) 
     produced = json.loads(line.removeprefix("RESULT_JSON "))
     app = run_simulation(SimRequest(model.snapshot(), exp))
     assert produced["bases"]["Z"]["ideal_counts"] == app.bases["Z"].ideal_counts
+
+
+# ── 只有 Aer 執行失敗時才關掉截斷 ──────────────────────
+def circuit_aer_can_run() -> CircuitModel:
+    """Aer 預設就能執行、但關掉截斷後含雜訊的計數會不同的條件電路（q2 沒有測量）。"""
+    return build(
+        3,
+        [
+            ("h", (0,)),
+            ("measure", (0,)),
+            ("x", (1,), {"condition": (0, 1)}),
+            ("h", (2,)),
+            ("measure", (1,)),
+        ],
+    )
+
+
+def test_a_conditional_circuit_aer_can_run_keeps_the_native_default_counts() -> None:
+    from qiskit_aer.noise import NoiseModel, depolarizing_error
+
+    from qcs.core.sim.backends import resolve_backend
+
+    noise = NoiseModel()
+    noise.add_all_qubit_quantum_error(depolarizing_error(0.1, 1), ["h", "x"])
+    qc = to_qiskit(circuit_aer_can_run())
+    sim = AerSimulator(noise_model=noise)
+    compiled = transpile(qc, sim, optimization_level=0)
+    native = sim.run(compiled, shots=500, seed_simulator=SEED).result().get_counts()
+    assert resolve_backend("aer").run_counts(qc, 500, SEED, noise) == native
+
+
+def test_generated_code_keeps_the_same_counts_for_a_conditional_circuit(tmp_path) -> None:
+    model = circuit_aer_can_run()
+    exp = Experiment(bases=("Z",), shots=500, seed=SEED, noise=NoiseProfile(True, 0.1, 0.1, 0.0))
+    script = tmp_path / "cond.py"
+    script.write_text(generate_qiskit_code(model, exp), encoding="utf-8")
+    run = subprocess.run(
+        [sys.executable, "-I", "-X", "utf8", str(script)],
+        capture_output=True, text=True, encoding="utf-8", timeout=180,
+    )  # fmt: skip
+    assert run.returncode == 0, run.stderr
+    line = next(ln for ln in run.stdout.splitlines() if ln.startswith("RESULT_JSON "))
+    produced = json.loads(line.removeprefix("RESULT_JSON "))["bases"]["Z"]
+    noise = build_noise_model(exp.noise)
+    sim = AerSimulator(noise_model=noise)
+    compiled = transpile(to_qiskit(model), sim, optimization_level=0)
+    native = sim.run(compiled, shots=500, seed_simulator=SEED).result().get_counts()
+    assert produced["noisy_counts"] == native
+    assert run_simulation(SimRequest(model.snapshot(), exp)).bases["Z"].noisy_counts == native
+    assert "Aer" not in run.stderr  # 第一次就成功：不會出現失敗訊息
+
+
+def test_a_run_aer_cannot_do_reports_aers_reason() -> None:
+    from qiskit_aer import AerError
+
+    from qcs.app.errors import explain
+    from qcs.core.sim.backends import _aer_backend
+
+    options = (("method", "statevector"), ("max_memory_mb", 1))
+    backend = _aer_backend("tiny", "backend.aer", "tiny", options)
+    qc = QuantumCircuit(20)
+    qc.h(range(20))
+    qc.measure_all()
+    with pytest.raises(AerError, match=r"(?i)memory") as caught:
+        backend.run_counts(qc, 10, SEED, None)
+    assert explain(caught.value).title_key == "error.memory.title"
