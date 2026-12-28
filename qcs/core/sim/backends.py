@@ -115,6 +115,65 @@ def run_checked(sim: Any, compiled: Any, **run_options: Any) -> Any:
     return result
 
 
+def recount_rewrites(sim: Any, compiled: Any, result: Any, **run_options: Any) -> dict[str, int]:
+    """result 的計數；同一個古典位元寫入多次、讀取錯誤被重複套用時，改寫電路後重新取樣。
+
+    Aer 走測量取樣時，先用最後一次寫入決定位元的值，再把每一次測量的讀取錯誤依序套上去。讓較早的
+    測量改寫進暫存位元、算完丟掉，每個位元就只套一次。只有真的走了取樣路徑才改寫：逐次模擬本來就
+    正確，改寫反而會讓同種子的計數改變。"""
+    counts = result.get_counts()
+    noise = getattr(sim.options, "noise_model", None)
+    if noise is None or "measure" not in noise.noise_instructions:
+        return counts
+    if not result.results[0].metadata.get("measure_sampling"):
+        return counts
+    writes = {}
+    conditional = set()  # if 裡面的測量不一定會發生，它寫的位元維持原樣
+    for i, inst in enumerate(compiled.data):
+        if inst.operation.name == "measure":
+            writes.setdefault(inst.clbits[0], []).append(i)
+        elif inst.operation.name == "if_else":
+            for sub in inst.operation.blocks[0].data:
+                if sub.operation.name == "measure":
+                    bit = inst.operation.blocks[0].find_bit(sub.clbits[0]).index
+                    conditional.add(inst.clbits[bit])
+    early = sorted(i for bit, found in writes.items() if bit not in conditional for i in found[:-1])
+    if not early:
+        return counts
+
+    from qiskit import ClassicalRegister
+    from qiskit_aer import AerError
+
+    scratch = ClassicalRegister(len(early), "scratch")
+    split = compiled.copy_empty_like()
+    split.add_register(scratch)
+    spare = dict(zip(early, scratch, strict=True))
+    latest = {}  # 原位元 → 目前存著它的值的位元；if 要讀這一個
+    for i, inst in enumerate(compiled.data):
+        operation, clbits = inst.operation, inst.clbits
+        if operation.name == "measure":
+            latest[clbits[0]] = spare.get(i, clbits[0])
+            clbits = [latest[clbits[0]]]
+        elif operation.name == "if_else":
+            bit, value = operation.condition
+            read = latest.get(bit, bit)
+            if read != bit:
+                operation = operation.copy()
+                operation.condition = (read, value)
+                clbits = [read if c == bit else c for c in clbits]
+        split.append(operation, inst.qubits, clbits)
+    merged = {}
+    again = sim.run(split, **run_options).result()
+    if not again.success:  # 改寫後的條件電路也可能踩到截斷的載入錯誤
+        again = sim.run(split, **run_options, enable_truncation=False).result()
+    if not again.success:
+        raise AerError(str(again.status))
+    for key, n in again.get_counts().items():
+        rest = key.partition(" ")[2]  # 暫存暫存器最後加入，在計數字串的最前面
+        merged[rest] = merged.get(rest, 0) + n
+    return merged
+
+
 def _aer_simulator(options: AerOptions, noise_model: Any) -> Any:
     from qiskit_aer import AerSimulator
 
@@ -145,7 +204,8 @@ def _aer_backend(
 
         sim = _aer_simulator(options, noise_model)
         compiled = transpile(qc, sim, optimization_level=0)
-        return run_checked(sim, compiled, shots=shots, seed_simulator=seed).get_counts()
+        run = {"shots": shots, "seed_simulator": seed}
+        return recount_rewrites(sim, compiled, run_checked(sim, compiled, **run), **run)
 
     return SamplingBackend(
         backend_id,

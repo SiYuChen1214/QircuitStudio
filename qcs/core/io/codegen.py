@@ -51,6 +51,7 @@ _SCRIPT_NAMES = frozenset(dir(builtins)) | {
     "np",
     "parity",
     "qc_state",
+    "recount_rewrites",
     "qc_x",
     "run_counts",
     "state_fidelity",
@@ -210,25 +211,88 @@ def _gate_list(names: tuple[str, ...]) -> str:
     return lmsg("app.style.themes.05").join(n.upper().replace("ISWAP", "iSWAP") for n in names)
 
 
-def _run_lines(has_condition: bool) -> str:
+# 和 qcs.core.sim.backends.recount_rewrites 同一段程式（測試比對兩者）。腳本要能單獨執行，所以抄一份
+_RECOUNT = """
+
+def recount_rewrites(sim, compiled, result, **run_options):
+    counts = result.get_counts()
+    noise = getattr(sim.options, "noise_model", None)
+    if noise is None or "measure" not in noise.noise_instructions:
+        return counts
+    if not result.results[0].metadata.get("measure_sampling"):
+        return counts
+    writes = {}
+    conditional = set()
+    for i, inst in enumerate(compiled.data):
+        if inst.operation.name == "measure":
+            writes.setdefault(inst.clbits[0], []).append(i)
+        elif inst.operation.name == "if_else":
+            for sub in inst.operation.blocks[0].data:
+                if sub.operation.name == "measure":
+                    bit = inst.operation.blocks[0].find_bit(sub.clbits[0]).index
+                    conditional.add(inst.clbits[bit])
+    early = sorted(i for bit, found in writes.items() if bit not in conditional for i in found[:-1])
+    if not early:
+        return counts
+
+    scratch = ClassicalRegister(len(early), "scratch")
+    split = compiled.copy_empty_like()
+    split.add_register(scratch)
+    spare = dict(zip(early, scratch, strict=True))
+    latest = {}
+    for i, inst in enumerate(compiled.data):
+        operation, clbits = inst.operation, inst.clbits
+        if operation.name == "measure":
+            latest[clbits[0]] = spare.get(i, clbits[0])
+            clbits = [latest[clbits[0]]]
+        elif operation.name == "if_else":
+            bit, value = operation.condition
+            read = latest.get(bit, bit)
+            if read != bit:
+                operation = operation.copy()
+                operation.condition = (read, value)
+                clbits = [read if c == bit else c for c in clbits]
+        split.append(operation, inst.qubits, clbits)
+    merged = {}
+    from qiskit_aer import AerError
+
+    again = sim.run(split, **run_options).result()
+    if not again.success:
+        again = sim.run(split, **run_options, enable_truncation=False).result()
+    if not again.success:
+        raise AerError(str(again.status))
+    for key, n in again.get_counts().items():
+        rest = key.partition(" ")[2]
+        merged[rest] = merged.get(rest, 0) + n
+    return merged
+"""
+
+
+def _run_lines(has_condition: bool, rewrites: bool) -> str:
     """腳本的 run_counts 裡執行的那幾行。有條件閘時，失敗才關掉截斷重跑，和 run_checked 同一個做法。"""
     run = "sim.run(compiled, shots=SHOTS, seed_simulator=SEED"
-    if not has_condition:
+    if not has_condition and not rewrites:
         return f"    counts = {run}).result().get_counts()"
-    return "\n".join(
-        [
-            f"    result = {run}).result()",
+    lines = [f"    result = {run}).result()"]
+    if has_condition:
+        lines += [
             "    if not result.success:",
             f"        {lmsg('core.io.codegen.23')}",
             f"        print({lmsg('core.io.codegen.24')!r})",
             f"        result = {run}, enable_truncation=False).result()",
-            "    counts = result.get_counts()",
         ]
-    )
+    if rewrites:
+        lines += [
+            f"    {lmsg('core.io.codegen.25')}",
+            "    counts = recount_rewrites(sim, compiled, result, shots=SHOTS, seed_simulator=SEED)",
+        ]
+    else:
+        lines.append("    counts = result.get_counts()")
+    return "\n".join(lines)
 
 
 def _sampler_parts(
-    backend_id: str, title: str | None, *, has_condition: bool = False
+    backend_id: str, title: str | None, *, has_condition: bool = False, rewrites: bool = False
 ) -> dict[str, Any]:
     """模板裡和取樣後端有關的幾段，參數取自後端註冊時的 `aer_options`，和程式執行時是同一份。
 
@@ -244,7 +308,8 @@ def _sampler_parts(
         "backend_reminder": "",
         "sampler_constants": "",
         "simulator": "AerSimulator(noise_model=noise_model) if noise_model else AerSimulator()",
-        "run_lines": _run_lines(has_condition),
+        "run_lines": _run_lines(has_condition, rewrites),
+        "recount_helper": _RECOUNT if rewrites else "",
         "aer_unsupported": lacking,
         "density_unsupported": density,
         "unsupported_note": lmsg("core.io.codegen.21", names=_gate_list(lacking))
@@ -306,6 +371,7 @@ def generate_qiskit_code(
         state_block = lmsg("core.io.codegen.09", state_circuit=state_circuit)
     one, two = noisy_gate_names()
     noise = experiment.noise
+    written = [op.clbits[0] for op in model.operations if op.gate == "measure"]
     return _template().format(
         shots=experiment.shots,
         seed=experiment.seed,
@@ -325,6 +391,7 @@ def generate_qiskit_code(
             experiment.backend,
             backend_title,
             has_condition=any(op.condition is not None for op in model.operations),
+            rewrites=len(written) > len(set(written)),
         ),
     )
 
