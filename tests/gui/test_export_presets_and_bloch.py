@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import re
+import warnings
 from pathlib import Path
 
 import pytest
+from matplotlib import font_manager
 from PySide6.QtGui import QImage
 
 from qcs.app.edits import AddOperation
+from qcs.core.viz.figures import CJK_FONTS
 from qcs.gui.dialogs.export_dialog import ExportDialog
 from qcs.gui.export import (
     BUILTIN_PRESETS,
@@ -212,6 +215,41 @@ def test_svg_readback_verifies_preset_font_family(gui, tmp_path, qtbot) -> None:
     text = serif_svg.read_text(encoding="utf-8")
     assert _svg_width_in(serif_svg) == pytest.approx(3.375, rel=0.03)
     assert "DejaVu Serif" in text or "serif" in text.lower()
+
+
+@pytest.mark.parametrize("fmt", ["png", "svg", "pdf"])
+@pytest.mark.parametrize("family", ["serif", "mono"])
+def test_chinese_text_survives_serif_and_mono_export(
+    gui, tmp_path, qtbot, caplog, family: str, fmt: str
+) -> None:
+    """襯線與等寬字型沒有中文字，要逐字換用中文字型，否則標題和圖例會變成方框。"""
+    installed = {font.name for font in font_manager.fontManager.ttflist}
+    if not installed & (set(CJK_FONTS) - {"DejaVu Sans"}):
+        pytest.skip("這台電腦沒有中文字型")
+    gui.ctx.catalog.load("zh_TW")
+    gui.ctx.run_command("template.load.bell.phi_plus")
+    gui.ctx.run_command("sim.run")
+    qtbot.waitUntil(lambda: gui.ctx.result_state() == "valid", timeout=60000)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        written = export_figures(
+            gui.ctx,
+            ExportOptions(
+                ("hist_z", "statevector", "bloch"),
+                fmt=fmt,
+                preset="journal_double",
+                dpi=100,
+                font_family=family,
+                folder=tmp_path,
+            ),
+        )
+    assert len(written) == 3
+    assert [str(w.message) for w in caught if "missing from font" in str(w.message)] == []
+    assert "does not have a glyph" not in caplog.text  # 中文和數學式混排的標籤
+    if fmt == "svg":  # 在別台電腦開啟時，最後還有通用字型可以用
+        text = written[0].read_text(encoding="utf-8")
+        assert re.search(r"[\u4e00-\u9fff]", text)
+        assert {"serif": "serif", "mono": "monospace"}[family] in text
 
 
 @pytest.mark.parametrize("fmt", ["png", "svg", "pdf"])
