@@ -394,6 +394,9 @@ class ExportDialog(MotionDialog):
             self.message.setText(str(exc))
             self._export_failed()
             return
+        except Exception:
+            self._export_failed()  # 沒料到的錯誤照樣往外傳、照樣記錄，但視窗要能再按一次
+            raise
         self.go.setEnabled(True)
         options = self.options()
         self.ctx.remember_export_folder(self.written[0].parent)

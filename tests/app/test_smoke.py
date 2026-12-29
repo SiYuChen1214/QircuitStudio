@@ -22,6 +22,7 @@ EXPECTED = {
     "假後端與雜訊模擬",
     "轉譯檢視核心",
     "OpenQASM 3 匯入",
+    "圖片匯出格式",
     "外掛探索與啟用",
     "keyring 後端",
     "主視窗與面板",
@@ -75,3 +76,19 @@ def test_resource_check_notices_a_missing_qt_translation(monkeypatch, tmp_path: 
     monkeypatch.setattr(qt_language, "translation_file", lambda language: tmp_path / language)
     with pytest.raises(AssertionError, match="Qt"):
         smoke.check_resources()
+
+
+@pytest.mark.parametrize("fmt", ["pdf", "svg"])
+def test_figure_format_check_notices_a_missing_matplotlib_backend(monkeypatch, fmt) -> None:
+    """打包版漏收輸出模組時只有存檔那一刻才會出錯，啟動檢查要能發現。"""
+    from matplotlib import backend_bases
+
+    from qcs import smoke
+
+    assert "PDF" in smoke.check_figure_formats()
+    # matplotlib 存過一次就記住輸出類別，要換回模組名稱才會重新載入
+    module = f"matplotlib.backends.backend_{fmt}"
+    monkeypatch.setitem(backend_bases._default_backends, fmt, module)
+    monkeypatch.setitem(sys.modules, module, None)
+    with pytest.raises(ImportError, match=f"backend_{fmt}"):
+        smoke.check_figure_formats()
