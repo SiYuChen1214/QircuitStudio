@@ -268,13 +268,15 @@ def render_circuit_own(
     *,
     preset: ExportPreset | None = None,
 ) -> None:
-    """用本程式的樣式畫電路圖，輸出 PNG、SVG 或 PDF；寬度對齊預設組 width_in，高度依電路自然比例縮放。"""
+    """用本程式的樣式畫電路圖，輸出 PNG、SVG 或 PDF；等比例縮放到不超過預設組的寬與高。"""
     scene = CircuitScene()
     scene.populate(ctx.document.model, tokens, set())  # 匯出不要選取框，也不要提示文字
     rect = scene.sceneRect()
     aspect = rect.height() / rect.width() if rect.width() > 0 else 0.5
     width_in = preset.width_in if preset is not None else rect.width() / 96.0
     height_in = max(0.5, width_in * aspect)
+    if preset is not None and height_in > preset.height_in:  # 位元多、電路淺：改由高度決定大小
+        width_in, height_in = width_in * preset.height_in / height_in, preset.height_in
 
     suffix = path.suffix.lower()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -430,16 +432,22 @@ def advanced_figure(ctx: AppContext, key: str, tokens: dict, size: tuple[float, 
         if state is None:
             raise ValueError(ctx.tr("export.need_result"))
     if kind == "ket":
-        return plots.ket_figure(state, tokens, size=(size[0], size[1] * 0.55))
+        fig = plots.ket_figure(state, tokens, size=(size[0], size[1] * 0.55))
+        plots.add_order_note(fig, tokens, x=plots.KET_LEFT)
+        return fig
     if kind == "qsphere":
-        return plots.qsphere_figure(state, tokens, size=size, title=title)
+        fig = plots.qsphere_figure(state, tokens, size=size, title=title)
+        plots.add_order_note(fig, tokens)
+        return fig
+    if kind == "city":
+        fig = plots.density_city_figure(state, tokens, size=size, title=title, fit_labels=True)
+        plots.add_order_note(fig, tokens)
+        return fig
     builder = {
-        "city": plots.density_city_figure,
         "hinton": plots.hinton_figure,
         "paulivec": plots.paulivec_figure,
     }[kind]
-    extra = {"fit_labels": True} if kind == "city" else {}
-    return builder(state, tokens, size=size, title=title, **extra)
+    return builder(state, tokens, size=size, title=title)
 
 
 def export_figures(

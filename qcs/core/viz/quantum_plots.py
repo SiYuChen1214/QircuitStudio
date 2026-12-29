@@ -45,7 +45,7 @@ LABEL_MAX_QUBITS = 4  # Q-sphere 上最多標到幾個位元的基底態名稱�
 KET_LEFT, KET_INDENT, KET_RIGHT = 0.04, 0.1, 0.97  # 算式第一行、後面各行的起點，與最右邊的界線
 KET_SCALES = (1.0, 0.9, 0.8, 0.7, 0.6, 0.5)  # 放不下時字級依序縮小
 KET_MIN_SIZE = 5.0  # 算式最小的字級（點）
-KET_NOTE_ROOM = 0.16  # 有「只顯示幾項」的說明時，下緣留給它的高度比例
+KET_NOTE_ROOM = 0.16  # 有位元順序或「只顯示幾項」的說明時，下緣留給它的高度比例
 AMP_TOL = 1e-9  # 振幅小於這個值當作 0
 
 
@@ -191,6 +191,17 @@ def ket_latex(vector: Any, *, name: str = "\\psi", max_terms: int = LATEX_MAX_TE
     return " ".join(lines)
 
 
+def add_order_note(fig: Figure, tokens: Mapping[str, Any], *, x: float = 0.5) -> None:
+    """在圖的下緣註明位元字串的順序。單獨看一張圖時，會以為和 Qiskit 一樣最右邊是 q0。
+
+    匯出用；面板旁邊已經有說明。算式與城市圖排版時會避開這行字。"""
+    with matplotlib.rc_context(mpl_rc(tokens)):
+        fig._qcs_order_note = fig.text(
+            x, 0.02, lmsg("core.viz.figures.01"), ha="left" if x < 0.5 else "center", va="bottom",
+            fontsize=8, color=tokens["color.text-muted"],
+        )  # fmt: skip
+
+
 class _KetLayout(LayoutEngine):
     """繪製時依文字的實際寬度換行。字型與字級在建圖之後還可能改（匯出預設組），不能先估算。
 
@@ -245,7 +256,8 @@ class _KetLayout(LayoutEngine):
             note.set_visible(hidden)
             if hidden:
                 note.set_text(lmsg("core.viz.quantum_plots.02", LATEX_MAX_TERMS=count))
-            bottom = KET_NOTE_ROOM if hidden else 0.05
+            noted = hidden or hasattr(fig, "_qcs_order_note")
+            bottom = KET_NOTE_ROOM if noted else 0.05
             for size in sizes or [self._base]:
                 for per_line in range(min(self._per_line, count), 0, -1):
                     self._place(self._wrap(per_line, count), size, bottom)
@@ -285,7 +297,7 @@ def ket_figure(
         ax.text(0, 0, "", transform=ax.transAxes, ha="left", va="center",
                 fontsize=15 if per_line < 4 else 13, color=tokens["color.text"])  # fmt: skip
         fig._qcs_ket_note = fig.text(
-            0.96, 0.04, "", ha="right", va="bottom", fontsize=8, color=tokens["color.text-muted"]
+            0.96, 0.02, "", ha="right", va="bottom", fontsize=8, color=tokens["color.text-muted"]
         )
         fig.set_layout_engine(_KetLayout(ax, pieces, head, per_line, total))
     return fig
@@ -478,11 +490,15 @@ class _CityLayout(LayoutEngine):
         renderer = fig._get_renderer()
         pad = renderer.points_to_pixels(3)
         width, height = fig.bbox.width, fig.bbox.height
-        titles = [t.get_window_extent(renderer).y0 for t in fig.texts if t.get_text()]
+        note = getattr(fig, "_qcs_order_note", None)
+        titles = [
+            t.get_window_extent(renderer).y0 for t in fig.texts if t.get_text() and t is not note
+        ]
+        low_edge = pad if note is None else note.get_window_extent(renderer).y1 + pad
         top = min(titles, default=height) - pad
         cell = width / len(fig.axes)
         for k, ax in enumerate(fig.axes):
-            x0, x1, y0 = k * cell + pad, (k + 1) * cell - pad, pad
+            x0, x1, y0 = k * cell + pad, (k + 1) * cell - pad, low_edge
             ax.set_position((k / len(fig.axes), 0, 1 / len(fig.axes), top / height))
             for _ in range(6):  # 文字不隨軸縮放，一次算不準，反覆逼近
                 self._thin(ax, renderer)
