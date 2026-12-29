@@ -90,11 +90,15 @@ ANGLE_LABEL_MIN_AMPLITUDE = 1e-9
 
 # 圖表的座標與數值：等寬字型（SF Mono 沒裝就用後面的）
 MONO_FONTS = ["SF Mono", "JetBrains Mono", "Cascadia Mono", "Consolas", "DejaVu Sans Mono"]
+SERIF_FONTS = ["DejaVu Serif", "STIXGeneral", "Times New Roman", "Noto Serif CJK TC", *CJK_FONTS]
+EXPORT_FONT_MAP = {"sans": "sans-serif", "serif": "serif", "mono": "monospace"}
 
 
 def mpl_rc(tokens: Mapping[str, Any]) -> dict[str, Any]:
-    """由設計權杖產生 matplotlib 的 rcParams。"""
-    return {
+    """由設計權杖產生 matplotlib 的 rcParams。匯出預設組若有指定字型、字級與線寬，一併套用。"""
+    family_key = str(tokens.get("export.font_family", "sans"))
+    family = EXPORT_FONT_MAP.get(family_key, "sans-serif")
+    rc: dict[str, Any] = {
         "figure.facecolor": tokens["color.card"],
         "axes.facecolor": tokens["color.card"],
         "axes.edgecolor": tokens["color.border-strong"],
@@ -104,11 +108,77 @@ def mpl_rc(tokens: Mapping[str, Any]) -> dict[str, Any]:
         "xtick.color": tokens["color.text-muted"],
         "ytick.color": tokens["color.text-muted"],
         "grid.color": tokens["color.border"],
-        "font.family": "sans-serif",
+        "font.family": family,
         "font.sans-serif": CJK_FONTS,
-        "font.monospace": MONO_FONTS,
+        "font.serif": SERIF_FONTS,
+        "font.monospace": [*MONO_FONTS, *CJK_FONTS],
         "axes.unicode_minus": False,
     }
+    if "export.font_size" in tokens:
+        fs = float(tokens["export.font_size"])
+        rc.update(
+            {
+                "font.size": fs,
+                "axes.titlesize": fs * 1.1,
+                "axes.labelsize": fs,
+                "xtick.labelsize": max(5.5, fs * 0.9),
+                "ytick.labelsize": max(5.5, fs * 0.9),
+                "legend.fontsize": max(5.5, fs * 0.9),
+            }
+        )
+    if "export.line_width" in tokens:
+        lw = float(tokens["export.line_width"])
+        rc.update(
+            {
+                "lines.linewidth": lw,
+                "axes.linewidth": max(0.4, lw * 0.7),
+                "patch.linewidth": max(0.3, lw * 0.6),
+                "grid.linewidth": max(0.3, lw * 0.5),
+            }
+        )
+    return rc
+
+
+def apply_export_style(
+    fig: Figure,
+    *,
+    font_family: str = "sans",
+    font_size: int = 10,
+    line_width: float = 1.3,
+) -> None:
+    """把匯出預設組的字型、字級與線寬套到已建立的 Figure 上，確保手寫 fontsize／linewidth 也一致。"""
+    from matplotlib.patches import Patch
+
+    family = EXPORT_FONT_MAP.get(font_family, "sans-serif")
+    font_scale = float(font_size) / 10.0
+    line_scale = float(line_width) / 1.3
+
+    for text in fig.findobj(Text):
+        text.set_fontfamily(family)
+        cur = text.get_fontsize()
+        if isinstance(cur, (int, float)) and cur > 0:
+            text.set_fontsize(max(5.0, min(28.0, cur * font_scale)))
+
+    for line in fig.findobj(Line2D):
+        lw = line.get_linewidth()
+        if isinstance(lw, (int, float)) and lw > 0:
+            line.set_linewidth(max(0.3, min(6.0, lw * line_scale)))
+
+    for coll in fig.findobj(Line3DCollection):
+        lws = coll.get_linewidths()
+        if len(lws):
+            coll.set_linewidths([max(0.25, min(6.0, float(w) * line_scale)) for w in lws])
+
+    for patch in fig.findobj(Patch):
+        lw = patch.get_linewidth()
+        if isinstance(lw, (int, float)) and lw > 0:
+            patch.set_linewidth(max(0.25, min(6.0, lw * line_scale)))
+
+    for ax in fig.axes:
+        for spine in ax.spines.values():
+            lw = spine.get_linewidth()
+            if isinstance(lw, (int, float)) and lw > 0:
+                spine.set_linewidth(max(0.35, min(4.0, lw * line_scale)))
 
 
 def _all_states(num_qubits: int) -> list[str]:
@@ -1416,6 +1486,7 @@ def bloch_figure(
     options: BlochOptions | None = None,
     view: tuple[float, float] = BLOCH_DEFAULT_VIEW,
     roll: float = 0.0,
+    exact_size: bool = False,
 ) -> Figure:
     """布洛赫球：每個量子位元一顆球，箭頭是布洛赫向量（長度 < 1 代表混合態／糾纏）。
 
@@ -1439,7 +1510,7 @@ def bloch_figure(
     grid, equator, meridians = _sphere_lines()
     edge = tokens["color.border-strong"]
     with matplotlib.rc_context(mpl_rc(tokens)):
-        fig = Figure(figsize=(max(size[0], 2.4 * count), size[1]))
+        fig = Figure(figsize=size if exact_size else (max(size[0], 2.4 * count), size[1]))
         spheres: list[_Sphere] = []
         for k, vec in enumerate(shown):
             info = bloch_info(vec)
@@ -1525,7 +1596,13 @@ def bloch_figure(
     return fig
 
 
-def save_figure(fig: Figure, path: Path, dpi: int = 200) -> None:
+def save_figure(
+    fig: Figure,
+    path: Path,
+    dpi: int = 200,
+    *,
+    tokens: Mapping[str, Any] | None = None,
+) -> None:
     """依副檔名存成 PNG、SVG 或 PDF。"""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
 
@@ -1534,4 +1611,8 @@ def save_figure(fig: Figure, path: Path, dpi: int = 200) -> None:
         raise ValueError(lmsg("core.viz.figures.03", suffix=suffix))
     path.parent.mkdir(parents=True, exist_ok=True)
     FigureCanvasAgg(fig)
-    fig.savefig(path, dpi=dpi, facecolor=fig.get_facecolor())
+    rc: dict[str, Any] = {"svg.fonttype": "none", "pdf.fonttype": 42}
+    if tokens is not None:
+        rc.update(mpl_rc(tokens))
+    with matplotlib.rc_context(rc):
+        fig.savefig(path, dpi=dpi, facecolor=fig.get_facecolor())

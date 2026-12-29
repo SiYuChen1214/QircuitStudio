@@ -220,8 +220,26 @@ class CircuitScene(QGraphicsScene):
         ncols = max(max(columns, default=-1) + 1, MIN_COLS)
         width = LEFT + ncols * COL_W + COL_W
         height = TOP * 2 + model.num_qubits * ROW_H
-        base_size = int(tokens["font.size.base"])
-        label_font = QFont(tokens["font.mono"])
+        self._line_scale = (
+            max(0.3, float(tokens["export.line_width"]) / 1.3)
+            if "export.line_width" in tokens
+            else 1.0
+        )
+        font_key = str(tokens.get("export.font_family", ""))
+        if font_key == "serif":
+            circuit_font = "DejaVu Serif"
+        elif font_key == "sans":
+            circuit_font = str(tokens.get("font.sans", "DejaVu Sans"))
+        elif font_key == "mono":
+            circuit_font = str(tokens.get("font.mono", "DejaVu Sans Mono"))
+        else:
+            circuit_font = str(tokens["font.mono"])
+        base_size = (
+            max(8, round(float(tokens["export.font_size"]) * 1.35))
+            if "export.font_size" in tokens
+            else int(tokens["font.size.base"])
+        )
+        label_font = QFont(circuit_font)
         label_font.setPixelSize(base_size)
         label_font.setWeight(QFont.Weight.Medium)
         labels = [
@@ -237,12 +255,12 @@ class CircuitScene(QGraphicsScene):
         self.setSceneRect(QRectF(left, 0, width - left, height))
         # 名稱以三個字（ECR、iSW）為準。小字以「-3π/4」為準，高度要放得進方塊的下半部，
         # 也要放得進兩排方塊之間的空隙（條件標籤在那裡）
-        self._name_font = _font_that_fits(tokens["font.mono"], base_size + 1, 3, TILE)
+        self._name_font = _font_that_fits(circuit_font, base_size + 1, 3, TILE)
         self._small_font = _font_that_fits(
-            tokens["font.mono"], base_size - 2, 5, min(TILE / 2 - SUB_DROP, ROW_H - TILE)
+            circuit_font, base_size - 2, 5, min(TILE / 2 - SUB_DROP, ROW_H - TILE)
         )
 
-        wire_pen = QPen(QColor(tokens["color.border-strong"]), 1.5)
+        wire_pen = QPen(QColor(tokens["color.border-strong"]), 1.5 * self._line_scale)
         self._base_wire_right = width - COL_W / 2
         self._base_width = width - left
         for q, text in enumerate(labels):
@@ -507,7 +525,7 @@ class CircuitScene(QGraphicsScene):
         if len(qubits) > 1:  # 連接線畫在最底下，被方塊蓋住
             top, bottom = min(qubits), max(qubits)
             connector = _Connector(x, wire_y(top), x, wire_y(bottom))
-            connector.setPen(QPen(fill, TARGET_PEN))
+            connector.setPen(QPen(fill, TARGET_PEN * self._line_scale))
             self.addItem(connector)
             items.append(connector)
             if selected:  # 選取框：包住整個閘
@@ -543,7 +561,9 @@ class CircuitScene(QGraphicsScene):
         fill.setAlpha(70)
         band.setBrush(QBrush(fill))
         pen_color = QColor(tokens["color.focus-ring"]) if selected else color
-        band.setPen(QPen(pen_color, 2 if selected else 1.5, Qt.PenStyle.DashLine))
+        band.setPen(
+            QPen(pen_color, (2 if selected else 1.5) * self._line_scale, Qt.PenStyle.DashLine)
+        )
         band.setData(ROLE, "barrier")
         band.setData(ROLE + 1, QColor(color).name(QColor.NameFormat.HexArgb))  # 沒選取時的框色
         self.addItem(band)
@@ -646,7 +666,7 @@ class CircuitScene(QGraphicsScene):
         path.moveTo(x, y - r)
         path.lineTo(x, y + r)
         item = _Mark(path)
-        item.setPen(QPen(color, TARGET_PEN))
+        item.setPen(QPen(color, TARGET_PEN * self._line_scale))
         item.setBrush(QBrush(QColor(tokens["color.card"])))
         item.setData(ROLE, "target")  # 滑過外框要找得到它
         self.addItem(item)
@@ -660,7 +680,7 @@ class CircuitScene(QGraphicsScene):
         path.moveTo(x - r, y + r)
         path.lineTo(x + r, y - r)
         item = _Mark(path)
-        item.setPen(QPen(color, TARGET_PEN))
+        item.setPen(QPen(color, TARGET_PEN * self._line_scale))
         item.setData(ROLE, "cross")  # 滑過外框要找得到它
         self.addItem(item)
         return item
