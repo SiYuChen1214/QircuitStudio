@@ -1,5 +1,35 @@
 [
   {
+    "version": "1.0.5",
+    "date": "2026-12-29",
+    "zh_TW": {
+      "new": [
+        "論文尺寸的圖片匯出：新增「期刊單欄」與「期刊雙欄」預設組，可調字型、字級與線寬，也能存成自己的預設組。布洛赫球也可以匯出。",
+        "機率與計數一律用長條圖，測量位元少時也一樣。匯出的直方圖、密度矩陣城市圖、Q-sphere 與狀態向量算式會註明最左邊是 q0。",
+        "17～256 位元的模型可以完整存檔。這類專案改用新的檔案格式，v1.0.3 和更早的版本打不開，會提示更新；其他專案的格式不變。"
+      ],
+      "fixed": [
+        "打包版現在可以匯入 OpenQASM 3，也可以把圖片存成 PDF 與 SVG。",
+        "匯出的圖不再切掉算式與刻度，中文選襯線或等寬字型時不再變成方框，電路圖不會超過設定的高度。",
+        "在「程式碼」面板編輯 OpenQASM 時游標留在原位，按 Ctrl+Z 電路會跟著變回來，存檔與執行前會先套用剛打的內容。在程式碼與表格按 Ctrl+C，複製的是選取的文字或整列。",
+        "部分含條件閘的電路不再執行失敗。同一個古典位元測量兩次以上時，讀取錯誤不再重複計算，所以這類電路含雜訊的計數會和以前不同。"
+      ]
+    },
+    "en": {
+      "new": [
+        "Figure export at journal sizes: new single-column and double-column presets with adjustable font, text size and line width, plus presets you can save yourself. The Bloch sphere can be exported too.",
+        "Probabilities and counts always use bar charts, even for a few measured qubits. Exported histograms, density matrix city plots, Q-spheres and state vector formulas note that q0 is leftmost.",
+        "Models with 17 to 256 qubits are saved in full. These projects use a new file format that v1.0.3 and earlier cannot open; those versions ask you to update. Other projects keep the same format."
+      ],
+      "fixed": [
+        "The packaged app can now import OpenQASM 3 and save figures as PDF and SVG.",
+        "Exported figures no longer cut off formulas or tick labels, Chinese text no longer turns into boxes with serif or monospace fonts, and circuit diagrams stay within the chosen height.",
+        "When you edit OpenQASM in the Code panel, the cursor stays in place, Ctrl+Z also restores the circuit, and pending edits are applied before saving or running. Ctrl+C in code and tables copies the selected text or row.",
+        "Some circuits with conditional gates no longer fail to run. Readout error is no longer applied repeatedly when a classical bit is measured more than once, so noisy counts for those circuits differ from before."
+      ]
+    }
+  },
+  {
     "version": "1.0.3",
     "date": "2026-12-23",
     "zh_TW": {
