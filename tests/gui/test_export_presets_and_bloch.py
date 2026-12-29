@@ -171,14 +171,15 @@ def test_dialog_preset_switch_and_toggle_all(gui) -> None:
 
 
 @pytest.mark.parametrize("fmt", ["png", "svg", "pdf"])
-def test_circuit_own_and_qiskit_apply_preset_width(gui, tmp_path, fmt: str) -> None:
+def test_circuit_own_applies_the_preset_width(gui, tmp_path, fmt: str) -> None:
+    """Qiskit 樣式改為同時不超過寬與高，尺寸在 test_export_text_fits.py 檢查。"""
     gui.ctx.run_command("template.load.bell.phi_plus")
     for preset_key, expected_w in (("journal_single", 3.375), ("journal_double", 7.0)):
         out = tmp_path / f"{preset_key}_{fmt}"
         written = export_figures(
             gui.ctx,
             ExportOptions(
-                ("circuit_own", "circuit_qiskit"),
+                ("circuit_own",),
                 fmt=fmt,
                 preset=preset_key,
                 dpi=100,

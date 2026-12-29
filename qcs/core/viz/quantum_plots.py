@@ -24,7 +24,7 @@ import matplotlib
 import numpy as np
 from matplotlib.artist import Artist
 from matplotlib.figure import Figure
-from matplotlib.layout_engine import ConstrainedLayoutEngine
+from matplotlib.layout_engine import ConstrainedLayoutEngine, LayoutEngine
 from matplotlib.patches import Rectangle
 
 from qcs.core import bitorder
@@ -42,6 +42,10 @@ UNITARY_TEXT_MAX_QUBITS = 3  # 8×8：每格寫得下數字
 UNITARY_MAX_QUBITS = 5  # 32×32：只畫顏色
 LATEX_MAX_TERMS = 64
 LABEL_MAX_QUBITS = 4  # Q-sphere 上最多標到幾個位元的基底態名稱（再多就擠成一團）
+KET_LEFT, KET_INDENT, KET_RIGHT = 0.04, 0.1, 0.97  # 算式第一行、後面各行的起點，與最右邊的界線
+KET_SCALES = (1.0, 0.9, 0.8, 0.7, 0.6, 0.5)  # 放不下時字級依序縮小
+KET_MIN_SIZE = 5.0  # 算式最小的字級（點）
+KET_NOTE_ROOM = 0.16  # 有「只顯示幾項」的說明時，下緣留給它的高度比例
 AMP_TOL = 1e-9  # 振幅小於這個值當作 0
 
 
@@ -187,6 +191,73 @@ def ket_latex(vector: Any, *, name: str = "\\psi", max_terms: int = LATEX_MAX_TE
     return " ".join(lines)
 
 
+class _KetLayout(LayoutEngine):
+    """繪製時依文字的實際寬度換行。字型與字級在建圖之後還可能改（匯出預設組），不能先估算。
+
+    先減少每行的項數，還是放不下才縮小字級。縮到最小仍放不下就少寫幾項並註明，不讓任何一項只露出一半。"""
+
+    _adjust_compatible = True
+    _colorbar_gridspec = False
+
+    def __init__(self, ax, pieces: list[str], head: str, per_line: int, total: int) -> None:
+        super().__init__()
+        self._ax, self._pieces, self._head = ax, pieces, head
+        self._per_line, self._total = per_line, total
+        self._applied: float | None = None
+        self._base = 0.0
+
+    def _wrap(self, per_line: int, count: int) -> list[str]:
+        shown = self._pieces[:count]
+        lines = [" ".join(shown[i : i + per_line]) for i in range(0, count, per_line)]
+        lines[0] = self._head + lines[0]
+        if count < self._total:
+            lines[-1] += " + \\cdots"
+        return lines
+
+    def _place(self, lines: list[str], size: float, bottom: float) -> None:
+        ax = self._ax
+        while len(ax.texts) > len(lines):
+            ax.texts[-1].remove()
+        while len(ax.texts) < len(lines):
+            ax.text(0, 0, "", transform=ax.transAxes).update_from(ax.texts[0])
+        for i, (text, line) in enumerate(zip(ax.texts, lines, strict=True)):
+            y = 0.95 - (i + 0.5) / len(lines) * (0.95 - bottom)
+            text.set(position=(KET_LEFT if i == 0 else KET_INDENT, y), text=f"${line}$")
+            text.set_fontsize(size)
+
+    def _fits(self, renderer, bottom: float) -> bool:
+        width, height = self._ax.bbox.width, self._ax.bbox.height
+        boxes = [text.get_window_extent(renderer) for text in self._ax.texts]
+        row = height * (0.95 - bottom) / len(boxes)
+        left = self._ax.bbox.x0
+        return all(b.x1 - left <= width * KET_RIGHT and b.height <= row for b in boxes)
+
+    def execute(self, fig: Figure) -> None:
+        current = self._ax.texts[0].get_fontsize()
+        if current != self._applied:  # 外面改過字級：以新的為準，之後每次都從同一個起點排
+            self._base = current
+        renderer = fig._get_renderer()
+        note = fig._qcs_ket_note
+        sizes = [self._base * k for k in KET_SCALES if self._base * k >= KET_MIN_SIZE]
+        count = len(self._pieces)
+        while True:
+            hidden = count < self._total
+            note.set_visible(hidden)
+            if hidden:
+                note.set_text(lmsg("core.viz.quantum_plots.02", LATEX_MAX_TERMS=count))
+            bottom = KET_NOTE_ROOM if hidden else 0.05
+            for size in sizes or [self._base]:
+                for per_line in range(min(self._per_line, count), 0, -1):
+                    self._place(self._wrap(per_line, count), size, bottom)
+                    if self._fits(renderer, bottom):
+                        self._applied = size
+                        return
+            if count == 1:  # 圖小到連一項都放不下
+                self._applied = size
+                return
+            count = max(1, count * 3 // 4)
+
+
 def ket_figure(
     vector: Any,
     tokens: Mapping[str, Any],
@@ -198,22 +269,25 @@ def ket_figure(
     vec = np.asarray(getattr(vector, "data", vector), dtype=complex)
     n = num_qubits_of(vec)
     per_line = max(1, min(4, int(size[0] * 0.45 / max(n * 0.12, 0.5))))
-    lines, truncated = ket_latex_lines(vec, per_line=per_line, name=name)
+    pieces, truncated = ket_latex_lines(vec, per_line=1, name="")
+    head = f"|{name}\\rangle = "
+    total = len(ket_terms(vec))
+    if total:
+        pieces[0] = pieces[0].removeprefix("|\\rangle = ")
+        if truncated:
+            pieces[-1] = pieces[-1].removesuffix(" + \\cdots")
+    else:
+        pieces, total = ["0"], 1
     with matplotlib.rc_context(mpl_rc(tokens)):
         fig = Figure(figsize=size)
         ax = fig.add_axes((0, 0, 1, 1))
         ax.axis("off")
-        count = len(lines)
-        for i, line in enumerate(lines):
-            y = 1 - (i + 0.5) / max(count, 1) * 0.9 - 0.05
-            ax.text(
-                0.04 if i == 0 else 0.1, y, f"${line}$", transform=ax.transAxes,
-                ha="left", va="center", fontsize=15 if per_line < 4 else 13,
-                color=tokens["color.text"],
-            )  # fmt: skip
-        if truncated:
-            ax.text(0.96, 0.04, lmsg("core.viz.quantum_plots.02", LATEX_MAX_TERMS=LATEX_MAX_TERMS), ha="right", va="bottom",
-                    transform=ax.transAxes, fontsize=8, color=tokens["color.text-muted"])  # fmt: skip
+        ax.text(0, 0, "", transform=ax.transAxes, ha="left", va="center",
+                fontsize=15 if per_line < 4 else 13, color=tokens["color.text"])  # fmt: skip
+        fig._qcs_ket_note = fig.text(
+            0.96, 0.04, "", ha="right", va="bottom", fontsize=8, color=tokens["color.text-muted"]
+        )
+        fig.set_layout_engine(_KetLayout(ax, pieces, head, per_line, total))
     return fig
 
 
@@ -394,6 +468,55 @@ def city_data(rho: Any) -> tuple[list[CityBar], list[CityBar]]:
     return real, imag
 
 
+class _CityLayout(LayoutEngine):
+    """3D 座標軸的刻度文字在軸的範圍外面。量出實際大小後縮放、置中，讓每一格的文字都留在自己那一半。"""
+
+    _adjust_compatible = True
+    _colorbar_gridspec = False
+
+    def execute(self, fig: Figure) -> None:
+        renderer = fig._get_renderer()
+        pad = renderer.points_to_pixels(3)
+        width, height = fig.bbox.width, fig.bbox.height
+        titles = [t.get_window_extent(renderer).y0 for t in fig.texts if t.get_text()]
+        top = min(titles, default=height) - pad
+        cell = width / len(fig.axes)
+        for k, ax in enumerate(fig.axes):
+            x0, x1, y0 = k * cell + pad, (k + 1) * cell - pad, pad
+            ax.set_position((k / len(fig.axes), 0, 1 / len(fig.axes), top / height))
+            for _ in range(6):  # 文字不隨軸縮放，一次算不準，反覆逼近
+                self._thin(ax, renderer)
+                box, pos = ax.get_tightbbox(renderer), ax.get_position()
+                scale = min((x1 - x0) / box.width, (top - y0) / box.height, 1.0)
+                inside = box.x0 >= x0 and box.x1 <= x1 and box.y0 >= y0 and box.y1 <= top
+                if inside:
+                    break
+                w, h = pos.width * width * scale, pos.height * height * scale
+                # 外框中心相對於軸的中心偏多少，縮放後就往回移多少
+                dx = (box.x0 + box.x1) / 2 - (pos.x0 + pos.x1) / 2 * width
+                dy = (box.y0 + box.y1) / 2 - (pos.y0 + pos.y1) / 2 * height
+                left = (x0 + x1) / 2 - dx * scale - w / 2
+                low = (y0 + top) / 2 - dy * scale - h / 2
+                ax.set_position((left / width, low / height, w / width, h / height))
+
+    @staticmethod
+    def _thin(ax, renderer) -> None:
+        """刻度文字擠在一起時隔幾個標一個，第一個一定留著。"""
+        for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
+            labels = axis.get_ticklabels()
+            for label in labels:
+                label.set_visible(True)
+            axis.get_tightbbox(renderer)  # 3D 刻度的位置要先算過一次才正確
+            boxes = [label.get_window_extent(renderer) for label in labels]
+            step = 1
+            while step < len(boxes) and any(
+                a.overlaps(b) for a, b in itertools.pairwise(boxes[::step])
+            ):
+                step *= 2
+            for i, label in enumerate(labels):
+                label.set_visible(i % step == 0)
+
+
 def density_city_figure(
     rho: Any,
     tokens: Mapping[str, Any],
@@ -401,8 +524,11 @@ def density_city_figure(
     size: tuple[float, float] = (7.0, 3.4),
     title: str = "",
     view: tuple[float, float] = (28.0, -55.0),
+    fit_labels: bool = False,
 ) -> Figure:
-    """密度矩陣的城市圖：左邊實部 Re(ρ)、右邊虛部 Im(ρ)，長條高度＝元素值，正的與負的用不同顏色。"""
+    """密度矩陣的城市圖：左邊實部 Re(ρ)、右邊虛部 Im(ρ)，長條高度＝元素值，正的與負的用不同顏色。
+
+    fit_labels：匯出用，保證刻度文字不被圖的邊緣切掉。面板要能順暢旋轉，不重新排版。"""
     data = _display_density(rho)
     n = num_qubits_of(data)
     require_qubits(n, CITY_MAX_QUBITS, lmsg("core.viz.quantum_plots.05"))
@@ -443,6 +569,8 @@ def density_city_figure(
         if title:
             fig.suptitle(title, color=tokens["color.text"], fontsize=11)
         fig.subplots_adjust(left=0.0, right=1.0, bottom=0.0, top=0.92, wspace=0.0)
+        if fit_labels:
+            fig.set_layout_engine(_CityLayout())
     return fig
 
 
@@ -555,6 +683,32 @@ def paulivec_data(state: Any) -> tuple[list[str], np.ndarray]:
     return labels, values
 
 
+class _PauliLayout(ConstrainedLayoutEngine):
+    """橫軸的 Pauli 字串放不下時，優先標期望值最大的長條，其餘不標。長條全部保留。"""
+
+    def __init__(self, labels: list[str], values: np.ndarray) -> None:
+        super().__init__()
+        self._labels = labels
+        self._order = np.argsort(-np.abs(values), kind="stable")
+
+    def execute(self, fig: Figure):
+        ax = fig.axes[0]
+        ax.set_xticks(range(len(self._labels)), self._labels)
+        result = super().execute(fig)
+        renderer = fig._get_renderer()
+        size = ax.get_xticklabels()[0].get_window_extent(renderer).width
+        spacing = ax.transData.transform([(0, 0), (1, 0)])[:, 0]
+        gap = math.ceil((size + renderer.points_to_pixels(0.5)) / (spacing[1] - spacing[0]))
+        if gap > 1:
+            shown: list[int] = []
+            for i in self._order:
+                if all(abs(int(i) - k) >= gap for k in shown):
+                    shown.append(int(i))
+            shown.sort()
+            ax.set_xticks(shown, [self._labels[i] for i in shown])
+        return result
+
+
 def paulivec_figure(
     state: Any,
     tokens: Mapping[str, Any],
@@ -594,7 +748,7 @@ def paulivec_figure(
             ax.spines[side].set_visible(False)
         if title:
             ax.set_title(title)
-        fig.set_layout_engine("constrained")
+        fig.set_layout_engine(_PauliLayout([labels[i] for i in order], shown))
     return fig
 
 

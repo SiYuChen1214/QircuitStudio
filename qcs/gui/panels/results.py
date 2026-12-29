@@ -141,12 +141,12 @@ def histogram_for(
         return histogram_figure(
             series, bits, tokens, title=heading, mode=mode, size=size, slots=slots, compact=True
         )
-    extra = {"xlabel": tr("results.axis.classical")} if result.measure_bits else {}
+    xlabel = tr("results.axis.classical" if result.measure_bits else "results.axis.quantum")
     return histogram_figure(
         series,
         bits,
         tokens,
-        **extra,
+        xlabel=xlabel,
         title=title,
         slots=slots,
         mode=mode,
