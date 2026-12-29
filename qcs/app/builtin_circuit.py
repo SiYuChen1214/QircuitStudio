@@ -91,9 +91,16 @@ def _settings(api: PluginAPI) -> None:
         section=SECTION_SIM, tags=("process", "worker", "行程", "取消"), advanced=True,
     ))  # fmt: skip
     s.register(SettingSpec(
-        id="export.preset", type="enum", default="a4", choices=("a4", "slides"),
+        id="export.preset", type="enum", default="a4",
+        choices=("journal_single", "journal_double", "a4", "slides"),
         title_key="setting.export.preset", description_key="setting.export.preset.desc",
-        section=SECTION_EXPORT, tags=("export", "匯出", "A4", "投影片", "報告"),
+        section=SECTION_EXPORT, tags=("export", "匯出", "期刊", "論文", "A4", "投影片", "報告"),
+    ))  # fmt: skip
+    s.register(SettingSpec(
+        id="export.custom_presets", type="list", default=[],
+        title_key="setting.export.custom_presets", description_key="setting.export.custom_presets.desc",
+        section=SECTION_EXPORT, tags=("export", "preset", "自訂", "預設組"),
+        validator=_valid_export_presets, hidden=True,
     ))  # fmt: skip
     s.register(SettingSpec(
         id="export.dpi", type="int", default=200, minimum=72, maximum=1200,
@@ -110,6 +117,17 @@ def _settings(api: PluginAPI) -> None:
         title_key="setting.export.theme", description_key="setting.export.theme.desc",
         section=SECTION_EXPORT, tags=("theme", "paper", "紙本", "匯出主題"),
     ))  # fmt: skip
+
+
+def _valid_export_presets(value: object) -> bool:
+    """自訂匯出預設組清單：每筆都要有合法名稱、尺寸、字型、字級、線寬與 DPI。"""
+    from qcs.app.export_presets import custom_presets_from_list
+
+    try:
+        custom_presets_from_list(value)
+    except (ValueError, TypeError):
+        return False
+    return True
 
 
 def _valid_noise_rules(value: object) -> bool:
