@@ -51,14 +51,24 @@ Get-FileHash .\QircuitStudio-v1.0.3-Windows-x64.zip -Algorithm SHA256
 | 分享與重現 | 儲存 `.qcs` 專案、匯出圖片、LaTeX、CSV 與可獨立重跑的 Qiskit 腳本，搭配工作區與主題 |
 | 延伸到研究 | 用 [100 位元 Ising 範例](docs/使用說明.md#大型自旋鏈的時間演化)試跑矩陣乘積態（MPS），核對[數值誤差](docs/ROADMAP-validation.md#百位元範例的收斂檢查)。時間演化與 VQE 仍在驗證中，真機需另行設定 IBM Quantum 外掛 |
 
-<details>
-<summary>查看完整模式的淺色、深色畫面與逐步檢視</summary>
+### 介面一覽
+
+**完整模式**　畫布、程式碼、雜訊設定與模擬結果都在同一個視窗。
 
 ![完整模式顯示 Bell 電路、OpenQASM 程式碼、雜訊與取樣計數](docs/screenshots/full-bell-light.png)
 
-![相同電路在深色主題下的完整模式](docs/screenshots/full-bell-dark.png)
+| 逐步檢視：每個閘作用前後的變化 | 讀取錯誤緩解：理想、含雜訊與緩解後並排 |
+| --- | --- |
+| ![逐步檢視 Bell 電路的 CNOT，並排顯示作用前後的布洛赫球與指標](docs/screenshots/step-inspector.png) | ![長條圖並排顯示理想、含雜訊與緩解後的計數，緩解後的 01 和 10 明顯變少](docs/screenshots/phase5-mitigation.png) |
+| **Q-sphere：點的大小是機率，顏色是相位** | **參數掃描：雜訊變強時保真度如何下降** |
+| ![Bell 態的 Q-sphere，00 和 11 兩點一樣大、相位相同](docs/screenshots/phase4-advanced.png) | ![雙位元閘去極化機率從 0 掃到 0.2，保真度沿直線下降](docs/screenshots/phase5-scan.png) |
+| **匯出圖片：選圖、尺寸、字型與格式** | **更多畫面** |
+| ![匯出視窗，左邊勾選要匯出的圖，右邊設定預設組、尺寸、字型與格式](docs/screenshots/export-figures.png) | [使用說明](docs/使用說明.md)另有雜訊設定、轉譯檢視與量子資訊等畫面 |
 
-![逐步檢視電路中每個閘的作用](docs/screenshots/step-inspector.png)
+<details>
+<summary>查看完整模式的深色畫面</summary>
+
+![相同電路在深色主題下的完整模式](docs/screenshots/full-bell-dark.png)
 
 </details>
 
@@ -102,7 +112,7 @@ Qircuit Studio is a bilingual Windows desktop app for learning and experimenting
 2. Press `Ctrl+Shift+T`, select **Bell state |Φ⁺⟩**, and click **Load**. Press `F5`.
 3. Select **Z** and **Probability**. Ideal samples should be split roughly evenly between `00` and `11`. Noise can also produce `01` or `10`.
 
-Beginner and Full modes share the same circuit. The screenshots show the development build, which uses grouped bars for all measurement widths. The [v1.0.3 release](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.3) includes the Windows simulation startup fix and may still show dots for small circuits.
+Beginner and Full modes share the same circuit. See the [interface gallery](#介面一覽) for Full mode, step-by-step inspection, readout mitigation, Q-sphere, parameter scans, and figure export. The screenshots show the development build, which uses grouped bars for all measurement widths. The [v1.0.3 release](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.3) includes the Windows simulation startup fix and may still show dots for small circuits.
 
 **Saving large models**  Use the development build for models over 16 qubits. Version 1.0.3 may save a smaller model. Only 17–256 qubit models need `.qcs` format 9. Older readers ask you to update. Other projects use format 8. [Example and compatibility notes (繁體中文)](docs/使用說明.md#大型自旋鏈的時間演化)
 
