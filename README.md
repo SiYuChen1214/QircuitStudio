@@ -13,7 +13,7 @@
 3. 按 `Ctrl+Shift+T`，選 **Bell 態 |Φ⁺⟩**，按 **載入**。範本會取代目前電路，可用 `Ctrl+Z` 復原。
 4. 按 `F5`，在「機率直方圖」選 **Z** 和 **機率**。看「理想」這一組，`00` 與 `11` 應各接近一半。含雜訊時，另一組也可能出現 `01` 與 `10`。
 
-> **畫面與版本**　這份說明的截圖來自開發版。機率與計數一律用長條圖。公開版 [v1.0.3](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.3) 在測量位元較少時仍顯示點圖，兩版都能照上面的步驟核對結果。
+> **畫面與版本**　這份說明與截圖對應公開版 [v1.0.5](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.5)。機率與計數一律用長條圖。v1.0.3 和更早的版本在測量位元較少時顯示點圖，仍可照上面的步驟核對結果。
 
 ![入門模式的 Bell 電路。每個測量結果並排列出理想與含雜訊的機率，理想的 00 和 11 各接近一半。](docs/screenshots/beginner-bell.png)
 
@@ -32,7 +32,7 @@
 Windows 版尚未簽章，系統可能顯示「未知的發行者」。請確認下載來源，並遵守學校或機構的執行政策。在下載資料夾開啟 PowerShell，將檔名換成實際版本，對照同一版附的 `SHA256SUMS.txt`。
 
 ```powershell
-Get-FileHash .\QircuitStudio-v1.0.3-Windows-x64.zip -Algorithm SHA256
+Get-FileHash .\QircuitStudio-v1.0.5-Windows-x64.zip -Algorithm SHA256
 ```
 
 - 保留 `QircuitStudio.exe` 旁的所有檔案。設定通常在 `data\`，無法寫入時改存 `%APPDATA%\QCircuitStudio`。更新前先備份設定與專案檔。
@@ -79,7 +79,7 @@ Get-FileHash .\QircuitStudio-v1.0.3-Windows-x64.zip -Algorithm SHA256
 | 你遇到的情況 | 建議做法 |
 | --- | --- |
 | Windows 模擬時意外關閉 | 若使用 v1.0.2 或更早版本，請先存檔並更新。v1.0.3 已調整 Qiskit 首次載入順序，並會在模擬前備份未儲存的改動。[驗證與復原紀錄](docs/ROADMAP-validation.md#模擬閃退與復原) |
-| 要保留超過 16 位元的模型 | v1.0.3 可執行這類模型，卻可能存到較小的位元數。開發版將 17～256 位元的模型存成 `.qcs` 第 9 版，舊程式會提示更新。一般專案維持第 8 版。[相容性與操作步驟](docs/使用說明.md#大型自旋鏈的時間演化) |
+| 要保留超過 16 位元的模型 | 請用 v1.0.5。v1.0.3 可執行這類模型，卻可能存到較小的位元數。v1.0.5 將 17～256 位元的模型存成 `.qcs` 第 9 版，舊程式會提示更新。一般專案維持第 8 版。[相容性與操作步驟](docs/使用說明.md#大型自旋鏈的時間演化) |
 | 想確認下載版包含的功能 | 查看[發行版](https://github.com/SiYuChen1214/QircuitStudio/releases)與[變更紀錄](CHANGELOG.md)。[路線圖](docs/ROADMAP.md)另列開發中與待驗收項目。 |
 
 ## 開發與貢獻
@@ -112,8 +112,8 @@ Qircuit Studio is a bilingual Windows desktop app for learning and experimenting
 2. Press `Ctrl+Shift+T`, select **Bell state |Φ⁺⟩**, and click **Load**. Press `F5`.
 3. Select **Z** and **Probability**. Ideal samples should be split roughly evenly between `00` and `11`. Noise can also produce `01` or `10`.
 
-Beginner and Full modes share the same circuit. See the [interface gallery](#介面一覽) for Full mode, step-by-step inspection, readout mitigation, Q-sphere, parameter scans, and figure export. The screenshots show the development build, which uses grouped bars for all measurement widths. The [v1.0.3 release](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.3) includes the Windows simulation startup fix and may still show dots for small circuits.
+Beginner and Full modes share the same circuit. See the [interface gallery](#介面一覽) for Full mode, step-by-step inspection, readout mitigation, Q-sphere, parameter scans, and figure export. The screenshots match the [v1.0.5 release](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.5), which uses grouped bars for all measurement widths. Version 1.0.3 and earlier show dots for small circuits.
 
-**Saving large models**  Use the development build for models over 16 qubits. Version 1.0.3 may save a smaller model. Only 17–256 qubit models need `.qcs` format 9. Older readers ask you to update. Other projects use format 8. [Example and compatibility notes (繁體中文)](docs/使用說明.md#大型自旋鏈的時間演化)
+**Saving large models**  Use v1.0.5 for models over 16 qubits. Version 1.0.3 may save a smaller model. Only 17–256 qubit models need `.qcs` format 9. Older readers ask you to update. Other projects use format 8. [Example and compatibility notes (繁體中文)](docs/使用說明.md#大型自旋鏈的時間演化)
 
 [Build and test with Python 3.12](.github/CONTRIBUTING.md) · [User guide (繁體中文)](docs/使用說明.md) · [Roadmap (繁體中文)](docs/ROADMAP.md) · [Report an issue](https://github.com/SiYuChen1214/QircuitStudio/issues/new/choose) · [MIT license](LICENSE)
