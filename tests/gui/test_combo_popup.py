@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QWheelEvent
-from PySide6.QtWidgets import QApplication, QComboBox, QListView, QStyledItemDelegate
+from PySide6.QtWidgets import (
+    QAbstractItemDelegate,
+    QApplication,
+    QComboBox,
+    QListView,
+    QMainWindow,
+    QStyledItemDelegate,
+)
 
 pytestmark = pytest.mark.gui
 
@@ -150,6 +157,67 @@ def test_combo_recomputes_all_rows_after_theme_and_font_changes(themed, qtbot):
         box.hidePopup()
 
 
+def test_switching_themes_does_not_pile_up_popup_delegates(themed, qtbot):
+    """換主題會先卸下舊樣式。Qt 在那一刻換一次繪製器，套回新樣式又換一次，舊的都不刪。"""
+    ctx, _theme = themed
+    ctx.settings.set("appearance.motion", "off")
+
+    class Box(QComboBox):
+        style_changes = 0
+
+        def changeEvent(self, event):
+            if event.type() == QEvent.Type.StyleChange:
+                self.style_changes += 1
+            super().changeEvent(event)
+
+    host = QMainWindow()  # 有顯示中的主視窗，換主題才會先卸下舊樣式
+    qtbot.addWidget(host)
+    box = Box()
+    host.setCentralWidget(box)
+    box.addItems(["A", "B", "C"])
+    host.show()
+    _show(box)
+    box.hidePopup()
+
+    def switch(name):
+        ctx.settings.set("appearance.theme", name)
+        QApplication.processEvents()
+        return len(box.findChildren(QAbstractItemDelegate))
+
+    first = switch("studio-dark")
+    for name in ("studio-light", "clay-dark", "high-contrast-dark", "studio-light"):
+        before = box.style_changes
+        assert switch(name) == first
+        assert box.style_changes > before  # 新主題的通知還是要收到
+        view = _show(box)
+        assert _whole_rows(view) == [0, 1, 2]
+        assert view.window().grab().toImage().pixelColor(0, 0).alpha() == 0
+        box.hidePopup()
+
+
+def test_no_choice_in_the_main_window_piles_up_delegates(gui) -> None:
+    """有些面板收到換字型的通知時會重套樣式，那一刻也沒有樣式表，同樣不能多留繪製器。"""
+
+    def counts():
+        return {
+            box: len(box.findChildren(QAbstractItemDelegate))
+            for box in gui.window.findChildren(QComboBox)
+            if box.property("qcsRoundedChoice")
+        }
+
+    themes = ("studio-dark", "studio-light", "studio-dark", "studio-light")
+    for name in themes[:2]:  # 第一次換主題時，有些選單才剛建立
+        gui.ctx.settings.set("appearance.theme", name)
+        QApplication.processEvents()
+    before = counts()
+    assert {"CodeLanguage", "NoiseProfiles"} <= {box.objectName() for box in before}
+    for name in themes[2:]:
+        gui.ctx.settings.set("appearance.theme", name)
+        QApplication.processEvents()
+    after = counts()
+    assert {box.objectName(): after[box] - n for box, n in before.items() if after[box] > n} == {}
+
+
 def test_editable_and_custom_combo_boxes_keep_their_view_and_delegate(themed, qtbot):
     for kind in ("editable", "delegate", "view", "opt-out"):
         box = QComboBox()
@@ -179,8 +247,6 @@ def test_editable_and_custom_combo_boxes_keep_their_view_and_delegate(themed, qt
 def test_fixed_phase_choice_survives_collection_during_the_popup_fade(themed, qtbot, mode):
     import gc
     import weakref
-
-    from PySide6.QtWidgets import QMainWindow
 
     from qcs.app.style.tokens import FIXED_PHASE0
     from qcs.gui.dialogs.settings_dialog import SettingsDialog

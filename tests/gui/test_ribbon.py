@@ -671,3 +671,18 @@ def test_collapse_button_text_does_not_jump_when_pressed(gui) -> None:
     assert button.isDown()
     assert button.width() == content  # 按住不改變大小
     QTest.mouseRelease(button, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, centre)
+
+
+def test_rebuilt_ribbon_relays_each_signal_once(gui) -> None:
+    """重建好幾次之後，舊功能區不能還在轉送，新的也不能重複轉送。"""
+    toolbar = gui.window.toolbar
+    for _ in range(3):
+        toolbar.rebuild()
+    QApplication.processEvents()
+    seen: list[str] = []
+    toolbar.height_changed.connect(lambda: seen.append("height"))
+    toolbar.outline_changed.connect(lambda: seen.append("outline"))
+    toolbar.ribbon.height_changed.emit()
+    assert seen == ["height"]
+    toolbar.ribbon.outline_changed.emit()
+    assert seen == ["height", "outline"]
