@@ -218,6 +218,24 @@ c = measure q;
     return f"OpenQASM 3 可以匯入，匯出再匯入後 {len(gates)} 個操作相同"
 
 
+def check_figure_formats() -> str:
+    """matplotlib 存檔時才依格式載入輸出模組，打包時最容易漏掉：每種格式都真的存一張。"""
+    from matplotlib.figure import Figure
+
+    from qcs.core.viz.figures import save_figure
+
+    headers = {"png": b"\x89PNG", "svg": b"<?xml", "pdf": b"%PDF"}
+    with tempfile.TemporaryDirectory(prefix="qcs-smoke-figure-") as tmp:
+        for fmt, header in headers.items():
+            fig = Figure(figsize=(2.0, 1.5))
+            fig.add_subplot().plot([0, 1], [0, 1])
+            path = Path(tmp) / f"figure.{fmt}"
+            save_figure(fig, path, 100)
+            if not path.read_bytes().startswith(header):
+                raise AssertionError(f"{fmt.upper()} 檔案的內容不對")
+    return "圖片可以存成 PNG、SVG、PDF"
+
+
 def check_plugins(temp_data: Path) -> str:
     """打包版有沒有附 plugins\\：能找到內建的範例外掛，並且真的能啟用。"""
     from qcs.app.paths import AppPaths, program_dir
@@ -455,6 +473,7 @@ def run_smoke(out: Path | None = None) -> int:
             ("假後端與雜訊模擬", check_fake_backend),
             ("轉譯檢視核心", check_transpile_view),
             ("OpenQASM 3 匯入", check_qasm3_import),
+            ("圖片匯出格式", check_figure_formats),
             ("外掛探索與啟用", lambda: check_plugins(data)),
             ("keyring 後端", check_keyring),
             ("主視窗與面板", lambda: check_main_window(data)),

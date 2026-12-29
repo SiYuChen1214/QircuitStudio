@@ -11,6 +11,7 @@
 - Qiskit、Aer、IBM Runtime 有原生函式庫、資料檔與用 entry point 找外掛的機制，用 collect_all 整包收。
 - openqasm3 的語法解析器在執行時才依 ANTLR 版本，直接讀磁碟上的 .py 原始檔，所以要連原始檔一起收，
   還要有 antlr4-python3-runtime 的套件資訊。少了任何一樣，打包版就不能匯入 OpenQASM 3。
+- matplotlib 在存檔時才依副檔名載入 PDF、SVG 的輸出模組，少了它們打包版就只能匯出 PNG。
 - keyring 的後端（Windows 認證管理員）是用 entry point 動態載入的，少了它 token 就存不進去。
 - 外掛（plugins\\）與說明文件（docs\\）故意不打包進 _internal：使用者要能看到、複製、自己加外掛，
   所以建置腳本把它們放在 exe 旁邊（程式找外掛的位置就是 exe 旁邊的 plugins\\，見 qcs/app/paths.py）。
@@ -56,6 +57,9 @@ hiddenimports += pkg_hidden
 hiddenimports += collect_submodules("keyring.backends")
 for dist in ("keyring", "qiskit", "qiskit-aer", "qiskit-ibm-runtime", "qiskit-qasm3-import"):
     datas += copy_metadata(dist, recursive=True)
+
+# matplotlib：匯出 PDF、SVG 時才動態載入的輸出模組
+hiddenimports += ["matplotlib.backends.backend_pdf", "matplotlib.backends.backend_svg"]
 
 # 外掛是從磁碟載入的 .py，它們匯入的套件要在打包版裡找得到
 hiddenimports += ["psutil"]

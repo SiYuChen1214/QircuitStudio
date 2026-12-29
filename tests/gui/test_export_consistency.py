@@ -131,6 +131,29 @@ def test_dialog_offers_rerun_when_stale_and_exports_after_the_new_run(ran, tmp_p
     assert dialog._stop_waiting is None  # 不再接收「執行結束」
 
 
+def test_dialog_can_export_again_after_an_unexpected_error(gui, tmp_path, qtbot, monkeypatch):
+    """沒料到的錯誤要照樣往外傳（才會記錄與提示），但按鈕不能一直停用、進度環不能一直轉。"""
+    from qcs.gui.dialogs import export_dialog
+
+    dialog = ExportDialog(gui.ctx, gui.window)
+    qtbot.addWidget(dialog)
+    dialog.folder.setText(str(tmp_path))
+    for key, box in dialog.checks.items():
+        box.setChecked(key == "circuit_own")
+    dialog.show()
+
+    def broken(*_args, **_kwargs):
+        raise ModuleNotFoundError("backend")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(export_dialog, "export_figures", broken)
+        with pytest.raises(ModuleNotFoundError):
+            dialog.do_export()
+    assert dialog.go.isEnabled() and not dialog.ring.isVisible()
+    dialog.do_export()
+    assert [p.name for p in dialog.written] == ["circuit_own.png"]
+
+
 def test_closing_the_dialog_stops_waiting_for_the_run(ran, tmp_path, qtbot) -> None:
     make_stale(ran)
     dialog = ExportDialog(ran.ctx, ran.window)
