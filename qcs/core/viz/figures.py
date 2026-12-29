@@ -237,8 +237,14 @@ class _FitValueLabels(Artist):
     （zorder 0），在同一次繪製裡先量好每個數字的實際寬度，擠的話縮小一號，還是擠就整組不畫
     （逐步檢視的指標表、結果面板的表格都看得到數字）。放大視窗後重新判斷，數字會回來。"""
 
-    def __init__(self, labels: Sequence[Any], sizes: Sequence[float] = VALUE_LABEL_SIZES) -> None:
+    def __init__(
+        self,
+        labels: Sequence[Any],
+        sizes: Sequence[float] = VALUE_LABEL_SIZES,
+        bars: Sequence[Any] = (),  # 文字也不能蓋住這些長條（矮長條的文字會伸到旁邊的高長條上）
+    ) -> None:
         super().__init__()
+        self._bars = list(bars)
         self.zorder = 0
         self.set_in_layout(False)  # 本身沒有大小，不能讓排版把它算進去
         self._labels = list(labels)
@@ -260,11 +266,19 @@ class _FitValueLabels(Artist):
                 label.set_visible(True)
                 label.set_fontsize(size)
             boxes = [label.get_window_extent(renderer) for label in self._labels]
-            if not _boxes_collide(boxes, gap):
+            if not _boxes_collide(boxes, gap) and not self._over_bars(boxes, renderer):
                 return True
         for label in self._labels:
             label.set_visible(False)
         return False
+
+    def _over_bars(self, boxes: Sequence[Any], renderer) -> bool:
+        bars = [bar.get_window_extent(renderer) for bar in self._bars]
+        return any(
+            box.x0 < bar.x1 and bar.x0 < box.x1 and box.y0 < bar.y1 and bar.y0 < box.y1
+            for box in boxes
+            for bar in bars
+        )
 
 
 PANEL_TEXT = 8.5  # 面板裡的圖：標題那一排的字級（點）
@@ -968,7 +982,7 @@ def statevector_figure(
         legend = fig.add_subplot(grid[0, 1], projection="polar")
         legend.set_anchor("N")
         _draw_phase_legend(legend, tokens, legend_title)
-        ax.bar(positions, heights, color=colors)
+        bars = ax.bar(positions, heights, color=colors)
         labelled = angle_text is not None and len(indices) <= MAX_ANGLE_LABELS
         if labelled:
             for pos, height, value in zip(positions, heights, vector[indices], strict=True):
@@ -984,7 +998,9 @@ def statevector_figure(
                     fontsize=7 if len(indices) > 8 else 8,
                     color=tokens["color.text-muted"],
                 )
-            ax.add_artist(_FitValueLabels(ax.texts, (7, 6) if len(indices) > 8 else (8, 7)))
+            ax.add_artist(
+                _FitValueLabels(ax.texts, (7, 6) if len(indices) > 8 else (8, 7, 6), bars)
+            )
         # 基底態很多時標籤直立、縮小：斜 60 度的 64 個七位數標籤會佔掉整片圖
         many = len(states) > 8
         ax.set_xticks(

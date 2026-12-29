@@ -867,6 +867,7 @@
   "results.state_unavailable.reset": "電路有重置，狀態不再是單一的純態，所以不顯示精確狀態向量。",
   "results.state_unavailable.condition": "電路有條件（if），狀態取決於測量結果，所以不顯示精確狀態向量。",
   "results.axis.classical": "測量結果（最左邊是 c0）",
+  "results.axis.quantum": "測量結果（最左邊是 q0）",
   "edit.set_qubits": "修改閘作用的位元",
   "edit.set_condition": "設定條件（if）",
   "edit.set_measure_target": "指定測量的古典位元",

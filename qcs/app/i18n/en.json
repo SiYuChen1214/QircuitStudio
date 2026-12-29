@@ -867,6 +867,7 @@
   "results.state_unavailable.reset": "The circuit has a reset, so the state is no longer a single pure state and the exact state vector is not shown.",
   "results.state_unavailable.condition": "The circuit has a condition (if); the state depends on measurement results, so the exact state vector is not shown.",
   "results.axis.classical": "Measurement result (c0 is leftmost)",
+  "results.axis.quantum": "Measurement result (q0 is leftmost)",
   "edit.set_qubits": "Change the qubits a gate acts on",
   "edit.set_condition": "Set condition (if)",
   "edit.set_measure_target": "Set the classical bit of a measurement",

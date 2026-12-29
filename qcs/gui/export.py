@@ -339,7 +339,7 @@ def render_circuit_qiskit(
     preset: ExportPreset | None = None,
     tokens: dict | None = None,
 ) -> None:
-    """Qiskit 原生的 draw("mpl") 樣式，套用匯出預設組的寬度、字型、字級與線寬。"""
+    """Qiskit 原生的 draw("mpl") 樣式，等比例縮放到不超過預設組的寬與高，並套用字型、字級與線寬。"""
     import matplotlib
     import matplotlib.pyplot as plt
 
@@ -356,8 +356,8 @@ def render_circuit_qiskit(
         )
     try:
         orig_w, orig_h = fig.get_size_inches()
-        aspect = orig_h / orig_w if orig_w > 0 else 0.5
-        fig.set_size_inches(eff.width_in, max(0.8, eff.width_in * aspect))
+        scale = min(eff.width_in / orig_w, eff.height_in / orig_h)
+        fig.set_size_inches(orig_w * scale, orig_h * scale)
         apply_export_style(
             fig,
             font_family=eff.font_family,
@@ -438,7 +438,8 @@ def advanced_figure(ctx: AppContext, key: str, tokens: dict, size: tuple[float, 
         "hinton": plots.hinton_figure,
         "paulivec": plots.paulivec_figure,
     }[kind]
-    return builder(state, tokens, size=size, title=title)
+    extra = {"fit_labels": True} if kind == "city" else {}
+    return builder(state, tokens, size=size, title=title, **extra)
 
 
 def export_figures(
