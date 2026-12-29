@@ -300,7 +300,7 @@
   "setting.export.preset": "匯出預設組",
   "setting.export.preset.desc": "期刊單欄（3.375×2.4 吋）、期刊雙欄（7.0×3.5 吋）、A4 報告（6×4 吋）或投影片 16:9（11×6.2 吋）。",
   "setting.export.dpi": "匯出解析度（DPI）",
-  "setting.export.dpi.desc": "PNG 的解析度；SVG 與 PDF 是向量圖，不受影響。",
+  "setting.export.dpi.desc": "PNG 的解析度；SVG 與 PDF 是向量圖，不受影響。沒改過這個值時，匯出視窗會使用預設組的 DPI。",
   "setting.export.last_folder": "上次匯出的資料夾",
   "setting.export.last_folder.desc": "下次匯出時從這裡開始；只存在這台電腦，不會放進匯出的設定檔。",
   "setting.export.theme": "匯出主題",

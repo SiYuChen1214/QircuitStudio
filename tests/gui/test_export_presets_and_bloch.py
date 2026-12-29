@@ -298,3 +298,40 @@ def test_bloch_export_guards_pending_statevector(gui, tmp_path, qtbot) -> None:
     with pytest.raises(ValueError, match="更新"):
         export_figures(gui.ctx, ExportOptions(("bloch",), dpi=80, folder=tmp_path))
     assert not list(tmp_path.glob("*.png"))
+
+
+@pytest.mark.parametrize("key", list(BUILTIN_PRESETS))
+def test_dialog_opens_with_the_dpi_of_the_preset(gui, key: str) -> None:
+    """沒改過「匯出解析度」時，開啟視窗就用預設組的 DPI（以前一律是 200）。"""
+    gui.ctx.settings.set("export.preset", key)
+    dialog = ExportDialog(gui.ctx, gui.window)
+    assert dialog.preset.currentData() == key
+    assert dialog.dpi.value() == BUILTIN_PRESETS[key].dpi
+
+
+@pytest.mark.parametrize("dpi", [150, 200])
+def test_dialog_keeps_the_dpi_the_user_chose(gui, dpi: int) -> None:
+    """自己改過的 DPI 優先，剛好等於原始預設值 200 也一樣；還原預設後回到預設組的值。"""
+    settings = gui.ctx.settings
+    settings.set("export.preset", "journal_single")
+    settings.set("export.dpi", 150)
+    settings.set("export.dpi", dpi)
+    dialog = ExportDialog(gui.ctx, gui.window)
+    assert dialog.dpi.value() == dpi
+
+    dialog.preset.setCurrentIndex(dialog.preset.findData("a4"))
+    assert dialog.dpi.value() == 300  # 在視窗裡換預設組，仍帶入該組的 DPI
+
+    settings.reset("export.dpi")
+    assert ExportDialog(gui.ctx, gui.window).dpi.value() == 600
+
+
+def test_exported_png_uses_the_dpi_shown_when_the_dialog_opens(gui, tmp_path: Path) -> None:
+    gui.ctx.settings.set("export.preset", "journal_single")
+    dialog = ExportDialog(gui.ctx, gui.window)
+    dialog.folder.setText(str(tmp_path))
+    for key, box in dialog.checks.items():
+        box.setChecked(key == "circuit_own")  # 不用等模擬結果
+    dialog.do_export()
+    (png,) = tmp_path.glob("*.png")
+    assert QImage(str(png)).width() == pytest.approx(3.375 * 600, abs=2)

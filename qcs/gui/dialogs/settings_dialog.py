@@ -292,9 +292,10 @@ class SettingRow(QFrame):
     def sync(self) -> None:
         """依目前的設定值更新編輯器（不觸發寫回）。"""
         value = self.ctx.settings.get(self.spec.id)
-        # 自己指定的值剛好等於預設值時，也要能還原成跟隨主題。
+        # 自己指定的值剛好等於預設值時，也要能還原（跟隨主題、使用匯出預設組的 DPI）。
         manual = self.mode_key is not None and self.ctx.settings.get(self.mode_key) == "manual"
-        self.reset_button.setEnabled(manual or value != self.spec.default)
+        customized = self.ctx.settings.is_customized(self.spec.id)
+        self.reset_button.setEnabled(manual or customized)
         editor = self.editor
         if editor is None or self.spec.page:
             return

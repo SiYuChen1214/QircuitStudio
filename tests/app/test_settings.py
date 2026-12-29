@@ -75,6 +75,22 @@ def test_get_returns_default_until_set(tmp_path) -> None:
     assert s.get("n") == 5
 
 
+def test_is_customized_tells_a_chosen_value_from_the_default(tmp_path) -> None:
+    s = make(tmp_path / "s.json")
+    assert not s.is_customized("n")
+    s.set("n", 7)
+    s.set("n", 5)  # 選回和預設相同的值，仍是使用者選的
+    assert s.is_customized("n")
+    s.save()
+    reloaded = make(tmp_path / "s.json")
+    reloaded.load()
+    assert reloaded.is_customized("n")
+    s.reset("n")
+    assert not s.is_customized("n")
+    with pytest.raises(KeyError):
+        s.is_customized("missing")
+
+
 @pytest.mark.parametrize(
     ("key", "bad"),
     [("n", 0), ("n", 11), ("n", "7"), ("n", True), ("c", "red"), ("c", "#12"), ("e", "z")],
