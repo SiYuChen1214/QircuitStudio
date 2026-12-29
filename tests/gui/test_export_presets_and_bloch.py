@@ -231,6 +231,10 @@ def test_chinese_text_survives_serif_and_mono_export(
     gui.ctx.run_command("template.load.bell.phi_plus")
     gui.ctx.run_command("sim.run")
     qtbot.waitUntil(lambda: gui.ctx.result_state() == "valid", timeout=60000)
+    # 精確狀態另外在背景計算，可能比計數晚到
+    qtbot.waitUntil(
+        lambda: gui.ctx.results.statevector_revision == gui.ctx.document.revision, timeout=30000
+    )
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         written = export_figures(
