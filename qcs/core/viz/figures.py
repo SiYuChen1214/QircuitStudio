@@ -17,6 +17,7 @@ import matplotlib
 import matplotlib.colors
 import matplotlib.ticker
 import numpy as np
+from matplotlib import font_manager
 from matplotlib.artist import Artist
 from matplotlib.collections import PolyCollection
 from matplotlib.figure import Figure
@@ -58,8 +59,6 @@ def _register_plex_fonts() -> None:
     """
     import os
 
-    from matplotlib import font_manager
-
     known = {f.fname for f in font_manager.fontManager.ttflist}
     roots = [
         Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Windows" / "Fonts",
@@ -94,10 +93,30 @@ SERIF_FONTS = ["DejaVu Serif", "STIXGeneral", "Times New Roman", "Noto Serif CJK
 EXPORT_FONT_MAP = {"sans": "sans-serif", "serif": "serif", "mono": "monospace"}
 
 
+def export_font_families(key: str) -> list[str]:
+    """匯出字型選項 → matplotlib 的字型清單。
+
+    只寫 "serif" 或 "monospace" 時，matplotlib 會挑出一個字型用到底，不會逐字往後找，中文就變成方框。
+    列出具體名稱才會逐字換用後面的中文字型。沒安裝的先拿掉，不然每次繪製都會記錄找不到字型。
+    無襯線的第一個字型本來就有中文，維持原本的寫法。
+    """
+    generic = EXPORT_FONT_MAP.get(key, "sans-serif")
+    if generic == "sans-serif":
+        return [generic]
+    installed = {font.name for font in font_manager.fontManager.ttflist}
+    names = SERIF_FONTS if generic == "serif" else [*MONO_FONTS, *CJK_FONTS]
+    # 通用名稱放最後：SVG 在沒有這些字型的電腦上開啟時還有得用
+    return [*(name for name in names if name in installed), generic]
+
+
+def _mixes_cjk_and_math(text: str) -> bool:
+    """中文和 $…$ 數學式寫在同一個字串。"""
+    return "$" in text and any("\u2e80" <= ch <= "\uffef" for ch in text)
+
+
 def mpl_rc(tokens: Mapping[str, Any]) -> dict[str, Any]:
     """由設計權杖產生 matplotlib 的 rcParams。匯出預設組若有指定字型、字級與線寬，一併套用。"""
-    family_key = str(tokens.get("export.font_family", "sans"))
-    family = EXPORT_FONT_MAP.get(family_key, "sans-serif")
+    family = export_font_families(str(tokens.get("export.font_family", "sans")))
     rc: dict[str, Any] = {
         "figure.facecolor": tokens["color.card"],
         "axes.facecolor": tokens["color.card"],
@@ -149,12 +168,13 @@ def apply_export_style(
     """把匯出預設組的字型、字級與線寬套到已建立的 Figure 上，確保手寫 fontsize／linewidth 也一致。"""
     from matplotlib.patches import Patch
 
-    family = EXPORT_FONT_MAP.get(font_family, "sans-serif")
+    family = export_font_families(font_family)
     font_scale = float(font_size) / 10.0
     line_scale = float(line_width) / 1.3
 
     for text in fig.findobj(Text):
-        text.set_fontfamily(family)
+        # 含數學式的字串由 mathtext 排版，只用清單的第一個字型，所以混有中文時改用第一個就有中文的無襯線
+        text.set_fontfamily("sans-serif" if _mixes_cjk_and_math(text.get_text()) else family)
         cur = text.get_fontsize()
         if isinstance(cur, (int, float)) and cur > 0:
             text.set_fontsize(max(5.0, min(28.0, cur * font_scale)))
