@@ -300,7 +300,7 @@
   "setting.export.preset": "Export preset",
   "setting.export.preset.desc": "Journal single-column (3.375×2.4 in), journal double-column (7.0×3.5 in), A4 report (6×4 in), or 16:9 slide (11×6.2 in).",
   "setting.export.dpi": "Export resolution (DPI)",
-  "setting.export.dpi.desc": "Resolution of PNG files; SVG and PDF are vector graphics and are not affected.",
+  "setting.export.dpi.desc": "Resolution of PNG files; SVG and PDF are vector graphics and are not affected. Until you change this value, the export dialog uses the preset's DPI.",
   "setting.export.last_folder": "Last export folder",
   "setting.export.last_folder.desc": "The next export starts here. Stored on this computer only; never included in exported profiles.",
   "setting.export.theme": "Export theme",

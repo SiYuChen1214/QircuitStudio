@@ -118,6 +118,18 @@ def test_reset_puts_back_the_default_and_is_disabled_when_already_default(gui, d
     assert not row.reset_button.isEnabled()
 
 
+def test_a_chosen_value_equal_to_the_default_can_still_be_reset(gui, dialog) -> None:
+    """匯出解析度改過又改回 200，仍算自己指定；要能還原，才會回到使用預設組的 DPI。"""
+    row = dialog.rows["export.dpi"]
+    row.editor.setValue(150)
+    row.editor.setValue(200)
+    assert gui.ctx.settings.is_customized("export.dpi")
+    assert row.reset_button.isEnabled()
+    row.reset_button.click()
+    assert not gui.ctx.settings.is_customized("export.dpi")
+    assert not row.reset_button.isEnabled()
+
+
 def test_a_change_made_elsewhere_updates_the_open_window(gui, dialog) -> None:
     gui.ctx.settings.set("sim.shots", 777)
     assert dialog.rows["sim.shots"].editor.value() == 777

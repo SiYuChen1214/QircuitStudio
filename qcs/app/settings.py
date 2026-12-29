@@ -117,6 +117,11 @@ class Settings:
             raise KeyError(lmsg("app.settings.01", key=key))
         return self._values.get(key, spec.default)
 
+    def is_customized(self, key: str) -> bool:
+        """使用者有沒有改過這個設定。改過之後又選回和預設相同的值也算，還原預設才不算。"""
+        self.get(key)  # 沒註冊的鍵同樣報錯
+        return key in self._values
+
     def validate(self, key: str, value: Any) -> None:
         spec = self.specs.get(key)
         if spec is None:

@@ -255,11 +255,8 @@ class ExportDialog(MotionDialog):
 
         self.preset.currentIndexChanged.connect(self._on_preset_changed)
         self._reload_presets(select_key=str(s.get("export.preset")))
-        # 保留使用者在設定頁設好的預設 DPI（如果還是預設 preset）
-        if (
-            s.get("export.dpi")
-            != BUILTIN_PRESETS.get(self.preset.currentData(), BUILTIN_PRESETS["a4"]).dpi
-        ):
+        # 使用者在設定頁改過 DPI 才優先；沒改過就用預設組的，不能讓設定的原始預設值蓋掉
+        if s.is_customized("export.dpi"):
             self.dpi.setValue(int(s.get("export.dpi")))
         self._sync_toggle_button()
 
