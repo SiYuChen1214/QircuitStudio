@@ -178,7 +178,7 @@
 
 #### 項目
 
-- [x] `qcs/core/physics/hamiltonian.py`：用 SparsePauliOp 定義一維自旋鏈哈密頓量（開放與週期邊界）：橫場 Ising（−J ΣZZ − h ΣX）、加三自旋團簇交互作用的橫場 Ising、非可積 Ising（加縱場）。公式出處寫在程式註解。
+- [x] `qcs/core/physics/hamiltonian.py`：用 SparsePauliOp 定義一維自旋鏈哈密頓量（開放與週期邊界）：橫場 Ising（−J ΣZZ − h ΣX）、加三自旋團簇交互作用的橫場 Ising、非可積 Ising（加縱場）。
 - [x] `qcs/core/physics/exact.py`：精確對角化（小系統稠密 `eigh`、較大的用 `eigsh`）、基態與能隙、Gibbs 態、期望值
 - [x] `qcs/core/physics/evolution.py`：時間演化，兩種——精確（`expm_multiply`）與 Trotter 電路（`PauliEvolutionGate`＋一階、二階 Trotter）；Trotter 電路可轉成專案的電路模型，畫得出來、逐步檢視得了
 - [x] 第 7 版專案檔存哈密頓量與模型參數；`qcs/core/io/migrations.py` 可遷移第 1～6 版舊檔

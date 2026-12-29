@@ -160,8 +160,7 @@ def local_terms(
             out.append(("".join(word), tuple(sites), float(term.coeff)))
         return out
 
-    # Huang–Yang Eq. (1) 寫成 XX + Z + XZX，預設 K=1。
-    # https://arxiv.org/html/2607.25345v2#S2.SS1
+    # 團簇 Ising 寫成 XX + Z + XZX，預設 K=1；其餘模型是 ZZ + X。
     bond, field = ("XX", "Z") if spec.kind == "cluster" else ("ZZ", "X")
     raw: list[tuple[str, tuple[int, ...], float]] = []
     if spec.J != 0:
@@ -169,8 +168,6 @@ def local_terms(
     if spec.h != 0:
         raw += [(field, (i,), float(-spec.h)) for i in range(n)]
     if spec.kind == "longitudinal" and spec.g != 0:
-        # Lin–Huang Eq. (2)–(3)，此處為靜態 H_J+H_x；不是 Floquet 驅動。
-        # https://arxiv.org/html/2607.00381v1#S2.SS1
         raw += [("Z", (i,), float(-spec.g)) for i in range(n)]
     elif spec.kind == "cluster" and n >= 3 and spec.g != 0:
         centers = range(n) if spec.periodic else range(1, n - 1)
