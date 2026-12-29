@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, Qt
 from PySide6.QtWidgets import QAbstractItemView, QApplication, QComboBox, QWidget
 
 from qcs.gui.metrics import space
@@ -37,6 +40,36 @@ def prepare_choice(box: QComboBox) -> None:
     popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
     view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerItem)
     view.setUniformItemSizes(True)
+
+
+class _IgnoreStyleChange(QObject):
+    def eventFilter(self, _obj: QObject, event: QEvent) -> bool:
+        return event.type() == QEvent.Type.StyleChange
+
+
+@contextmanager
+def popup_delegates_kept(app: QApplication) -> Iterator[None]:
+    """卸下舊樣式表的期間，原生下拉選單先不處理樣式變更。
+
+    沒有樣式表的那一刻，Qt 會把清單的繪製器換成選單用的，套上新樣式又換回來。換下來的舊繪製器
+    要等下拉選單銷毀才會刪，換越多次主題就積越多。套新樣式時一定會再通知一次，所以可以略過這次。
+    可編輯欄位與外掛自訂的檢視、繪製器不受影響。
+    """
+    ignore = _IgnoreStyleChange()
+    boxes = [
+        box
+        for box in app.allWidgets()
+        if isinstance(box, QComboBox)
+        and box.property("qcsRoundedChoice")
+        and _default_list(box) is not None
+    ]
+    for box in boxes:
+        box.installEventFilter(ignore)
+    try:
+        yield
+    finally:
+        for box in boxes:
+            box.removeEventFilter(ignore)
 
 
 def position_choice(popup: QWidget, ctx) -> None:

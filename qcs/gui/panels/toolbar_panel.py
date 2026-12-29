@@ -168,8 +168,9 @@ class ToolbarPanel(QWidget):
             hidden=list(self.ctx.settings.get(hidden_setting_key(ui_mode))),
         )
         self.ribbon.height_changed.connect(self._fix_height)
-        self.ribbon.height_changed.connect(self.height_changed.emit)
-        self.ribbon.outline_changed.connect(self.outline_changed.emit)
+        # 訊號直接接訊號：接 .emit 的話，每次重建都會多留一份 Python 回呼
+        self.ribbon.height_changed.connect(self.height_changed)
+        self.ribbon.outline_changed.connect(self.outline_changed)
         self._column.addWidget(self.ribbon)
         self._column.addStretch(1)
         self._fix_height()

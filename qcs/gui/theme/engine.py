@@ -62,7 +62,11 @@ from qcs.gui.theme.fonts import (
 from qcs.gui.theme.qss_check import check_qss
 from qcs.gui.theme.snippet_watcher import SnippetWatcher
 from qcs.gui.theme.system import effective_theme_id, system_mode
-from qcs.gui.widgets.combo_popup import position_choice, prepare_choice
+from qcs.gui.widgets.combo_popup import (
+    popup_delegates_kept,
+    position_choice,
+    prepare_choice,
+)
 from qcs.gui.widgets.data_table import DataTable
 from qcs.gui.widgets.field_state import STATE_PROPERTY, field_state, set_spin_hover
 from qcs.gui.widgets.interaction import (
@@ -934,11 +938,13 @@ class ThemeEngine(QObject):
             with app_events_paused(self._app):
                 if replacing:
                     # 先卸下舊的再套新的：Qt 原地替換時，每個元件會隨著每一層父元件各重套一次，要將近兩秒。
-                    self._app.setStyleSheet("")
-                    # 換字型和配色的通知是投遞到各視窗的，平常要等下一輪事件迴圈。等新樣式套上才送達的話，
-                    # Qt 會把整個介面再重套一輪，還會弄丟「套樣式前的字型」，下次換主題就有元件停在舊字型
-                    for kind in _RESTYLE_NOTICES:
-                        QCoreApplication.sendPostedEvents(None, kind)
+                    with popup_delegates_kept(self._app):
+                        self._app.setStyleSheet("")
+                        # 換字型和配色的通知是投遞到各視窗的，平常要等下一輪事件迴圈。等新樣式套上才送達
+                        # 的話，Qt 會把整個介面再重套一輪，還會弄丟「套樣式前的字型」，下次換主題就有元件
+                        # 停在舊字型
+                        for kind in _RESTYLE_NOTICES:
+                            QCoreApplication.sendPostedEvents(None, kind)
                 self._app.setStyleSheet(self.stylesheet)
             self._refresh_widgets()
             # 片段熱更新也會改變列高；選單開著時不會再收到 Show。
