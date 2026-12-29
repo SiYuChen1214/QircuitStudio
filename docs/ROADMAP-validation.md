@@ -181,4 +181,4 @@ python -m tools.stress_gui --minutes 240 --interval 60 --output gui-stress.csv
 
 使用 `python tools/build_exe.py --smoke` 建置，再執行 `python -m pytest -m packaged -v`。[打包測試](../tests/test_packaged_smoke.py)從不同工作目錄啟動 EXE，移除 Python 環境變數，讓 PATH 僅保留 Windows 系統目錄。另檢查文件、外掛、授權、繁中與英文更新內容，並確認測試沒在程式旁建立使用者的 `data/`。
 
-這台電腦裝有 Python。仍需在未安裝 Python 的 Windows 10／11 x64 電腦重跑，並另邀新使用者試走入門流程。這兩項的驗收條件見[路線圖](ROADMAP.md)。
+這台電腦裝有 Python。仍需在未安裝 Python 的 Windows 10／11 x64 電腦重跑；驗收條件見[路線圖](ROADMAP.md)（階段 11 入門模式已於 2026-12-29 由專案擁有者直接標記驗收）。
