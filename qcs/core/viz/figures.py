@@ -1596,14 +1596,8 @@ def bloch_figure(
     return fig
 
 
-def save_figure(
-    fig: Figure,
-    path: Path,
-    dpi: int = 200,
-    *,
-    tokens: Mapping[str, Any] | None = None,
-) -> None:
-    """依副檔名存成 PNG、SVG 或 PDF。"""
+def save_figure(fig: Figure, path: Path, dpi: int = 200) -> None:
+    """依副檔名存成 PNG、SVG 或 PDF（向量圖保留可編輯字型：PDF Type 42、SVG 文字）。"""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
 
     suffix = path.suffix.lower()
@@ -1611,8 +1605,5 @@ def save_figure(
         raise ValueError(lmsg("core.viz.figures.03", suffix=suffix))
     path.parent.mkdir(parents=True, exist_ok=True)
     FigureCanvasAgg(fig)
-    rc: dict[str, Any] = {"svg.fonttype": "none", "pdf.fonttype": 42}
-    if tokens is not None:
-        rc.update(mpl_rc(tokens))
-    with matplotlib.rc_context(rc):
+    with matplotlib.rc_context({"svg.fonttype": "none", "pdf.fonttype": 42}):
         fig.savefig(path, dpi=dpi, facecolor=fig.get_facecolor())

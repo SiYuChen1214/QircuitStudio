@@ -121,7 +121,7 @@ def _settings(api: PluginAPI) -> None:
 
 def _valid_export_presets(value: object) -> bool:
     """自訂匯出預設組清單：每筆都要有合法名稱、尺寸、字型、字級、線寬與 DPI。"""
-    from qcs.gui.export import custom_presets_from_list
+    from qcs.app.export_presets import custom_presets_from_list
 
     try:
         custom_presets_from_list(value)

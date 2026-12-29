@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,84 +45,28 @@ from qcs.gui.panels.results import (
 )
 
 FORMATS = ("png", "svg", "pdf")
-FONT_FAMILIES = ("sans", "serif", "mono")
-CUSTOM_PREFIX = "custom:"
 
-
-@dataclass(frozen=True)
-class ExportPreset:
-    key: str
-    name: str
-    width_in: float
-    height_in: float
-    font_family: str = "sans"
-    font_size: int = 10
-    line_width: float = 1.3
-    dpi: int = 200
-    builtin: bool = False
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "name": self.name,
-            "width_in": round(float(self.width_in), 3),
-            "height_in": round(float(self.height_in), 3),
-            "font_family": self.font_family,
-            "font_size": int(self.font_size),
-            "line_width": round(float(self.line_width), 2),
-            "dpi": int(self.dpi),
-        }
-
-
-BUILTIN_PRESETS: dict[str, ExportPreset] = {
-    "journal_single": ExportPreset(
-        key="journal_single",
-        name="",
-        width_in=3.375,
-        height_in=2.4,
-        font_family="sans",
-        font_size=8,
-        line_width=0.8,
-        dpi=600,
-        builtin=True,
-    ),
-    "journal_double": ExportPreset(
-        key="journal_double",
-        name="",
-        width_in=7.0,
-        height_in=3.5,
-        font_family="sans",
-        font_size=9,
-        line_width=1.0,
-        dpi=600,
-        builtin=True,
-    ),
-    "a4": ExportPreset(
-        key="a4",
-        name="",
-        width_in=6.0,
-        height_in=4.0,
-        font_family="sans",
-        font_size=10,
-        line_width=1.2,
-        dpi=300,
-        builtin=True,
-    ),
-    "slides": ExportPreset(
-        key="slides",
-        name="",
-        width_in=11.0,
-        height_in=6.2,
-        font_family="sans",
-        font_size=13,
-        line_width=1.6,
-        dpi=200,
-        builtin=True,
-    ),
-}
-# 向下相容：舊程式與測試若直接查 PRESETS[key]，仍可取得 (width_in, height_in)
-PRESETS: dict[str, tuple[float, float]] = {
-    k: (p.width_in, p.height_in) for k, p in BUILTIN_PRESETS.items()
-}
+from qcs.app.export_presets import (  # noqa: E402
+    BUILTIN_PRESETS as BUILTIN_PRESETS,
+)
+from qcs.app.export_presets import (  # noqa: E402
+    CUSTOM_PREFIX as CUSTOM_PREFIX,
+)
+from qcs.app.export_presets import (  # noqa: E402
+    FONT_FAMILIES as FONT_FAMILIES,
+)
+from qcs.app.export_presets import (  # noqa: E402
+    PRESETS as PRESETS,
+)
+from qcs.app.export_presets import (  # noqa: E402
+    ExportPreset as ExportPreset,
+)
+from qcs.app.export_presets import (  # noqa: E402
+    custom_presets_from_list as custom_presets_from_list,
+)
+from qcs.app.export_presets import (  # noqa: E402
+    validate_preset_numbers as validate_preset_numbers,
+)
 
 ADVANCED_KEYS = (
     "ket",
@@ -141,70 +84,6 @@ BASIC_KEYS = ("hist_z", "hist_x", "statevector", "bloch")
 FIGURE_KEYS = (*CIRCUIT_KEYS, *BASIC_KEYS, *ADVANCED_KEYS)
 
 
-def _validate_preset_numbers(
-    width_in: float,
-    height_in: float,
-    font_family: str,
-    font_size: int,
-    line_width: float,
-    dpi: int,
-    *,
-    min_dpi: int = 72,
-) -> None:
-    for v in (width_in, height_in, line_width):
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
-            raise ValueError("Invalid numeric value in export preset")
-    if not (1.5 <= float(width_in) <= 20.0 and 1.5 <= float(height_in) <= 20.0):
-        raise ValueError("Preset size out of range (1.5-20.0 in)")
-    if font_family not in FONT_FAMILIES:
-        raise ValueError(f"Unsupported font family: {font_family}")
-    if isinstance(font_size, bool) or not isinstance(font_size, int) or not (6 <= font_size <= 24):
-        raise ValueError("Preset font size out of range (6-24 pt)")
-    if not (0.4 <= float(line_width) <= 4.0):
-        raise ValueError("Preset line width out of range (0.4-4.0 pt)")
-    if isinstance(dpi, bool) or not isinstance(dpi, int) or not (min_dpi <= dpi <= 1200):
-        raise ValueError(f"Preset DPI out of range ({min_dpi}-1200)")
-
-
-def custom_presets_from_list(raw: object) -> list[ExportPreset]:
-    """把設定檔裡的自訂預設組清單轉成 ExportPreset；格式不合法就丟 ValueError。"""
-    if not isinstance(raw, list):
-        raise ValueError("Custom presets must be a list")
-    out: list[ExportPreset] = []
-    seen: set[str] = set()
-    for item in raw:
-        if not isinstance(item, dict):
-            raise ValueError("Each custom preset must be a dict")
-        name = item.get("name")
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("Custom preset name must be non-empty")
-        name = name.strip()
-        if name in seen:
-            continue
-        seen.add(name)
-        width_in = item.get("width_in")
-        height_in = item.get("height_in")
-        font_family = item.get("font_family", "sans")
-        font_size = item.get("font_size", 10)
-        line_width = item.get("line_width", 1.3)
-        dpi = item.get("dpi", 200)
-        _validate_preset_numbers(width_in, height_in, font_family, font_size, line_width, dpi)
-        out.append(
-            ExportPreset(
-                key=f"{CUSTOM_PREFIX}{name}",
-                name=name,
-                width_in=round(float(width_in), 3),
-                height_in=round(float(height_in), 3),
-                font_family=str(font_family),
-                font_size=int(font_size),
-                line_width=round(float(line_width), 2),
-                dpi=int(dpi),
-                builtin=False,
-            )
-        )
-    return out
-
-
 def all_presets(ctx: AppContext) -> dict[str, ExportPreset]:
     """內建 4 組在前，接著使用者儲存的自訂預設組。"""
     presets = dict(BUILTIN_PRESETS)
@@ -219,7 +98,7 @@ def save_custom_preset(ctx: AppContext, preset: ExportPreset) -> str:
     name = preset.name.strip()
     if not name:
         raise ValueError(ctx.tr("export.preset.empty_name"))
-    _validate_preset_numbers(
+    validate_preset_numbers(
         preset.width_in,
         preset.height_in,
         preset.font_family,
@@ -289,7 +168,7 @@ def resolve_preset(ctx: AppContext, options: ExportOptions) -> ExportPreset:
         dpi=base.dpi if options.dpi is None else int(options.dpi),
         builtin=base.builtin,
     )
-    _validate_preset_numbers(
+    validate_preset_numbers(
         resolved.width_in,
         resolved.height_in,
         resolved.font_family,
@@ -441,6 +320,17 @@ def render_circuit_own(
         raise ValueError(lmsg("gui.export.02", suffix=suffix))
 
 
+def _save_with_tokens(fig, path: Path, dpi: int, tokens: dict | None) -> None:
+    """套用匯出字型／樣式 rcParams 後呼叫 save_figure（維持 3 參數介面相容於現有測試 mock）。"""
+    import matplotlib
+
+    if tokens is None:
+        save_figure(fig, path, dpi)
+    else:
+        with matplotlib.rc_context(mpl_rc(tokens)):
+            save_figure(fig, path, dpi)
+
+
 def render_circuit_qiskit(
     ctx: AppContext,
     path: Path,
@@ -474,7 +364,7 @@ def render_circuit_qiskit(
             font_size=eff.font_size,
             line_width=eff.line_width,
         )
-        save_figure(fig, path, dpi, tokens=tokens)
+        _save_with_tokens(fig, path, dpi, tokens)
     finally:
         plt.close(fig)
 
@@ -598,7 +488,7 @@ def export_figures(
                 font_size=preset.font_size,
                 line_width=preset.line_width,
             )
-            save_figure(fig, path, preset.dpi, tokens=tokens)
+            _save_with_tokens(fig, path, preset.dpi, tokens)
         elif key == "statevector":
             vec = ctx.results.statevector
             if vec is None:
@@ -610,10 +500,10 @@ def export_figures(
                 font_size=preset.font_size,
                 line_width=preset.line_width,
             )
-            save_figure(fig, path, preset.dpi, tokens=tokens)
+            _save_with_tokens(fig, path, preset.dpi, tokens)
         elif key == "bloch":
             fig = bloch_for_export(ctx, tokens, size, preset)
-            save_figure(fig, path, preset.dpi, tokens=tokens)
+            _save_with_tokens(fig, path, preset.dpi, tokens)
         elif key in ADVANCED_KEYS:
             fig = advanced_figure(ctx, key, tokens, size)
             apply_export_style(
@@ -622,7 +512,7 @@ def export_figures(
                 font_size=preset.font_size,
                 line_width=preset.line_width,
             )
-            save_figure(fig, path, preset.dpi, tokens=tokens)
+            _save_with_tokens(fig, path, preset.dpi, tokens)
         else:
             raise ValueError(lmsg("gui.export.04", key=key))
         written.append(path)
