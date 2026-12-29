@@ -9,6 +9,8 @@
 - 工作行程與外掛載入器是用「字串」匯入模組（例如 "qcs.core.sim.service:run_simulation"），
   PyInstaller 看不到，所以 collect_submodules("qcs") 把整個套件都收進去。
 - Qiskit、Aer、IBM Runtime 有原生函式庫、資料檔與用 entry point 找外掛的機制，用 collect_all 整包收。
+- openqasm3 的語法解析器在執行時才依 ANTLR 版本，直接讀磁碟上的 .py 原始檔，所以要連原始檔一起收，
+  還要有 antlr4-python3-runtime 的套件資訊。少了任何一樣，打包版就不能匯入 OpenQASM 3。
 - keyring 的後端（Windows 認證管理員）是用 entry point 動態載入的，少了它 token 就存不進去。
 - 外掛（plugins\\）與說明文件（docs\\）故意不打包進 _internal：使用者要能看到、複製、自己加外掛，
   所以建置腳本把它們放在 exe 旁邊（程式找外掛的位置就是 exe 旁邊的 plugins\\，見 qcs/app/paths.py）。
@@ -44,13 +46,19 @@ for package in (
     binaries += pkg_binaries
     hiddenimports += pkg_hidden
 
+# openqasm3：解析器是從磁碟上的原始檔載入的（只收進 PYZ 不夠）
+pkg_datas, pkg_binaries, pkg_hidden = collect_all("openqasm3", include_py_files=True)
+datas += pkg_datas + copy_metadata("antlr4-python3-runtime")
+binaries += pkg_binaries
+hiddenimports += pkg_hidden
+
 # keyring：後端是 entry point，要有套件資訊與後端模組
 hiddenimports += collect_submodules("keyring.backends")
 for dist in ("keyring", "qiskit", "qiskit-aer", "qiskit-ibm-runtime", "qiskit-qasm3-import"):
     datas += copy_metadata(dist, recursive=True)
 
 # 外掛是從磁碟載入的 .py，它們匯入的套件要在打包版裡找得到
-hiddenimports += ["psutil", "scipy.special._cdflib"]
+hiddenimports += ["psutil"]
 
 block_cipher = None
 

@@ -196,6 +196,28 @@ def check_transpile_view() -> str:
     return "轉譯檢視核心可以執行，轉譯前後等價"
 
 
+def check_qasm3_import() -> str:
+    """OpenQASM 3 的解析器在執行時才從磁碟載入，打包時最容易漏掉。"""
+    from qcs.core.io.qasm import from_qasm, to_qasm3
+
+    source = """OPENQASM 3.0;
+include "stdgates.inc";
+qubit[2] q;
+bit[2] c;
+h q[0];
+cx q[0], q[1];
+c = measure q;
+"""
+    model = from_qasm(source).model
+    gates = [(op.gate, tuple(op.qubits)) for op in model.operations]
+    if gates[:2] != [("h", (0,)), ("cx", (0, 1))]:
+        raise AssertionError(f"匯入的電路不對：{gates}")
+    again = from_qasm(to_qasm3(model)).model
+    if [(op.gate, tuple(op.qubits)) for op in again.operations] != gates:
+        raise AssertionError("匯出再匯入後，電路和原本不同")
+    return f"OpenQASM 3 可以匯入，匯出再匯入後 {len(gates)} 個操作相同"
+
+
 def check_plugins(temp_data: Path) -> str:
     """打包版有沒有附 plugins\\：能找到內建的範例外掛，並且真的能啟用。"""
     from qcs.app.paths import AppPaths, program_dir
@@ -432,6 +454,7 @@ def run_smoke(out: Path | None = None) -> int:
             ("資源檔（語言、主題、樣式）", check_resources),
             ("假後端與雜訊模擬", check_fake_backend),
             ("轉譯檢視核心", check_transpile_view),
+            ("OpenQASM 3 匯入", check_qasm3_import),
             ("外掛探索與啟用", lambda: check_plugins(data)),
             ("keyring 後端", check_keyring),
             ("主視窗與面板", lambda: check_main_window(data)),

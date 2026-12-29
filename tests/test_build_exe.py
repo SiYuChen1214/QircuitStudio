@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import re
 from pathlib import Path
@@ -160,6 +161,21 @@ def test_nested_guide_keeps_local_assets_and_links_to_the_matching_source(
 def test_source_archive_does_not_need_git(build_exe, monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(build_exe, "ROOT", tmp_path)
     assert build_exe.source_ref() == "main"
+
+
+def test_hand_listed_modules_exist() -> None:
+    """spec 裡手寫的模組名稱要真的存在。PyInstaller 找不到時只印警告，打包仍會成功。"""
+    spec = (ROOT / "tools" / "qircuit.spec").read_text(encoding="utf-8")
+    listed = [
+        node.value
+        for statement in ast.walk(ast.parse(spec))
+        if isinstance(statement, ast.AugAssign)
+        and getattr(statement.target, "id", "") == "hiddenimports"
+        and isinstance(statement.value, ast.List)
+        for node in statement.value.elts
+    ]
+    assert "psutil" in listed  # 外掛要用；也確認上面真的有讀到清單
+    assert [name for name in listed if importlib.util.find_spec(name) is None] == []
 
 
 def test_build_refuses_while_the_app_is_running(build_exe, monkeypatch) -> None:
