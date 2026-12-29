@@ -100,6 +100,23 @@ def crowded_ticks(fig) -> list[tuple[str, str]]:
     return pairs
 
 
+def assert_order_note_is_clear(fig) -> None:
+    """有「最左邊是 q0」，而且不壓到算式、刻度或任何畫出來的東西。"""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    note = fig._qcs_order_note
+    assert note.get_text() == "基底態（最左邊是 q0）" and note in visible_texts(fig)
+    canvas = FigureCanvasAgg(fig)
+    note.set_visible(False)  # 拿掉說明後，那個位置應該是空白（3D 文字只能這樣檢查）
+    canvas.draw()
+    note.set_visible(True)
+    box = note.get_window_extent(canvas.get_renderer())
+    pixels = np.asarray(canvas.buffer_rgba())[..., :3].astype(int)
+    height = pixels.shape[0]
+    area = pixels[int(height - box.y1) : int(height - box.y0) + 1, int(box.x0) : int(box.x1) + 1]
+    assert area.size and np.abs(area - pixels[0, 0]).max() <= 2
+
+
 @pytest.mark.parametrize("font", ["sans", "serif"])
 @pytest.mark.parametrize("preset", sorted(BUILTIN_PRESETS))
 def test_text_is_complete_and_ticks_do_not_overlap(ran, saved, tmp_path, preset, font) -> None:
@@ -119,6 +136,8 @@ def test_text_is_complete_and_ticks_do_not_overlap(ran, saved, tmp_path, preset,
     bars = [bar.get_window_extent(renderer) for bar in ax.patches if bar.get_height() > 0]
     for text in (t for t in ax.texts if t.get_visible()):
         assert not any(text.get_window_extent(renderer).overlaps(bar) for bar in bars)
+    for name in ("ket", "qsphere", "city_ideal", "city_noisy"):
+        assert_order_note_is_clear(saved[name])
     for name in ("hist_z", "hist_x"):
         assert saved[name].axes[0].get_xlabel() == "測量結果（最左邊是 q0）"
 
@@ -135,6 +154,39 @@ def test_qiskit_circuit_stays_inside_the_preset_size(ran, tmp_path, preset) -> N
     assert width == pytest.approx(size.width_in, abs=0.02) or height == pytest.approx(
         size.height_in, abs=0.02
     )
+
+
+@pytest.mark.parametrize("fmt", ["png", "svg", "pdf"])
+@pytest.mark.parametrize("qubits", [1, 10])
+def test_own_circuit_stays_inside_the_preset_size(gui, tmp_path, qubits, fmt) -> None:
+    """十個位元、只有一欄閘的電路很高；一個位元的電路很扁，寬度仍然貼齊。"""
+    from qcs.core.model import CircuitModel
+    from tests.gui.test_export_presets_and_bloch import _pdf_width_in, _svg_width_in
+
+    gui.ctx.document.load(CircuitModel(qubits).snapshot())
+    gui.ctx.document.execute(AddOperation("h", (0,)))
+    for key, size in BUILTIN_PRESETS.items():
+        path = export_figures(
+            gui.ctx,
+            ExportOptions(("circuit_own",), fmt=fmt, preset=key, dpi=100, folder=tmp_path / key),
+        )[0]
+        scene_ratio = own_circuit_ratio(gui)
+        expected = min(size.width_in, size.height_in / scene_ratio)
+        if fmt == "png":
+            image = QImage(str(path))
+            assert image.height() / 100 <= size.height_in + 0.011
+            assert image.width() / 100 == pytest.approx(expected, abs=0.011)
+        else:
+            read = _svg_width_in if fmt == "svg" else _pdf_width_in
+            assert read(path) == pytest.approx(expected, rel=0.03)
+
+
+def own_circuit_ratio(gui) -> float:
+    from qcs.gui.canvas.scene import CircuitScene
+
+    scene = CircuitScene()
+    scene.populate(gui.ctx.document.model, paper(gui), set())
+    return scene.sceneRect().height() / scene.sceneRect().width()
 
 
 def draw(fig) -> None:
@@ -189,3 +241,31 @@ def test_phase_labels_stay_when_they_do_not_touch_a_bar(gui) -> None:
     fig = statevector_figure(vector, paper(gui), size=(6, 4), angle_text=lambda _p: "0.0000π")
     draw(fig)
     assert [t.get_visible() for t in fig.axes[0].texts] == [True, True]
+
+
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+@pytest.mark.parametrize("font", ["sans", "serif", "mono"])
+def test_the_two_notes_under_a_long_formula_do_not_touch(gui, language, font) -> None:
+    """單欄最窄：左邊是位元順序，右邊是「只顯示前幾項」，英文最長。"""
+    from qcs.core import messages
+    from qcs.core.viz.figures import apply_export_style
+    from qcs.core.viz.quantum_plots import KET_LEFT, add_order_note
+
+    before = messages.language()
+    messages.set_language(language)
+    try:
+        rng = np.random.default_rng(7)
+        vector = rng.normal(size=32) + 1j * rng.normal(size=32)
+        tokens = paper(gui)
+        fig = ket_figure(vector / np.linalg.norm(vector), tokens, size=(3.375, 1.32))
+        add_order_note(fig, tokens, x=KET_LEFT)
+        apply_export_style(fig, font_family=font, font_size=8, line_width=0.8)
+        draw(fig)
+    finally:
+        messages.set_language(before)
+    order, count = fig._qcs_order_note, fig._qcs_ket_note
+    assert ("leftmost" in order.get_text()) == (language == "en")
+    assert count.get_visible() and outside(fig) == []
+    renderer = fig._get_renderer()
+    boxes = [t.get_window_extent(renderer) for t in (order, count, *fig.axes[0].texts)]
+    assert not any(a.overlaps(b) for a, b in itertools.combinations(boxes, 2))
