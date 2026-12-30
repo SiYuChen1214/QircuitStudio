@@ -150,7 +150,16 @@ class AutosaveController(QObject):
             # 讀不回來（檔案壞了、版本不認得、含有已停用外掛的閘…）：留下一份給人檢查，說明原因
             bad = self.store.quarantine()
             log.warning("自動儲存檔讀不回來，已另存：%s", bad, exc_info=True)
-            self.ctx.report_error("file.recover", exc)
+            if bad is not None:
+                msg = self.ctx.tr(
+                    "file.recover.corrupted",
+                    name=bad.name,
+                    path=str(bad),
+                    reason=str(exc),
+                )
+                self.ctx.report_error("file.recover", ValueError(msg))
+            else:
+                self.ctx.report_error("file.recover", exc)
         finally:
             self._holding = False
         if restored:

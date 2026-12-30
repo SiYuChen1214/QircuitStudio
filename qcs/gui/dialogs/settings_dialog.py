@@ -7,8 +7,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QPixmap, QValidator
 from PySide6.QtWidgets import (
     QBoxLayout,
     QCheckBox,
@@ -81,6 +81,50 @@ class _SettingChoice(QComboBox):
         margin = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, option, self)
         hint.setWidth(hint.width() + max(0, text_width + 2 * margin - text_area.width()))
         return hint
+
+
+class _RangeSpinBox(QSpinBox):
+    """允許使用者輸入超範圍整數並標示為 Intermediate，才能即時顯示合法範圍提示。"""
+
+    out_of_range = Signal()
+
+    def validate(self, text: str, pos: int):
+        stripped = text.strip()
+        if stripped in ("", "-", "+"):
+            return QValidator.State.Intermediate, text, pos
+        try:
+            value = int(stripped)
+        except ValueError:
+            return QValidator.State.Invalid, text, pos
+        if self.minimum() <= value <= self.maximum():
+            return QValidator.State.Acceptable, text, pos
+        return QValidator.State.Intermediate, text, pos
+
+    def fixup(self, text: str) -> str:
+        self.out_of_range.emit()
+        return str(self.value())
+
+
+class _RangeDoubleSpinBox(QDoubleSpinBox):
+    """允許使用者輸入超範圍浮點數並標示為 Intermediate，才能即時顯示合法範圍提示。"""
+
+    out_of_range = Signal()
+
+    def validate(self, text: str, pos: int):
+        stripped = text.strip()
+        if stripped in ("", "-", "+", ".", "-.", "+."):
+            return QValidator.State.Intermediate, text, pos
+        try:
+            value = float(stripped)
+        except ValueError:
+            return QValidator.State.Invalid, text, pos
+        if self.minimum() <= value <= self.maximum():
+            return QValidator.State.Acceptable, text, pos
+        return QValidator.State.Intermediate, text, pos
+
+    def fixup(self, text: str) -> str:
+        self.out_of_range.emit()
+        return self.textFromValue(self.value())
 
 
 class _ColorField(QLineEdit):
@@ -220,16 +264,18 @@ class SettingRow(QFrame):
             box.toggled.connect(self._commit)
             self.editor = box
         elif spec.type == "int":
-            spin = QSpinBox()
+            spin = _RangeSpinBox()
             spin.setRange(
                 INT_MIN if spec.minimum is None else int(spec.minimum),
                 INT_MAX if spec.maximum is None else int(spec.maximum),
             )
             spin.setKeyboardTracking(False)  # 打「4096」不要每打一個數字就生效一次
+            spin.lineEdit().textChanged.connect(self._check_numeric_typing)
+            spin.out_of_range.connect(self._show_range_reverted)
             spin.valueChanged.connect(self._commit)
             self.editor = spin
         elif spec.type == "float":
-            dspin = QDoubleSpinBox()
+            dspin = _RangeDoubleSpinBox()
             dspin.setDecimals(6)
             dspin.setRange(
                 -1e12 if spec.minimum is None else float(spec.minimum),
@@ -237,6 +283,8 @@ class SettingRow(QFrame):
             )
             dspin.setSingleStep(0.001)
             dspin.setKeyboardTracking(False)
+            dspin.lineEdit().textChanged.connect(self._check_numeric_typing)
+            dspin.out_of_range.connect(self._show_range_reverted)
             dspin.valueChanged.connect(self._commit)
             self.editor = dspin
         elif spec.type == "enum":
@@ -305,6 +353,7 @@ class SettingRow(QFrame):
                 editor.setChecked(bool(value))
             elif isinstance(editor, QSpinBox | QDoubleSpinBox):
                 editor.setValue(value)
+                set_field_state(editor, None)
             elif isinstance(editor, QComboBox):
                 editor.setCurrentIndex(max(0, editor.findData(value)))
             elif isinstance(editor, QLineEdit):
@@ -332,6 +381,31 @@ class SettingRow(QFrame):
         if isinstance(editor, QLineEdit):
             return editor.text().strip()
         return None
+
+    def _check_numeric_typing(self, text: str) -> None:
+        """數字欄打字時檢查是否超出合法範圍，即時提示範圍。"""
+        spec, editor = self.spec, self.editor
+        stripped = text.strip()
+        if not stripped or stripped in ("-", "+", ".", "-.", "+."):
+            return
+        try:
+            num = int(stripped) if spec.type == "int" else float(stripped)
+        except ValueError:
+            return
+        if validate_value(spec, num):
+            set_field_state(editor, None)
+            self.error.hide()
+            return
+        reason = self.ctx.tr("settings.invalid.typing", reason=constraint_text(self.ctx, spec))
+        set_field_state(editor, "invalid", reason)
+        self.error.setText(reason)
+        self.error.show()
+
+    def _show_range_reverted(self) -> None:
+        reason = self.ctx.tr("settings.invalid", reason=constraint_text(self.ctx, self.spec))
+        set_field_state(self.editor, None)
+        self.error.setText(reason)
+        self.error.show()
 
     def _check_typing(self, text: str) -> None:
         """打字當下就檢查：不能用的值馬上標紅框、在下面說明原因（還沒寫入，按 Enter 才寫）。

@@ -52,6 +52,7 @@ from qcs.app.style.themes import (
     DEFAULT_THEME,
     ThemeError,
     ThemeSpec,
+    resolve_accent,
 )
 from qcs.app.style.tokens import GATE_HUES
 from qcs.core.messages import lmsg
@@ -797,7 +798,12 @@ class AppearanceDialog(MotionDialog):
             self.accent_follow_theme.setChecked(follow)
             if follow:
                 self.accent_note.clear()
-            accent = (local["color.accent"] if follow else s.get("appearance.accent")).lower()
+            _, _, custom_accent = resolve_accent(
+                selected.spec, s.get("appearance.accent"), s.get("appearance.accent_mode")
+            )
+            accent = (
+                s.get("appearance.accent") if custom_accent else local["color.accent"]
+            ).lower()
             self.orbit_note.setText(
                 self.ctx.tr("appearance.accent.follow.tip" if follow else "appearance.accent.orbit")
             )

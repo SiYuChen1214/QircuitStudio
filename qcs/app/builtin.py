@@ -317,6 +317,9 @@ def _reload_settings(ctx: CommandContext) -> None:
     for warning in ctx.app.settings.load():
         ctx.app.report_error("settings.reload", ValueError(warning))
     ctx.app.keymap.load()
+    notify = ctx.app.services.get("notify_status")
+    if notify is not None:
+        notify("status.settings_reloaded")
 
 
 def _register_commands(api: PluginAPI) -> None:

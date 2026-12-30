@@ -512,5 +512,7 @@
   "physics.error.mps_truncation": "MPS truncation threshold must be a finite number in [0, 1).",
   "physics.error.mps_unsupported": "Aer MPS supports time evolution and local observables only; ground-state diagonalization, level scans, and circuit conversion are not supported.",
   "physics.mps.limit.state": "Full-state inspection (statevector, density matrix, exact subsystem entropy) still requires full-state simulation.",
-  "physics.mps.limit.dmrg": "Aer MPS does not perform DMRG ground-state solving; initial states are limited to product or circuit-prepared states."
+  "physics.mps.limit.dmrg": "Aer MPS does not perform DMRG ground-state solving; initial states are limited to product or circuit-prepared states.",
+  "app.profile.24": "Setting \"{key}\" is not recognized (it may belong to a disabled plugin or another version) and was skipped",
+  "app.workspaces.07": "\"{name}\" becomes \"{slug}\" after sanitizing filename characters, which conflicts with an existing workspace file; choose another name"
 }

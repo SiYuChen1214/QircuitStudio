@@ -37,6 +37,16 @@ def key_id(keys: str) -> str:
     return ", ".join(chords)
 
 
+def keys_conflict(a: str, b: str) -> bool:
+    """兩個快捷鍵是否衝突：完全相同，或其中一個是另一個的前綴（如 Ctrl+K 與 Ctrl+K, Ctrl+T）。"""
+    if not a or not b:
+        return False
+    ca = key_id(a).split(", ")
+    cb = key_id(b).split(", ")
+    n = min(len(ca), len(cb))
+    return n > 0 and ca[:n] == cb[:n]
+
+
 class Keymap:
     def __init__(self, path: Path | None, commands: CommandRegistry) -> None:
         self.path = path
@@ -88,11 +98,27 @@ class Keymap:
         self.changed.emit()
 
     def conflicts(self) -> dict[str, list[str]]:
-        """回傳 {按鍵: [命令 id, …]}，只列出被兩個以上命令使用的按鍵。"""
-        by_key: dict[str, tuple[str, list[str]]] = {}
+        """回傳 {按鍵: [命令 id, …]}，列出相同或互為前綴（如 Ctrl+K 與 Ctrl+K, Ctrl+T）的衝突按鍵。"""
+        entries: list[tuple[str, str, str]] = []  # (normalized_id, shown, cmd.id)
         for cmd in self.commands:
             for key in self.keys_for(cmd):
-                _shown, ids = by_key.setdefault(key_id(key), (key, []))
-                if cmd.id not in ids:
-                    ids.append(cmd.id)
+                if key:
+                    entries.append((key_id(key), key, cmd.id))
+        by_key: dict[str, tuple[str, list[str]]] = {}
+        for norm, shown, cid in entries:
+            _s, ids = by_key.setdefault(norm, (shown, []))
+            if cid not in ids:
+                ids.append(cid)
+        # 補上前綴衝突：短鍵（前綴）與長鍵都算衝突，雙方命令都列在一起
+        norms = list(by_key.keys())
+        for i, a in enumerate(norms):
+            for b in norms[i + 1 :]:
+                if keys_conflict(a, b):
+                    short_k, long_k = (a, b) if len(a) <= len(b) else (b, a)
+                    for cid in by_key[long_k][1]:
+                        if cid not in by_key[short_k][1]:
+                            by_key[short_k][1].append(cid)
+                    for cid in by_key[short_k][1]:
+                        if cid not in by_key[long_k][1]:
+                            by_key[long_k][1].append(cid)
         return {shown: ids for shown, ids in by_key.values() if len(ids) > 1}

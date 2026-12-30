@@ -120,12 +120,12 @@ def test_every_ribbon_button_has_a_text_label_in_english(qapp, qtbot, paths) -> 
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_the_command_palette_button_says_cmd_but_explains_itself(gui, mode) -> None:
+def test_the_command_palette_button_says_command_palette_not_cmd(gui, mode) -> None:
     ribbon = ribbon_in(gui, mode)
     (button,) = [
         b for b in command_buttons(ribbon) if b.property("commandId") == "view.command_palette"
     ]
-    assert button.text() == "CMD"
+    assert button.text() == "指令面板"
     assert button.toolTip().startswith("開啟命令面板") and "Ctrl+P" in button.toolTip()
 
 

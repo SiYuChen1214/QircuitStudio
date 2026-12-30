@@ -316,7 +316,7 @@ def test_conflict_is_detected_and_can_be_resolved_or_cancelled(gui) -> None:
     assert gui.ctx.keymap.keys_for(gui.ctx.commands.get("view.zoom_reset")) == ("F5",)
     assert gui.ctx.keymap.keys_for(gui.ctx.commands.get("sim.run")) == ()
     assert gui.ctx.keymap.conflicts() == {}  # 拿走之後沒有衝突
-    d.reset_all()
+    d.reset_all(confirm=False)
     assert gui.ctx.keymap.overrides == {}
     assert gui.ctx.keymap.keys_for(gui.ctx.commands.get("sim.run")) == ("F5",)
 
@@ -352,7 +352,7 @@ def test_clear_shortcut_and_conflict_marker(gui) -> None:
     d.fill()
     texts = [d.table.item(r, 2).text() for r in range(d.table.rowCount())]
     assert any(t.startswith("⚠") for t in texts)
-    d.reset_all()
+    d.reset_all(confirm=False)
 
 
 def test_choosing_a_long_command_does_not_widen_the_dialog(gui) -> None:
