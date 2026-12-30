@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from qcs.core import expr
 from qcs.core.inspector.timeline import execution_order
 from qcs.core.messages import lmsg
 from qcs.core.model import CircuitModel
@@ -57,10 +58,27 @@ def _key(gate: str, qubits: tuple[int, ...]) -> tuple[int, ...]:
     return tuple(sorted(qubits)) if gate in SYMMETRIC else qubits
 
 
-def _sum_params(a: str, b: str) -> str:
-    """兩個角度的和（文字算式）。兩邊都是純數字就直接算，不然包括號相加，保持原本的算式不動。"""
+def _const_angle(text: str) -> float | None:
+    """不含自由變數的常數角度算式 → 數值，否則 None。"""
     try:
-        return repr(float(a) + float(b))
+        if expr.free_names(text):
+            return None
+        return float(expr.evaluate(text, {}))
+    except Exception:
+        return None
+
+
+def _format_angle(value: float) -> str:
+    """去掉浮點尾數與 -0（例如 0.1+0.2 → 0.3）。"""
+    if abs(value) < 1e-12:
+        return "0"
+    return f"{round(value, 12) + 0.0:.12g}"
+
+
+def _sum_params(a: str, b: str) -> str:
+    """兩個角度的和（文字算式）。兩邊都是純數字就直接算並去浮點尾數，不然包括號相加。"""
+    try:
+        return _format_angle(float(a) + float(b))
     except ValueError:
         return f"({a})+({b})"
 
@@ -83,6 +101,9 @@ def _relation(model: CircuitModel, a, b) -> Hint | None:
         and len(b.params) == 1
         and _key(a.gate, a.qubits) == _key(b.gate, b.qubits)
     ):
+        va, vb = _const_angle(a.params[0]), _const_angle(b.params[0])
+        if va is not None and vb is not None and abs(va + vb) < 1e-12:
+            return Hint(CANCEL, a.id, b.id, a.gate, b.gate, a.qubits)
         return Hint(
             MERGE, a.id, b.id, a.gate, b.gate, a.qubits, _sum_params(a.params[0], b.params[0])
         )

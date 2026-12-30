@@ -273,14 +273,22 @@ class QuantumInfoPanel(_ResultPanel):
         label.setToolTip(reason)
 
     # ── 選項 ───────────────────────────────────────────
+    def _uses_sampled_result(self) -> bool:
+        source = getattr(self, "source", None)
+        return source is not None and source.value == "noisy"
+
     def selected_subsystem(self) -> tuple[int, ...]:
-        chosen = tuple(i for i, box in enumerate(self.subsystem_boxes) if box.isChecked())
-        return chosen or (0,)
+        return tuple(i for i, box in enumerate(self.subsystem_boxes) if box.isChecked())
 
     def _sync_subsystem_boxes(self, n: int) -> None:
         if len(self.subsystem_boxes) == min(n, MAX_SUBSYSTEM_BOXES):
             return
-        keep = {i for i, box in enumerate(self.subsystem_boxes) if box.isChecked()} or {0}
+        had_boxes = bool(self.subsystem_boxes)
+        keep = (
+            {i for i, box in enumerate(self.subsystem_boxes) if box.isChecked()}
+            if had_boxes
+            else {0}
+        )
         for box in self.subsystem_boxes:
             self.subsystem_row.removeWidget(box)
             box.deleteLater()
@@ -361,10 +369,12 @@ class QuantumInfoPanel(_ResultPanel):
             counts = result.bases["Z"].ideal_counts if "Z" in result.bases else None
             if n <= MAX_INFO_QUBITS:  # 太大的態面板只顯示說明，不必先建一個幾十萬項的字典
                 exact = exact_probabilities(result.statevector)
+        chosen_subsystem = self.selected_subsystem()
+        empty_subsystem = bool(self.subsystem_boxes) and not chosen_subsystem
         try:
             report = build_report(
                 state,
-                subsystem=self.selected_subsystem(),
+                subsystem=chosen_subsystem or (0,),
                 reference=reference,
                 pauli_text=self.pauli_input.text(),
                 exact_probabilities=exact,
@@ -375,6 +385,14 @@ class QuantumInfoPanel(_ResultPanel):
             self.empty.body_label.setText(str(exc))
             self.stack.setCurrentWidget(self.empty)
             return
+        if empty_subsystem:
+            msg = ctx.tr("info.subsystem.empty")
+            report.entanglement_entropy = None
+            report.negativity = None
+            report.mutual_information = None
+            report.schmidt = None
+            for field in ("entanglement_entropy", "negativity", "mutual_information", "schmidt"):
+                report.reasons[field] = msg
         if ref_note:
             report.reasons["state_fidelity"] = report.reasons["trace_distance"] = ref_note
             report.state_fidelity = report.trace_distance = None

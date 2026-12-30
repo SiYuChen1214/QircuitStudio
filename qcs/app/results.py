@@ -88,6 +88,20 @@ class ResultsStore:
         self.progress, self.progress_stage = fraction, stage
         self.run_state_changed.emit()
 
+    def clear_sample_result(self) -> None:
+        """新增專案或開啟其他專案檔時清空上次的取樣結果（直方圖、數值面板回到空白）。"""
+        if self.result is None and self.mitigation is None and self.mitigation_error is None:
+            return
+        self.result = None
+        self.message_key = None
+        self.mitigation = None
+        self.mitigation_error = None
+        self.mitigation_running = False
+        self.run_state_changed.emit()
+        self.mitigation_changed.emit()
+        self.sample_result_changed.emit()
+        self.changed.emit()
+
     def set_message(self, key: str | None) -> None:
         self.message_key = key
         self.run_state_changed.emit()

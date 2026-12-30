@@ -129,9 +129,29 @@ class AdvancedFiguresPanel(_ResultPanel):
         self._latex = ""
         self.copy_button.setEnabled(False)
 
+    def _uses_sampled_result(self) -> bool:
+        box = getattr(self, "kind_box", None)
+        source = getattr(self, "source", None)
+        if box is None or source is None:
+            return False
+        return box.currentData() in DENSITY_KINDS and source.value == "noisy"
+
+    def _panel_result_state(self) -> str:
+        box = getattr(self, "kind_box", None)
+        if (
+            box is not None
+            and box.currentData() == "unitary"
+            and self.ctx.result_state() == "stale"
+        ):
+            return "valid"
+        return super()._panel_result_state()
+
     def _state_source(self) -> str | None:
-        if self.kind_box.currentData() == "unitary":
+        kind = self.kind_box.currentData()
+        if kind == "unitary":
             return None
+        if kind not in DENSITY_KINDS:
+            return "ideal"
         return self.source.value
 
     def refresh(self) -> None:

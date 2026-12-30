@@ -69,6 +69,7 @@ class EmptyState(QWidget):
         layout.setSpacing(space(None, 2))
         # 用上下的彈性空白置中，而不是對 layout 設定置中：
         # 後者會讓自動換行的標籤高度算錯，窄面板裡的文字會被切掉
+        self._layout = layout
         layout.addStretch(1)
 
         self.title_label = QLabel(title)
@@ -93,3 +94,7 @@ class EmptyState(QWidget):
 
     def set_body(self, text: str) -> None:
         self.body_label.setText(text)
+
+    def set_top_aligned(self, top: bool) -> None:
+        """需要把錯誤原因置頂顯示時，拿掉上方的彈性空白。"""
+        self._layout.setStretch(0, 0 if top else 1)

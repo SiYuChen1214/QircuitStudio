@@ -1984,5 +1984,14 @@
   "export.font.serif": "襯線（Serif）",
   "export.font.mono": "等寬（Mono）",
   "export.font_size": "字級",
-  "export.line_width": "線寬"
+  "export.line_width": "線寬",
+  "results.state.stale_noise": "雜訊設定已修改，圖表仍顯示上次執行結果",
+  "results.state.stale_noise.short": "雜訊已改",
+  "info.subsystem.empty": "子系統 A 尚未選擇任何位元，請至少勾選一個。",
+  "transpile.basis.backend": "假後端基底（請先選擇假後端）",
+  "transpile.basis.backend_named": "假後端：{name}",
+  "transpile.backend.intro": "選擇一個 IBM 假後端以套用它的原生基底閘與量子位元連線拓撲。",
+  "physics.time_error": "演化時間必須大於 0。",
+  "physics.longitudinal_h_adjusted": "含縱場 Ising 預設將橫場 h 設為 0.7（切回其他模型會還原為 1）。",
+  "vqe.cancelled_empty": "已取消。尚未產生任何結果。"
 }

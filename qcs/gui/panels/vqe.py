@@ -467,7 +467,8 @@ class VqePanel(QWidget):
 
     def _stopped(self) -> None:
         if not self._obsolete and self.job is not None:
-            self.note.setText(self.ctx.tr("vqe.cancelled"))
+            key = "vqe.cancelled" if self.points else "vqe.cancelled_empty"
+            self.note.setText(self.ctx.tr(key))
 
     def on_dock_closed(self) -> None:
         self._cancel()

@@ -58,10 +58,15 @@ def amplitude_from_latex(sign: int, body: str) -> complex:
     phase = 1 + 0j
     modulus_text = body
     angle = re.search(r"e\^\{(-?)i(.*)\}$", body)
+    angle_tail = None if angle else re.search(r"e\^\{(.*)i\}$", body)
     if angle:
         modulus_text = body[: angle.start()]
         theta = evaluate(_expr(angle.group(2)), {})
         theta = -theta if angle.group(1) else theta
+        phase = complex(math.cos(theta), math.sin(theta))
+    elif angle_tail:
+        modulus_text = body[: angle_tail.start()]
+        theta = evaluate(_expr(angle_tail.group(1)), {})
         phase = complex(math.cos(theta), math.sin(theta))
     elif body.endswith("i"):
         modulus_text = body[:-1]

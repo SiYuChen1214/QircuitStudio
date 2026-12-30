@@ -1984,5 +1984,14 @@
   "export.font.serif": "Serif",
   "export.font.mono": "Monospace",
   "export.font_size": "Size",
-  "export.line_width": "Line width"
+  "export.line_width": "Line width",
+  "results.state.stale_noise": "Noise settings were modified; the charts still show the last run",
+  "results.state.stale_noise.short": "Noise changed",
+  "info.subsystem.empty": "No qubits selected for subsystem A; select at least one.",
+  "transpile.basis.backend": "Fake backend basis (choose a backend first)",
+  "transpile.basis.backend_named": "Fake backend: {name}",
+  "transpile.backend.intro": "Select an IBM fake backend to apply its native basis gates and qubit coupling topology.",
+  "physics.time_error": "Evolution time must be greater than 0.",
+  "physics.longitudinal_h_adjusted": "Longitudinal Ising preset set transverse field h to 0.7 (switching back restores 1).",
+  "vqe.cancelled_empty": "Cancelled. No results were produced yet."
 }

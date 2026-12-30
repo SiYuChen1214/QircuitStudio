@@ -512,5 +512,7 @@
   "physics.error.mps_truncation": "MPS truncation threshold must be a finite number in [0, 1).",
   "physics.error.mps_unsupported": "Aer MPS supports time evolution and local observables only; ground-state diagonalization, level scans, and circuit conversion are not supported.",
   "physics.mps.limit.state": "Full-state inspection (statevector, density matrix, exact subsystem entropy) still requires full-state simulation.",
-  "physics.mps.limit.dmrg": "Aer MPS does not perform DMRG ground-state solving; initial states are limited to product or circuit-prepared states."
+  "physics.mps.limit.dmrg": "Aer MPS does not perform DMRG ground-state solving; initial states are limited to product or circuit-prepared states.",
+  "core.sim.channel.03": "The circuit has mid-circuit measurement, reset or conditions (if), so it is not a plain unitary operation and has no unitary matrix.",
+  "core.sim.transpile_view.08": "Custom basis gates are insufficient to decompose circuit gates: {missing} (current basis: {basis}). Add the required single-/two-qubit basis gates (for example rz, sx, x, cx)."
 }

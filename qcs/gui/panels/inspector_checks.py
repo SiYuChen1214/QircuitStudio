@@ -231,13 +231,31 @@ class ChecksPage(QWidget):
 
     def _describe_vector(self, vector) -> str:
         n = self._qubits
-        parts = []
+        terms: list[tuple[int, str]] = []
         for index in bitorder.order(n):  # 依介面順序（最左邊是 q0）
-            amp = vector[index]
-            if abs(amp) > 1e-9:
-                value = f"{amp.real:.3f}" if abs(amp.imag) < 1e-9 else f"({amp:.3f})"
-                parts.append(f"{value}|{bitorder.label(index, n)}⟩")
-        return " + ".join(parts[:6]) + (" …" if len(parts) > 6 else "")
+            amp = complex(vector[index])
+            if abs(amp) <= 1e-9:
+                continue
+            ket = f"|{bitorder.label(index, n)}⟩"
+            if abs(amp.imag) < 1e-9:
+                sign = -1 if amp.real < 0 else 1
+                body = f"{abs(amp.real):.3f}{ket}"
+            elif abs(amp.real) < 1e-9:
+                sign = -1 if amp.imag < 0 else 1
+                body = f"{abs(amp.imag):.3f}i{ket}"
+            else:
+                sign = 1
+                im_sign = "+" if amp.imag >= 0 else "-"
+                body = f"({amp.real:.3f}{im_sign}{abs(amp.imag):.3f}i){ket}"
+            terms.append((sign, body))
+        shown = terms[:6]
+        out = ""
+        for idx, (sign, body) in enumerate(shown):
+            if idx == 0:
+                out = f"-{body}" if sign < 0 else body
+            else:
+                out += f" - {body}" if sign < 0 else f" + {body}"
+        return out + (" …" if len(terms) > 6 else "")
 
     # ── 動作 ───────────────────────────────────────────
     def _add_condition(self) -> None:

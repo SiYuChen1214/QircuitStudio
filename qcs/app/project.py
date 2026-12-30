@@ -54,6 +54,7 @@ def open_project_from(ctx: AppContext, path: Path) -> None:
     path = Path(path)
     project = load_project(path)  # 讀不開就在這裡丟例外，目前的電路完全不動
     apply_experiment(ctx.settings, project.experiment)
+    ctx.results.clear_sample_result()
     ctx.document.load(project.model.snapshot())
     inspector_of(ctx).load_data(project.inspector)  # 要在電路載入之後（基準要從電路找步驟）
     model_of(ctx).load(project.hamiltonian)
@@ -63,6 +64,7 @@ def open_project_from(ctx: AppContext, path: Path) -> None:
 
 
 def new_project(ctx: AppContext) -> None:
+    ctx.results.clear_sample_result()
     ctx.document.load(CircuitModel(num_qubits=2).snapshot())
     inspector_of(ctx).load_data(InspectorData())
     model_of(ctx).load(None)

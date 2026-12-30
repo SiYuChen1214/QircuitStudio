@@ -154,8 +154,9 @@ class TranspilePanel(QWidget):
         # ── 左：目標裝置 ──
         self.basis_box = QComboBox()
         self.basis_box.setObjectName("TranspileBasis")
-        for key in (*BASIS_PRESETS, "custom"):
+        for key in (*BASIS_PRESETS, "backend", "custom"):
             self.basis_box.addItem(tr(f"transpile.basis.{key}"), key)
+        self.basis_box.model().item(self.basis_box.findData("backend")).setEnabled(False)
         self.basis_box.currentIndexChanged.connect(lambda _i: self._basis_changed())
         left.addWidget(QLabel(tr("transpile.basis")))
         left.addWidget(self.basis_box)
@@ -303,6 +304,12 @@ class TranspilePanel(QWidget):
         key = self.basis_box.currentData()
         if key in BASIS_PRESETS:
             self._fill_basis(key)
+        elif key == "backend" and self._backend is not None:
+            self._filling = True
+            try:
+                self.gates_edit.setText(", ".join(self._backend.basis_gates))
+            finally:
+                self._filling = False
         self._schedule()
 
     def _gates_edited(self, _text: str) -> None:
@@ -336,7 +343,7 @@ class TranspilePanel(QWidget):
             return
         from qcs.gui.panels.noise_panel import FakeBackendDialog
 
-        dialog = FakeBackendDialog(self.ctx, self.window())
+        dialog = FakeBackendDialog(self.ctx, self.window(), intro_key="transpile.backend.intro")
 
         def done() -> None:
             if dialog.chosen:
@@ -354,11 +361,16 @@ class TranspilePanel(QWidget):
             return
         self._backend = setup
         self.topology_box.model().item(_TOPOLOGY_KEYS.index("backend")).setEnabled(True)
+        backend_basis_idx = self.basis_box.findData("backend")
+        self.basis_box.model().item(backend_basis_idx).setEnabled(True)
+        self.basis_box.setItemText(
+            backend_basis_idx, self.ctx.tr("transpile.basis.backend_named", name=name)
+        )
         self._filling = True
         try:
             self.topology_box.setCurrentIndex(_TOPOLOGY_KEYS.index("backend"))
             self.gates_edit.setText(", ".join(setup.basis_gates))
-            self.basis_box.setCurrentIndex(self.basis_box.findData("custom"))
+            self.basis_box.setCurrentIndex(backend_basis_idx)
         finally:
             self._filling = False
         self.topology_box.setItemText(

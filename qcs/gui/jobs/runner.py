@@ -360,6 +360,7 @@ class JobRunner(QObject):
             return False
 
         self._job_hash = ctx.current_config_hash()  # 執行當下的「電路＋設定」，結果回來時記在結果上
+        self._job_non_noise_hash = ctx.current_non_noise_hash()
         request = SimRequest(ctx.document.model.snapshot(), experiment, ctx.document.revision)
         self._pending_run = (request.circuit, experiment)
         worker, checker, self._pending_mitigator = self._processes(experiment)
@@ -394,6 +395,7 @@ class JobRunner(QObject):
         if self._closed:
             return
         result.config_hash = getattr(self, "_job_hash", "")
+        result.non_noise_hash = getattr(self, "_job_non_noise_hash", "")
         if self.ctx.results.accept_result(result, self.ctx.document.revision):
             self._last_run = getattr(self, "_pending_run", None)
             self._last_mitigator = self._pending_mitigator

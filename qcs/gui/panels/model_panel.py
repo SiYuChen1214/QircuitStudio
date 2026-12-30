@@ -71,6 +71,12 @@ _MPS_TRUNCATION_PRESETS: tuple[tuple[str, float], ...] = (
 )
 
 
+def _fmt_csv(value: float) -> str:
+    """CSV 數字格式：消除 -0.0，避免匯出出現 -0。"""
+    text = f"{float(value) + 0.0:.15g}"
+    return "0" if text == "-0" else text
+
+
 def _model_row(spec: HamiltonianSpec) -> list[str]:
     """記錄實際計算的模型，不匯出隱藏欄位中其他模型的草稿。"""
     row = ["# model", f"kind={spec.kind}"]
@@ -136,6 +142,8 @@ class ModelPanel(QWidget):
         self._curve = None
         self._rows: list[list[str]] = []
         self._loading = False
+        self._auto_h_adjusted = False
+        self._adjusting_preset = False
         self._committing = False
         tr = ctx.tr
         ctx.services["phase8_model_panel"] = self
@@ -359,12 +367,30 @@ class ModelPanel(QWidget):
             self._invalidate()
 
     def _preset_defaults(self) -> None:
-        if not self._loading and self.kind.currentData() == "longitudinal" and self.h.value() == 1:
+        if self._loading:
+            return
+        kind = self.kind.currentData()
+        if kind == "longitudinal" and self.h.value() == 1:
             # 與論文中使用的橫場幅度一致；使用者已手改時不覆寫。
-            self.h.setValue(0.7)
+            self._adjusting_preset = True
+            try:
+                self.h.setValue(0.7)
+                self._auto_h_adjusted = True
+            finally:
+                self._adjusting_preset = False
+            self.status.setText(self.ctx.tr("physics.longitudinal_h_adjusted"))
+        elif kind != "longitudinal" and self._auto_h_adjusted and abs(self.h.value() - 0.7) < 1e-12:
+            self._adjusting_preset = True
+            try:
+                self.h.setValue(1.0)
+                self._auto_h_adjusted = False
+            finally:
+                self._adjusting_preset = False
 
     def _on_model_edited(self) -> None:
         if not self._loading:
+            if self.sender() is self.h and not self._adjusting_preset:
+                self._auto_h_adjusted = False
             self._precision_errors.pop(self.sender(), None)
             self._invalidate()
             self._save_preview()
@@ -508,6 +534,9 @@ class ModelPanel(QWidget):
             except ValueError:
                 self.status.setText(tr("physics.subsystem_error"))
                 return
+        if request_kind in {"entropy", "mps"} and self.stop.value() <= 0:
+            self.status.setText(tr("physics.time_error"))
+            return
         if request_kind in {"entropy", "mps"} and (
             len(self.initial.text()) > MAX_MPS_QUBITS
             or (initial and (len(initial) != spec.qubits or set(initial) - {"0", "1"}))
@@ -674,10 +703,10 @@ class ModelPanel(QWidget):
                 [xlabel, *names, tr("physics.energy")],
                 *[
                     [
-                        f"{t_val:.15g}",
-                        f"{mz:.15g}",
-                        f"{ed:.15g}",
-                        f"{en:.15g}",
+                        _fmt_csv(t_val),
+                        _fmt_csv(mz),
+                        _fmt_csv(ed),
+                        _fmt_csv(en),
                     ]
                     for t_val, mz, ed, en in zip(
                         mps_result.times,
@@ -691,7 +720,7 @@ class ModelPanel(QWidget):
         else:
             self._rows = [
                 [xlabel, *names],
-                *[[f"{a:.15g}", *(f"{b:.15g}" for b in row)] for a, row in zip(x, y, strict=True)],
+                *[[_fmt_csv(a), *(_fmt_csv(b) for b in row)] for a, row in zip(x, y, strict=True)],
             ]
 
     def export(self, path: Path | None = None) -> None:

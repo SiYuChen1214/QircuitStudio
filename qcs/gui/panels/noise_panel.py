@@ -320,7 +320,13 @@ def summary_text(ctx: AppContext, s: BackendSummary) -> str:
 class FakeBackendDialog(MotionDialog):
     """挑一個假後端（`qiskit_ibm_runtime.fake_provider`）。選到的名稱放在 `.chosen`。"""
 
-    def __init__(self, ctx: AppContext, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        ctx: AppContext,
+        parent: QWidget | None = None,
+        *,
+        intro_key: str | None = "noise.backend.intro",
+    ) -> None:
         super().__init__(parent)
         self.ctx, self.chosen = ctx, None
         tr = ctx.tr
@@ -328,14 +334,17 @@ class FakeBackendDialog(MotionDialog):
         self.setWindowTitle(tr("noise.backend.title"))
         self.resize(520, 480)
         layout = QVBoxLayout(self)
-        intro = QLabel(tr("noise.backend.intro"))
-        intro.setWordWrap(True)
-        intro.setProperty("qcsRole", "muted")
-        layout.addWidget(intro)
+        self.intro: QLabel | None = None
+        if intro_key:
+            self.intro = QLabel(tr(intro_key))
+            self.intro.setWordWrap(True)
+            self.intro.setProperty("qcsRole", "muted")
+            layout.addWidget(self.intro)
         self.search = QLineEdit()
         self.search.setObjectName("FakeBackendSearch")
         self.search.setPlaceholderText(tr("noise.backend.search"))
         self.search.textChanged.connect(self._filter)
+        self.search.installEventFilter(self)
         layout.addWidget(self.search)
         self.list = QListWidget()
         self.list.setObjectName("FakeBackendList")
@@ -366,6 +375,28 @@ class FakeBackendDialog(MotionDialog):
         self.list.addItems(self.names)
         self.list.currentTextChanged.connect(self._show)
         self.list.itemDoubleClicked.connect(lambda _i: self._accept())
+
+    def eventFilter(self, obj, event) -> bool:
+        from PySide6.QtCore import QEvent
+
+        if (
+            obj is self.search
+            and event.type() == QEvent.Type.KeyPress
+            and event.key() == Qt.Key.Key_Down
+        ):
+            self._focus_first_visible()
+            return True
+        return super().eventFilter(obj, event)
+
+    def _focus_first_visible(self) -> None:
+        current = self.list.currentItem()
+        if current is None or current.isHidden():
+            for i in range(self.list.count()):
+                item = self.list.item(i)
+                if not item.isHidden():
+                    self.list.setCurrentRow(i)
+                    break
+        self.list.setFocus()
 
     def _filter(self, text: str) -> None:
         needle = text.strip().lower()

@@ -262,7 +262,7 @@
   "core.io.exports.11": "{basis} 基底，所有位元的乘積期望值",
   "core.io.exports.12": "雜訊 <{basis}…{basis}>",
   "core.io.exports.13": "{basis} 基底",
-  "core.io.exports.14": "雜訊 Z 基底 奇宇稱機率",
+  "core.io.exports.14": "雜訊 Z 基底 奇同位機率",
   "core.io.exports.15": "Bell 態：P(01)+P(10)",
   "core.io.exports.16": "{label} {basis} 基底 計數 {state}",
   "core.io.exports.17": "位元字串最左邊是 {v}；機率 {shots:.5f}",
@@ -512,5 +512,7 @@
   "physics.error.mps_truncation": "MPS 截斷門檻必須是介於 0（含）與 1 之間的有限數值。",
   "physics.error.mps_unsupported": "Aer MPS 僅支援時間演化與局域觀測量，不支援基態對角化、能階掃描或轉成畫布電路。",
   "physics.mps.limit.state": "完整態檢視（狀態向量、密度矩陣、精確子系統熵）仍需完整態模擬。",
-  "physics.mps.limit.dmrg": "Aer MPS 不做 DMRG 基態求解，初態僅支援乘積態或電路製備態。"
+  "physics.mps.limit.dmrg": "Aer MPS 不做 DMRG 基態求解，初態僅支援乘積態或電路製備態。",
+  "core.sim.channel.03": "電路裡有中途測量、重置或條件（if），不是單純的么正運算，沒有么正矩陣。",
+  "core.sim.transpile_view.08": "自訂基底閘不足，無法分解電路中的閘：{missing}（目前基底：{basis}）。請補齊對應的單／雙量子位元基底閘（例如 rz、sx、x、cx）。"
 }
