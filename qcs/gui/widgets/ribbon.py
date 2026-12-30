@@ -17,8 +17,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -45,7 +45,7 @@ from qcs.gui.ribbon_layout import (
     Tab,
     resolved_tabs,
 )
-from qcs.gui.widgets.anim import animation_allowed, tokens_of
+from qcs.gui.widgets.anim import SpringValue, animation_allowed, tokens_of
 from qcs.gui.widgets.focus_ring import FocusRingToolButton
 from qcs.gui.widgets.ribbon_icons import PanelIconMenu, glyph_for_command
 
@@ -124,6 +124,60 @@ class _DragRow(QWidget):
         super().mouseDoubleClickEvent(event)
 
 
+class _MoreHint(QWidget):
+    """右邊還有命令時，在外框右緣淡淡蓋上一層主題強調色。只是提示：滑鼠和焦點都穿過去。"""
+
+    WIDTH = 32
+    ALPHA = 0.28  # 最濃處；底下可能是按鈕，太濃會看不清楚字
+    INSET = 2  # 讓出外框線
+
+    def __init__(self, ctx: AppContext, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._ctx = ctx
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.fade = SpringValue(ctx, 0.0, response=0.2, parent=self)
+        self.fade.changed.connect(self._on_fade)
+        self.hide()
+
+    @property
+    def strength(self) -> float:
+        return min(max(self.fade.value, 0.0), 1.0)
+
+    def show_more(self, more: bool) -> None:
+        self.fade.retarget(1.0 if more else 0.0)
+
+    def place(self, area: QRect) -> None:
+        width = min(self.WIDTH, area.width())
+        self.setGeometry(area.right() + 1 - width, area.y(), width, area.height())
+        self.raise_()
+
+    def _on_fade(self, _value: float) -> None:
+        self.setVisible(self.strength > 0)
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        tokens = tokens_of(self._ctx)
+        accent = QColor(tokens["color.accent"])
+        clear = QColor(accent)
+        clear.setAlphaF(0.0)
+        accent.setAlphaF(self.ALPHA * self.strength)
+        gradient = QLinearGradient(0, 0, self.width(), 0)
+        gradient.setColorAt(0.0, clear)
+        gradient.setColorAt(1.0, accent)
+        # 沿著卡片外框的圓角裁掉，顏色不能跑到框外
+        card = QRectF(self.parentWidget().rect()).translated(-self.x(), -self.y())
+        inset = self.INSET
+        radius = max(0.0, float(tokens["radius.lg"]) - inset)
+        clip = QPainterPath()
+        clip.addRoundedRect(card.adjusted(inset, inset, -inset, -inset), radius, radius)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setClipPath(clip)
+        painter.fillRect(self.rect(), gradient)
+        painter.end()
+
+
 class _HScroll(QScrollArea):
     """放不下時用滾輪左右捲，和面板的分頁列一樣：一格前進一欄按鈕，沒有箭頭也沒有捲軸。
 
@@ -150,6 +204,7 @@ class _HScroll(QScrollArea):
         self._refresh = QTimer(self)
         self._refresh.setSingleShot(True)
         self._refresh.timeout.connect(self._fit)
+        self.hint = _MoreHint(ctx, self)
 
     def select_page(self, page: QWidget) -> None:
         if self._page is not page:
@@ -159,8 +214,13 @@ class _HScroll(QScrollArea):
             self._fit()
 
     def event(self, event) -> bool:
+        if event.type() == QEvent.Type.Wheel:
+            # 游標在左右留白（內容區外面）時，滾輪送到捲動區本身，Qt 不會叫 wheelEvent
+            self.wheelEvent(event)
+            return event.isAccepted()
         result = super().event(event)
         if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self.hint.place(self.rect())
             self._fit()  # 立刻排好，不要先畫出被切掉的按鈕
         elif event.type() == QEvent.Type.LayoutRequest:
             self._refresh.start()  # 文字或字型變了：等版面都通知完再量
@@ -227,6 +287,7 @@ class _HScroll(QScrollArea):
         if not self._spans:
             self._index = self._last = 0
             self._glide((0, 0), animate=False)
+            self.hint.show_more(False)
             return
         room = self._room()
         end = self._spans[-1][1]
@@ -239,6 +300,7 @@ class _HScroll(QScrollArea):
         if focus is not None and focus.hasFocus():
             self._show_widget(focus.mapTo(page, QPoint()).x())
         self._position(animate=False)
+        self.hint.show_more(self._index < self._last)
 
     def _inset(self) -> int:
         """第一欄離外框的距離，捲到哪裡都一樣。"""
@@ -326,6 +388,7 @@ class _HScroll(QScrollArea):
             return
         self._index = index
         self._position(animate=True)
+        self.hint.show_more(self._index < self._last)
         self._keep_focus()
 
     def wheelEvent(self, event) -> None:

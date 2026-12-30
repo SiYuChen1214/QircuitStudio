@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from itertools import pairwise
 
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QObject, QPoint, QPointF, Qt
+from PySide6.QtGui import QColor, QImage, QRegion
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QToolButton
+from PySide6.QtWidgets import QApplication, QLabel, QToolButton, QWidget
 
 from qcs.app.commands import Command
 from qcs.gui import motion
@@ -226,3 +227,109 @@ def test_other_tabs_and_resizes_do_not_slide(gui) -> None:
     settle()
     assert strip._spans and not strip._ticker.running
     on_screen(rb)
+
+
+def test_the_hint_shows_only_while_more_commands_are_off_to_the_right(gui) -> None:
+    for mode in ("full", "compact"):
+        gui.ctx.settings.set("ribbon.mode", mode)
+        gui.window.resize(1024, 820)
+        gui.ctx.settings.set("appearance.motion", "off")
+        settle()
+        rb = gui.window.toolbar.ribbon
+        rb.select("view")
+        settle()
+        strip = rb.strip
+        assert strip._last > 0
+        assert strip.hint.isVisible() and strip.hint.strength == 1
+        assert strip.hint.geometry().right() <= strip.rect().right()
+        turn(rb, -120 * strip._last)
+        settle()
+        assert not strip.hint.isVisible() and strip.hint.strength == 0  # 到末端
+        turn(rb, 120)
+        settle()
+        assert strip.hint.isVisible()
+        gui.window.resize(2600, 820)  # 全部放得下
+        settle()
+        assert not strip._spans and not strip.hint.isVisible()
+
+
+def test_the_hint_uses_the_accent_color_in_both_themes(gui) -> None:
+    for theme in ("studio-light", "studio-dark"):
+        gui.ctx.settings.set("appearance.theme", theme)
+        rb, _at = _crowded(gui, "off")
+        hint = rb.strip.hint
+        accent = QColor(gui.ctx.services["theme"].tokens["color.accent"])
+        image = QImage(hint.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        hint.render(image, QPoint(), QRegion(), QWidget.RenderFlag(0))
+        middle = hint.height() // 2
+        near, far = (image.pixelColor(x, middle) for x in (hint.width() - 3, 0))
+        assert near.alpha() > 30 > far.alpha()  # 越靠右越濃
+        for channel in ("red", "green", "blue"):
+            assert abs(getattr(near, channel)() - getattr(accent, channel)()) <= 6, theme
+
+
+def test_the_hint_does_not_block_the_mouse_and_the_right_margin_scrolls(gui) -> None:
+    rb, _at = _crowded(gui, "off")
+    strip = rb.strip
+    hint = strip.hint
+    assert hint.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    assert hint.focusPolicy() == Qt.FocusPolicy.NoFocus
+    # 游標停在最右邊的留白（內容區外面）也能捲
+    point = QPoint(strip.width() - 3, strip.height() // 2)
+    assert strip.childAt(point) is not strip.viewport()
+    window = gui.window
+    QTest.wheelEvent(window.windowHandle(), strip.mapTo(window, point), QPoint(0, -120))
+    settle()
+    assert strip._index == 1
+
+
+def test_the_hint_fades_reverses_and_leaves_nothing_behind(gui) -> None:
+    rb, _at = _crowded(gui, "on")
+    strip = rb.strip
+    hint = strip.hint
+    QTest.qWait(600)
+    assert hint.strength == 1 and not hint.fade.running
+    # 先走完一輪，讓建畫面時的暫時物件清掉，再取基準
+    turn(rb, -120 * strip._last)
+    QTest.qWait(600)
+    turn(rb, 120 * strip._last)
+    QTest.qWait(600)
+    children = len(strip.findChildren(QObject)), len(hint.findChildren(QObject))
+    turn(rb, -120 * strip._last)
+    assert hint.fade.running and hint.strength == 1  # 淡出剛開始
+    QTest.qWait(60)
+    assert 0 < hint.strength < 1
+    turn(rb, 120 * strip._last)  # 淡到一半又捲回來
+    QTest.qWait(600)
+    assert hint.strength == 1 and hint.isVisible() and not hint.fade.running
+    turn(rb, -120 * strip._last)
+    QTest.qWait(600)
+    assert hint.strength == 0 and not hint.isVisible() and not hint.fade.running
+    assert (len(strip.findChildren(QObject)), len(hint.findChildren(QObject))) == children
+
+    rb, _at = _crowded(gui, "reduced")
+    turn(rb, -120 * rb.strip._last)
+    assert not rb.strip.hint.fade.running and not rb.strip.hint.isVisible()
+
+
+def test_the_hint_follows_keyboard_focus_and_tab_changes(gui) -> None:
+    rb, _at = _crowded(gui, "off")
+    hint = rb.strip.hint
+    gui.window.activateWindow()
+    settle()
+    first, *_, last = rb._page_widgets["view"].findChildren(RibbonButton)
+    last.setFocus(Qt.FocusReason.TabFocusReason)
+    settle()
+    assert rb.strip._index == rb.strip._last and not hint.isVisible()
+    first.setFocus(Qt.FocusReason.TabFocusReason)
+    settle()
+    assert hint.isVisible()
+    gui.window.resize(1280, 820)
+    fits = []
+    for key in rb._page_widgets:
+        rb.select(key)
+        settle()
+        assert hint.isVisible() == bool(rb.strip._spans), key
+        fits.append(not rb.strip._spans)
+    assert any(fits) and not all(fits)
