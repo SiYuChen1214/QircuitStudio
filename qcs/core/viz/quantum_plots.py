@@ -128,7 +128,8 @@ def amplitude_latex(a: complex) -> tuple[int, str]:
     elif abs(phase + math.pi / 2) < 1e-9:
         sign, unit = -1, "i"
     else:
-        sign, unit = 1, _angle_latex(phase) or f"e^{{i\\,{phase:.4g}}}"
+        fallback = f"e^{{{phase:.4g}i}}" if phase < 0 else f"e^{{i\\,{phase:.4g}}}"
+        sign, unit = 1, _angle_latex(phase) or fallback
     modulus = _nice_modulus(r * r)
     if modulus is None:
         modulus = f"{r:.4g}"
@@ -537,7 +538,7 @@ def density_city_figure(
     rho: Any,
     tokens: Mapping[str, Any],
     *,
-    size: tuple[float, float] = (7.0, 3.4),
+    size: tuple[float, float] = (7.0, 3.8),
     title: str = "",
     view: tuple[float, float] = (28.0, -55.0),
     fit_labels: bool = False,
@@ -584,7 +585,7 @@ def density_city_figure(
                 pane.set_pane_color((0, 0, 0, 0))
         if title:
             fig.suptitle(title, color=tokens["color.text"], fontsize=11)
-        fig.subplots_adjust(left=0.0, right=1.0, bottom=0.0, top=0.92, wspace=0.0)
+        fig.subplots_adjust(left=0.0, right=1.0, bottom=0.10, top=0.90, wspace=0.0)
         if fit_labels:
             fig.set_layout_engine(_CityLayout())
     return fig

@@ -60,6 +60,16 @@ def apply_noise_profile(s: Settings, profile: NoiseProfile) -> None:
     s.set("sim.noise_source", profile.source or "")
 
 
+# 雜訊相關設定（只改這些時，狀態列提示「雜訊設定已修改」）
+_NOISE_KEYS = (
+    "sim.noise_enabled",
+    "sim.p1",
+    "sim.p2",
+    "sim.readout",
+    "sim.noise_rules",
+    "sim.noise_source",
+)
+
 # 影響模擬結果的設定（改了其中任何一個，已經算出來的結果就和目前的設定不一致了）
 _SIM_KEYS = (
     "sim.shots",
@@ -77,11 +87,20 @@ _SIM_KEYS = (
 )
 
 
+def _hash_with_keys(model: CircuitModel, s: Settings, keys: tuple[str, ...]) -> str:
+    payload = {"circuit": model.snapshot(), "settings": {k: s.get(k) for k in keys}}
+    text = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def config_hash(model: CircuitModel, s: Settings) -> str:
     """「電路內容＋所有模擬設定」的雜湊。
 
     結果過期與否看這個，不看文件的修改次數：改了又 Undo 回原狀，雜湊會回到一樣，
     結果自動恢復為有效。"""
-    payload = {"circuit": model.snapshot(), "settings": {k: s.get(k) for k in _SIM_KEYS}}
-    text = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return _hash_with_keys(model, s, _SIM_KEYS)
+
+
+def non_noise_config_hash(model: CircuitModel, s: Settings) -> str:
+    """「電路內容＋非雜訊模擬設定」的雜湊，用來判斷過期是否只因修改雜訊設定。"""
+    return _hash_with_keys(model, s, tuple(k for k in _SIM_KEYS if k not in _NOISE_KEYS))

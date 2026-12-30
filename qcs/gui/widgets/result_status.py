@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import ClassVar
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt
@@ -125,12 +126,20 @@ class ResultStatusBar(QWidget):
     MARKS: ClassVar[dict[str, str]] = {"valid": "✓", "stale": "⚠"}
     RERUN_MARK = "↻"  # 連「重新執行」四個字都放不下時用
 
-    def __init__(self, ctx: AppContext, *, inline: bool = False) -> None:
+    def __init__(
+        self,
+        ctx: AppContext,
+        *,
+        inline: bool = False,
+        state_provider: Callable[[], str] | None = None,
+    ) -> None:
         super().__init__()
         self.setObjectName("ResultStatusBar")
         self.ctx = ctx
         self.inline = inline
+        self._state_provider = state_provider
         self.state = "none"
+        self._stale_reason = None
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(space(self.ctx, 2))
@@ -162,8 +171,16 @@ class ResultStatusBar(QWidget):
         )
         self.update_state()
 
+    def _message_key(self, state: str, *, short: bool = False) -> str:
+        if state == "stale" and self._stale_reason == "noise":
+            return "results.state.stale_noise.short" if short else "results.state.stale_noise"
+        return f"results.state.{state}.short" if short else f"results.state.{state}"
+
     def update_state(self) -> None:
-        self.state = self.ctx.result_state()
+        self.state = (
+            self._state_provider() if self._state_provider is not None else self.ctx.result_state()
+        )
+        self._stale_reason = self.ctx.stale_reason() if self.state == "stale" else None
         tr = self.ctx.tr
         running = self.state == "running"
         self.icon.setVisible(not running)
@@ -178,7 +195,7 @@ class ResultStatusBar(QWidget):
         if self.inline:
             self._fit()
         else:
-            self.text.setText(tr(f"results.state.{self.state}"))
+            self.text.setText(tr(self._message_key(self.state)))
         if running:
             return
         self.icon.setText(self.MARKS[self.state])
@@ -207,9 +224,13 @@ class ResultStatusBar(QWidget):
         """room 像素裡放得下的寫法：（文字, 按鈕, 需要的寬度）。"""
         tr, gap = self.ctx.tr, self.layout().spacing()
         rerun = tr("results.state.rerun")
-        choices = [(tr(f"results.state.{state}.short"), rerun), ("", rerun), ("", self.RERUN_MARK)]
+        choices = [
+            (tr(self._message_key(state, short=True)), rerun),
+            ("", rerun),
+            ("", self.RERUN_MARK),
+        ]
         if state != "running":  # 執行只有一瞬間，整句又比「有效」長：一律用短的
-            choices.insert(0, (tr(f"results.state.{state}"), rerun))
+            choices.insert(0, (tr(self._message_key(state)), rerun))
         for words, button in choices:
             width = self.icon.width() + gap + self.text.fontMetrics().horizontalAdvance(words) + 2
             if state == "stale":
@@ -224,7 +245,7 @@ class ResultStatusBar(QWidget):
         room = self.width()
         fitted = {state: self._wording(state, room) for state in ("valid", "running", "stale")}
         words, button, width = fitted[self.state]
-        sentence = self.ctx.tr(f"results.state.{self.state}")
+        sentence = self.ctx.tr(self._message_key(self.state))
         self.text.setText(words)
         self.rerun.setText(button)
         self.setToolTip("" if words == sentence else sentence)
@@ -232,7 +253,7 @@ class ResultStatusBar(QWidget):
             "" if button != self.RERUN_MARK else self.ctx.tr("results.state.rerun")
         )
         # 從同一個位置開始寫，記號才不會跟著狀態左右跳。只有「過期」的整句長很多，往左多占一些
-        if fitted["stale"][0] == self.ctx.tr("results.state.stale"):
+        if fitted["stale"][0] == self.ctx.tr(self._message_key("stale")):
             del fitted["stale"]
         widest = max(width, *(needed for *_, needed in fitted.values()))
         self.layout().setContentsMargins(max(room - widest, 0), 0, 0, 0)

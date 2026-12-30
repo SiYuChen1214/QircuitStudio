@@ -186,9 +186,14 @@ class _ResultPanel(QWidget):
         super().__init__()
         self.setObjectName(name)
         self.ctx = ctx
+        self._uses_statevector = uses_statevector
         # 圖表上方的狀態列（有效／過期／執行中）；沒有放進版面的面板（布洛赫球）不建立，
         # 否則它會變成一個獨立的小視窗跳出來
-        self.status_bar = ResultStatusBar(ctx, inline=inline_status) if status else None
+        self.status_bar = (
+            ResultStatusBar(ctx, inline=inline_status, state_provider=self._panel_result_state)
+            if status
+            else None
+        )
         self._fade_target: QWidget | None = None  # 過期時要降透明度的圖表區
         data_changed = (
             ctx.results.statevector_changed
@@ -229,8 +234,25 @@ class _ResultPanel(QWidget):
     def refresh(self) -> None:
         raise NotImplementedError
 
-    def _apply_state(self) -> None:
+    def _uses_sampled_result(self) -> bool:
+        """目前畫面是否依賴上次手動執行的取樣／含雜訊結果。"""
+        return not self._uses_statevector
+
+    def _panel_result_state(self) -> str:
         state = self.ctx.result_state()
+        # 狀態向量／理想圖表會隨電路自動更新：新電路的態已算好時，不再顯示「上次執行結果」
+        if (
+            state == "stale"
+            and not self._uses_sampled_result()
+            and self.ctx.results.statevector_revision == self.ctx.document.revision
+        ):
+            return "valid"
+        return state
+
+    def _apply_state(self) -> None:
+        if self.status_bar is not None:
+            self.status_bar.update_state()
+        state = self._panel_result_state()
         previous = getattr(self, "_prev_result_state", None)
         self._prev_result_state = state
         if self._fade_target is not None:
@@ -651,6 +673,7 @@ class StatevectorPanel(_ResultPanel):
         self.amplitudes.setChecked(details)
         self.amplitudes.setVisible(beginner and not self.note.isHidden())
         self.table.setColumnHidden(1, beginner and not details)
+        self.table.fit()
 
     # ── 工作區：面板自己的狀態 ──
     def save_state(self) -> dict:
@@ -733,6 +756,7 @@ class StatevectorPanel(_ResultPanel):
             self._split_pending = True
         self.stack.setCurrentWidget(self._content)
         self._apply_default_split()
+        self._apply_state()
 
     def bar_tip(self, event) -> str | None:
         """滑鼠指著的長條的提示：基底態、振幅、機率、相位（沿用角度單位的設定）。

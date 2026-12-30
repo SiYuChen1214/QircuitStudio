@@ -178,7 +178,11 @@ def test_fake_backend_fills_the_gates_and_coupling(gui, qtbot) -> None:
     assert not item.isEnabled()  # 還沒帶入後端：不能選
     panel.pick_backend("FakeManilaV2")
     assert item.isEnabled() and panel.topology_box.currentData() == "backend"
-    assert panel.basis_box.currentData() == "custom" and "cx" in panel.gates_edit.text()
+    assert (
+        panel.basis_box.currentData() == "backend"
+        and "FakeManilaV2" in panel.basis_box.currentText()
+        and "cx" in panel.gates_edit.text()
+    )
     settle(panel, qtbot)
     assert panel._result.device_qubits == 5 and panel._result.setup.label == "FakeManilaV2"
     assert all(panel.table.item(r, 4).text() == "✓" for r in range(1, 5))

@@ -742,17 +742,20 @@ class StepInspectorPanel(QWidget):
         self._sync_controls()
         insp = self.insp
         if insp.status == EMPTY:
+            self.empty.set_top_aligned(False)
             self.empty.set_body(self.ctx.tr("inspect.empty.body"))
             self.empty.title_label.setText(self.ctx.tr("inspect.empty.title"))
             self.stack.setCurrentIndex(0)
             return
         if insp.status in (ERROR, TOOLARGE) and insp.timeline is None:
+            self.empty.set_top_aligned(True)
             self.empty.title_label.setText(self.ctx.tr("inspect.error.title"))
             key = "inspect.error.size" if insp.status == TOOLARGE else "inspect.error.body"
             self.empty.set_body(self.ctx.tr(key, detail=insp.error or ""))
             self.stack.setCurrentIndex(0)
             return
         if insp.timeline is None:  # 第一次計算中
+            self.empty.set_top_aligned(False)
             self.empty.title_label.setText(self.ctx.tr("inspect.loading.title"))
             self.empty.set_body(self.ctx.tr("inspect.loading.body"))
             self.stack.setCurrentIndex(0)
@@ -846,6 +849,8 @@ class StepInspectorPanel(QWidget):
 
     def _status_text(self) -> str:
         insp, tr = self.insp, self.ctx.tr
+        if insp.status == TOOLARGE:
+            return tr("inspect.error.size")
         tl = insp.timeline
         if tl is None:
             return ""

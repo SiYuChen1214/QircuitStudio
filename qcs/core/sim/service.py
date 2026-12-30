@@ -83,6 +83,7 @@ class SimResult:
     finished_at: float = 0.0  # 完成的時間（time.time()）
     backend: str = DEFAULT_BACKEND  # 取樣用的後端代號
     config_hash: str = ""  # 執行時「電路＋模擬設定」的雜湊，由執行端填入；和目前的雜湊不同就是過期
+    non_noise_hash: str = ""  # 排除雜訊設定的雜湊，用來區分「電路已改」與「只改雜訊」
     # 執行紀錄用（qcs.core.io.run_record）：實際執行的實驗設定（開隨機種子時，種子只有這裡有）與套件版本
     experiment: Experiment | None = None
     versions: dict[str, str] = field(default_factory=dict)

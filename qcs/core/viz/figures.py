@@ -1090,6 +1090,11 @@ class _Sphere:
     depth: list[tuple[Any, np.ndarray, tuple[float, float]]] = field(default_factory=list)
     arrow: Any = None  # 布洛赫向量的箭頭（向量長度 0 時沒有）；原地更新時換掉它
     full_name: str = ""  # 完整的名稱；name 上顯示的可能分行或截短過
+    axis_labels: list[
+        tuple[
+            tuple[float, float, float], tuple[float, float, float], tuple[float, float, float], Any
+        ]
+    ] = field(default_factory=list)
 
 
 def _text_width_pt(text: str, size: float, weight: int = 400) -> float:
@@ -1428,6 +1433,7 @@ def update_bloch_figure(
             sphere.arrow.remove()
         sphere.arrow = _bloch_arrow(sphere.ax, info, fig._qcs_bloch_accent)
         sphere.info = info
+        _place_axis_labels(sphere, info)
         sphere.radius.set_text(text["radius"].format(r=f"{info.radius:.3f}"))
         sphere.theta.set_text(text["theta"].format(v=fmt_angle(info.theta_deg)))
         sphere.phi.set_text(text["phi"].format(v=fmt_angle(info.phi_deg)))
@@ -1480,6 +1486,33 @@ def set_bloch_sphere_opacity(fig: Figure, index: int, alpha: float) -> None:
     apply_depth_cue(fig)
 
 
+_BLOCH_AXIS_LABELS = (
+    (r"$|0\rangle$", (0.0, 0.0, 1.0), (0.0, 0.0, 1.24), (0.20, 0.14, 1.24)),
+    (r"$|1\rangle$", (0.0, 0.0, -1.0), (0.0, 0.0, -1.30), (0.20, 0.14, -1.30)),
+    (r"$x$", (1.0, 0.0, 0.0), (1.25, 0.0, 0.0), (1.25, 0.18, 0.16)),
+    (r"$y$", (0.0, 1.0, 0.0), (0.0, 1.25, 0.0), (0.18, 1.25, 0.16)),
+)
+
+
+def _axis_label_pos(
+    axis_dir: tuple[float, float, float],
+    base_pos: tuple[float, float, float],
+    nudged_pos: tuple[float, float, float],
+    info: Any,
+) -> tuple[float, float, float]:
+    """向量貼著主軸時把對應的軸標籤稍微側移，避免和箭頭尖端重疊。"""
+    if info.radius > 0.6:
+        dot = info.x * axis_dir[0] + info.y * axis_dir[1] + info.z * axis_dir[2]
+        if dot > 0.85:
+            return nudged_pos
+    return base_pos
+
+
+def _place_axis_labels(sphere: _Sphere, info: Any) -> None:
+    for axis_dir, base_pos, nudged_pos, artist in sphere.axis_labels:
+        artist.set_position_3d(_axis_label_pos(axis_dir, base_pos, nudged_pos, info))
+
+
 def _fade_arrow(sphere: _Sphere, alpha: float) -> None:
     if sphere.arrow is not None:
         for part in sphere.arrow.parts:
@@ -1496,7 +1529,9 @@ def set_bloch_arrow(fig: Figure, index: int, vector: tuple[float, float, float])
     sphere = spheres[index]
     if sphere.arrow is not None:
         sphere.arrow.remove()
-    sphere.arrow = _bloch_arrow(sphere.ax, bloch_info(vector), fig._qcs_bloch_accent)
+    info = bloch_info(vector)
+    sphere.arrow = _bloch_arrow(sphere.ax, info, fig._qcs_bloch_accent)
+    _place_axis_labels(sphere, info)
     fade = float(getattr(sphere.ax, "_qcs_fade", 1.0))
     if fade < 1.0:
         _fade_arrow(sphere, fade)  # 淡入途中換的箭頭也要一樣淡
@@ -1570,20 +1605,18 @@ def bloch_figure(
                     )  # fmt: skip
             arrow = _bloch_arrow(ax, info, phase_base(tokens))
             ax.scatter([0], [0], [0], color=tokens["color.text-muted"], s=6, zorder=7)
+            axis_labels = []
             if opts.labels:
-                for label, pos in (
-                    (r"$|0\rangle$", (0, 0, 1.22)),
-                    (r"$|1\rangle$", (0, 0, -1.3)),
-                    (r"$x$", (1.25, 0, 0)),
-                    (r"$y$", (0, 1.25, 0)),
-                ):
-                    ax.text(
+                for label, axis_dir, base_pos, nudged_pos in _BLOCH_AXIS_LABELS:
+                    pos = _axis_label_pos(axis_dir, base_pos, nudged_pos, info)
+                    artist = ax.text(
                         *pos, label, color=tokens["color.text-muted"], fontsize=9, ha="center",
-                        va="center", zorder=9,
+                        va="center", zorder=9, clip_on=False,
                     )  # fmt: skip
-            ax.set_xlim(-1, 1)
-            ax.set_ylim(-1, 1)
-            ax.set_zlim(-1, 1)
+                    axis_labels.append((axis_dir, base_pos, nudged_pos, artist))
+            ax.set_xlim(-1.12, 1.12)
+            ax.set_ylim(-1.12, 1.12)
+            ax.set_zlim(-1.12, 1.12)
             ax.set_box_aspect((1, 1, 1), zoom=BLOCH_ZOOM)
             ax.set_axis_off()
             ax.view_init(elev=view[0], azim=view[1], roll=roll)
@@ -1616,6 +1649,7 @@ def bloch_figure(
                     depth=depth,
                     arrow=arrow,
                     full_name=text["qubit"].format(k=k),
+                    axis_labels=axis_labels,
                 )
             )
         if not shown:  # 沒有任何量子位元（不應該發生）：留一張空圖

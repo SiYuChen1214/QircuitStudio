@@ -95,6 +95,11 @@ class AppContext:
 
         return config_hash(self.document.model, self.settings)
 
+    def current_non_noise_hash(self) -> str:
+        from qcs.app.experiment import non_noise_config_hash
+
+        return non_noise_config_hash(self.document.model, self.settings)
+
     def result_state(self) -> str:
         """ "none"（還沒有結果）、"running"（執行中）、"stale"（過期）或 "valid"（有效）。"""
         if self.results.running:
@@ -102,6 +107,17 @@ class AppContext:
         if self.results.result is None:
             return "none"
         return "stale" if self.results.is_stale(self.current_config_hash()) else "valid"
+
+    def stale_reason(self) -> str:
+        """過期原因："noise"（只改了雜訊設定）或 "circuit"（電路或其他模擬設定已修改）。"""
+        result = self.results.result
+        if (
+            result is not None
+            and result.non_noise_hash
+            and result.non_noise_hash == self.current_non_noise_hash()
+        ):
+            return "noise"
+        return "circuit"
 
     # ── 文字 ───────────────────────────────────────────
     def tr(self, key: str, **params: Any) -> str:

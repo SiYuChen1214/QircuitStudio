@@ -273,14 +273,22 @@ class QuantumInfoPanel(_ResultPanel):
         label.setToolTip(reason)
 
     # ── 選項 ───────────────────────────────────────────
+    def _uses_sampled_result(self) -> bool:
+        source = getattr(self, "source", None)
+        return source is not None and source.value == "noisy"
+
     def selected_subsystem(self) -> tuple[int, ...]:
-        chosen = tuple(i for i, box in enumerate(self.subsystem_boxes) if box.isChecked())
-        return chosen or (0,)
+        return tuple(i for i, box in enumerate(self.subsystem_boxes) if box.isChecked())
 
     def _sync_subsystem_boxes(self, n: int) -> None:
         if len(self.subsystem_boxes) == min(n, MAX_SUBSYSTEM_BOXES):
             return
-        keep = {i for i, box in enumerate(self.subsystem_boxes) if box.isChecked()} or {0}
+        had_boxes = bool(self.subsystem_boxes)
+        keep = (
+            {i for i, box in enumerate(self.subsystem_boxes) if box.isChecked()}
+            if had_boxes
+            else {0}
+        )
         for box in self.subsystem_boxes:
             self.subsystem_row.removeWidget(box)
             box.deleteLater()
@@ -351,9 +359,11 @@ class QuantumInfoPanel(_ResultPanel):
         result = ctx.results.result
         counts = None
         exact = None
+        stale_sample = result is not None and ctx.results.is_stale(ctx.current_config_hash())
         stepping = inspector_of(ctx).override() is not None  # 取樣結果只對最後的態有意義
         if (
             not stepping
+            and not stale_sample
             and result is not None
             and result.statevector is not None
             and result.measure_bits == 0
@@ -361,10 +371,12 @@ class QuantumInfoPanel(_ResultPanel):
             counts = result.bases["Z"].ideal_counts if "Z" in result.bases else None
             if n <= MAX_INFO_QUBITS:  # 太大的態面板只顯示說明，不必先建一個幾十萬項的字典
                 exact = exact_probabilities(result.statevector)
+        chosen_subsystem = self.selected_subsystem()
+        empty_subsystem = bool(self.subsystem_boxes) and not chosen_subsystem
         try:
             report = build_report(
                 state,
-                subsystem=self.selected_subsystem(),
+                subsystem=chosen_subsystem or (0,),
                 reference=reference,
                 pauli_text=self.pauli_input.text(),
                 exact_probabilities=exact,
@@ -375,11 +387,21 @@ class QuantumInfoPanel(_ResultPanel):
             self.empty.body_label.setText(str(exc))
             self.stack.setCurrentWidget(self.empty)
             return
+        if empty_subsystem:
+            msg = ctx.tr("info.subsystem.empty")
+            report.entanglement_entropy = None
+            report.negativity = None
+            report.mutual_information = None
+            report.schmidt = None
+            for field in ("entanglement_entropy", "negativity", "mutual_information", "schmidt"):
+                report.reasons[field] = msg
         if ref_note:
             report.reasons["state_fidelity"] = report.reasons["trace_distance"] = ref_note
             report.state_fidelity = report.trace_distance = None
         self.stack.setCurrentWidget(self.stack.widget(1))
         self._show(report)
+        if stale_sample and not stepping:
+            self.sampling.setText(ctx.tr("info.sampling.stale"))
         self._show_process(n)
         self._apply_state()
 
@@ -477,7 +499,7 @@ class QuantumInfoPanel(_ResultPanel):
         if not self.isVisible():
             self._stale = True  # 切換出來時再畫
         elif self.stack.currentWidget() is not self.empty:
-            self._show_process(self.ctx.document.model.num_qubits)
+            self.refresh()  # 取樣的有效性與過程保真度須同時跟新設定更新
 
     def _show_process(self, n: int) -> None:
         if self._closing:

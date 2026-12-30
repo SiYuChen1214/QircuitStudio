@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 MAX_CHANNEL_QUBITS = 5  # 超算符是 4ⁿ×4ⁿ：5 個位元約 16 MB，再多就太大、太慢
 
 
-def _unitary_circuit(model: CircuitModel) -> Any:
+def _unitary_circuit(model: CircuitModel, *, for_process: bool = True) -> Any:
     from qcs.core.convert import StateUnavailable
 
     if model.num_qubits > MAX_CHANNEL_QUBITS:
@@ -37,14 +37,15 @@ def _unitary_circuit(model: CircuitModel) -> Any:
     try:
         return to_qiskit(model, for_state=True)
     except StateUnavailable as exc:
-        raise AnalysisError(lmsg("core.sim.channel.02")) from exc
+        key = "core.sim.channel.02" if for_process else "core.sim.channel.03"
+        raise AnalysisError(lmsg(key)) from exc
 
 
 def circuit_operator(model: CircuitModel) -> Operator:
     """電路的理想么正矩陣（結尾的測量不算）。"""
     from qiskit.quantum_info import Operator
 
-    return Operator(_unitary_circuit(model))
+    return Operator(_unitary_circuit(model, for_process=False))
 
 
 def noisy_channel(model: CircuitModel, noise: NoiseProfile) -> SuperOp:
