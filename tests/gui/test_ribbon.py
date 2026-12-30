@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QLabel, QToolButton
 
@@ -686,3 +689,19 @@ def test_rebuilt_ribbon_relays_each_signal_once(gui) -> None:
     assert seen == ["height"]
     toolbar.ribbon.outline_changed.emit()
     assert seen == ["height", "outline"]
+
+
+@pytest.mark.parametrize("language", ["zh_TW", "en"])
+def test_custom_command_texts_name_the_place_where_the_buttons_appear(language) -> None:
+    """自訂的按鈕放在「常用」分頁的「我的功能」，說明不能指向不存在的「自訂」分頁（#113）。"""
+    path = Path(__file__).parents[2] / "qcs" / "app" / "i18n" / f"{language}.json"
+    texts = json.loads(path.read_text(encoding="utf-8"))
+    place = f"{texts['ribbon.tab.home']} → {texts['ribbon.group.mine']}"
+    keys = (
+        "ribbon.ctx.add",
+        "ribbon.ctx.remove",
+        "ribbon.custom.hint",
+        "ribbon.custom.chosen",
+        "setting.ribbon.custom.desc",
+    )
+    assert {key: texts[key] for key in keys if place not in texts[key]} == {}
