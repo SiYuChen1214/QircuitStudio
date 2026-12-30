@@ -70,7 +70,7 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 | `changelog.d/` | 每次 commit 都要有紀錄：一個 PR 一個檔案，分「新增」「修改」「修正」，[寫法](../changelog.d/README.md) |
 | `CHANGELOG.md` | 平常不直接改，免得同時進行的 PR 互相衝突。發佈前執行 `tools/changelog.py` 併入 `changelog.d/` 並標上版本號 |
 | `docs/使用說明.md` | 每個面向使用者的功能：怎麼用＋截圖位置 |
-| `docs/ARCHITECTURE.md` | 架構或資料格式有變動時 |
+| `docs/ARCHITECTURE.md`、`docs/ARCHITECTURE-details.md` | 架構或資料格式有變動時 |
 | `docs/擴充指南.md` | 樣式選擇器、設計權杖或外掛 API 有變動時 |
 
 ---
