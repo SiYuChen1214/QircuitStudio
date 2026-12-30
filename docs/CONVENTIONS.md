@@ -1,17 +1,17 @@
 # 開發與測試指南
 
-Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式碼註解裡的「鐵則 N」指的是下面「架構鐵則」的第 N 條。
+程式註解裡的「鐵則 N」指下面「架構鐵則」第 N 條。
 
 ## 架構鐵則
 
 1. **`qcs/core` 和 `qcs/app` 絕不 import Qt**（PySide6、shiboken6、QtAds）。有架構測試會檢查。
-2. **不自己寫模擬器**。模擬一律用 Qiskit、Aer 或 `qiskit.quantum_info`；本專案只寫轉換、分析的包裝和介面。
-3. **電路的唯一真實來源是 `CircuitModel`**。畫布、程式碼、QASM、結果都由它衍生。所有修改都必須經過 `Document.execute(編輯命令)`，才能 Undo。
-4. **一切皆註冊**：新的閘、面板、命令、設定、匯出格式、後端，都透過註冊表加入。內建功能和外掛用同一套 API。
-5. **一切皆命令**：介面上的每個動作，都必須是有 ID 的 `Command`，才會出現在命令面板，也才能自訂快捷鍵。
-6. **不寫死顏色、字級、圓角、間距**。一律讀設計權杖（tokens）。QSS 元件要設定穩定的 `objectName` 和 `qcsRole` 屬性（這是公開的樣式片段 API，改名要記進 CHANGELOG）。
-7. **計算一律在背景執行**，結果要帶 revision，過期的結果直接丟棄。介面執行緒不可以呼叫 Aer。Aer 計算時會鎖住整個行程，放在執行緒裡一樣會讓介面停住；單次可能超過 0.1 秒的要放到工作行程（`qcs/core/sim/dispatch.py`）。
-8. **所有存檔格式都帶 `format_version`**。改格式時，要在 `core/io/migrations.py` 加升級函式，並加入舊版測試檔。
+2. **不自己寫模擬器**。模擬用 Qiskit、Aer 或 `qiskit.quantum_info`。
+3. **電路的唯一真實來源是 `CircuitModel`**。所有修改經 `Document.execute(編輯命令)`，才能 Undo。
+4. **一切皆註冊**：閘、面板、命令、設定、匯出格式、後端都走註冊表，內建與外掛同一套 API。
+5. **一切皆命令**：每個介面動作都是有 ID 的 `Command`，才能進命令面板、自訂快捷鍵。
+6. **不寫死顏色、字級、圓角、間距**，讀設計權杖。QSS 元件設穩定的 `objectName` 和 `qcsRole`（公開 API，改名記進 CHANGELOG）。
+7. **計算一律在背景執行**，結果帶 revision，過期丟棄。介面執行緒不呼叫 Aer；Aer 會鎖住整個行程，單次可能超過 0.1 秒的放工作行程（`qcs/core/sim/dispatch.py`）。
+8. **所有存檔格式帶 `format_version`**。改格式要在 `core/io/migrations.py` 加升級函式和舊版測試檔。
 9. 轉譯一律用 `optimization_level=0`，以免改變雜訊套用的位置（轉譯檢視面板除外）。
 10. 參數算式只能用 `core.expr` 的白名單解析，**絕不使用 `eval`、`exec`**。
 11. IBM Quantum token 只存在 Windows 認證管理員（keyring），不寫進任何檔案、日誌或匯出的設定檔。
@@ -35,19 +35,19 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 
 ### 介面程式
 
-- 要監聽整個程式的事件時，用 `qcs.gui.app_events.listen_app_events` 登記，不要自己裝到 `QApplication`。每多一個 Python 過濾器，每個 Qt 事件都要多進一次 Python。
-- 對話框繼承 `qcs.gui.motion.MotionDialog`，訊息視窗用 `release_when_closed`，臨時選單用完呼叫 `deleteLater()`。有父物件的視窗關掉後不會自己釋放，之後每次換主題都要替它重新套樣式。
-- 對話框不要固定高度，`MotionDialog` 會依換行後的文字加高。內容再多，最小高度也要在 640 px 以內，1280 × 720 的螢幕才看得到最下面的按鈕。新的對話框加進 `tests/gui/test_dialog_sizes.py` 的清單，由它檢查。
-- 面板不能比停靠區寬，超出的部分在畫面外，那裡沒有看得見的捲軸。長度不固定的文字（使用者取的名稱、筆數說明）用 `ElidedLabel` 縮略，一排按鈕用 `FlowRow` 換行，下拉選單設定最少字數。`tests/gui/test_panel_widths.py` 會用兩種語言在 1280 × 720 檢查所有面板。
-- 表格一律用 `qcs.gui.widgets.data_table.DataTable`，不直接用 `QTableWidget`（有測試檢查）。字型、對齊、欄寬、列高與鍵盤操作的規則都在那裡，各面板只填內容。數字欄填鍵盤上的 `-`，由繪製器換成等寬的 −。
-- 面板裡的圖要設最小高度（`metrics.RESULTS_FIGURE_MIN_HEIGHT`），否則矮的版面會把它壓到只剩刻度。旁邊的欄位比看得到的範圍高時，用 `qcs.gui.widgets.visible_height.VisibleHeight` 限制圖的高度，否則圖會跟著變高，橫軸就在畫面外。第一次有結果時，結果區會依面板的 `wanted_heights()` 決定拉多高（回傳「整張圖看得到的高度」和「有空間時想要的高度」）；沒有這個方法就用最小高度。
-- 自己畫的直線要對齊實際像素，否則一條線會攤成一深一淡兩列，100% 縮放時看起來糊。線寬用 `qcs.gui.corners.device_width()`，位置用 `align_line()`；畫布上的閘由 `scene._to_pixels()` 處理。SVG、PDF 沒有像素，不要對齊。橫線、方框、叉這類圖形用畫的，不要用 — ▢ ✕ 等字元：字元由備用字型決定，對不齊像素（視窗按鈕見 `title_bar._glyph()`）。
-- 依螢幕縮放畫好、存起來重複用的圖，要在 `QEvent.Type.DevicePixelRatioChange` 重畫，否則視窗搬到縮放不同的螢幕後會糊。中文字型也跟著縮放選（`fonts.CRISP_CJK_FONTS`），由主視窗更新。
-- 循環垃圾只在介面執行緒回收（`qcs/gui/garbage.py`）。背景執行緒刪到 Qt 物件會讓程式當掉，所以不要自己呼叫 `gc.enable()`。完整回收會停幾十毫秒，等動畫播完才做，動畫裡也不要自己呼叫 `gc.collect()`。它靠「間隔 50 毫秒以內、還在跑的計時器」認出動畫，所以動畫的計時器要掛在元件底下，到位就停。
+- 監聽全程式事件用 `qcs.gui.app_events.listen_app_events`，不要自己裝到 `QApplication`（每多一個 Python 過濾器，每個事件都多進一次 Python）。
+- 對話框繼承 `qcs.gui.motion.MotionDialog`；訊息視窗用 `release_when_closed`，臨時選單用完 `deleteLater()`（否則不會釋放）。
+- 對話框不固定高度；最小高度 640 px 以內（1280 × 720 看得到按鈕）。新對話框加進 `tests/gui/test_dialog_sizes.py`。
+- 面板不能比停靠區寬：長文字用 `ElidedLabel`，按鈕排用 `FlowRow`，下拉選單設最少字數。`tests/gui/test_panel_widths.py` 檢查兩種語言、1280 × 720。
+- 表格一律用 `qcs.gui.widgets.data_table.DataTable`，不用 `QTableWidget`（有測試）。數字欄填鍵盤的 `-`，繪製時換成 −。
+- 面板裡的圖設最小高度（`metrics.RESULTS_FIGURE_MIN_HEIGHT`）；旁邊欄位比可見範圍高時用 `qcs.gui.widgets.visible_height.VisibleHeight` 限高。首次有結果時，結果區依面板 `wanted_heights()`（整張圖可見高度、有空間時想要的高度）決定高度。
+- 自畫直線要對齊實際像素（否則 100% 縮放會糊）：線寬 `qcs.gui.corners.device_width()`，位置 `align_line()`，畫布上的閘由 `scene._to_pixels()` 處理；SVG、PDF 不用。橫線、方框、叉用畫的，不用 — ▢ ✕ 字元（見 `title_bar._glyph()`）。
+- 依縮放預先畫好的圖，要在 `QEvent.Type.DevicePixelRatioChange` 重畫；中文字型也隨縮放選（`fonts.CRISP_CJK_FONTS`）。
+- 循環垃圾只在介面執行緒回收（`qcs/gui/garbage.py`），背景執行緒刪 Qt 物件會當掉。不要呼叫 `gc.enable()`，動畫中不要 `gc.collect()`。它靠間隔 50 毫秒內的計時器認出動畫，動畫計時器要掛在元件底下、到位就停。
 
 ## 測試
 
-新功能要附測試，修正缺陷要盡量附能重現原問題的回歸案例。計算相關功能須與 Qiskit 原生結果比對，方法與適用條件見[測試策略](#測試策略)。介面自動測試以 pytest-qt 驗證行為，實際畫面另行驗收。
+新功能附測試，修 bug 附能重現的回歸案例。計算功能和 Qiskit 原生比對，見[測試策略](#測試策略)。介面用 pytest-qt 測行為，畫面另外驗收。
 
 ## Git
 
@@ -66,7 +66,7 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 
 | 檔案 | 什麼時候更新 |
 | --- | --- |
-| `docs/ROADMAP.md` | 每完成一個項目就打勾；階段狀態改變時更新 |
+| `docs/ROADMAP.md` | 每完成一個項目就打勾，細節寫進 `ROADMAP-details.md`；階段狀態改變時更新 |
 | `changelog.d/` | 每次 commit 都要有紀錄：一個 PR 一個檔案，分「新增」「修改」「修正」，[寫法](../changelog.d/README.md) |
 | `CHANGELOG.md` | 平常不直接改，免得同時進行的 PR 互相衝突。發佈前執行 `tools/changelog.py` 併入 `changelog.d/` 並標上版本號 |
 | `docs/使用說明.md` | 每個面向使用者的功能：怎麼用＋截圖位置 |
@@ -77,7 +77,7 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 
 ## 測試策略
 
-> 核心原則：**本程式的每一個數字，都要能和「直接用 Qiskit 寫」的結果對上。** 我們不自己寫模擬器，所以測試的重點在檢查「轉換和膠水」沒有出錯。
+> **每一個數字都要能和「直接用 Qiskit 寫」的結果對上。** 測試重點是轉換和膠水。
 
 ---
 
@@ -94,7 +94,7 @@ Qircuit Studio 的架構鐵則、程式風格、測試與 commit 慣例。程式
 
 #### 環境與常用指令
 
-在專案根目錄用 PowerShell 執行。採用 Python 3.12，執行與開發相依套件合併在 `requirements.txt`。僅在首次建置或套件需要同步時安裝。已存在的虛擬環境不需重建。
+專案根目錄，PowerShell，Python 3.12（相依套件都在 `requirements.txt`）：
 
 ```powershell
 if (-not (Test-Path -LiteralPath '.\.venv\Scripts\python.exe')) { py -3.12 -m venv .venv }
@@ -102,7 +102,7 @@ $python = '.\.venv\Scripts\python.exe'
 & $python -m pip install -r requirements.txt
 ```
 
-下表沿用上面的 `$python`。測試標記見 [pyproject.toml](../pyproject.toml)，慢測試與分片設定見 [tests/conftest.py](../tests/conftest.py)。在專用測試終端設定離屏環境，避免影響正常啟動的視窗。
+沿用上面的 `$python`。標記見 [pyproject.toml](../pyproject.toml)，慢測試與分片見 [tests/conftest.py](../tests/conftest.py)。測試終端先設離屏環境：
 
 ```powershell
 $env:QT_QPA_PLATFORM = 'offscreen'
@@ -127,10 +127,10 @@ $env:PYTHONIOENCODING = 'utf-8'
 
 #### Windows 離屏測試的字型
 
-在 PowerShell 跑介面或整套測試前，請先套用上方的離屏與字型設定，與 CI 相同。
+跑介面或整套測試前套用上面的離屏與字型設定（同 CI）。offscreen 用 FreeType 載字型，長測可能用完 Windows C 執行階段的 512 條檔案串流，造成警告堆積、記憶體成長。
 Qt 的 offscreen 外掛透過 FreeType 載入字型。長時間測試累積許多字型後，可能用完 Windows C 執行階段預設的 512 條檔案串流；此時後備字型載入失敗，pytest-qt 會保留每一筆警告。「逐步檢視」反覆量表格欄寬時，這些記錄也會計入記憶體成長。
 
-`tests/gui/conftest.py` 僅在 Windows 的 offscreen 測試行程內把串流容量調至至少 2048。這不改系統設定、正式程式或 Windows 原生畫面測試，也不關閉警告擷取。記憶體測試仍逐項檢查 8 MiB、1,500 個物件、圖表座標軸和時間軸快取上限。
+`tests/gui/conftest.py` 只在 Windows offscreen 測試行程把上限調到至少 2048，不影響正式程式。記憶體測試仍檢查 8 MiB、1,500 個物件、座標軸與時間軸快取上限。
 
 ---
 
@@ -148,7 +148,7 @@ Qt 的 offscreen 外掛透過 FreeType 載入字型。長時間測試累積許�
 
 **計數完全相等的條件**
 
-固定本機 Aer 版本、模擬方法、電路與測量順序、雜訊模型、shots、種子和轉譯設定。在這些條件一致的原生比對中要求計數完全相同。參考電路同樣使用 `optimization_level=0`。有差異時檢查上述條件、電路轉換和位元順序。真機取樣和不同隨機條件的實驗依統計容差驗證。
+固定 Aer 版本、模擬方法、電路與測量順序、雜訊模型、shots、種子、轉譯設定（`optimization_level=0`）時，計數要完全相同。不同時檢查這些條件與位元順序。真機與不同隨機條件用統計容差。
 
 ### 3. 可執行的參考案例
 
@@ -189,7 +189,7 @@ Qt 的 offscreen 外掛透過 FreeType 載入字型。長時間測試累積許�
 | ⟨ZZ⟩ | 0.8394 | ±0.02 | (1−p₂)(1−2e)² |
 | ⟨XX⟩ | 0.8145 | ±0.02 | (1−p₁)³(1−p₂)(1−2e)² |
 
-另外加一組**不靠取樣**的精確檢查：用密度矩陣法加上讀取錯誤的混淆矩陣算出精確機率，要和上表的理論值吻合到 1e-4。這樣即使換了 seed，也能確認公式和雜訊模型是對的。
+另有**不靠取樣**的精確檢查：密度矩陣加讀取錯誤混淆矩陣，和理論值吻合到 1e-4。
 
 #### 4.2 GHZ 態
 
@@ -222,7 +222,7 @@ Qt 的 offscreen 外掛透過 FreeType 載入字型。長時間測試累積許�
 
 ### 5. 性質測試（Hypothesis）
 
-參考 [QASM 與專案檔測試](../tests/core/test_qasm_and_project.py) 和 [編輯操作測試](../tests/app/test_edits.py)。下表列出設計測試時可檢查的性質。涉及 Operator 等價的案例限於可表示為么正算符的電路。
+見 [QASM 與專案檔測試](../tests/core/test_qasm_and_project.py)、[編輯操作測試](../tests/app/test_edits.py)。Operator 等價只適用么正電路。
 
 | 性質 | 內容 |
 | --- | --- |
@@ -250,7 +250,7 @@ Qt 的 offscreen 外掛透過 FreeType 載入字型。長時間測試累積許�
 
 ### 7. 介面測試（pytest-qt）
 
-不做「像素比對」（字型和縮放不同就會失敗，維護成本太高），改測**行為**：
+不做像素比對，改測**行為**：
 
 | 測試 | 怎麼測 |
 | --- | --- |
@@ -262,13 +262,13 @@ Qt 的 offscreen 外掛透過 FreeType 載入字型。長時間測試累積許�
 | 工作區 | 存檔、切換、還原 → 面板清單和狀態相同 |
 | 記憶體警告 | 設成 30 個量子位元並要求密度矩陣 → 跳出警告，預設按鈕是「取消」 |
 
-截圖不當成測試，而是用 `tools/screenshot.py` 產生 `docs/screenshots/` 裡的說明圖片，人工檢查。
+截圖不當測試，用 `tools/screenshot.py` 產生 `docs/screenshots/`，人工檢查。
 
 ---
 
 ### 8. 什麼時候跑
 
-依照變更風險選擇測試，涉及多個範圍時合併驗證。作業驗收標準須持續維持，不能為了讓測試通過而刪減案例或放寬容差。
+依風險選測試。作業驗收要一直通過，不能刪案例或放寬容差。
 
 | 變更或時機 | 驗證內容 |
 | --- | --- |
@@ -280,36 +280,36 @@ Qt 的 offscreen 外掛透過 FreeType 載入字型。長時間測試累積許�
 | 大型重構、階段交付、關鍵相依套件升級或發佈 | Ruff、完整 pytest 與相關手動驗收。大型重構或發佈另驗證打包產物，階段交付依路線圖示範 |
 | 程式碼提交前 | 核對暫存差異，跑 Ruff 及完整 pytest。純文件提交依文件列驗證 |
 
-**結果紀錄**　分開列出通過、失敗、跳過、未執行及中斷的項目。沒有打包產物時冒煙測試可能跳過，此時不得宣稱已驗證打包版。CI 只涵蓋 `not slow`，不可等同完整測試。
+**結果紀錄**　通過、失敗、跳過、未執行、中斷分開列。沒有打包產物時冒煙測試會跳過，不能說已驗證打包版。CI 只跑 `not slow`，不等於完整測試。
 
 #### 全套測試要跑多久
 
-測試數量與執行時間以當次實測為準。數量隨參數化與外掛變動，可用 `& $python -m pytest --collect-only -q` 查目前清單。要比較改動前後的耗時，兩次都固定 Python 版本、檔案清單、字型與行程數，記下測試數和 `--durations=40` 的輸出。單檔速度不能直接推算整條 CI。
+以當次實測為準（`& $python -m pytest --collect-only -q` 看數量）。比較耗時時固定 Python 版本、檔案清單、字型、行程數，記下測試數與 `--durations=40`。
 
-- **同一台機器上一次只跑一組全套測試。** 同時跑好幾組，每組都會慢好幾倍，還會吃掉 Windows 的「提交記憶體」上限（RAM 加分頁檔；每個 Qiskit＋Qt 的行程都要預訂不少），嚴重時整個工作階段會當掉。
-- CI 分成兩個檔。`ci.yml` 每次都跑：Ruff 與不含介面的測試，另外加上會讀文件的 GUI 測試。`gui.yml` 跑介面測試，分給四台機器（`--shard K/N`，依測試名稱的雜湊分，合起來涵蓋全部非慢速的 GUI 測試），只改文件時略過。要再快就在 `gui.yml` 的 `shard` 多加一個數字。新的 GUI 測試若會讀 `docs/`，也要加進 `ci.yml`（`tests/test_ci_workflows.py` 會檢查）。
-- 平行跑（pytest-xdist）：**CI 有啟用**（`-n auto`，由 CI 執行環境決定行程數）。**本機預設不平行**；要用就加 `-n 2` 之類，先看「提交記憶體」還剩多少。平行時每個行程用自己的暫存資料夾（`tests/conftest.py`）。
-- 要找出現在最慢的測試：`& $python -m pytest --durations=40`。
+- **一台機器一次只跑一組全套測試**，否則會慢好幾倍、吃光「提交記憶體」，嚴重時整個工作階段當掉。
+- `ci.yml` 每次跑 Ruff、非介面測試、會讀文件的 GUI 測試。`gui.yml` 分四台跑介面測試（`--shard K/N`），只改文件時略過；要更快就加 `shard`。新 GUI 測試若讀 `docs/`，也要加進 `ci.yml`（`tests/test_ci_workflows.py` 檢查）。
+- pytest-xdist：CI 開（`-n auto`），本機預設不開，要用加 `-n 2`，先看提交記憶體。每個行程有自己的暫存資料夾。
+- 找最慢的測試：`& $python -m pytest --durations=40`。
 
 #### 選擇 GUI 測試環境
 
-- 純設定、搜尋和命令邏輯先用 `ctx`。只需要真實字型、樣式、對話框或單一元件時用 `themed`，以 `qtbot.addWidget` 登記自建視窗。避免讓單一元件測試為每個主題重建整個主視窗。
-- 跨面板、快捷鍵、儲存版面、切換模式與模擬流程用 `gui`。需要驗證升級時，用相同的暫存資料目錄重開。分別檢查畫面、儲存資料及結果的版本。
-- 主題相容性逐個參數化，讓 pytest-xdist 可以分配工作，找出是哪個主題失敗。保留完整的主題集合，字型不支援時只標示受影響的個案。
-- `qtbot.addWidget` 登記的對話框在測試結束時已經刪除，fixture 收尾不要再呼叫它的方法。
-- 取樣和精確態可依任何順序完成。兩者都需要時，等 `ctx.result_state() == "valid"` 且 `ctx.results.statevector_revision == ctx.document.revision`。只有畫面的第一個欄位正確仍可能漏掉事件處理的例外，測試可用 `caplog` 檢查。
+- 設定、搜尋、命令邏輯用 `ctx`；需要字型、樣式、對話框、單一元件用 `themed`（`qtbot.addWidget` 登記），不要為每個主題重建主視窗。
+- 跨面板、快捷鍵、版面、切換模式、模擬流程用 `gui`。驗升級用同一暫存資料目錄重開。
+- 主題相容性逐個參數化（好分工、好找錯），字型不支援只標那個案例。
+- `qtbot.addWidget` 的對話框測試結束時已刪除，fixture 收尾不要再呼叫。
+- 取樣和精確態完成順序不定。兩者都要時，等 `ctx.result_state() == "valid"` 且 `ctx.results.statevector_revision == ctx.document.revision`；用 `caplog` 抓漏掉的例外。
 
 #### 冷啟動與原生模組
 
-正式啟動、離屏工具和打包版自測都用 `qcs.gui.early.prepare_application()`。先顯示啟動畫面，再由主執行緒第一次載入 Qiskit 與 `qiskit._accelerate`，之後才並行載入 Aer 與介面。Qiskit 2.6.2 在 Windows 若由短命的執行緒先載入，該執行緒退出後，後續模擬可能發生 `0xC0000005`。相關背景見 [mimalloc 的上游修正](https://github.com/microsoft/mimalloc/commit/b92c116b67d0)。
+啟動、離屏工具、打包自測都用 `qcs.gui.early.prepare_application()`：先顯示啟動畫面，**主執行緒先載入 Qiskit 與 `qiskit._accelerate`**，再並行載入其他。Qiskit 2.6.2 在 Windows 若由短命執行緒先載入，之後模擬可能 `0xC0000005`（[mimalloc 上游修正](https://github.com/microsoft/mimalloc/commit/b92c116b67d0)）。
 
-GUI 測試也由主執行緒先載入 Qiskit（`tests/gui/conftest.py`），並只在介面執行緒回收循環垃圾，和正式程式相同。
+GUI 測試也一樣（`tests/gui/conftest.py`），並只在介面執行緒回收循環垃圾。
 
-修改啟動順序或套件版本後，跑 `& $python -m pytest tests/gui/test_early_start.py tests/app/test_smoke.py`。其中一項會在全新的行程追蹤原生模組第一次載入的位置，避免已經載入的模組讓錯誤通過。不能只靠固定輪數判斷有沒有重現。
+改啟動順序或套件版本後跑 `& $python -m pytest tests/gui/test_early_start.py tests/app/test_smoke.py`（有一項在新行程追蹤原生模組首次載入位置）。不能只靠固定輪數判斷能否重現。
 
 #### 長時間穩定性與操作示範
 
-以下命令從專案根目錄執行，沿用上面的 `$python`。壓力測試預設跑 4 小時，每分鐘開始一輪，使用暫存設定與本機模擬。輸出檔必須尚未存在，可先用 `--minutes 2 --interval 5` 試跑。
+壓力測試預設 4 小時、每分鐘一輪，用暫存設定與本機模擬；輸出檔須不存在。先用 `--minutes 2 --interval 5` 試跑。
 
 ```powershell
 & $python -m tools.stress_gui --minutes 240 --interval 60 --output gui-stress.csv
@@ -317,12 +317,12 @@ GUI 測試也由主執行緒先載入 Qiskit（`tests/gui/conftest.py`），並�
 & $python -m tools.record_bell
 ```
 
-每輪會切換主題與工作區、編輯並復原 Bell 電路、模擬、逐步播放、掃描雙位元雜訊與執行單位元 Z 的 VQE。測試核對復原副本、Bell 振幅與相對相位、取樣總數、掃描保真度與基態能量。發生例外或逾時就停止，保留先前的 CSV。
+每輪切換主題與工作區、編輯復原 Bell 電路、模擬、逐步播放、掃描、VQE，核對復原副本、振幅與相位、取樣總數、保真度、基態能量。出錯或逾時就停，保留 CSV。
 
-每輪結束後記錄主程式常駐與私人記憶體、子行程數與常駐記憶體、執行緒、Qt 元件數和誤差。比較暖機後各時段的中位數與趨勢，檢查元件與子行程是否持續增加。這些樣本不含運算中的瞬時峰值。確認結尾有完整時長的完成訊息且程序結束碼為 0，再判定長測完成。
+每輪記錄記憶體（常駐、私人、子行程）、子行程數、執行緒、Qt 元件數、誤差。看暖機後各時段中位數與趨勢。有完整時長的完成訊息且結束碼 0 才算完成（樣本不含瞬時峰值）。
 
 #### 測試要穩定
 
-測試裡等背景計算（精確態、模擬結果、掃描…）一律用 `qtbot.waitUntil(條件)`，不要「結果一出來就立刻讀畫面」：背景工作的完成順序在機器忙的時候會變，沒等的測試就會時過時不過。（`test_quantum_info_panel.py` 就因此不穩定過：精確態比模擬結果晚到，面板還是空的。）
+等背景計算一律用 `qtbot.waitUntil(條件)`，不要結果一出來就讀畫面（`test_quantum_info_panel.py` 曾因此不穩）。
 
-完整的垃圾回收只在兩個 GUI 測試之間做，由 `tests/gui/conftest.py` 負責。測試行程會累積上百萬個前面測試留下的物件，走一遍要停半秒到一秒多；落在測試途中的話，看時間的測試就會偶爾失敗。所以每個測試開始時會先凍結既有的物件，`gui` 建好視窗後再凍結一次。要驗證物件有沒有被釋放，就在測試裡自己建立它：凍結的物件，`gc.collect()` 收不到。
+完整垃圾回收只在兩個 GUI 測試之間做（`tests/gui/conftest.py`），測試開始與 `gui` 建好視窗後凍結既有物件。要驗證物件釋放，就在測試裡自己建（凍結的物件 `gc.collect()` 收不到）。
