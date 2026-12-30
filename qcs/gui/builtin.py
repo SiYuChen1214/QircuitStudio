@@ -591,7 +591,7 @@ def register(api: PluginAPI) -> None:
     c = api.commands
     for action in ("ground", "scan", "entropy", "circuit", "export", "cancel"):
         c.register(Command(
-            id=f"physics.{action}", title_key=f"physics.action.{action}", category="cat.view",
+            id=f"physics.{action}", title_key=f"physics.action.{action}", category="cat.model",
             handler=_model_command(action),
         ))  # fmt: skip
     for cid, service, keys, words in (

@@ -42,7 +42,8 @@ BEGINNER_RIBBON_HIDDEN = (
     "circuit/column/circuit.compact_columns",
     "sim/noise",
     "sim/step/ribbon.menu.step_more",
-    "home/cat.view",  # 沒排進分頁、被自動放進「常用」的模型命令（基態、能階掃描…）與外掛的檢視命令
+    "home/cat.model",  # 沒排進分頁、被自動放進「常用」的模型命令（基態、能階掃描…）
+    "home/cat.view",  # 沒排進分頁、被自動放進「常用」的外掛檢視命令
     "analysis",
     "view/layout",
     "view/panels",
@@ -315,9 +316,12 @@ def _toggle_theme(ctx: CommandContext) -> None:
 
 
 def _reload_settings(ctx: CommandContext) -> None:
-    for warning in ctx.app.settings.load():
+    warnings = ctx.app.settings.load() + ctx.app.keymap.load()
+    for warning in warnings:
         ctx.app.report_error("settings.reload", ValueError(warning))
-    ctx.app.keymap.load()
+    notify = ctx.app.services.get("notify_status")
+    if notify is not None and not warnings:
+        notify("status.settings_reloaded")
 
 
 def _register_commands(api: PluginAPI) -> None:

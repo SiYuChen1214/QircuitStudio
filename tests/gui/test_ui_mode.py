@@ -195,7 +195,7 @@ def test_visibility_dialog_edits_the_list_of_the_current_mode(gui) -> None:
     reopened.accept()
     restored = gui.ctx.settings.get("ribbon.hidden.beginner")
     assert "analysis" in restored and "sim/noise" in restored
-    assert "home/cat.view" in restored
+    assert "home/cat.model" in restored
     assert "physics.ground" not in all_button_ids(ribbon(gui))
     assert "file/exchange/file.import_qasm" in restored
     assert not any(path.startswith(("home/run", "sim/run")) for path in restored)
@@ -214,11 +214,11 @@ def test_opening_and_accepting_visibility_keeps_auto_groups_and_missing_plugins(
     group = next(
         group
         for _tab, group, _leaf in edited._leaves()
-        if group.data(0, PATH_ROLE) == "home/cat.view"
+        if group.data(0, PATH_ROLE) == "home/cat.model"
     )
     group.setCheckState(0, Qt.CheckState.Checked)
     edited.accept()
-    assert "home/cat.view" not in gui.ctx.settings.get(key)
+    assert "home/cat.model" not in gui.ctx.settings.get(key)
     assert "home/cat.missing/plugin.command" in gui.ctx.settings.get(key)
     assert "physics.ground" in all_button_ids(ribbon(gui))
 

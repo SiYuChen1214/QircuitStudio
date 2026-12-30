@@ -40,6 +40,7 @@
   "app.info_report.03": "Concurrence is only defined for two qubits.",
   "app.info_report.04": "No reference selected.",
   "app.keymap.01": "The outermost level is not an object",
+  "app.keymap.02": "Failed to load shortcuts; using defaults: {exc}",
   "app.noise_profiles.01": "A noise profile name cannot be empty or only special symbols (or use a reserved name)",
   "app.noise_profiles.02": "Cannot read this file: {exc}",
   "app.noise_profiles.03": "This file is not valid JSON (the content is damaged, or it is not a noise profile file)",
@@ -515,5 +516,7 @@
   "physics.error.mps_truncation": "MPS truncation threshold must be a finite number in [0, 1).",
   "physics.error.mps_unsupported": "Aer MPS supports time evolution and local observables only; ground-state diagonalization, level scans, and circuit conversion are not supported.",
   "physics.mps.limit.state": "Full-state inspection (statevector, density matrix, exact subsystem entropy) still requires full-state simulation.",
-  "physics.mps.limit.dmrg": "Aer MPS does not perform DMRG ground-state solving; initial states are limited to product or circuit-prepared states."
+  "physics.mps.limit.dmrg": "Aer MPS does not perform DMRG ground-state solving; initial states are limited to product or circuit-prepared states.",
+  "app.profile.24": "Setting \"{key}\" is not recognized (it may belong to a disabled plugin or another version) and was skipped",
+  "app.workspaces.07": "\"{name}\" becomes \"{slug}\" after sanitizing filename characters, which conflicts with an existing workspace file; choose another name"
 }

@@ -87,6 +87,7 @@ class Profile:
 class ApplyReport:
     applied: dict[str, int] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
     backup: Path | None = None
     themes_changed: bool = False
     snippets_changed: bool = False
@@ -386,7 +387,11 @@ def apply_profile(
             report.warnings += ctx.settings.replace_values(profile.settings)
             ctx.settings.adopt_unknown()
             ctx.settings.save()
-            report.applied[category] = len(profile.settings)
+            # 不認識的設定（例如未啟用外掛或舊版／手改鍵名）明確列出略過，且不計入成功套用數
+            unknown_keys = sorted(ctx.settings._unknown)
+            for key in unknown_keys:
+                report.skipped.append(lmsg("app.profile.24", key=key))
+            report.applied[category] = len(ctx.settings._values)
     for warning in report.warnings:
         log.warning("匯入設定檔：%s", warning)
     return report

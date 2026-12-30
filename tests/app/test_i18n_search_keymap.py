@@ -58,3 +58,14 @@ def test_keymap_bad_file_falls_back_to_defaults(ctx) -> None:
     ctx.paths.keymap_file.write_text("不是 json", encoding="utf-8")
     ctx.keymap.load()
     assert ctx.keymap.overrides == {}
+
+
+def test_prefix_conflicts_do_not_propagate_to_unrelated_sibling_shortcuts(ctx) -> None:
+    km = ctx.keymap
+    km.set_keys("edit.undo", ["Ctrl+K"])
+    km.set_keys("edit.redo", ["Ctrl+K,Ctrl+T"])
+    km.set_keys("circuit.add_qubit", ["Ctrl+K, Ctrl+Y"])
+    conflicts = km.conflicts()
+    assert set(conflicts["Ctrl+K"]) == {"edit.undo", "edit.redo", "circuit.add_qubit"}
+    assert set(conflicts["Ctrl+K,Ctrl+T"]) == {"edit.undo", "edit.redo"}
+    assert set(conflicts["Ctrl+K, Ctrl+Y"]) == {"edit.undo", "circuit.add_qubit"}

@@ -73,8 +73,8 @@ MODES = ("full", "compact")
 # 標籤超過 7 個中文字（或 14 個英數字）而且有專屬圖示，才只顯示圖示（命令標題太長的，先在 i18n 的
 # ribbon.short.<命令 ID> 給簡短說法，盡量每個圖示旁邊都有文字）
 MAX_LABEL_UNITS = 14
-# 「開啟命令面板」六個字太寬，按鈕上只寫 CMD；完整名稱與快捷鍵在懸停提示裡（兩種語言都一樣）
-SHORT_LABELS = {"view.command_palette": "CMD"}
+# 保留給需要跨語系固定縮寫的命令；一般命令改由 i18n 的 ribbon.short.<命令 ID> 提供短標籤
+SHORT_LABELS: dict[str, str] = {}
 
 
 def label_units(text: str) -> int:

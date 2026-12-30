@@ -40,6 +40,7 @@
   "app.info_report.03": "concurrence 只有兩個量子位元才有定義。",
   "app.info_report.04": "沒有選參考。",
   "app.keymap.01": "最外層不是物件",
+  "app.keymap.02": "快捷鍵檔讀取失敗，使用預設值：{exc}",
   "app.noise_profiles.01": "雜訊設定的名稱不能是空的，也不能只有特殊符號（或使用保留的名稱）",
   "app.noise_profiles.02": "讀不到這個檔案：{exc}",
   "app.noise_profiles.03": "這個檔案不是有效的 JSON（內容壞了，或不是雜訊設定檔）",
@@ -515,5 +516,7 @@
   "physics.error.mps_truncation": "MPS 截斷門檻必須是介於 0（含）與 1 之間的有限數值。",
   "physics.error.mps_unsupported": "Aer MPS 僅支援時間演化與局域觀測量，不支援基態對角化、能階掃描或轉成畫布電路。",
   "physics.mps.limit.state": "完整態檢視（狀態向量、密度矩陣、精確子系統熵）仍需完整態模擬。",
-  "physics.mps.limit.dmrg": "Aer MPS 不做 DMRG 基態求解，初態僅支援乘積態或電路製備態。"
+  "physics.mps.limit.dmrg": "Aer MPS 不做 DMRG 基態求解，初態僅支援乘積態或電路製備態。",
+  "app.profile.24": "設定「{key}」不認識（可能是未啟用外掛或非本版設定），已略過",
+  "app.workspaces.07": "「{name}」清理檔名字元後為「{slug}」，與既有工作區檔案衝突，請換一個名稱"
 }

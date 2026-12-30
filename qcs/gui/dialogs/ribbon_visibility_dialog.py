@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
 from qcs.app.context import AppContext
 from qcs.gui.motion import MotionDialog
 from qcs.gui.ribbon_layout import (
-    MINE_GROUP_KEY,
     PROTECTED_COMMANDS,
     Item,
     hidden_path,
@@ -80,8 +79,6 @@ class RibbonVisibilityDialog(MotionDialog):
             tab_item.setFlags(parent_flags | Qt.ItemFlag.ItemIsAutoTristate)
             tab_item.setData(0, PATH_ROLE, tab.key)
             for group in tab.groups:
-                if group.key == MINE_GROUP_KEY:
-                    continue  # 「我的功能」在自訂功能區視窗管理
                 key = f"ribbon.group.{group.key}"
                 title = self.ctx.tr(key if self.ctx.catalog.has(key) else group.key)
                 group_item = QTreeWidgetItem([title])
@@ -95,8 +92,9 @@ class RibbonVisibilityDialog(MotionDialog):
                     leaf = QTreeWidgetItem([title])
                     leaf.setData(0, PATH_ROLE, hidden_path(tab.key, group.key, item_key(item)))
                     locked = isinstance(item, Item) and item.command in PROTECTED_COMMANDS
-                    if locked:  # 不能取消打勾；用提示說明原因
-                        leaf.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                    if locked:  # 不能取消打勾；變灰並在文字旁與提示說明原因
+                        leaf.setText(0, f"{title}{self.ctx.tr('ribbon.visibility.locked_suffix')}")
+                        leaf.setFlags(Qt.ItemFlag.NoItemFlags)
                         leaf.setToolTip(0, self.ctx.tr("ribbon.visibility.locked"))
                     else:
                         leaf.setFlags(parent_flags)

@@ -583,10 +583,12 @@ class WorkspaceDialog(MotionDialog):
     def switch_selected(self) -> None:
         sel = self.selected()
         if sel is not None and self.manager.switch(sel[0]):
+            self.message.setText("")
             self.fill(select=sel[0])
 
     def save_as(self) -> None:
         if self.manager.prompt_and_save():
+            self.message.setText("")
             self.fill(select=self.manager.current)
 
     def rename_selected(self) -> None:
@@ -607,6 +609,7 @@ class WorkspaceDialog(MotionDialog):
         except (ValueError, OSError) as exc:
             self.message.setText(str(exc))
             return
+        self.message.setText("")
         self.fill(select=f"user.{new.strip()}")
 
     def delete_selected(self) -> None:
@@ -624,4 +627,5 @@ class WorkspaceDialog(MotionDialog):
         ):
             return
         self.manager.delete(sel[0])
+        self.message.setText("")
         self.fill()

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from PySide6.QtWidgets import (
@@ -39,8 +39,28 @@ from qcs.gui.motion import MotionDialog
 REPLACED = {"settings", "keymap"}
 
 
-def summary_text(ctx: AppContext, counts: dict[str, int]) -> str:
-    parts = [ctx.tr(f"profile.cat.{c}", n=counts[c]) for c in CATEGORIES if counts.get(c)]
+def format_profile_time(raw: str) -> str:
+    """ISO 8601 時間改成本地時間格式（YYYY-MM-DD HH:MM:SS）；無法解析時原樣回傳。"""
+    text = raw.strip()
+    if not text:
+        return "?"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    if dt.tzinfo is not None:
+        dt = dt.astimezone()
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def summary_text(
+    ctx: AppContext, counts: dict[str, int], *, include_zero_keymap: bool = False
+) -> str:
+    parts = [
+        ctx.tr(f"profile.cat.{c}", n=counts[c])
+        for c in CATEGORIES
+        if c in counts and (counts[c] or (include_zero_keymap and c == "keymap"))
+    ]
     return lmsg("app.style.themes.05").join(parts) if parts else ctx.tr("profile.empty")
 
 
@@ -84,9 +104,11 @@ class ProfileImportDialog(MotionDialog):
         self.resize(560, 0)
         layout = QVBoxLayout(self)
         origin = ctx.tr(
-            "profile.import.origin", file=path.name, version=profile.app_version or "?",
-            created=profile.created or "?",
-        )  # fmt: skip
+            "profile.import.origin",
+            file=path.name,
+            version=profile.app_version or "?",
+            created=format_profile_time(profile.created),
+        )
         head = QLabel(origin)
         head.setWordWrap(True)
         layout.addWidget(head)
@@ -105,7 +127,8 @@ class ProfileImportDialog(MotionDialog):
             )
             box.setObjectName(f"ProfileCat_{category}")
             box.setChecked(n > 0)
-            box.setEnabled(n > 0)
+            # 快捷鍵是「取代」：即使備份裡是 0 項，也允許勾選以還原清空後來新增的快捷鍵
+            box.setEnabled(n > 0 or category == "keymap")
             names = profile.names(category)
             if names:
                 box.setToolTip("\n".join(names[:30]) + ("\n…" if len(names) > 30 else ""))
@@ -164,12 +187,24 @@ class ProfileImportDialog(MotionDialog):
 
     def show_result(self, report: ApplyReport) -> None:
         ctx = self.ctx
-        lines = [ctx.tr("profile.result.done", summary=summary_text(ctx, report.applied))]
+        lines = [
+            ctx.tr(
+                "profile.result.done",
+                summary=summary_text(ctx, report.applied, include_zero_keymap=True),
+            )
+        ]
         if report.backup is not None:
             lines.append(ctx.tr("profile.result.backup", path=str(report.backup)))
         launched = ctx.services.get("ui_scale_at_launch")
         if launched is not None and ctx.settings.get("appearance.scale") != launched:
             lines.append(ctx.tr("profile.result.restart"))
+        if report.skipped:
+            shown_skip = report.skipped[:8]
+            more_skip = len(report.skipped) - len(shown_skip)
+            lines.append(ctx.tr("profile.result.skipped", n=len(report.skipped)))
+            lines += [f"・{s}" for s in shown_skip]
+            if more_skip > 0:
+                lines.append(ctx.tr("profile.result.more", n=more_skip))
         if report.warnings:
             shown = report.warnings[:8]
             more = len(report.warnings) - len(shown)

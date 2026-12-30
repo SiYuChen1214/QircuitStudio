@@ -220,6 +220,8 @@ class WorkspaceStore:
             path = record[0]  # 只覆寫使用者依完整名稱選定的那一份
         elif path.exists() or path.is_symlink():
             # 不同名稱撞到同一個檔案，或該檔案無法讀取；都不能當成全新工作區。
+            if path.stem != name:
+                raise ValueError(lmsg("app.workspaces.07", name=name, slug=path.stem))
             raise ValueError(lmsg("app.workspaces.06", new=path.stem))
         self._write(path, UserWorkspace(name, layout, overrides or {}))
         self.changed.emit()
@@ -245,6 +247,8 @@ class WorkspaceStore:
         # Windows 只改大小寫、或兩名稱清理後相同，必須直接更新內容，不能再刪原檔。
         same_file = target.exists() and target.samefile(source)
         if not same_file and (target.exists() or target.is_symlink()):
+            if target.stem != new:
+                raise ValueError(lmsg("app.workspaces.07", name=new, slug=target.stem))
             raise ValueError(lmsg("app.workspaces.06", new=target.stem))
         renamed = UserWorkspace(new, workspace.layout, workspace.overrides)
         self._write(source if same_file else target, renamed)

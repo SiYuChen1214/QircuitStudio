@@ -376,14 +376,17 @@ def resolved_tabs(
         if groups or tab.key == "home":
             tabs.append(Tab(tab.key, tuple(groups)))
 
-    # 「我的功能」由獨立的自訂視窗管理。選進去的命令不重複放入自動群組。
+    # 「我的功能」由獨立的自訂視窗管理，並支援在功能區顯示清單隱藏（自訂功能區受保護不會被藏）。
     extra = []
     mine = [cid for cid in custom_ids if cid in action_ids]
     placed.update(mine)
     if "ribbon.customize" in action_ids:
         mine.append("ribbon.customize")
-    if mine:
-        extra.append(Group(MINE_GROUP_KEY, _items(*mine)))
+    mine_items = tuple(
+        item for item in _items(*mine) if not is_item_hidden(hidden, "home", MINE_GROUP_KEY, item)
+    )
+    if mine_items:
+        extra.append(Group(MINE_GROUP_KEY, mine_items))
     by_category: dict[str, list[Item]] = {}
     for cmd in commands:
         if cmd.in_menu and cmd.id in action_ids and cmd.id not in placed:
