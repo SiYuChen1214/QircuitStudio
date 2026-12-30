@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from qcs.core.expr import free_names
 from qcs.core.gates.custom import (
     custom_id,
     custom_name,
@@ -62,7 +63,7 @@ class AddRegister(SnapshotEdit):
         self.kind, self.name, self.size = kind, name.strip(), int(size)
 
     def _mutate(self, model: CircuitModel) -> None:
-        _check_new_register(model, self.name, self.size)
+        check_new_register(model, self.name, self.size)
         if self.kind == "q":
             if model.num_qubits + self.size > MAX_QUBITS:
                 raise ValueError(lmsg("app.edits.01", MAX_QUBITS=MAX_QUBITS))
@@ -145,7 +146,7 @@ class RenameRegister(SnapshotEdit):
         if self.old not in {n for n, _ in groups}:
             raise ValueError(lmsg("app.edits.06", old=self.old))
         if self.new != self.old:
-            _check_new_register(model, self.new, 1)
+            check_new_register(model, self.new, 1)
         renamed = [(self.new if n == self.old else n, s) for n, s in groups]
         if self.kind == "q":
             model.qregs = renamed
@@ -153,7 +154,7 @@ class RenameRegister(SnapshotEdit):
             model.cregs = renamed
 
 
-def _check_new_register(model: CircuitModel, name: str, size: int) -> None:
+def check_new_register(model: CircuitModel, name: str, size: int) -> None:
     validate_register_name(name)
     if name in model.register_names():
         raise ValueError(lmsg("app.edits.07", name=name))
@@ -314,7 +315,11 @@ class CreateCompositeGate(SnapshotEdit):
             {
                 "gate": op.gate,
                 "qubits": [local[q] for q in op.qubits],
-                "params": [repr(float(v)) for v in model.param_values(op)],
+                # 不含具名參數的算式（pi/3）原樣留著；定義裡不能引用電路的參數，那種才代入數值
+                "params": [
+                    text if not free_names(text, model.variables) else repr(float(value))
+                    for text, value in zip(op.params, model.param_values(op), strict=True)
+                ],
             }
             for _, op in picked
         ]
@@ -653,6 +658,9 @@ class PasteOperations(SnapshotEdit):
     def _mutate(self, model: CircuitModel) -> None:
         if not self.items:
             raise ValueError(lmsg("app.edits.31"))
+        need = max((q for _gate, qubits, *_rest in self.items for q in qubits), default=-1) + 1
+        if need > model.num_qubits:
+            raise ValueError(lmsg("app.edits.32", need=need, have=model.num_qubits))
         self.created_ids = []
         for gate, qubits, params, *extra in self.items:
             clbits = tuple(extra[0]) if len(extra) > 0 and extra[0] else None

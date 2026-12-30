@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -19,7 +18,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -43,6 +41,7 @@ from qcs.gui.export import (
 from qcs.gui.metrics import space
 from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets.progress_ring import ProgressRing
+from qcs.gui.widgets.strict_spin import StrictDoubleSpinBox, StrictSpinBox
 
 
 class ExportDialog(MotionDialog):
@@ -126,12 +125,12 @@ class ExportDialog(MotionDialog):
         preset_row.addWidget(self.delete_preset_btn)
         form.addRow(ctx.tr("export.preset"), preset_row)
 
-        self.width_spin = QDoubleSpinBox()
+        self.width_spin = StrictDoubleSpinBox()
         self.width_spin.setObjectName("ExportWidth")
         self.width_spin.setRange(1.5, 20.0)
         self.width_spin.setDecimals(3)
         self.width_spin.setSingleStep(0.125)
-        self.height_spin = QDoubleSpinBox()
+        self.height_spin = StrictDoubleSpinBox()
         self.height_spin.setObjectName("ExportHeight")
         self.height_spin.setRange(1.5, 20.0)
         self.height_spin.setDecimals(3)
@@ -150,7 +149,7 @@ class ExportDialog(MotionDialog):
         self.font_family.setObjectName("ExportFontFamily")
         for fam in FONT_FAMILIES:
             self.font_family.addItem(ctx.tr(f"export.font.{fam}"), fam)
-        self.font_size = QSpinBox()
+        self.font_size = StrictSpinBox()
         self.font_size.setObjectName("ExportFontSize")
         self.font_size.setRange(6, 24)
         self.font_size.setSuffix(" pt")
@@ -161,13 +160,13 @@ class ExportDialog(MotionDialog):
         font_row.addWidget(self.font_size)
         form.addRow(ctx.tr("export.font_family"), font_row)
 
-        self.line_width = QDoubleSpinBox()
+        self.line_width = StrictDoubleSpinBox()
         self.line_width.setObjectName("ExportLineWidth")
         self.line_width.setRange(0.4, 4.0)
         self.line_width.setDecimals(1)
         self.line_width.setSingleStep(0.1)
         self.line_width.setSuffix(" pt")
-        self.dpi = QSpinBox()
+        self.dpi = StrictSpinBox()
         self.dpi.setObjectName("ExportDpi")
         self.dpi.setRange(72, 1200)
         line_row = QHBoxLayout()

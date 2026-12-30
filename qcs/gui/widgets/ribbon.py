@@ -682,7 +682,9 @@ class Ribbon(QWidget):
             button.setProperty("qcsMenu", True)  # 右邊留位置給 V 形箭頭
             button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
             menu = (
-                PanelIconMenu(button) if item.label_key == "ribbon.menu.panels" else QMenu(button)
+                PanelIconMenu(button)
+                if item.label_key in ("ribbon.menu.panels", "ribbon.menu.export")
+                else QMenu(button)
             )
             for command_id in item.commands:
                 menu.addAction(self._actions[command_id])

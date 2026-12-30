@@ -94,6 +94,29 @@ def _installed_choice(preferred: str) -> str | None:
     return None
 
 
+def has_tabular_figures(family: str) -> bool:
+    """開了 lnum、tnum 之後，0–9 是不是一樣寬。有些字型（例如部分版本的 DM Sans）沒有這些特性。"""
+    from PySide6.QtGui import QFont, QFontMetricsF
+
+    font = QFont(family)
+    font.setPixelSize(32)
+    for tag in ("lnum", "tnum"):
+        font.setFeature(QFont.Tag(tag), 1)
+    metrics = QFontMetricsF(font)
+    advances = [metrics.horizontalAdvance(str(digit)) for digit in range(10)]
+    return max(advances) - min(advances) < 0.1
+
+
+def figures_font(preferred: str, fallbacks: list[str]) -> str:
+    """數值欄用的字型：介面字型數字等寬就沿用，否則找第一個裝了、且等寬的後備字型。"""
+    if has_tabular_figures(preferred):
+        return preferred
+    for family in fallbacks:
+        if _installed_choice(family) and has_tabular_figures(family):
+            return family
+    return preferred
+
+
 def pick_font(preferred: str, automatic: list[str]) -> str:
     return _installed_choice(preferred) or resolve_family(automatic)
 
@@ -862,6 +885,9 @@ class ThemeEngine(QObject):
         tokens = tokens_from_settings(self._ctx, None, snippet_tokens)
         if tokens.get("font.ui.prefer"):
             tokens["font.sans"] = first_installed(tokens["font.ui.prefer"]) or tokens["font.ui"]
+        tokens["font.figures"] = figures_font(
+            tokens["font.sans"], ["Segoe UI", tokens["font.ui"], *UI_FONTS]
+        )
         if tokens.get("font.display.prefer"):  # 主題想用襯線標題字（有裝才用）
             tokens["font.display"] = (
                 first_installed(tokens["font.display.prefer"]) or tokens["font.ui"]

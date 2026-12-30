@@ -56,12 +56,12 @@ def turn(rb, delta: int, *, horizontal: bool = False, on=None) -> None:
     )
 
 
-def test_quirk_exporter_uses_spare_group_padding_before_it_needs_to_scroll(gui) -> None:
-    """「常用」最後一組正好多了一個外掛，實機 175% 時 Quirk JSON 曾經超出藍框。"""
+def test_plugin_command_uses_spare_group_padding_before_it_needs_to_scroll(gui) -> None:
+    """「常用」最後一組正好多了一個外掛，實機 175% 時外掛按鈕曾經超出藍框。"""
     gui.ctx.commands.register(
         Command(
-            id="export.format.quirk-json",
-            title_key="test.quirk",
+            id="test.plugin_command",
+            title_key="test.plugin_command",
             title_literal="Quirk JSON",
             category="cat.file",
             handler=lambda _c: None,
@@ -74,7 +74,7 @@ def test_quirk_exporter_uses_spare_group_padding_before_it_needs_to_scroll(gui) 
     settle()
     page = rb._page_widgets["home"]
     buttons = set(page.findChildren(RibbonButton))
-    assert any(b.property("commandId") == "export.format.quirk-json" for b in buttons)
+    assert any(b.property("commandId") == "test.plugin_command" for b in buttons)
     # 不依賴平台字型：用目前字型的自然寬度製造只差一小段就放得下的情況。
     width = gui.window.width() - rb.strip.width() + page.sizeHint().width() - space(rb.ctx, 2)
     gui.window.resize(width, 820)

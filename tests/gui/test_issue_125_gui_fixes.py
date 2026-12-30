@@ -345,3 +345,21 @@ def test_status_bar_resize_does_not_hash_circuit(themed, qtbot, monkeypatch) -> 
         bar._fit()
     assert calls == []
     assert "雜訊" in bar.toolTip() or "雜訊" in bar.text.text()
+
+
+def test_project_change_notifies_correct_path_and_cleared_sample(themed, tmp_path) -> None:
+    ctx = themed.ctx
+    ctx.document.execute(AddOperation("h", (0,)))
+    saved = save_project_to(ctx, tmp_path / "saved.qcs")
+    observed = []
+    ctx.document.changed.connect(
+        lambda *_a: observed.append((ctx.project_path, ctx.results.result))
+    )
+
+    ctx.results.accept_result(_fake_result(ctx), ctx.document.revision)
+    new_project(ctx)
+    assert observed[-1] == (None, None)
+
+    ctx.results.accept_result(_fake_result(ctx), ctx.document.revision)
+    open_project_from(ctx, saved)
+    assert observed[-1] == (saved, None)

@@ -52,6 +52,7 @@ from qcs.gui.metrics import MODEL_FIGURE_MIN_HEIGHT, space
 from qcs.gui.widgets.flow_layout import FlowLayout
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.strict_spin import StrictDoubleSpinBox, StrictSpinBox
 from qcs.gui.widgets.visible_height import VisibleHeight
 
 if TYPE_CHECKING:
@@ -300,7 +301,7 @@ class ModelPanel(QWidget):
 
     @staticmethod
     def _number(value: float) -> QDoubleSpinBox:
-        control = QDoubleSpinBox()
+        control = StrictDoubleSpinBox()
         control.setRange(-10000, 10000)
         control.setDecimals(6)
         control.setValue(value)
@@ -308,7 +309,7 @@ class ModelPanel(QWidget):
 
     @staticmethod
     def _integer(lo: int, hi: int, value: int) -> QSpinBox:
-        control = QSpinBox()
+        control = StrictSpinBox()
         control.setRange(lo, hi)
         control.setValue(value)
         return control

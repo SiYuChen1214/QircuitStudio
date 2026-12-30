@@ -66,6 +66,7 @@ from qcs.gui.widgets.flow_layout import FlowLayout
 from qcs.gui.widgets.inline_notice import InlineNotice
 from qcs.gui.widgets.notch_slider import NotchSlider
 from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.strict_spin import StrictDoubleSpinBox
 from qcs.gui.widgets.switch import InkSwitch
 
 DASH = "—"
@@ -695,7 +696,7 @@ class NoisePanel(QWidget):
             describe.setProperty("qcsRole", "muted")
             # 大字級（20 px）或英文時四欄會比停靠區寬：說明欄放不下就換行，其他三欄不動
             describe.setWordWrap(True)
-            spin = QDoubleSpinBox()
+            spin = StrictDoubleSpinBox()
             spin.setObjectName(f"NoiseQuick_{key}")
             spin.setDecimals(4)
             spin.setSingleStep(0.01)

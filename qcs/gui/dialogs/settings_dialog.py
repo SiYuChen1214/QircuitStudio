@@ -42,6 +42,7 @@ from qcs.gui.metrics import (
 from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets.anim import tokens_of
 from qcs.gui.widgets.field_state import set_field_state
+from qcs.gui.widgets.strict_spin import StrictDoubleSpinBox, StrictSpinBox
 from qcs.gui.widgets.styling import widget_style
 
 INT_MIN, INT_MAX = -2_147_483_648, 2_147_483_647
@@ -220,7 +221,7 @@ class SettingRow(QFrame):
             box.toggled.connect(self._commit)
             self.editor = box
         elif spec.type == "int":
-            spin = QSpinBox()
+            spin = StrictSpinBox()
             spin.setRange(
                 INT_MIN if spec.minimum is None else int(spec.minimum),
                 INT_MAX if spec.maximum is None else int(spec.maximum),
@@ -229,7 +230,7 @@ class SettingRow(QFrame):
             spin.valueChanged.connect(self._commit)
             self.editor = spin
         elif spec.type == "float":
-            dspin = QDoubleSpinBox()
+            dspin = StrictDoubleSpinBox()
             dspin.setDecimals(6)
             dspin.setRange(
                 -1e12 if spec.minimum is None else float(spec.minimum),
@@ -486,6 +487,9 @@ class SettingsDialog(MotionDialog):
         col.addStretch(1)
         self.scroll.setWidget(body)  # 換上新的，舊的由 QScrollArea 回收
         self.body = body
+        # 對話框裡的按鈕預設是 autoDefault：在欄位或搜尋框按 Enter 會按到第一個（開啟外觀設定）
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
 
     @staticmethod
     def _heading(text: str) -> QLabel:

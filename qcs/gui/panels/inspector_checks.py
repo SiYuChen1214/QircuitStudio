@@ -8,12 +8,10 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
-    QDoubleSpinBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
-    QSpinBox,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -27,6 +25,7 @@ from qcs.core.inspector import IDEAL, NOISY, checks
 from qcs.gui.metrics import space
 from qcs.gui.widgets.data_table import MARK, NAME, NUMBER, TEXT, DataTable
 from qcs.gui.widgets.flow_layout import FlowRow
+from qcs.gui.widgets.strict_spin import StrictDoubleSpinBox, StrictSpinBox
 from qcs.gui.widgets.styling import repolish
 
 ID_ROLE = Qt.ItemDataRole.UserRole + 2
@@ -110,7 +109,7 @@ class ChecksPage(QWidget):
         v.addWidget(self.as_table, 1)
         row = FlowRow(spacing=space(self.ctx, 2))
         row.addWidget(QLabel(tr("inspect.checks.at_step")))
-        self.as_step = QSpinBox()
+        self.as_step = StrictSpinBox()
         self.as_step.setObjectName("InspectAssertStep")
         self.as_step.setSuffix(tr("inspect.checks.step_suffix"))
         row.addWidget(self.as_step)
@@ -131,7 +130,7 @@ class ChecksPage(QWidget):
         v.addWidget(row)
         row = FlowRow(spacing=space(self.ctx, 2))
         row.addWidget(QLabel(tr("inspect.checks.col.threshold")))
-        self.as_threshold = QDoubleSpinBox()
+        self.as_threshold = StrictDoubleSpinBox()
         self.as_threshold.setObjectName("InspectAssertThreshold")
         self.as_threshold.setRange(0.0, 1.0)
         self.as_threshold.setDecimals(3)

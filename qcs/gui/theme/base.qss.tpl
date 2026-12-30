@@ -34,12 +34,12 @@ QLabel[qcsRole="heading"] {
 QLabel[qcsRole="stat-value"] {
     /* 數字要等高等寬（lining + tabular）：襯線字（Georgia 等）的舊式數字高低不齊，所以改用介面無襯線字；
        QSS 沒有 font-variant-numeric，等寬／等高的 OpenType 特性在程式裡設（widgets/odometer.py） */
-    font-family: "{{font.sans}}", "{{font.cjk}}";
+    font-family: "{{font.figures}}", "{{font.cjk}}";
     font-size: {{font.size.2xl}}px;
     font-weight: 600;
 }
 QLabel#NumbersMeta {
-    font-family: "{{font.sans}}", "{{font.cjk}}";  /* shots／seed／耗時：同上，用等高數字的介面字 */
+    font-family: "{{font.figures}}", "{{font.cjk}}";  /* shots／seed／耗時：同上，用等寬數字的字型 */
 }
 QFrame[qcsRole="stat-card"] {
     background: {{glass.fill-strong}};

@@ -176,6 +176,8 @@ class AppContext:
     def report_error(self, where: str, exc: BaseException) -> ErrorInfo:
         info = explain(exc)
         self.last_error = info
-        log.error("在 %s 發生錯誤：%s", where, info.detail)
+        # 輸入不合要求是平常事，不算程式出錯
+        level = logging.WARNING if info.title_key == "error.invalid.title" else logging.ERROR
+        log.log(level, "在 %s 發生錯誤：%s", where, info.detail)
         self.error_occurred.emit(info)
         return info

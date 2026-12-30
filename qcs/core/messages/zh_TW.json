@@ -1,4 +1,7 @@
 {
+  "app.edits.32": "要貼上的閘需要至少 {need} 個量子位元，目前的電路只有 {have} 個",
+  "gui.strict_spin.01": "「{text}」不能用：這一欄要 {low}～{high} 的整數，已退回原本的值",
+  "gui.strict_spin.02": "「{text}」不能用：這一欄要 {low}～{high} 的數字，已退回原本的值",
   "app.edits.01": "量子位元數不能超過 {MAX_QUBITS}",
   "app.step_inspector.01": "第 0 步（初始態）還沒有閘，沒辦法設斷點；請先把游標移到某個閘之後",
   "app.edits.02": "暫存器種類只有量子（q）與古典（c）",
@@ -334,6 +337,7 @@
   "core.registry.01": "{kind}「{item_id}」已經被註冊過了",
   "core.sim.channel.01": "過程保真度最多支援 {MAX_CHANNEL_QUBITS} 個量子位元（目前 {num_qubits} 個）：過程的大小是 4 的 n 次方。",
   "core.sim.channel.02": "電路裡有中途測量、重置或條件（if），不是單純的么正過程，沒有過程保真度。",
+  "core.sim.channel.03": "電路裡有中途測量、重置或條件（if），不是單純的么正運算，沒有么正矩陣。",
   "core.sim.compare.01": "至少要選一種雜訊設定才能比較",
   "core.sim.compare.02": "最多同時比較 {MAX_COMPARE_PROFILES} 種雜訊設定",
   "core.sim.scan.01": "不認得的雜訊強度「{name}」",
@@ -360,6 +364,7 @@
   "core.sim.transpile_view.05": "電路沒有量子位元",
   "core.sim.transpile_view.06": "電路有 {num_qubits} 個位元，但裝置只有 {device_qubits} 個，放不下",
   "core.sim.transpile_view.07": "轉譯失敗（最佳化等級 {level}）：{exc}",
+  "core.sim.transpile_view.08": "轉譯失敗：自訂基底閘不足，無法完成下列來源閘的整體轉譯：{missing}（目前基底：{basis}）。來源閘清單包含可能已支援的閘；請檢查單／雙量子位元基底閘（例如 rz、sx、x、cx）。",
   "core.sim.truncation.01": "理想約 {ideal}",
   "core.sim.truncation.02": "理想約 {ideal}、含雜訊約 {noisy}",
   "core.sim.worker.01": "工作行程意外結束（可能是記憶體不足）",
@@ -512,7 +517,5 @@
   "physics.error.mps_truncation": "MPS 截斷門檻必須是介於 0（含）與 1 之間的有限數值。",
   "physics.error.mps_unsupported": "Aer MPS 僅支援時間演化與局域觀測量，不支援基態對角化、能階掃描或轉成畫布電路。",
   "physics.mps.limit.state": "完整態檢視（狀態向量、密度矩陣、精確子系統熵）仍需完整態模擬。",
-  "physics.mps.limit.dmrg": "Aer MPS 不做 DMRG 基態求解，初態僅支援乘積態或電路製備態。",
-  "core.sim.channel.03": "電路裡有中途測量、重置或條件（if），不是單純的么正運算，沒有么正矩陣。",
-  "core.sim.transpile_view.08": "轉譯失敗：自訂基底閘不足，無法完成下列來源閘的整體轉譯：{missing}（目前基底：{basis}）。來源閘清單包含可能已支援的閘；請檢查單／雙量子位元基底閘（例如 rz、sx、x、cx）。"
+  "physics.mps.limit.dmrg": "Aer MPS 不做 DMRG 基態求解，初態僅支援乘積態或電路製備態。"
 }

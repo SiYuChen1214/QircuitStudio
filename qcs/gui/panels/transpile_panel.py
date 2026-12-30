@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -56,6 +55,7 @@ from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.column_scroll import ColumnScroll
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.data_table import MARK, NUMBER, TEXT, DataTable
+from qcs.gui.widgets.strict_spin import StrictSpinBox
 
 _JOBS: set[QThread] = set()
 _CONNECTED = False
@@ -176,7 +176,7 @@ class TranspilePanel(QWidget):
         self.topology_box.model().item(_TOPOLOGY_KEYS.index("backend")).setEnabled(False)
         left.addWidget(QLabel(tr("transpile.topology")))
         left.addWidget(self.topology_box)
-        self.device_spin = QSpinBox()
+        self.device_spin = StrictSpinBox()
         self.device_spin.setObjectName("TranspileDeviceQubits")
         self.device_spin.setRange(0, MAX_DEVICE_QUBITS)
         self.device_spin.setSpecialValueText(tr("transpile.device_qubits.auto"))
@@ -191,7 +191,7 @@ class TranspilePanel(QWidget):
         self.backend_button.clicked.connect(lambda: self.pick_backend())
         left.addWidget(self.backend_button)
 
-        self.seed_spin = QSpinBox()
+        self.seed_spin = StrictSpinBox()
         self.seed_spin.setObjectName("TranspileSeed")
         self.seed_spin.setRange(0, 2**31 - 1)
         self.seed_spin.setValue(DEFAULT_SEED)

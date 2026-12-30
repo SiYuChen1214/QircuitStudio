@@ -51,6 +51,7 @@ log = logging.getLogger(__name__)
 
 LAYOUT_FORMAT_VERSION = 5
 CENTER_PANEL_ID = "circuit.canvas"
+SIDE_COLUMN_FLOOR = 282  # 左右欄縮小的下限：閘清單一排四個按鈕放得下
 
 _AREAS = {
     "left": ads.LeftDockWidgetArea,
@@ -1304,6 +1305,66 @@ TOOL_RESULT_TABS = frozenset(
 )
 
 
+class _ProportionalColumns(QObject):
+    """視窗變寬變窄時，左中右三欄依目前的寬度比例分配；不然只有畫布那一欄在伸縮。
+
+    左右欄縮到放不下內容的寬度（SIDE_COLUMN_FLOOR）就不再縮，剩下的由畫布吸收；
+    使用者自己拉得更窄的欄，維持原樣。裝在三欄的分割器上。"""
+
+    def __init__(self, parent: QObject) -> None:
+        super().__init__(parent)
+        self._wanted: list[int] = []  # 使用者的欄寬：縮小碰到下限後再放大，要回到原本的比例
+        self._applied: list[int] = []  # 上次自己套用的；現在的欄寬和它不同＝使用者改過
+        self._pending = False
+        self._window_width = 0  # 上次看到的視窗寬度：沒變就只是版面內部重排，不介入
+        self._generation = 0  # 別處重排版面後，先前排入的套用作廢
+
+    def reset(self, window_width: int) -> None:
+        """版面由別處重排了：忘掉記住的欄寬，以新的版面為準。"""
+        self._wanted, self._applied, self._pending = [], [], False
+        self._window_width = window_width
+        self._generation += 1
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() != QEvent.Type.Resize or event.oldSize().width() <= 0:
+            return False
+        width = obj.window().width()
+        if width == self._window_width:
+            return False
+        self._window_width = width
+        sizes = obj.sizes()  # 分割器還沒重新分配：是舊的
+        if len(sizes) != 3 or not sizes[1]:  # 不是左中右三欄：照 Qt 原本的分配
+            self.reset(width)
+            return False
+        total = sum(sizes)
+        new = total + event.size().width() - event.oldSize().width()
+        if total <= 0 or new <= 0:
+            return False
+        ours = len(self._applied) == 3 and all(
+            abs(a - b) <= 4 for a, b in zip(sizes, self._applied, strict=True)
+        )
+        # 有欄收起或重開：記住的比例過期了（收起的欄寬是 0，下面算出來也維持 0）
+        reopened = [bool(w) for w in self._wanted] != [bool(w) for w in sizes]
+        if reopened or (not self._pending and not ours):
+            self._wanted = sizes
+        wanted = self._wanted or sizes
+        left, right = (
+            max(wanted[i] * new / sum(wanted), min(wanted[i], SIDE_COLUMN_FLOOR)) for i in (0, 2)
+        )
+        self._applied = [round(left), round(max(new - left - right, 1)), round(right)]
+        self._pending = True
+        generation = self._generation
+        QTimer.singleShot(0, obj, lambda: self._apply(obj, generation))  # 等它分配完再套用
+        return False
+
+    def _apply(self, columns, generation: int) -> None:
+        if generation != self._generation:
+            return
+        self._pending = False
+        columns.setSizes(self._applied)
+        self._applied = columns.sizes()  # 實際套用的可能被最小寬度調整過
+
+
 class DockingHost:
     def __init__(self, window: QMainWindow, ctx: AppContext) -> None:
         self.window = window
@@ -1337,6 +1398,8 @@ class DockingHost:
         # 所以不去猜，直接盯著管理員：樣式表一變成非空就清掉
         self._style_guard = _ClearManagerStyle(self.manager, self._restyle_tab_buttons)
         self.manager.installEventFilter(self._style_guard)
+        self._column_guard = _ProportionalColumns(self.manager)
+        self.manager.stateRestored.connect(self.guard_columns)  # 還原版面會換掉分割器
         self.docks: dict[str, ads.CDockWidget] = {}
         self._center_area = None
         self.areas: dict[str, object] = {}
@@ -1554,6 +1617,12 @@ class DockingHost:
             button.setIcon(QIcon())
             button.setText("✕")
 
+    def guard_columns(self) -> None:
+        """讓目前的三欄分割器跟著視窗等比例伸縮（重裝同一個過濾器不會重複）。"""
+        columns = self._find_column_splitter(self.manager.rootSplitter())
+        if columns is not None:
+            columns.installEventFilter(self._column_guard)
+
     def apply_default_sizes(self) -> None:
         """依視窗大小分配預設比例：左窄、中寬、右中等；上面的畫布高、下面的結果矮。"""
         width = max(self.window.width(), 1000)
@@ -1571,6 +1640,8 @@ class DockingHost:
             except RuntimeError:
                 log.warning("面板 %s 所在的區域已不存在，略過調整大小", panel_id)
 
+        self.guard_columns()
+        self._column_guard.reset(self.window.width())
         if columns is not None:  # 最外層：左 | 中 | 右
             # 開關整欄後 Qt 會等到下一輪才增減分隔把手。先同步一次，讓稍後
             # 還原記憶比例時拿到扣掉「目前」把手的可用寬度。
