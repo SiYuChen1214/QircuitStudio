@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionFrame
 
-from qcs.app.edits import AddOperation, AddQubit, SetVariable
+from qcs.app.edits import AddOperation, AddQubit, RemoveLastQubit, SetVariable
 from qcs.core.model.experiment import NoiseRule
 from qcs.gui.panels import noise_panel, scan_panel
 from qcs.gui.panels.scan_panel import ScanPanel
@@ -176,20 +176,20 @@ def test_bad_input_is_explained_on_the_panel(gui, qtbot) -> None:
     panel = panel_of(gui)
     pick(panel, "noise", "p2")
     panel.stop.setText("abc")
-    assert panel.run() is False and panel.note.text()
+    assert panel.run() is False and panel.error.text()
     panel.stop.setText("")
-    assert panel.run() is False and "不能是空的" in panel.note.text()
+    assert panel.run() is False and "不能是空的" in panel.error.text()
     panel.stop.setText("1.5")  # 機率不能超過 1：在工作裡檢查，白話說明寫在面板上
     assert panel.run() is True
     # 執行緒結束時，它送出的訊號可能還沒處理，文字還是舊的；要等訊號都處理完
     qtbot.waitUntil(lambda: not scan_panel._JOBS, timeout=60000)
-    assert "必須介於 0 到 1" in panel.note.text() and panel._result is None
+    assert "必須介於 0 到 1" in panel.error.text() and panel._result is None
     panel.stop.setText("0.2")
     panel.pauli.setText("ZZZ")  # 位元數不對
     assert panel.run() is True
     qtbot.waitUntil(lambda: not scan_panel._JOBS, timeout=60000)
-    assert panel.note.text() and panel._result is None
-    assert "「ZZZ」有 3 個字" in panel.note.text()  # 光看有沒有文字，讀到「掃描中…」也會過
+    assert panel._result is None
+    assert "「ZZZ」有 3 個字" in panel.error.text()
 
 
 def test_probability_and_expectation_curves_for_a_parameter(gui, qtbot) -> None:
@@ -356,3 +356,65 @@ def _option(field) -> QStyleOptionFrame:
     option = QStyleOptionFrame()
     field.initStyleOption(option)
     return option
+
+
+# ── 失敗原因、自動填的可觀測量、點數（#123） ──────────────
+def test_the_failure_reason_stays_next_to_the_old_result_notice(gui, qtbot) -> None:
+    bell(gui)
+    panel = panel_of(gui)
+    pick(panel, "noise", "p2")
+    panel.points.setValue(5)
+    run_and_wait(panel, qtbot)
+    gui.ctx.document.execute(AddOperation("x", (0,)))  # 舊結果過期
+    panel.pauli.setText("ZZZ")
+    assert panel.run() is True
+    qtbot.waitUntil(lambda: not scan_panel._JOBS, timeout=60000)
+    QApplication.processEvents()
+    assert "「ZZZ」有 3 個字" in panel.error.text() and panel.error.isVisibleTo(panel)
+    assert "舊的結果" in panel.note.text()
+    # 原因在按鈕下面、選項上面，矮的停靠區也看得到
+    assert panel.error.mapTo(panel, panel.error.rect().topLeft()).y() < panel.axis_box.y() + (
+        panel.axis_box.parentWidget().mapTo(panel, panel.axis_box.pos()).y()
+    )
+    panel.pauli.setText("ZZ")
+    run_and_wait(panel, qtbot)
+    assert not panel.error.text() and not panel.error.isVisibleTo(panel)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_an_auto_filled_observable_still_follows_after_a_restart(gui, legacy) -> None:
+    for _ in range(2):
+        gui.ctx.document.execute(AddQubit())
+    panel = panel_of(gui)
+    state = panel.save_state()
+    assert state["pauli"] == "ZZZZ"
+    if legacy:  # 舊版存的狀態沒有這個欄位
+        del state["pauli_auto"]
+    while gui.ctx.document.model.num_qubits > 2:
+        gui.ctx.document.execute(RemoveLastQubit())
+    fresh = ScanPanel(gui.ctx)  # 重開：新的面板讀回狀態
+    fresh.restore_state(state)
+    assert fresh.pauli.text() == "ZZ"
+    gui.ctx.document.execute(AddQubit())
+    assert fresh.pauli.text() == "ZZZ"
+
+
+def test_a_typed_observable_is_restored_and_left_alone(gui) -> None:
+    panel = panel_of(gui)
+    panel.pauli.setText("XX")
+    state = panel.save_state()
+    fresh = ScanPanel(gui.ctx)
+    fresh.restore_state(state)
+    gui.ctx.document.execute(AddQubit())
+    assert fresh.pauli.text() == "XX"
+
+
+@pytest.mark.parametrize(("points", "stop"), [(1, "0.2"), (5, "0")])
+def test_a_single_point_is_refused_with_a_reason(gui, points, stop) -> None:
+    bell(gui)
+    panel = panel_of(gui)
+    pick(panel, "noise", "p2")
+    panel.points.setValue(points)
+    panel.stop.setText(stop)
+    assert panel.run() is False
+    assert "至少需要 2 個" in panel.error.text() and panel._result is None

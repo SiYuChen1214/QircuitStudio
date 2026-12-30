@@ -1446,6 +1446,7 @@
   "scan.hint.noise": "A noise strength is a probability and must be between 0 and 1.",
   "scan.no_axis": "Nothing to scan: the circuit must use a named parameter (for example theta), or noise must be turned on.",
   "scan.empty_field": "\"{name}\" cannot be empty",
+  "scan.too_few_points": "A scan needs at least 2 different points: use 2 or more points, and a start that differs from the stop.",
   "scan.pauli": "Pauli expectation",
   "scan.pauli.placeholder": "For example ZZ, 0.5*XX + YY (empty = not drawn)",
   "scan.metric.fidelity": "Fidelity",
