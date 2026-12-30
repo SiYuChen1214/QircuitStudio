@@ -54,20 +54,20 @@ def open_project_from(ctx: AppContext, path: Path) -> None:
     path = Path(path)
     project = load_project(path)  # 讀不開就在這裡丟例外，目前的電路完全不動
     apply_experiment(ctx.settings, project.experiment)
+    ctx.project_path = path  # 要在載入電路之前：載入的通知會更新視窗標題
     ctx.document.load(project.model.snapshot())
     inspector_of(ctx).load_data(project.inspector)  # 要在電路載入之後（基準要從電路找步驟）
     model_of(ctx).load(project.hamiltonian)
     ctx.selection.clear()
-    ctx.project_path = path
     ctx.recent_files.add(str(path))
 
 
 def new_project(ctx: AppContext) -> None:
+    ctx.project_path = None
     ctx.document.load(CircuitModel(num_qubits=2).snapshot())
     inspector_of(ctx).load_data(InspectorData())
     model_of(ctx).load(None)
     ctx.selection.clear()
-    ctx.project_path = None
 
 
 def import_qasm_text(

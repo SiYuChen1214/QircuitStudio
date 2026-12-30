@@ -407,9 +407,17 @@ class ScanPanel(QWidget):
         self._job = job
         keep_until_finished(job, _JOBS)
         self.note.setText(tr("scan.running"))
+        # 「執行掃描」算的時候會停用，焦點不能讓它自己跳到「匯出 CSV…」（按空白鍵就開存檔視窗）
+        if self.run_button.hasFocus():
+            self.setFocus()
+            job.finished.connect(self._restore_focus)
         job.start()
         self._sync_buttons()  # start() 之後 running 才是 True，取消按鈕才會出現
         return True
+
+    def _restore_focus(self) -> None:
+        if self.hasFocus():  # 使用者沒有改點別的地方
+            self.run_button.setFocus()
 
     def cancel(self) -> None:
         if self.running:

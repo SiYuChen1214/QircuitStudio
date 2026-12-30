@@ -486,6 +486,9 @@ class SettingsDialog(MotionDialog):
         col.addStretch(1)
         self.scroll.setWidget(body)  # 換上新的，舊的由 QScrollArea 回收
         self.body = body
+        # 對話框裡的按鈕預設是 autoDefault：在欄位或搜尋框按 Enter 會按到第一個（開啟外觀設定）
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
 
     @staticmethod
     def _heading(text: str) -> QLabel:
