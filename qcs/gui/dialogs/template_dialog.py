@@ -26,6 +26,7 @@ from qcs.core.templates.user import USER_OWNER, delete_user_template
 from qcs.gui.metrics import TEMPLATE_LIST_MAX_WIDTH, TEMPLATE_LIST_MIN_WIDTH
 from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets import hold_confirm
+from qcs.gui.widgets.strict_spin import StrictSpinBox
 
 GROUPS = ("basic", "algorithm", "user")
 
@@ -168,7 +169,7 @@ class TemplateDialog(MotionDialog):
                 self.widgets[p.id] = box
                 self.form.addRow(label, box)
             else:
-                spin = QSpinBox()
+                spin = StrictSpinBox()
                 spin.setObjectName(f"TemplateParam_{p.id}")
                 spin.setRange(p.minimum, p.maximum)
                 spin.setValue(p.default)

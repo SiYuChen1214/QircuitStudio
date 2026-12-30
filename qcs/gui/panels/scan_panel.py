@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSizePolicy,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -56,6 +55,7 @@ from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.elided_combo import ElidedCombo
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.result_status import set_stale_opacity
+from qcs.gui.widgets.strict_spin import StrictSpinBox
 from qcs.gui.widgets.visible_height import VisibleHeight
 
 _JOBS: set[QThread] = set()
@@ -169,7 +169,7 @@ class ScanPanel(QWidget):
             col.addWidget(edit)
             row.addLayout(col)
         left.addLayout(row)
-        self.points = QSpinBox()
+        self.points = StrictSpinBox()
         self.points.setObjectName("ScanPoints")
         self.points.setRange(1, MAX_POINTS)
         self.points.setValue(41)
