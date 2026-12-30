@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QBoxLayout,
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFormLayout,
     QGridLayout,
     QHBoxLayout,
@@ -38,6 +37,7 @@ from qcs.gui.metrics import (
 from qcs.gui.widgets.column_scroll import ColumnScroll
 from qcs.gui.widgets.elided_combo import ElidedCombo
 from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.strict_spin import StrictDoubleSpinBox, StrictSpinBox
 
 if TYPE_CHECKING:
     from qcs.app.context import AppContext
@@ -153,7 +153,7 @@ class VqePanel(QWidget):
         self.seed = self._integer(0, 2**31 - 1, 7)
         self.method = QComboBox()
         self.method.addItems(["L-BFGS-B", "COBYLA"])
-        self.j, self.h = QDoubleSpinBox(), QDoubleSpinBox()
+        self.j, self.h = StrictDoubleSpinBox(), StrictDoubleSpinBox()
         for coupling in (self.j, self.h):
             coupling.setRange(-1000.0, 1000.0)
             coupling.setDecimals(6)
@@ -298,7 +298,7 @@ class VqePanel(QWidget):
 
     @staticmethod
     def _integer(low: int, high: int, value: int) -> QSpinBox:
-        field = QSpinBox()
+        field = StrictSpinBox()
         field.setRange(low, high)
         field.setValue(value)
         return field

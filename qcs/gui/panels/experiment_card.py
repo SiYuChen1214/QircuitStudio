@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -31,6 +30,7 @@ from qcs.gui.widgets.elided_combo import ElidedCombo
 from qcs.gui.widgets.field_state import set_field_state, show_value
 from qcs.gui.widgets.inline_notice import InlineNotice
 from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.strict_spin import StrictDoubleSpinBox, StrictSpinBox
 from qcs.gui.widgets.switch import InkSwitch
 
 
@@ -75,13 +75,13 @@ class ExperimentCard(QWidget):
         self.both.toggled.connect(lambda v: s.set("sim.run_both_bases", bool(v)))
         form.addRow("", self.both)
 
-        self.shots = QSpinBox()
+        self.shots = StrictSpinBox()
         self.shots.setRange(1, 1_000_000)
         self.shots.setGroupSeparatorShown(True)
         self.shots.valueChanged.connect(lambda v: s.set("sim.shots", int(v)))
         form.addRow(ctx.tr("experiment.shots"), self.shots)
 
-        self.seed = QSpinBox()
+        self.seed = StrictSpinBox()
         self.seed.setRange(0, 2**31 - 1)
         self.seed.valueChanged.connect(lambda v: s.set("sim.seed", int(v)))
         form.addRow(ctx.tr("experiment.seed"), self.seed)
@@ -125,7 +125,7 @@ class ExperimentCard(QWidget):
             ("p2", "experiment.p2"),
             ("readout", "experiment.e"),
         ):
-            spin = QDoubleSpinBox()
+            spin = StrictDoubleSpinBox()
             spin.setDecimals(4)
             spin.setSingleStep(0.01)
             spin.setRange(0.0, 1.0)

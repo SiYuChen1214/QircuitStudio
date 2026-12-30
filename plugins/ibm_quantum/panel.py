@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -37,6 +36,7 @@ from qcs.gui.widgets import hold_confirm
 from qcs.gui.widgets.data_table import NUMBER, TEXT, DataTable
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.strict_spin import StrictSpinBox
 
 from . import compare
 from .client import (
@@ -174,11 +174,11 @@ class IBMPanel(QWidget):
         row.addWidget(self.load_button)
         col.addLayout(row)
         row = QHBoxLayout()
-        self.shots = QSpinBox()
+        self.shots = StrictSpinBox()
         self.shots.setObjectName("IbmShots")
         self.shots.setRange(1, 100_000)
         self.shots.setValue(int(ctx.settings.get("sim.shots")))
-        self.level = QSpinBox()
+        self.level = StrictSpinBox()
         self.level.setObjectName("IbmLevel")
         self.level.setRange(0, 3)
         self.level.setValue(DEFAULT_LEVEL)

@@ -1,4 +1,7 @@
 {
+  "app.edits.32": "要貼上的閘需要至少 {need} 個量子位元，目前的電路只有 {have} 個",
+  "gui.strict_spin.01": "「{text}」不能用：這一欄要 {low}～{high} 的整數，已退回原本的值",
+  "gui.strict_spin.02": "「{text}」不能用：這一欄要 {low}～{high} 的數字，已退回原本的值",
   "app.edits.01": "量子位元數不能超過 {MAX_QUBITS}",
   "app.step_inspector.01": "第 0 步（初始態）還沒有閘，沒辦法設斷點；請先把游標移到某個閘之後",
   "app.edits.02": "暫存器種類只有量子（q）與古典（c）",
