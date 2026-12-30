@@ -79,12 +79,14 @@ def test_statevector_arrival_during_switch_does_not_recheck_the_sample_result(gu
     assert window.run_label.full_text() == summary
 
     # 真正會影響結果的變更仍然同步更新所有狀態，即使分頁尚未重新打開。
+    hist_panel = window.docking.docks["results.histogram"].widget()
     shots = ctx.settings.get("sim.shots")
     ctx.settings.set("sim.shots", shots * 2)
-    assert checks and vector_panel.status_bar.state == "stale"
+    assert checks and hist_panel.status_bar.state == "stale"
+    assert vector_panel.status_bar.state == "valid"
     assert window.run_label.full_text() != summary
     ctx.settings.set("sim.shots", shots)
-    assert vector_panel.status_bar.state == "valid"
+    assert hist_panel.status_bar.state == "valid"
     assert window.run_label.full_text() == summary
     assert window.workspaces.switch("builtin.analysis")
     assert vector_panel.isVisible() and not vector_panel._stale

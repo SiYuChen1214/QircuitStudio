@@ -82,8 +82,13 @@ def test_histogram_says_sampled_and_follows_the_basis(gui) -> None:
 
 
 def test_advanced_and_info_chips_follow_their_own_source_choice(gui) -> None:
+    import numpy as np
+
     bell(gui)
+    accept(gui.ctx, 2, noisy=True)
+    gui.ctx.results.result.density_matrix = np.eye(4, dtype=complex) / 4.0
     adv = panel(gui, "results.advanced")
+    adv.set_kind("city")
     assert chips(adv)["source"] == "理想"
     adv.source._buttons["noisy"].click()
     QApplication.processEvents()

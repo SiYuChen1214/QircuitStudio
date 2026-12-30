@@ -514,5 +514,5 @@
   "physics.mps.limit.state": "完整態檢視（狀態向量、密度矩陣、精確子系統熵）仍需完整態模擬。",
   "physics.mps.limit.dmrg": "Aer MPS 不做 DMRG 基態求解，初態僅支援乘積態或電路製備態。",
   "core.sim.channel.03": "電路裡有中途測量、重置或條件（if），不是單純的么正運算，沒有么正矩陣。",
-  "core.sim.transpile_view.08": "自訂基底閘不足，無法分解電路中的閘：{missing}（目前基底：{basis}）。請補齊對應的單／雙量子位元基底閘（例如 rz、sx、x、cx）。"
+  "core.sim.transpile_view.08": "轉譯失敗：自訂基底閘不足，無法分解電路中的閘：{missing}（目前基底：{basis}）。請補齊對應的單／雙量子位元基底閘（例如 rz、sx、x、cx）。"
 }
