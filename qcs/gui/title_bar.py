@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Property, QEvent, QObject, QRectF, Qt, QThread
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPainterPathStroker
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenuBar, QToolButton, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMenuBar, QToolButton, QWidget
 
 from qcs.gui.app_events import listen_app_events
 from qcs.gui.corners import inset_radius
@@ -126,6 +126,13 @@ class TitleBar(QWidget):
             button.clicked.connect(lambda _checked=False, h=handler: h())
             row.addWidget(button)
             self.buttons[key] = button
+        QApplication.instance().focusChanged.connect(self._reject_fallen_focus)
+
+    def _reject_fallen_focus(self, old: QWidget | None, new: QWidget | None) -> None:
+        """原本聚焦的元件被藏起來（換分頁、重設版面）時，Qt 會把焦點丟給下一個元件，常常是
+        最小化鈕，之後按空白鍵就縮小視窗。用 Tab 走過來的照常（那時原本的元件還看得到）。"""
+        if old is not None and new in self.buttons.values() and not old.isVisible():
+            new.clearFocus()
 
     def set_title(self, text: str) -> None:
         self.title.setText(text)
