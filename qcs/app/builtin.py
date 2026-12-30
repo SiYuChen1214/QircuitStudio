@@ -41,7 +41,8 @@ BEGINNER_RIBBON_HIDDEN = (
     "circuit/column/circuit.compact_columns",
     "sim/noise",
     "sim/step/ribbon.menu.step_more",
-    "home/cat.view",  # 沒排進分頁、被自動放進「常用」的模型命令（基態、能階掃描…）與外掛的檢視命令
+    "home/cat.model",  # 沒排進分頁、被自動放進「常用」的模型命令（基態、能階掃描…）
+    "home/cat.view",  # 沒排進分頁、被自動放進「常用」的外掛檢視命令
     "analysis",
     "view/layout",
     "view/panels",
