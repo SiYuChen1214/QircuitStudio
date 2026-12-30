@@ -122,7 +122,7 @@ def _register_settings(api: PluginAPI) -> None:
         section=SECTION_APPEARANCE,
         tags=("ribbon", "toolbar", "compact", "功能區", "工具列", "精簡", "完整", "密度"),
     ))  # fmt: skip
-    # 功能區「自訂」分頁放哪些命令（命令 ID 清單，順序就是顯示順序）
+    # 功能區「常用 → 我的功能」放哪些命令（命令 ID 清單，順序就是顯示順序）
     s.register(SettingSpec(
         id="ribbon.custom", type="list", default=[],
         validator=lambda v: all(isinstance(cid, str) for cid in v),
