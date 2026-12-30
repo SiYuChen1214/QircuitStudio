@@ -333,6 +333,7 @@ class ModelPanel(QWidget):
         if self._committing:
             return
         spec = self.store.spec or HamiltonianSpec()
+        self._auto_h_adjusted = False  # 只記錄目前未重新載入的模型之自動調整
         self._loading = True
         self.kind.setCurrentIndex(self.kind.findData(spec.kind))
         self.qubits.setValue(spec.qubits)

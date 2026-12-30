@@ -139,6 +139,7 @@ class ResultStatusBar(QWidget):
         self.inline = inline
         self._state_provider = state_provider
         self.state = "none"
+        self._stale_reason = None
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(space(self.ctx, 2))
@@ -171,7 +172,7 @@ class ResultStatusBar(QWidget):
         self.update_state()
 
     def _message_key(self, state: str, *, short: bool = False) -> str:
-        if state == "stale" and self.ctx.stale_reason() == "noise":
+        if state == "stale" and self._stale_reason == "noise":
             return "results.state.stale_noise.short" if short else "results.state.stale_noise"
         return f"results.state.{state}.short" if short else f"results.state.{state}"
 
@@ -179,6 +180,7 @@ class ResultStatusBar(QWidget):
         self.state = (
             self._state_provider() if self._state_provider is not None else self.ctx.result_state()
         )
+        self._stale_reason = self.ctx.stale_reason() if self.state == "stale" else None
         tr = self.ctx.tr
         running = self.state == "running"
         self.icon.setVisible(not running)

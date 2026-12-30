@@ -270,3 +270,78 @@ def test_vqe_cancelled_before_first_result_shows_empty_cancel_message(themed, qt
     panel._stopped()
     assert panel.note.text() == ctx.tr("vqe.cancelled_empty")
     assert panel.values["energy"].text() == ctx.tr("vqe.na")
+
+
+def test_ideal_information_does_not_show_stale_sampling_as_current(gui, qtbot) -> None:
+    from tests.gui.test_quantum_info_panel import panel_of, wait_state
+
+    ctx = gui.ctx
+    ctx.run_command("template.load.bell.phi_plus")
+    assert ctx.run_command("sim.run")
+    qtbot.waitUntil(lambda: ctx.results.result is not None, timeout=120000)
+    wait_state(gui, qtbot)
+    panel = panel_of(gui)
+    panel.refresh()
+    assert "取樣" in panel.sampling.text() and "4096" in panel.sampling.text()
+    ctx.document.execute(AddOperation("x", (0,)))
+    wait_state(gui, qtbot)
+    panel.refresh()
+    assert ctx.result_state() == "stale" and panel.status_bar.state == "valid"
+    assert np.isclose(abs(ctx.results.statevector[3]) ** 2, 0)
+    assert panel.sampling.text() == ctx.tr("info.sampling.stale")
+    assert ctx.run_command("sim.run")
+    qtbot.waitUntil(lambda: ctx.result_state() == "valid", timeout=120000)
+    panel.refresh()
+    assert "4096" in panel.sampling.text()
+    # 改取樣設定而不改電路，也不能繼續顯示舊比較。
+    ctx.settings.set("sim.shots", 1024)
+    assert panel.sampling.text() == ctx.tr("info.sampling.stale")
+
+
+def test_model_autofilled_h_does_not_leak_between_projects(themed, qtbot, tmp_path) -> None:
+    from qcs.core.physics.hamiltonian import HamiltonianSpec
+
+    ctx = themed.ctx
+    panel = ModelPanel(ctx)
+    qtbot.addWidget(panel)
+    panel.store.set(HamiltonianSpec(kind="longitudinal", h=0.7, qubits=3))
+    path = tmp_path / "mine.qcs"
+    save_project_to(ctx, path)
+    new_project(ctx)
+    panel.kind.setCurrentIndex(panel.kind.findData("longitudinal"))
+    assert panel.h.value() == pytest.approx(0.7)
+    open_project_from(ctx, path)
+    panel.kind.setCurrentIndex(panel.kind.findData("transverse"))
+    assert panel.h.value() == pytest.approx(0.7)
+    assert panel.store.spec.h == pytest.approx(0.7)
+
+
+def test_status_bar_resize_does_not_hash_circuit(themed, qtbot, monkeypatch) -> None:
+    from qcs.gui.widgets.result_status import ResultStatusBar
+
+    ctx = themed.ctx
+    ctx.results.accept_result(_fake_result(ctx), ctx.document.revision)
+    bar = ResultStatusBar(ctx, inline=True)
+    qtbot.addWidget(bar)
+    calls = []
+    original = ctx.stale_reason
+
+    def traced():
+        calls.append(1)
+        return original()
+
+    monkeypatch.setattr(ctx, "stale_reason", traced)
+    bar.update_state()
+    for width in (180, 200, 95, 400):
+        bar.resize(width, 32)
+        bar._fit()
+    assert calls == []
+    ctx.settings.set("sim.p1", float(ctx.settings.get("sim.p1")) + 0.01)
+    assert bar.state == "stale"
+    assert calls
+    calls.clear()
+    for width in (180, 90, 400):
+        bar.resize(width, 32)
+        bar._fit()
+    assert calls == []
+    assert "雜訊" in bar.toolTip() or "雜訊" in bar.text.text()

@@ -514,5 +514,5 @@
   "physics.mps.limit.state": "Full-state inspection (statevector, density matrix, exact subsystem entropy) still requires full-state simulation.",
   "physics.mps.limit.dmrg": "Aer MPS does not perform DMRG ground-state solving; initial states are limited to product or circuit-prepared states.",
   "core.sim.channel.03": "The circuit has mid-circuit measurement, reset or conditions (if), so it is not a plain unitary operation and has no unitary matrix.",
-  "core.sim.transpile_view.08": "Transpiling failed: custom basis gates are insufficient to decompose circuit gates: {missing} (current basis: {basis}). Add the required single-/two-qubit basis gates (for example rz, sx, x, cx)."
+  "core.sim.transpile_view.08": "Transpiling failed: the custom basis is insufficient to translate the listed source gates together: {missing} (current basis: {basis}). The source list can include already supported gates. Check the single-/two-qubit basis gates (for example rz, sx, x, cx)."
 }

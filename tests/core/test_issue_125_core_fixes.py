@@ -135,3 +135,53 @@ def test_bloch_axis_labels_nudge_along_axis_and_avoid_clipping() -> None:
     set_bloch_arrow(fig, 0, (0.0, 1.0, 0.0))
     y_label = sphere.axis_labels[3][3]
     assert y_label.get_position_3d()[0] != 0.0
+
+
+@pytest.mark.parametrize("gate,qubits", [("rx", (0,)), ("p", (0,)), ("crx", (0, 1))])
+def test_optimizer_preserves_large_representable_angle(gate, qubits) -> None:
+    from qcs.core.inspector.optimize import apply_hint
+
+    model = CircuitModel(num_qubits=2)
+    for angle in ("1000000000000", "1"):
+        model.operations.append(model.new_operation(gate, qubits, (angle,)))
+    before = circuit_operator(model).data
+    (hint,) = find_hints(model)
+    assert float(hint.merged) == 1000000000001.0
+    apply_hint(model, hint)
+    np.testing.assert_allclose(circuit_operator(model).data, before, rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("angles", [("1e16", "1"), ("1e308", "1e308"), ("1e12", "0.01")])
+def test_optimizer_skips_unrepresentable_angle_sum(angles) -> None:
+    model = CircuitModel(num_qubits=1)
+    for angle in angles:
+        model.operations.append(model.new_operation("rx", (0,), (angle,)))
+    assert find_hints(model) == []
+
+
+def test_optimizer_keeps_subpicoradian_residual_and_refuses_old_merge() -> None:
+    from dataclasses import replace
+
+    from qcs.core.inspector.optimize import apply_hint
+
+    model = CircuitModel(num_qubits=1)
+    model.operations.append(model.new_operation("rx", (0,), ("1e-13",)))
+    model.operations.append(model.new_operation("rx", (0,), ("1e-13",)))
+    (hint,) = find_hints(model)
+    assert hint.kind == MERGE and float(hint.merged) != 0
+    model.operations[1] = replace(model.operations[1], params=("1",))
+    with pytest.raises(ValueError):
+        apply_hint(model, hint)
+
+
+def test_transpile_basis_message_identifies_source_gates_not_missing_gates() -> None:
+    model = CircuitModel(num_qubits=2)
+    model.operations.append(model.new_operation("x", (0,)))
+    model.operations.append(model.new_operation("cx", (0, 1)))
+    req = TranspileRequest(
+        circuit=model.snapshot(),
+        setup=TranspileSetup(basis_gates=("x",), topology="full", num_device_qubits=2, seed=1),
+        levels=(0,),
+    )
+    with pytest.raises(TranspileViewError, match="來源閘清單包含可能已支援的閘"):
+        run_transpile_view(req)

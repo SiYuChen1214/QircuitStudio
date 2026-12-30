@@ -171,7 +171,7 @@ def parse_gates(text: str) -> tuple[str, ...]:
 
 
 def _missing_basis_gates(exc: Exception) -> list[str]:
-    """從 Qiskit BasisTranslator 的例外擷取無法分解的閘名稱（支援 list 與 set-of-tuples 格式）。"""
+    """擷取 Qiskit BasisTranslator 例外列出的來源閘（不是逐閘缺少的基底）。"""
     import re
 
     text = str(exc)
@@ -269,12 +269,12 @@ def run_transpile_view(
         try:
             out = transpile(qc, optimization_level=level, **kwargs)
         except Exception as exc:  # Qiskit 的轉譯錯誤：包成白話訊息
-            missing = _missing_basis_gates(exc)
-            if missing and setup.basis_gates:
+            source_gates = _missing_basis_gates(exc)
+            if source_gates and setup.basis_gates:
                 raise TranspileViewError(
                     lmsg(
                         "core.sim.transpile_view.08",
-                        missing=", ".join(missing),
+                        missing=", ".join(source_gates),
                         basis=", ".join(setup.basis_gates),
                     )
                 ) from exc

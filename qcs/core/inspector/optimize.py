@@ -17,6 +17,7 @@ r"""電路最佳化提示（階段 5f 第 3 批；不依賴 Qt）。
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 
 from qcs.core import expr
@@ -69,16 +70,22 @@ def _const_angle(text: str) -> float | None:
 
 
 def _format_angle(value: float) -> str:
-    """去掉浮點尾數與 -0（例如 0.1+0.2 → 0.3）。"""
-    if abs(value) < 1e-12:
+    """只去掉無實質精度損失的尾數（例如 0.1+0.2 → 0.3）。"""
+    if value == 0:
         return "0"
-    return f"{round(value, 12) + 0.0:.12g}"
+    short = format(value, ".12g")
+    if abs(float(short) - value) <= min(math.ulp(value), 1e-15):
+        return short
+    return repr(value)
 
 
 def _sum_params(a: str, b: str) -> str:
     """兩個角度的和（文字算式）。兩邊都是純數字就直接算並去浮點尾數，不然包括號相加。"""
     try:
-        return _format_angle(float(a) + float(b))
+        value = float(a) + float(b)
+        if math.isfinite(value):
+            return _format_angle(value)
+        return f"({a})+({b})"
     except ValueError:
         return f"({a})+({b})"
 
@@ -102,11 +109,21 @@ def _relation(model: CircuitModel, a, b) -> Hint | None:
         and _key(a.gate, a.qubits) == _key(b.gate, b.qubits)
     ):
         va, vb = _const_angle(a.params[0]), _const_angle(b.params[0])
-        if va is not None and vb is not None and abs(va + vb) < 1e-12:
+        if va is not None and vb is not None and va == -vb:
             return Hint(CANCEL, a.id, b.id, a.gate, b.gate, a.qubits)
-        return Hint(
-            MERGE, a.id, b.id, a.gate, b.gate, a.qubits, _sum_params(a.params[0], b.params[0])
-        )
+        merged = _sum_params(a.params[0], b.params[0])
+        if va is not None and vb is not None:
+            # 兩個大角度各自旋轉後，不一定能用一個 binary64 角度無損表示其和。
+            # 不提供有誤差的最佳化提示；亦避免超出有限數值／算式長度。
+            combined = _const_angle(merged)
+            if combined is None:
+                return None
+            try:
+                if abs(math.fsum((va, vb, -combined))) > 1e-12:
+                    return None
+            except OverflowError:
+                return None
+        return Hint(MERGE, a.id, b.id, a.gate, b.gate, a.qubits, merged)
     return None
 
 
@@ -147,8 +164,8 @@ def apply_hints(model: CircuitModel, hints: list[Hint]) -> None:
     套用前**對原本的電路**重新找一次：電路已經改了、有哪一筆不成立，就丟 ValueError，不亂改。
     這些提示互不重疊、各自成立，所以驗證一次之後直接依序套用就好（不能每套一筆就重新找：
     前一筆套用後會出現新的相鄰組合，讓還沒套用的提示被重新分組而看起來失效）。"""
-    current = {(h.kind, h.op_ids) for h in find_hints(model)}
-    if not hints or any((h.kind, h.op_ids) not in current for h in hints):
+    current = set(find_hints(model))
+    if not hints or any(h not in current for h in hints):
         raise ValueError(lmsg("core.inspector.optimize.01"))
     for hint in hints:
         _apply_raw(model, hint)

@@ -1076,6 +1076,7 @@
   "info.pauli.placeholder": "例如 ZZ 或 0.5*XX + YY（最左邊是 q0）",
   "info.pauli.hint": "輸入 Pauli 算式，按 Enter 算期望值。字串要寫滿位元數，I 表示不動。",
   "info.pauli.value": "⟨O⟩ = {value}（標準差 {std}）",
+  "info.sampling.stale": "目前電路或模擬設定已改變；上次取樣不再適用。請按「執行」重新取樣。",
   "info.sampling.none": "按「執行」後，這裡會比較理想的精確機率和取樣的結果（只有沒有中途測量的電路）。",
   "info.sampling.summary": "取樣 {shots} 次：總變差距離 {tv}；差距最大的是 |{outcome}⟩：精確 {exact}、取樣 {sampled}，是標準誤差的 {z} 倍。一般取樣的差距在 3 倍以內。",
   "info.reason.ideal_vs_itself": "理想態和自己比較沒有意義：選一個參考，或切到「含雜訊」。",

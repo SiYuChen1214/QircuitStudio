@@ -359,9 +359,11 @@ class QuantumInfoPanel(_ResultPanel):
         result = ctx.results.result
         counts = None
         exact = None
+        stale_sample = result is not None and ctx.results.is_stale(ctx.current_config_hash())
         stepping = inspector_of(ctx).override() is not None  # 取樣結果只對最後的態有意義
         if (
             not stepping
+            and not stale_sample
             and result is not None
             and result.statevector is not None
             and result.measure_bits == 0
@@ -398,6 +400,8 @@ class QuantumInfoPanel(_ResultPanel):
             report.state_fidelity = report.trace_distance = None
         self.stack.setCurrentWidget(self.stack.widget(1))
         self._show(report)
+        if stale_sample and not stepping:
+            self.sampling.setText(ctx.tr("info.sampling.stale"))
         self._show_process(n)
         self._apply_state()
 
@@ -495,7 +499,7 @@ class QuantumInfoPanel(_ResultPanel):
         if not self.isVisible():
             self._stale = True  # 切換出來時再畫
         elif self.stack.currentWidget() is not self.empty:
-            self._show_process(self.ctx.document.model.num_qubits)
+            self.refresh()  # 取樣的有效性與過程保真度須同時跟新設定更新
 
     def _show_process(self, n: int) -> None:
         if self._closing:

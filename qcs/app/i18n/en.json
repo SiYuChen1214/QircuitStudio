@@ -1076,6 +1076,7 @@
   "info.pauli.placeholder": "For example ZZ or 0.5*XX + YY (q0 is leftmost)",
   "info.pauli.hint": "Enter a Pauli expression and press Enter to compute the expectation. Write one letter per qubit; I means leave it alone.",
   "info.pauli.value": "⟨O⟩ = {value} (standard deviation {std})",
+  "info.sampling.stale": "The circuit or simulation settings have changed. The previous samples no longer apply; press Run to sample again.",
   "info.sampling.none": "After you press Run, this compares the ideal exact probabilities with the sampled result (only for circuits without mid-circuit measurement).",
   "info.sampling.summary": "Sampled {shots} times: total variation distance {tv}; the largest difference is at |{outcome}⟩: exact {exact}, sampled {sampled}, {z} times the standard error. A typical sampling difference is within 3 times.",
   "info.reason.ideal_vs_itself": "Comparing the ideal state with itself is meaningless: pick a reference, or switch to \"Noisy\".",
