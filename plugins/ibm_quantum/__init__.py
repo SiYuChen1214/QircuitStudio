@@ -57,6 +57,7 @@ TEXT = {
         "submit.hold": "按住以送出到真機",
         "submit.confirm": "要把目前的電路送到 IBM Quantum 的真機嗎？\n\nOpen Plan 每個月的 QPU 使用時間有限，送出會用掉一部分；而且要排隊，可能幾分鐘到幾小時。送出後可以關掉程式，之後再回來取回結果。",
         "need_backend": "請先載入後端清單，並選一個後端。",
+        "too_many_qubits": "這個電路有 {n} 個位元，{name} 最多 {limit} 個。請換一個位元數更多的後端，或減少電路的位元。",
         "submitting": "送出中…（轉譯並送出，背景進行）",
         "submitted": "已送出（工作代號 {id}…）。到「工作」表看狀態。",
         "col.time": "時間",
@@ -67,6 +68,8 @@ TEXT = {
         "refresh": "更新狀態",
         "cancel": "取消工作",
         "remove": "刪除紀錄",
+        "remove.confirm": "要刪除這筆工作紀錄嗎？\n\n這台電腦存的計數與電路會一起刪掉，不能復原。IBM Quantum 上的工作不會被取消。",
+        "remove.hold": "按住以刪除紀錄",
         "nothing_pending": "沒有排隊中的工作。",
         "refreshing": "更新中…（背景進行）",
         "refreshed": "狀態已更新。",
@@ -129,6 +132,7 @@ TEXT = {
         "submit.hold": "Hold to submit to the real device",
         "submit.confirm": "Send the current circuit to a real IBM Quantum computer?\n\nOpen Plan has a limited QPU time budget per month and this will use some of it; it also has to queue, which can take minutes to hours. After submitting you can close the program and come back later to retrieve the result.",
         "need_backend": "Load the backend list and choose a backend first.",
+        "too_many_qubits": "The circuit has {n} qubits but {name} supports at most {limit}. Choose a larger backend or use fewer qubits.",
         "submitting": "Submitting… (transpiling and sending, in the background)",
         "submitted": "Submitted (job id {id}…). See the Jobs table for its status.",
         "col.time": "Time",
@@ -139,6 +143,8 @@ TEXT = {
         "refresh": "Update status",
         "cancel": "Cancel job",
         "remove": "Delete record",
+        "remove.confirm": "Delete this job record?\n\nThe counts and circuit saved on this computer are deleted and cannot be restored. The job on IBM Quantum is not cancelled.",
+        "remove.hold": "Hold to delete the record",
         "nothing_pending": "No jobs are waiting.",
         "refreshing": "Updating… (in the background)",
         "refreshed": "Status updated.",
@@ -182,6 +188,16 @@ def register(api) -> None:
             section="section.general",
             tags=("ibm", "quantum", "crn", "instance", "真機"),
             advanced=True,
+        )
+    )
+    api.settings.register(  # 面板上的「示範模式」勾選，記到下次開啟
+        SettingSpec(
+            id=f"{PREFIX}.demo",
+            type="bool",
+            default=False,
+            title_key=f"{PREFIX}.demo",
+            section="section.general",
+            hidden=True,
         )
     )
     if api.gui is not None:
