@@ -21,6 +21,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QTransform,
 )
 from PySide6.QtWidgets import (
     QGraphicsEllipseItem,
@@ -63,6 +64,7 @@ MIN_COLS = 8  # 空電路也畫出這麼多欄寬的線，才看得出「可以�
 MIN_TEXT = 12  # 閘上的字再小也有這麼大（px）
 TILE_PAD = 2  # 方塊裡的字離左右邊緣至少這麼遠
 SUB_DROP = 4  # 參數小字的上緣在量子線下面多少
+SUB_MIN_SQUEEZE = 0.6  # 參數小字放不下時最多橫向壓到這個比例，再放不下才截斷
 
 OP_ID = 0  # QGraphicsItem.data 的鍵：這個圖形屬於哪個閘
 ROLE = 1  # QGraphicsItem.data 的鍵：和「選取」有關的圖形（tile／frame／barrier），只改選取時用
@@ -616,12 +618,20 @@ class CircuitScene(QGraphicsScene):
         if sub:  # 有參數（或測量的古典位元）：文字上移，下面用小字顯示
             items.append(self._tile_text(text, x, y - 6, on))
             # 依實際像素寬度省略（等寬字型 6 個字也會超出 40 px 的方塊；實測 -theta 凸出方塊）
-            small = QGraphicsSimpleTextItem(self._elided(sub))
+            # 只差一點就放得下時（寬字型、「緊湊」密度）把字壓窄，不要把分母截掉變成「-3π…」
+            advance = QFontMetricsF(self._small_font).horizontalAdvance(sub)
+            squeeze = min(1.0, (TILE - 2 * TILE_PAD) / advance)
+            # 本來就縮寫過的（含「…」）照舊依寬度省略，壓窄只用在完整的算式上
+            fits = squeeze >= SUB_MIN_SQUEEZE and "…" not in sub
+            small = QGraphicsSimpleTextItem(sub if fits else self._elided(sub))
             small.setFont(self._small_font)
             small.setBrush(QBrush(on))
             box = small.boundingRect()
+            if fits and squeeze < 1.0:
+                small.setTransform(QTransform.fromScale(squeeze, 1.0))
+            width = box.width() * (squeeze if fits else 1.0)
             # 「緊湊」的方塊矮，照原本的位置放，字的下緣會凸出去
-            small.setPos(x - box.width() / 2, y + min(SUB_DROP, TILE / 2 - box.height()))
+            small.setPos(x - width / 2, y + min(SUB_DROP, TILE / 2 - box.height()))
             self.addItem(small)
             items.append(small)
         else:

@@ -536,6 +536,7 @@ def build_tokens(
     t["font.mono"] = font_mono
     t["font.ui.prefer"] = ""  # 主題想用的字型候選清單（「A, B」），有裝才用；空字串 = 不指定
     t["font.sans"] = font_ui  # 實際用的無襯線字（主題偏好的字型有裝就用它；視窗層填入）
+    t["font.figures"] = font_ui  # 會變動的數字用的字型（要等寬；視窗層填入）
     t["font.headline.prefer"] = (
         ""  # 大標題（標題、小標、大數字）用的 Display 版字型候選；空字串 = 同內文襯線字
     )

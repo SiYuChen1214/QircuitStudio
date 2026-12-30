@@ -5,9 +5,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import matplotlib
 import pytest
 from PySide6.QtCore import QRectF
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QColor, QFontDatabase, QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QGraphicsSimpleTextItem
 
@@ -196,3 +199,22 @@ def test_exported_pictures_include_the_whole_register_name(gui, tmp_path) -> Non
     painter.end()
     assert 5 <= first_ink_column(bitmap) <= 20
     assert first_ink_column(vector) == pytest.approx(first_ink_column(bitmap), abs=2)
+
+
+@pytest.mark.parametrize("density", DENSITIES)
+@pytest.mark.parametrize("family", ["DejaVu Sans Mono", "DejaVu Serif", None])
+def test_a_wide_font_keeps_the_denominator(qapp, family, density) -> None:
+    """字型較寬或方塊較小時，-3π/4、tau/4 寧可把字壓窄一點，也不能截成看不出分母的「-3π…」。"""
+    path = Path(matplotlib.get_data_path()) / "fonts" / "ttf" / "DejaVuSansMono.ttf"
+    QFontDatabase.addApplicationFont(str(path))
+    QFontDatabase.addApplicationFont(str(path.with_name("DejaVuSerif.ttf")))
+    tokens = tokens_for(14, density)
+    if family:
+        tokens["font.mono"] = family
+    model = CircuitModel(num_qubits=1, variables={"τ": 0.5})
+    for text in ("-3*pi/4", "tau/4"):
+        model.operations.append(model.new_operation("ry", (0,), (text,)))
+    scene = drawn(model, tokens)
+    shown = [tile_texts(scene, op.id)[-1] for op in model.operations]
+    assert [text for text, _box, _tile in shown] == ["-3π/4", "tau/4"]
+    assert all(tile.contains(box) for _text, box, tile in shown)
