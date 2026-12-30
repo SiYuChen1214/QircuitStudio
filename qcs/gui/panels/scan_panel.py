@@ -141,6 +141,13 @@ class ScanPanel(QWidget):
         # 主要按鈕固定在面板頂部：面板放在矮的停靠區時，選項欄放不下，原本在最底下的「執行」要往下捲才按得到
         buttons = QHBoxLayout()
         card.body.addLayout(buttons)
+        # 失敗原因緊接在按鈕下面：矮的停靠區也看得到，也不會被「目前顯示的是舊的結果」蓋掉
+        self.error = QLabel("")
+        self.error.setObjectName("ScanError")
+        self.error.setProperty("qcsRole", "error")
+        self.error.setWordWrap(True)
+        self.error.hide()
+        card.body.addWidget(self.error)
         columns = QHBoxLayout()
         card.body.addLayout(columns, 1)
         left, right = QVBoxLayout(), QVBoxLayout()
@@ -362,6 +369,8 @@ class ScanPanel(QWidget):
             if not text:
                 raise ScanError(self.ctx.tr("scan.empty_field", name=self.ctx.tr(label)))
             values.append(evaluate(text))
+        if self.points.value() < 2 or values[0] == values[1]:
+            raise ScanError(self.ctx.tr("scan.too_few_points"))
         experiment = experiment_from_settings(self.ctx.settings)
         scan_axis = ScanAxis(kind, name, values[0], values[1], self.points.value())
         return ScanRequest(
@@ -374,14 +383,19 @@ class ScanPanel(QWidget):
             revision=self.ctx.document.revision,
         )
 
+    def _show_error(self, message: str) -> None:
+        self.error.setText(message)
+        self.error.setVisible(bool(message))
+
     def run(self) -> bool:
         if self.running:
             return False
         tr = self.ctx.tr
+        self._show_error("")
         try:
             request = self.build_request()
         except (ExprError, ScanError, ValueError) as exc:
-            self.note.setText(str(exc))
+            self._show_error(str(exc))
             return False
         job = ScanJob(request, self._get_worker())
         job.progressed.connect(lambda f, label: self.note.setText(tr("scan.progress", label=label)))
@@ -438,10 +452,10 @@ class ScanPanel(QWidget):
         message = str(exc)
         if message.startswith(("ValueError: ", "ScanError: ")):  # 從工作行程傳回來的
             message = message.split(": ", 1)[1]
+        self.note.setText("")
         if isinstance(exc, (ScanError, ValueError)) or message != str(exc):
-            self.note.setText(message)
+            self._show_error(message)
         else:
-            self.note.setText("")
             self.ctx.report_error("scan.run", exc)
 
     # ── 顯示 ───────────────────────────────────────────
@@ -555,15 +569,26 @@ class ScanPanel(QWidget):
 
     # ── 工作區 ─────────────────────────────────────────
     def save_state(self) -> dict[str, Any]:
-        return {"metric": self._metric, "pauli": self.pauli.text(), "points": self.points.value()}
+        return {
+            "metric": self._metric,
+            "pauli": self.pauli.text(),
+            "pauli_auto": self.pauli.text().strip() in ("", self._auto_pauli),
+            "points": self.points.value(),
+        }
 
     def restore_state(self, state: dict[str, Any]) -> None:
         metric = state.get("metric")
         if metric in ("fidelity", "prob", "expval"):
             self._metric = metric
             self.metric_control.set_value(metric)
-        if isinstance(state.get("pauli"), str):
-            self.pauli.setText(state["pauli"])
+        pauli = state.get("pauli")
+        if isinstance(pauli, str):
+            self.pauli.setText(pauli)
+            # 舊版存的狀態沒有 pauli_auto：全是 Z 的字串就是自動填的那種
+            if state.get("pauli_auto", bool(pauli) and set(pauli.strip()) == {"Z"}):
+                self._auto_pauli = pauli.strip()
+                if self.current_axis() is not None:
+                    self._default_observable()
         points = state.get("points")
         if isinstance(points, int) and 1 <= points <= MAX_POINTS:
             self.points.setValue(points)

@@ -1446,6 +1446,7 @@
   "scan.hint.noise": "雜訊強度是機率，要在 0 到 1 之間。",
   "scan.no_axis": "沒有可以掃描的東西：電路要用到具名參數（例如 theta），或開啟雜訊。",
   "scan.empty_field": "「{name}」不能是空的",
+  "scan.too_few_points": "掃描至少需要 2 個不同的點：點數要是 2 以上，起點和終點不能相同。",
   "scan.pauli": "Pauli 期望值",
   "scan.pauli.placeholder": "例如 ZZ、0.5*XX + YY（空白＝不畫）",
   "scan.metric.fidelity": "保真度",
