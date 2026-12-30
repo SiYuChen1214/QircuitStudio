@@ -195,6 +195,10 @@ GLYPHS: dict[str, str] = {
     "script": '<path d="M13 3H6v18h12V8zM13 3v5h5"/><path d="M8.5 12l2.5 2.5L8.5 17M12.5 17h3"/>',
     # 執行紀錄：下緣撕開的收據
     "record": '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9.5 8h5M9.5 12h5"/>',
+    # Quirk JSON：大括號裡一個向上的匯出箭頭
+    "quirk": '<path d="M8 3H6a2 2 0 0 0-2 2v4l-2 3 2 3v4a2 2 0 0 0 2 2h2M16 3h2a2 2 0 0 1 2 2v4l2 3-2 3v4a2 2 0 0 1-2 2h-2"/><path d="M12 17V7M8.5 10.5L12 7l3.5 3.5"/>',
+    # 其他外掛的匯出格式：文件和向右的箭頭
+    "plugin_export": '<path d="M12 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h9l4 4v4"/><path d="M14 3v5h4M10 16h11M17 12l4 4-4 4"/>',
     "dot": '<rect x="5" y="5" width="14" height="14" rx="3"/>',
 }
 
@@ -204,7 +208,7 @@ _BY_COMMAND: dict[str, str] = {
     "file.export_qasm2": "qasm2", "file.export_latex": "latex", "file.quit": "power",
     "file.export_script": "script",
     "export.figures": "image", "export.csv": "table", "transpile.export_csv": "table_transpile",
-    "scan.export_csv": "table_scan", "app.restart": "restart",
+    "scan.export_csv": "table_scan", "app.restart": "restart", "export.format.quirk-json": "quirk",
     "edit.undo": "undo", "edit.redo": "redo", "circuit.paste": "paste", "circuit.cut": "cut",
     "circuit.copy": "copy", "circuit.duplicate": "duplicate", "circuit.select_all": "select_all",
     "code.copy_qiskit": "code", "code.copy_qasm": "qasm", "numbers.copy": "list",
@@ -279,6 +283,8 @@ def glyph_for_command(command_id: str) -> str:
         return "bell"
     if command_id.startswith("view.show_panel."):
         return "panels"
+    if command_id.startswith("export.format."):
+        return "plugin_export"
     return "dot"
 
 
