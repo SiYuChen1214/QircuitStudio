@@ -37,6 +37,7 @@
   "app.info_report.03": "concurrence 只有兩個量子位元才有定義。",
   "app.info_report.04": "沒有選參考。",
   "app.keymap.01": "最外層不是物件",
+  "app.keymap.02": "快捷鍵檔讀取失敗，使用預設值：{exc}",
   "app.noise_profiles.01": "雜訊設定的名稱不能是空的，也不能只有特殊符號（或使用保留的名稱）",
   "app.noise_profiles.02": "讀不到這個檔案：{exc}",
   "app.noise_profiles.03": "這個檔案不是有效的 JSON（內容壞了，或不是雜訊設定檔）",

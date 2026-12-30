@@ -83,26 +83,31 @@ class _SettingChoice(QComboBox):
         return hint
 
 
+def _numeric_value(editor: QSpinBox | QDoubleSpinBox, text: str) -> int | float | None:
+    """Qt 顯示、驗證與實際讀取數字要使用同一個區域設定；不把逗號誤認為其他字元。"""
+    value, ok = (
+        editor.locale().toLongLong(text.strip())
+        if isinstance(editor, QSpinBox)
+        else editor.locale().toDouble(text.strip())
+    )
+    return value if ok else None
+
+
 class _RangeSpinBox(QSpinBox):
     """允許使用者輸入超範圍整數並標示為 Intermediate，才能即時顯示合法範圍提示。"""
 
     out_of_range = Signal()
 
     def validate(self, text: str, pos: int):
-        stripped = text.strip()
-        if stripped in ("", "-", "+"):
+        state, text, pos = super().validate(text, pos)
+        value = _numeric_value(self, text)
+        if value is not None and not self.minimum() <= value <= self.maximum():
             return QValidator.State.Intermediate, text, pos
-        try:
-            value = int(stripped)
-        except ValueError:
-            return QValidator.State.Invalid, text, pos
-        if self.minimum() <= value <= self.maximum():
-            return QValidator.State.Acceptable, text, pos
-        return QValidator.State.Intermediate, text, pos
+        return state, text, pos
 
     def fixup(self, text: str) -> str:
         self.out_of_range.emit()
-        return str(self.value())
+        return self.textFromValue(self.value())
 
 
 class _RangeDoubleSpinBox(QDoubleSpinBox):
@@ -111,16 +116,11 @@ class _RangeDoubleSpinBox(QDoubleSpinBox):
     out_of_range = Signal()
 
     def validate(self, text: str, pos: int):
-        stripped = text.strip()
-        if stripped in ("", "-", "+", ".", "-.", "+."):
+        state, text, pos = super().validate(text, pos)
+        value = _numeric_value(self, text)
+        if value is not None and not self.minimum() <= value <= self.maximum():
             return QValidator.State.Intermediate, text, pos
-        try:
-            value = float(stripped)
-        except ValueError:
-            return QValidator.State.Invalid, text, pos
-        if self.minimum() <= value <= self.maximum():
-            return QValidator.State.Acceptable, text, pos
-        return QValidator.State.Intermediate, text, pos
+        return state, text, pos
 
     def fixup(self, text: str) -> str:
         self.out_of_range.emit()
@@ -385,12 +385,8 @@ class SettingRow(QFrame):
     def _check_numeric_typing(self, text: str) -> None:
         """數字欄打字時檢查是否超出合法範圍，即時提示範圍。"""
         spec, editor = self.spec, self.editor
-        stripped = text.strip()
-        if not stripped or stripped in ("-", "+", ".", "-.", "+."):
-            return
-        try:
-            num = int(stripped) if spec.type == "int" else float(stripped)
-        except ValueError:
+        num = _numeric_value(editor, text)
+        if num is None:
             return
         if validate_value(spec, num):
             set_field_state(editor, None)

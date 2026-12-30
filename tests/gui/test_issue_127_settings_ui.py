@@ -246,3 +246,60 @@ def test_full_home_model_group_and_distinct_analysis_csv_and_english_builtin_spa
         )
     finally:
         gui.ctx.catalog.load("zh_TW")
+
+
+@pytest.mark.parametrize("locale_name,decimal", [("de_DE", ","), ("fr_FR", ","), ("en_US", ".")])
+def test_settings_float_accepts_qt_locale(gui, qtbot, locale_name, decimal) -> None:
+    from PySide6.QtCore import QLocale
+
+    dlg = SettingsDialog(gui.ctx, gui.window)
+    qtbot.addWidget(dlg)
+    dlg.show()
+    row = dlg.rows["sim.p1"]
+    row.editor.setLocale(QLocale(locale_name))
+    row.editor.selectAll()
+    qtbot.keyClicks(row.editor, "0" + decimal + "25")
+    qtbot.keyClick(row.editor, Qt.Key.Key_Return)
+    assert row.editor.value() == pytest.approx(0.25)
+    assert gui.ctx.settings.get("sim.p1") == pytest.approx(0.25)
+    # 不合法範圍仍能輸入以顯示錯誤，而非被 Qt 吞掉。
+    row.editor.lineEdit().setText("1" + decimal + "5")
+    assert row.error.isVisible()
+    qtbot.keyClick(row.editor, Qt.Key.Key_Return)
+    assert gui.ctx.settings.get("sim.p1") == pytest.approx(0.25)
+
+
+def test_imported_shortcut_variations_match_qt_and_steal(gui, qtbot) -> None:
+    from PySide6.QtGui import QKeySequence
+
+    pairs = [
+        ("Ctrl+K", "Ctrl+K,Ctrl+T"),
+        ("Ctrl+,", "Ctrl+,,Ctrl+T"),
+        ("Ctrl++", "Ctrl++,Ctrl+T"),
+        ("Ctrl+K,Ctrl+T", "Ctrl+K, Ctrl+T"),
+        ("Ctrl+K,Ctrl+T", "Ctrl+K, Ctrl+Y"),
+    ]
+    for a, b in pairs:
+        lhs, rhs = QKeySequence(a), QKeySequence(b)
+        conflict = lhs.matches(rhs) != QKeySequence.SequenceMatch.NoMatch or (
+            rhs.matches(lhs) != QKeySequence.SequenceMatch.NoMatch
+        )
+        assert keys_conflict(a, b) == conflict
+    gui.ctx.keymap.set_keys("view.zoom_in", ["Ctrl+K,Ctrl+T"])
+    dlg = KeymapDialog(gui.ctx, gui.window)
+    qtbot.addWidget(dlg)
+    target = gui.ctx.commands.get("view.zoom_out")
+    assert gui.ctx.commands.get("view.zoom_in") in dlg.conflicts_of(target, "Ctrl+K")
+
+
+@pytest.mark.parametrize("filename", ["settings_file", "keymap_file"])
+def test_reload_errors_do_not_report_success(gui, filename) -> None:
+    errors, notices = [], []
+    gui.ctx.error_occurred.connect(errors.append)
+    gui.ctx.services["notify_status"] = lambda key, **kw: notices.append(key)
+    file = getattr(gui.ctx.paths, filename)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("{broken", encoding="utf-8")
+    assert gui.ctx.run_command("settings.reload")
+    assert errors
+    assert "status.settings_reloaded" not in notices

@@ -37,6 +37,7 @@
   "app.info_report.03": "Concurrence is only defined for two qubits.",
   "app.info_report.04": "No reference selected.",
   "app.keymap.01": "The outermost level is not an object",
+  "app.keymap.02": "Failed to load shortcuts; using defaults: {exc}",
   "app.noise_profiles.01": "A noise profile name cannot be empty or only special symbols (or use a reserved name)",
   "app.noise_profiles.02": "Cannot read this file: {exc}",
   "app.noise_profiles.03": "This file is not valid JSON (the content is damaged, or it is not a noise profile file)",

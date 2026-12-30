@@ -27,22 +27,49 @@ _ALIASES = {
 }
 
 
-def key_id(keys: str) -> str:
-    """同一個按鍵的不同寫法（Delete／Del、Shift+Ctrl+X／Ctrl+Shift+X）換成同一種，比對衝突用。"""
+_MODIFIERS = frozenset({"ctrl", "alt", "shift", "meta", "num"})
+
+
+def _split_chords(keys: str) -> tuple[str, ...]:
+    """Qt 的連按可不加空白；逗號本身也能是鍵（Ctrl+,, Ctrl+T）。"""
+    chords: list[str] = []
+    start = 0
+    for i, char in enumerate(keys):
+        if char != ",":
+            continue
+        prefix = keys[start:i].strip().lower()
+        if not prefix or (
+            prefix.endswith("+") and all(p in _MODIFIERS for p in prefix[:-1].split("+"))
+        ):
+            continue  # 仍在等鍵名，這個逗號是鍵，不是分隔符
+        chords.append(prefix)
+        start = i + 1
+    if keys[start:].strip():
+        chords.append(keys[start:].strip().lower())
+    return tuple(chords)
+
+
+def _chord_ids(keys: str) -> tuple[str, ...]:
     chords = []
-    for chord in keys.lower().split(", "):
+    for chord in _split_chords(keys):
         modifiers, _plus, key = chord[:-1].rpartition("+")  # 最後一個字可能就是加號（Ctrl++）
         key += chord[-1:]
-        chords.append("+".join([*sorted(modifiers.split("+")), _ALIASES.get(key, key)]))
-    return ", ".join(chords)
+        parts = sorted(p for p in modifiers.split("+") if p)
+        chords.append("+".join([*parts, _ALIASES.get(key, key)]))
+    return tuple(chords)
+
+
+def key_id(keys: str) -> str:
+    """同一個按鍵的不同寫法（Delete／Del、Shift+Ctrl+X／Ctrl+Shift+X）換成同一種。"""
+    return ", ".join(_chord_ids(keys))
 
 
 def keys_conflict(a: str, b: str) -> bool:
     """兩個快捷鍵是否衝突：完全相同，或其中一個是另一個的前綴（如 Ctrl+K 與 Ctrl+K, Ctrl+T）。"""
     if not a or not b:
         return False
-    ca = key_id(a).split(", ")
-    cb = key_id(b).split(", ")
+    ca = _chord_ids(a)
+    cb = _chord_ids(b)
     n = min(len(ca), len(cb))
     return n > 0 and ca[:n] == cb[:n]
 
@@ -54,9 +81,10 @@ class Keymap:
         self.overrides: dict[str, list[str]] = {}
         self.changed = Signal()
 
-    def load(self) -> None:
+    def load(self) -> list[str]:
+        """載入快捷鍵並回傳錯誤（和 Settings.load 的介面一致）。"""
         if self.path is None or not self.path.exists():
-            return
+            return []
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
@@ -65,9 +93,13 @@ class Keymap:
                 str(k): [str(x) for x in v] for k, v in data.items() if isinstance(v, list)
             }
         except (OSError, ValueError) as exc:
-            log.warning("快捷鍵檔讀取失敗，使用預設值：%s", exc)
+            warning = lmsg("app.keymap.02", exc=exc)
+            log.warning("%s", warning)
             self.overrides = {}
+            self.changed.emit()
+            return [warning]
         self.changed.emit()
+        return []
 
     def save(self) -> None:
         if self.path is not None:
@@ -99,26 +131,26 @@ class Keymap:
 
     def conflicts(self) -> dict[str, list[str]]:
         """回傳 {按鍵: [命令 id, …]}，列出相同或互為前綴（如 Ctrl+K 與 Ctrl+K, Ctrl+T）的衝突按鍵。"""
-        entries: list[tuple[str, str, str]] = []  # (normalized_id, shown, cmd.id)
+        by_key: dict[tuple[str, ...], tuple[str, list[str]]] = {}
         for cmd in self.commands:
             for key in self.keys_for(cmd):
-                if key:
-                    entries.append((key_id(key), key, cmd.id))
-        by_key: dict[str, tuple[str, list[str]]] = {}
-        for norm, shown, cid in entries:
-            _s, ids = by_key.setdefault(norm, (shown, []))
-            if cid not in ids:
-                ids.append(cid)
-        # 補上前綴衝突：短鍵（前綴）與長鍵都算衝突，雙方命令都列在一起
-        norms = list(by_key.keys())
+                norm = _chord_ids(key)
+                if not norm:
+                    continue
+                _s, ids = by_key.setdefault(norm, (key, []))
+                if cmd.id not in ids:
+                    ids.append(cmd.id)
+        # 使用原始群組比對，不能把 A→B、A→C 的衝突傳遞成 B→C。
+        clashes = {norm: list(ids) for norm, (_shown, ids) in by_key.items()}
+        norms = list(by_key)
         for i, a in enumerate(norms):
             for b in norms[i + 1 :]:
-                if keys_conflict(a, b):
-                    short_k, long_k = (a, b) if len(a) <= len(b) else (b, a)
-                    for cid in by_key[long_k][1]:
-                        if cid not in by_key[short_k][1]:
-                            by_key[short_k][1].append(cid)
-                    for cid in by_key[short_k][1]:
-                        if cid not in by_key[long_k][1]:
-                            by_key[long_k][1].append(cid)
-        return {shown: ids for shown, ids in by_key.values() if len(ids) > 1}
+                n = min(len(a), len(b))
+                if a[:n] == b[:n]:
+                    for src, dst in ((a, b), (b, a)):
+                        for cid in by_key[src][1]:
+                            if cid not in clashes[dst]:
+                                clashes[dst].append(cid)
+        return {
+            shown: clashes[norm] for norm, (shown, _ids) in by_key.items() if len(clashes[norm]) > 1
+        }
