@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPixmap, QValidator
+from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
     QBoxLayout,
     QCheckBox,
@@ -42,6 +42,7 @@ from qcs.gui.metrics import (
 from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets.anim import tokens_of
 from qcs.gui.widgets.field_state import set_field_state
+from qcs.gui.widgets.strict_spin import StrictDoubleSpinBox, StrictSpinBox
 from qcs.gui.widgets.styling import widget_style
 
 INT_MIN, INT_MAX = -2_147_483_648, 2_147_483_647
@@ -93,38 +94,26 @@ def _numeric_value(editor: QSpinBox | QDoubleSpinBox, text: str) -> int | float 
     return value if ok else None
 
 
-class _RangeSpinBox(QSpinBox):
-    """允許使用者輸入超範圍整數並標示為 Intermediate，才能即時顯示合法範圍提示。"""
+class _RangeSpinBox(StrictSpinBox):
+    """沿用不吞字元、整筆還原的行為，另外提示設定欄的合法範圍。"""
 
     out_of_range = Signal()
 
-    def validate(self, text: str, pos: int):
-        state, text, pos = super().validate(text, pos)
-        value = _numeric_value(self, text)
-        if value is not None and not self.minimum() <= value <= self.maximum():
-            return QValidator.State.Intermediate, text, pos
-        return state, text, pos
-
     def fixup(self, text: str) -> str:
+        fixed = super().fixup(text)
         self.out_of_range.emit()
-        return self.textFromValue(self.value())
+        return fixed
 
 
-class _RangeDoubleSpinBox(QDoubleSpinBox):
-    """允許使用者輸入超範圍浮點數並標示為 Intermediate，才能即時顯示合法範圍提示。"""
+class _RangeDoubleSpinBox(StrictDoubleSpinBox):
+    """原生 Qt 驗證區域格式；不合格時整筆還原並提示設定欄。"""
 
     out_of_range = Signal()
 
-    def validate(self, text: str, pos: int):
-        state, text, pos = super().validate(text, pos)
-        value = _numeric_value(self, text)
-        if value is not None and not self.minimum() <= value <= self.maximum():
-            return QValidator.State.Intermediate, text, pos
-        return state, text, pos
-
     def fixup(self, text: str) -> str:
+        fixed = super().fixup(text)
         self.out_of_range.emit()
-        return self.textFromValue(self.value())
+        return fixed
 
 
 class _ColorField(QLineEdit):
@@ -556,6 +545,9 @@ class SettingsDialog(MotionDialog):
         col.addStretch(1)
         self.scroll.setWidget(body)  # 換上新的，舊的由 QScrollArea 回收
         self.body = body
+        # 對話框裡的按鈕預設是 autoDefault：在欄位或搜尋框按 Enter 會按到第一個（開啟外觀設定）
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
 
     @staticmethod
     def _heading(text: str) -> QLabel:

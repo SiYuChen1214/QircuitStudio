@@ -234,13 +234,20 @@ def _add_register(kind: str):
     def handler(ctx: CommandContext) -> None:
         from PySide6.QtWidgets import QInputDialog
 
-        from qcs.app.edits import AddRegister
+        from qcs.app.edits import AddRegister, check_new_register
 
         app, window = ctx.app, ctx.app.services.get("window")
         title = app.tr(f"register.add.{kind}.title")
-        name, ok = QInputDialog.getText(window, title, app.tr("register.name"))
-        if not ok or not name.strip():
-            return
+        name, prompt = "", app.tr("register.name")
+        while True:  # 名稱打完就檢查，不要等填完大小才說不行
+            name, ok = QInputDialog.getText(window, title, prompt, text=name)
+            if not ok or not name.strip():
+                return
+            try:
+                check_new_register(app.document.model, name.strip(), 1)
+                break
+            except ValueError as exc:
+                prompt = f"{exc}\n\n{app.tr('register.name')}"
         size, ok = QInputDialog.getInt(window, title, app.tr("register.size"), 1, 1, 64)
         if not ok:
             return

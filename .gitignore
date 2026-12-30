@@ -30,4 +30,5 @@ dist/
 
 # 給 AI 助理的個人工作說明（含個人資訊，不公開；公開的慣例在 CONVENTIONS.md）
 CLAUDE.md
+AGENTS.md
 .claude/

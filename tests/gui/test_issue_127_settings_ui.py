@@ -303,3 +303,23 @@ def test_reload_errors_do_not_report_success(gui, filename) -> None:
     assert gui.ctx.run_command("settings.reload")
     assert errors
     assert "status.settings_reloaded" not in notices
+
+
+@pytest.mark.parametrize(
+    "locale_name,typed", [("en_US", "2.5"), ("de_DE", "2,5"), ("en_US", "1e3")]
+)
+def test_settings_integer_rejects_whole_malformed_entry(gui, qtbot, locale_name, typed) -> None:
+    from PySide6.QtCore import QLocale
+
+    dlg = SettingsDialog(gui.ctx, gui.window)
+    qtbot.addWidget(dlg)
+    dlg.show()
+    row = dlg.rows["sim.shots"]
+    row.editor.setLocale(QLocale(locale_name))
+    row.editor.selectAll()
+    old_value = row.editor.value()
+    qtbot.keyClicks(row.editor, typed)
+    assert row.editor.text() == typed
+    qtbot.keyClick(row.editor, Qt.Key.Key_Return)
+    assert row.editor.value() == old_value
+    assert gui.ctx.settings.get("sim.shots") == old_value

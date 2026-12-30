@@ -1,4 +1,7 @@
 {
+  "app.edits.32": "The copied gates need at least {need} qubits, but this circuit has {have}",
+  "gui.strict_spin.01": "\"{text}\" cannot be used: enter a whole number from {low} to {high}. The previous value was restored",
+  "gui.strict_spin.02": "\"{text}\" cannot be used: enter a number from {low} to {high}. The previous value was restored",
   "app.edits.01": "The number of qubits cannot exceed {MAX_QUBITS}",
   "app.step_inspector.01": "Step 0 (the initial state) has no gate to stop after; move the cursor to a gate first",
   "app.edits.02": "A register kind is either quantum (q) or classical (c)",

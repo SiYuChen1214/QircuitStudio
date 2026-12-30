@@ -40,6 +40,7 @@ from qcs.core.gates import GATES
 from qcs.core.gates.custom import is_custom
 from qcs.core.gates.matrix import can_show_matrix, format_matrix, operation_matrix
 from qcs.core.model.circuit import MAX_CLBITS
+from qcs.core.sim.scan import variable_unit
 from qcs.gui.metrics import INSPECTOR_SLIDER_MIN_WIDTH, space
 from qcs.gui.motion import enter
 from qcs.gui.widgets.cards import Card
@@ -48,6 +49,7 @@ from qcs.gui.widgets.field_state import set_field_state
 from qcs.gui.widgets.flow_layout import FlowLayout
 from qcs.gui.widgets.notch_slider import NotchSlider, angle_domain
 from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.strict_spin import StrictSpinBox
 
 SUGGESTED_NAMES = ("theta", "phi", "lam", "alpha", "beta", "gamma")
 
@@ -85,7 +87,6 @@ class _VariableRow(QWidget):
         self.slider.setObjectName(f"VariableSlider_{name}")
         self.slider.setMinimumWidth(INSPECTOR_SLIDER_MIN_WIDTH)
         self._fit_slider(value)
-        self.edit.setToolTip(panel.ctx.tr("inspector.value.hint"))
         remove = QPushButton(panel.ctx.tr("inspector.remove_variable"))
         remove.setObjectName("InspectorRemoveVariable")
         heading.addWidget(label, 1)
@@ -104,10 +105,26 @@ class _VariableRow(QWidget):
         remove.clicked.connect(lambda: self.panel.remove_variable(name))
 
     def _fit_slider(self, value: float) -> None:
-        low, high, notch = angle_domain(value)
+        degrees = self._unit() == "deg"
+        if degrees:  # 閘裡寫 (theta)*pi/180：變數本身是度
+            high = max(360.0, math.ceil(abs(value) / 180) * 180)
+            low, notch = -high, 45.0
+        else:
+            low, high, notch = angle_domain(value)
         self.slider.set_domain(low, high, notch)
         self.slider.set_value_float(value)
-        self.slider.setToolTip(self.panel.ctx.tr("inspector.slider.tip"))
+        suffix = ".deg" if degrees else ""
+        self.slider.setToolTip(self.panel.ctx.tr(f"inspector.slider.tip{suffix}"))
+        self.edit.setToolTip(self.panel.ctx.tr(f"inspector.value.hint{suffix}"))
+        self._fitted_unit = self._unit()
+
+    def _unit(self) -> str:
+        return variable_unit(self.panel.ctx.document.model, self.name)
+
+    def refit_if_unit_changed(self) -> None:
+        value = self.current_value()
+        if value is not None and self._unit() != self._fitted_unit:
+            self._fit_slider(value)
 
     def _mark_invalid(self) -> None:
         """打字當下就標紅框：只在「現在框裡的字」算不出來時。按 Enter 後退回原本的值，紅框也跟著拿掉
@@ -409,7 +426,7 @@ class InspectorPanel(QWidget):
                 self._clear_fields(item.layout())
 
     def _spin(self, low: int, high: int, value: int, name: str) -> QSpinBox:
-        spin = QSpinBox()
+        spin = StrictSpinBox()
         spin.setObjectName(name)
         spin.setRange(low, max(low, high))
         spin.setValue(value)
@@ -519,6 +536,7 @@ class InspectorPanel(QWidget):
                 self.rows[name] = row
         else:
             for name, value in variables.items():
+                self.rows[name].refit_if_unit_changed()
                 shown = self.rows[name].current_value()
                 if (shown is None or abs(shown - value) > 1e-9) and not self.rows[
                     name
@@ -588,6 +606,9 @@ class InspectorPanel(QWidget):
 
     def commit_variable_text(self, name: str, edit: QLineEdit) -> None:
         """數字框輸入完成：算得出來就寫入；算不出來就顯示原因，並退回目前的值。"""
+        current = self.ctx.document.model.variables.get(name)
+        if current is not None and edit.text() == format_value(current):
+            return  # 沒改過：顯示的是四捨五入後的寫法，寫回去會把 π/3 變成 1.0472
         try:
             value = evaluate(edit.text())
         except ExprError as exc:

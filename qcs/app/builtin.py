@@ -18,6 +18,7 @@ from qcs.app.style.themes import (
     system_variant,
 )
 from qcs.app.style.tokens import GATE_HUES
+from qcs.core.model.circuit import MAX_QUBITS
 
 DEFAULT_RADIUS = 16
 SECTION_APPEARANCE = "section.appearance"
@@ -356,6 +357,7 @@ def _register_commands(api: PluginAPI) -> None:
     c.register(Command(
         id="circuit.add_qubit", title_key="cmd.circuit.add_qubit", category="cat.circuit",
         handler=_add_qubit, keywords=("qubit", "量子位元", "新增", "add"),
+        when=lambda c: c.app.document.model.num_qubits < MAX_QUBITS,  # 滿了就停用
     ))  # fmt: skip
     c.register(Command(
         id="circuit.remove_qubit", title_key="cmd.circuit.remove_qubit", category="cat.circuit",

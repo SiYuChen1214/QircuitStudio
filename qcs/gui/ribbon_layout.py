@@ -78,6 +78,7 @@ RIBBON_TABS: tuple[Tab, ...] = (
                             "export.csv",
                             "transpile.export_csv",
                             "scan.export_csv",
+                            "export.format.*",  # 外掛用 api.exporters 登錄的匯出格式
                         ),
                         glyph="export",
                         large=True,

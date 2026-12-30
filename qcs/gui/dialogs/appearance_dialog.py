@@ -40,7 +40,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
-    QSpinBox,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -75,6 +74,7 @@ from qcs.gui.widgets.elided_label import ElidedLabel
 from qcs.gui.widgets.flow_layout import FlowLayout
 from qcs.gui.widgets.hue_orbit import HueOrbit
 from qcs.gui.widgets.scroll_fade import ScrollFade
+from qcs.gui.widgets.strict_spin import StrictSpinBox
 
 # 建議色：量子紫（預設）加七個色相均勻分布的顏色。實際用的配色由它自動算出，並保證文字夠清楚
 ACCENT_SUGGESTIONS = (
@@ -610,7 +610,7 @@ class AppearanceDialog(MotionDialog):
         self.font_mono = self._font_combo("AppearanceFontMono", fixed, "appearance.font_mono")
         layout.addLayout(self._row("appearance.font.ui", self.font_ui, stretch=True))
         layout.addLayout(self._row("appearance.font.mono", self.font_mono, stretch=True))
-        self.font_size = QSpinBox()
+        self.font_size = StrictSpinBox()
         self.font_size.setObjectName("AppearanceFontSize")
         self.font_size.setRange(11, 20)
         self.font_size.setSuffix(" px")
