@@ -723,3 +723,73 @@ def test_a_circuit_too_big_to_simulate_still_shows_the_hardware_result(
     panel._fill_table(select="big")
     qtbot.waitUntil(panel.figure.isVisible, timeout=60000)
     assert ran == [] and "30" in panel.result_note.text()
+
+
+# ── 切換工作、位元數、刪除、示範模式（#120） ─────────────────────────────
+def _demo_submit(panel, qtbot) -> None:
+    before = len(panel.store.jobs)
+    assert panel.submit()
+    qtbot.waitUntil(lambda: len(panel.store.jobs) == before + 1 and not panel.busy, timeout=60000)
+
+
+def test_a_new_job_replaces_the_chart_of_the_previous_one(ibm_gui, qtbot) -> None:
+    gui, _kr = ibm_gui
+    bell(gui)
+    panel = panel_of(gui)
+    panel.demo.setChecked(True)
+    panel.load_backends()
+    wait_idle(panel, qtbot)
+    pick_backend(panel, "FakeManilaV2")
+    panel.shots.setValue(100)
+    _demo_submit(panel, qtbot)
+    qtbot.waitUntil(lambda: panel._drawn is not None and not panel.busy, timeout=60000)
+    panel.shots.setValue(200)
+    _demo_submit(panel, qtbot)  # 新工作插在同一列：選取沒有「改變」
+    newest = panel.store.jobs[-1].job_id
+    qtbot.waitUntil(lambda: panel._drawn[0].job_id == newest and not panel.busy, timeout=60000)
+
+
+def test_too_many_qubits_for_the_backend_is_explained(real_mode, qtbot, monkeypatch) -> None:
+    from ibm_quantum.client import BackendInfo
+
+    gui, panel, calls = real_mode
+    monkeypatch.setattr(
+        panel.client_factory(None, "", False),
+        "list_backends",
+        lambda: [BackendInfo("ibm_small", 1, 0)],
+    )
+    bell(gui)
+    panel.load_backends()
+    wait_idle(panel, qtbot)
+    pick_backend(panel, "ibm_small")
+    assert panel.submit() is False
+    assert "2 個" in panel.note.text() and "1 個" in panel.note.text()
+    assert not [c for c in calls if c[0] == "submit"]
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_deleting_a_record_asks_first(ibm_gui, qtbot, monkeypatch, confirmed) -> None:
+    from qcs.gui.widgets import hold_confirm
+
+    gui, _kr = ibm_gui
+    bell(gui)
+    panel = panel_of(gui)
+    panel.demo.setChecked(True)
+    panel.load_backends()
+    wait_idle(panel, qtbot)
+    pick_backend(panel, "FakeManilaV2")
+    _demo_submit(panel, qtbot)
+    wait_idle(panel, qtbot)
+    monkeypatch.setattr(hold_confirm, "_run_dialog", lambda _d: confirmed)
+    panel.remove_selected()
+    assert len(panel.store.jobs) == (0 if confirmed else 1)
+    wait_idle(panel, qtbot)
+
+
+def test_demo_mode_is_remembered(ibm_gui, qtbot) -> None:
+    gui, _kr = ibm_gui
+    panel = panel_of(gui)
+    panel.demo.setChecked(True)
+    fresh = type(panel)(gui.ctx, panel.store)  # 重開程式時面板重新建立
+    assert fresh.demo.isChecked() and gui.ctx.settings.get(f"{PLUGIN}.demo") is True
+    fresh.deleteLater()

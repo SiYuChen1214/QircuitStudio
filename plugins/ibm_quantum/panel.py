@@ -106,6 +106,7 @@ class IBMPanel(QWidget):
         self._busy = 0
         self._compare_for: str | None = None  # 正在算或已經畫出來的是哪個工作
         self._drawn: tuple[Any, ...] | None = None  # 畫面上那張圖的資料（換主題時重畫用）
+        self._backend_qubits: dict[str, int] = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -135,6 +136,7 @@ class IBMPanel(QWidget):
         self.demo = QCheckBox(tr("demo"))
         self.demo.setObjectName("IbmDemo")
         self.demo.setToolTip(tr("demo.tip"))
+        self.demo.setChecked(bool(ctx.settings.get(f"{PREFIX}.demo")))
         self.demo.toggled.connect(self._mode_changed)
         col.addWidget(self.demo)
         row = QHBoxLayout()
@@ -346,7 +348,8 @@ class IBMPanel(QWidget):
         self._info(self._t("token.cleared"))
         self._sync()
 
-    def _mode_changed(self, _demo: bool) -> None:
+    def _mode_changed(self, demo: bool) -> None:
+        self.ctx.settings.set(f"{PREFIX}.demo", demo)
         self.backend.clear()
         self._sync()
 
@@ -383,6 +386,7 @@ class IBMPanel(QWidget):
 
     def _backends_loaded(self, infos: list[BackendInfo]) -> None:
         self.backend.clear()
+        self._backend_qubits = {info.name: info.num_qubits for info in infos}
         for info in infos:
             self.backend.addItem(
                 self._t(
@@ -413,6 +417,10 @@ class IBMPanel(QWidget):
             self._info(self._t("need_backend"))
             return False
         model = self.ctx.document.model
+        limit = self._backend_qubits.get(backend)
+        if limit is not None and model.num_qubits > limit:  # 不然轉譯器會丟英文的 TranspilerError
+            self._error(self._t("too_many_qubits", name=backend, n=model.num_qubits, limit=limit))
+            return False
         try:
             circuit = hardware_circuit(model)
             client = self._client()
@@ -471,7 +479,8 @@ class IBMPanel(QWidget):
                 if self.table.item(row, 0).data(Qt.ItemDataRole.UserRole) == select:
                     self.table.selectRow(row)
                     break
-        self._sync()
+        # 新工作插在原本選著的那一列時，選取「沒有改變」、不會發訊號：自己更新一次圖
+        self._selected()
 
     def selected_job(self) -> JobRecord | None:
         row = self.table.currentRow()
@@ -547,7 +556,6 @@ class IBMPanel(QWidget):
             self._info(self._t("refreshed"))
         self._fill_table(select=self.selected_job().job_id if self.selected_job() else None)
         self._schedule_poll(reset=changed)
-        self._selected()
 
     def cancel_selected(self) -> bool:
         job = self.selected_job()
@@ -563,10 +571,16 @@ class IBMPanel(QWidget):
 
     def remove_selected(self) -> None:
         job = self.selected_job()
-        if job is not None:
-            self.store.remove(job.job_id)
-            self._fill_table()
-            self._selected()
+        if job is None or not hold_confirm.confirm_hold(
+            self.ctx,
+            self,
+            self._t("remove"),
+            self._t("remove.confirm"),
+            self._t("remove.hold"),
+        ):
+            return
+        self.store.remove(job.job_id)
+        self._fill_table()
 
     # ── 輪詢 ─────────────────────────────────────────
     def _schedule_poll(self, reset: bool = False) -> None:
