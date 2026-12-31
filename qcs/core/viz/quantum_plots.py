@@ -374,6 +374,12 @@ def qsphere_points(vector: Any) -> list[QSpherePoint]:
     return sorted(points, key=lambda p: p.ket)
 
 
+def _label_side(z: float) -> str:
+    if abs(z) < 1e-9:
+        return "center"
+    return "bottom" if z > 0 else "top"
+
+
 def qsphere_figure(
     vector: Any,
     tokens: Mapping[str, Any],
@@ -429,7 +435,8 @@ def qsphere_figure(
             for p in points if n <= 3 else lit:
                 ax.text(
                     p.x * 1.22, p.y * 1.22, p.z * 1.22 + 0.02, rf"$|{p.ket}\rangle$", fontsize=7,
-                    ha="center", va="center", color=tokens["color.text"],
+                    # 上半球往上長、下半球往下長：字級再大也不會蓋回圓點上
+                    ha="center", va=_label_side(p.z), color=tokens["color.text"],
                 )  # fmt: skip
         if n > LABEL_MAX_QUBITS:  # 位元少時每個點都有標籤，北極與南極不再另外標（會疊在一起）
             ax.text(

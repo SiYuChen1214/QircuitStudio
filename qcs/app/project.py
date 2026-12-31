@@ -73,7 +73,11 @@ def new_project(ctx: AppContext) -> None:
 
 
 def import_qasm_text(
-    ctx: AppContext, text: str, written_from: CircuitModel | None = None
+    ctx: AppContext,
+    text: str,
+    written_from: CircuitModel | None = None,
+    *,
+    drop_unused_variables: bool = False,
 ) -> list[str]:
     """用 QASM 文字取代目前的閘（可復原）。回傳匯入時的提醒。讀不懂就丟 QasmError，電路不動。
 
@@ -82,8 +86,13 @@ def import_qasm_text(
     registers = renamed_registers(source, qasm_version(text))
     result = from_qasm(text, renamed_parameters(source), register_names=registers)
     snapshot = result.model.snapshot()
-    if snapshot != ctx.document.model.snapshot():  # 一模一樣就不算編輯：不進 Undo、不標成已修改
-        ctx.document.execute(ReplaceCircuit(snapshot))
+    current = ctx.document.model
+    stale = drop_unused_variables and any(
+        name not in result.model.variables and not result.model.variable_in_use(name)
+        for name in current.variables
+    )
+    if snapshot != current.snapshot() or stale:  # 一模一樣就不算編輯：不進 Undo、不標成已修改
+        ctx.document.execute(ReplaceCircuit(snapshot, drop_unused=drop_unused_variables))
     return result.warnings
 
 

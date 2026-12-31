@@ -178,7 +178,7 @@ class FileController:
             return
         try:
             text = path.read_text(encoding="utf-8")
-            warnings = import_qasm_text(self.ctx, text)
+            warnings = import_qasm_text(self.ctx, text, drop_unused_variables=True)
         except UnicodeDecodeError as exc:
             error = ValueError(lmsg("gui.file_actions.02"))
             error.__cause__ = exc
