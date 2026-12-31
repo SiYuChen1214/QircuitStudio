@@ -9,6 +9,7 @@ from qcs.app.edits import AddQubit
 from qcs.core.io.migrations import FormatError
 from qcs.core.io.project import from_dict
 from qcs.gui.qt_language import translate_qt
+from qcs.gui.widgets import ribbon
 from tests.gui.conftest import make_gui
 
 pytestmark = pytest.mark.gui
@@ -58,6 +59,21 @@ def test_large_text_is_not_cut_off_in_the_top_rows(qapp, qtbot, paths, mode) -> 
     assert shown
     for button in shown:
         assert button.height() >= button.fontMetrics().height(), (button.text(), button.height())
+
+
+def test_top_rows_follow_the_line_height_of_the_font(gui, monkeypatch) -> None:
+    """Windows 上 Noto Sans TC 20 px 的行高是 29，比「22＋字級差」多 1 px（issue #140）。"""
+    monkeypatch.setattr(ribbon, "line_height", lambda size: size + 12)
+
+    def segment_heights() -> set[int]:
+        QApplication.processEvents()
+        toolbar = gui.window.toolbar
+        controls = (toolbar.ui_mode_control, toolbar.mode_control)
+        return {b.height() for c in controls for b in c.findChildren(QPushButton)}
+
+    for size, expected in ((20, 32), (14, ribbon.ITEM_HEIGHT), (20, 32)):
+        gui.ctx.settings.set("appearance.font_size", size)
+        assert segment_heights() == {expected}, size
 
 
 @pytest.mark.parametrize(
