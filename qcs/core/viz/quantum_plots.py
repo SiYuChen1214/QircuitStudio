@@ -388,6 +388,8 @@ def qsphere_figure(
     require_qubits(n, QSPHERE_MAX_QUBITS, "Q-sphere")
     points = qsphere_points(vec)
     accent = phase_base(tokens)
+    # 圓點的大小以「點」計，不會跟著圖縮小：小尺寸要自己縮，不然蓋住基底態的名稱
+    dot_scale = min(1.0, min(size) / 4.2) ** 2
     with matplotlib.rc_context(mpl_rc(tokens)):
         fig = Figure(figsize=size)
         grid = fig.add_gridspec(
@@ -416,7 +418,7 @@ def qsphere_figure(
         if lit:
             ax.scatter(
                 [p.x for p in lit], [p.y for p in lit], [p.z for p in lit],
-                s=[30 + 900 * p.probability for p in lit],
+                s=[(30 + 900 * p.probability) * dot_scale for p in lit],
                 c=[phase_color(p.phase, accent) for p in lit],
                 edgecolors=tokens["color.text"], linewidths=0.7, depthshade=False,
             )  # fmt: skip

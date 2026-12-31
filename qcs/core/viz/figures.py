@@ -170,6 +170,7 @@ def apply_export_style(
 
     family = export_font_families(font_family)
     font_scale = float(font_size) / 10.0
+    fig._qcs_font_scale = font_scale  # 繪製時才決定字級的版面（狀態向量）要照這個比例
     line_scale = float(line_width) / 1.3
 
     for text in fig.findobj(Text):
@@ -915,6 +916,7 @@ class _StatevectorLayout(ConstrainedLayoutEngine):
         width, height = fig.get_size_inches() * 72  # 點，與輸出解析度無關
         bits = len(self.states[0])
         compact = height < 105 + 4 * bits
+        scale = getattr(fig, "_qcs_font_scale", None)  # 匯出的圖才有
         if len(self.states) > 8:
             # 不夠高時改用橫排。預留相位色環、縱軸標題及長條圖兩側的留白。
             spacing = 5 * bits + 8 if compact else 8
@@ -922,7 +924,10 @@ class _StatevectorLayout(ConstrainedLayoutEngine):
             stride = math.ceil(count * spacing / max(1, width * 0.72 - 40))
             ticks = np.linspace(0, count - 1, max(2, 1 + (count - 1) // stride), dtype=int)
             ax.set_xticks(
-                ticks, [self.states[i] for i in ticks], rotation=0 if compact else 90, fontsize=6
+                ticks,
+                [self.states[i] for i in ticks],
+                rotation=0 if compact else 90,
+                fontsize=6 if scale is None else max(5.0, 6 * scale),
             )
             labels = ax.get_xticklabels()
             for label in labels:
@@ -931,8 +936,9 @@ class _StatevectorLayout(ConstrainedLayoutEngine):
                 labels[0].set_ha("left")
                 labels[-1].set_ha("right")
         ax.title.set_visible(height >= 110 and width >= 280)
-        ax.xaxis.label.set_fontsize(7 if compact or width < 340 else 10)
-        ax.yaxis.label.set_fontsize(8 if height < 140 else 10)
+        if scale is None:  # 匯出的圖照預設組的字級，不在這裡蓋掉
+            ax.xaxis.label.set_fontsize(7 if compact or width < 340 else 10)
+            ax.yaxis.label.set_fontsize(8 if height < 140 else 10)
         return super().execute(fig)
 
 

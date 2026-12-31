@@ -36,6 +36,15 @@ from qcs.core.viz import (
     mpl_rc,
     save_figure,
 )
+from qcs.core.viz.figures import MAX_BLOCH_SPHERES
+from qcs.core.viz.quantum_plots import (
+    CITY_MAX_QUBITS,
+    HINTON_MAX_QUBITS,
+    PAULIVEC_MAX_QUBITS,
+    QSPHERE_MAX_QUBITS,
+    UNITARY_MAX_QUBITS,
+    require_qubits,
+)
 from qcs.gui.canvas.scene import CircuitScene
 from qcs.gui.panels.results import (
     BLOCH_TOGGLES,
@@ -188,6 +197,22 @@ class StaleResultError(ValueError):
     直方圖還是 3 位元）。呼叫端應該請使用者先重新執行。"""
 
 
+QUBIT_LIMITS = {  # 圖的種類 → 最多幾個量子位元
+    "unitary": UNITARY_MAX_QUBITS,
+    "qsphere": QSPHERE_MAX_QUBITS,
+    "city": CITY_MAX_QUBITS,
+    "hinton": HINTON_MAX_QUBITS,
+    "paulivec": PAULIVEC_MAX_QUBITS,
+}
+
+
+def _bloch_title(ctx: AppContext, total: int) -> str:
+    """球畫不下時在圖上註明，看圖的人才知道後面的量子位元沒畫出來。"""
+    if total <= MAX_BLOCH_SPHERES:
+        return ""
+    return ctx.tr("export.bloch_truncated", shown=MAX_BLOCH_SPHERES, total=total)
+
+
 def needs_run_result(keys: tuple[str, ...]) -> bool:
     """這些圖有沒有用到「執行結果」。狀態向量、布洛赫球與理想態的圖用的是隨電路自動更新的精確態，不算。"""
     return any(k in ("hist_z", "hist_x") or k.endswith("_noisy") for k in keys)
@@ -203,9 +228,20 @@ def _check_sources(ctx: AppContext, keys: tuple[str, ...]) -> None:
         and ctx.results.is_stale(ctx.current_config_hash())
     ):
         raise StaleResultError(ctx.tr("export.stale"))
+    model = ctx.document.model
+    blocker = model.state_blocker()
+    # 位元數上限與「這種電路畫不出來」要在寫第一張之前擋下，不然會留下半批檔案
     for key in keys:
         if key not in FIGURE_KEYS:
             raise ValueError(lmsg("gui.export.04", key=key))
+        kind = key.partition("_")[0]
+        if kind in QUBIT_LIMITS:
+            require_qubits(model.num_qubits, QUBIT_LIMITS[kind], ctx.tr(f"export.{key}"))
+        if blocker is not None:
+            if key == "unitary":
+                raise ValueError(lmsg("core.sim.channel.03"))
+            if key in ("statevector", "bloch", "ket", "qsphere") or key.endswith("_ideal"):
+                raise ValueError(ctx.tr("export.no_single_state"))
         if key in ("hist_z", "hist_x"):
             if result is None or key[-1].upper() not in result.bases:
                 raise ValueError(ctx.tr("export.need_result"))
@@ -394,6 +430,7 @@ def bloch_for_export(
         size=size,
         labels=labels,
         options=opts,
+        title=_bloch_title(ctx, len(vectors)),
         exact_size=True,
     )
     apply_export_style(
