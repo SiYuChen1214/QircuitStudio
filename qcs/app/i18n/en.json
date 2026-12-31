@@ -48,6 +48,7 @@
   "snippets.new.prompt": "Snippet name (letters, digits, hyphen, underscore):",
   "snippets.new.failed": "Could not create the snippet",
   "snippets.new.done": "Created {name} and opened it. Edit it in Notepad; it is applied within 1 second of saving.",
+  "snippets.new.renamed": "Renamed “{original}” to “{name}” and opened it. Changes apply within a second of saving.",
   "snippets.open_folder": "Open snippets folder",
   "snippets.reload": "Reload",
   "snippets.disable_all": "Disable all",

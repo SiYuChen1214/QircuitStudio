@@ -266,6 +266,64 @@ def test_non_utf8_snippet_is_reported(styles) -> None:
 
 
 # ── 權杖片段 ─────────────────────────────────────────────
+def test_bad_metric_at_startup_leaves_other_snippets_active(qapp, qtbot, paths) -> None:
+    folder = paths.snippets_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    names = ["10-good.tokens.json", "20-bad.tokens.json"]
+    (folder / names[0]).write_text('{"radius.md": 8}', encoding="utf-8")
+    (folder / names[1]).write_text('{"radius.md":"abc","gate.pauli":"#112233"}', encoding="utf-8")
+    paths.settings_file.write_text(
+        json.dumps({"format_version": 1, "values": {"style.snippets_enabled": names}}),
+        encoding="utf-8",
+    )
+    gui = make_gui(qapp, qtbot, paths)
+    good, bad = gui.theme.snippets
+    assert good.applied and bad.enabled and not bad.applied
+    assert gui.theme.tokens["radius.md"] == 8 and gui.theme.tokens["gate.pauli"] != "#112233"
+    message = gui.window.statusBar().currentMessage()
+    assert names[1] in message and "radius.md" in message
+    assert gui.ctx.settings.get("style.snippets_enabled") == names
+
+
+@pytest.mark.parametrize(
+    ("key", "invalid"),
+    [
+        ("gate.pauli", "notacolor"),
+        ("color.accent", "#zzzzzz"),
+        ("glass.hover", "rgba(1,2,3)"),
+        ("glass.fill", "rgba(2222, 0, 0, 42%)"),
+    ],
+)
+def test_bad_color_is_skipped_as_a_unit_then_recovers(styles, dialog, key, invalid) -> None:
+    before = styles.theme.tokens["radius.md"]
+    path = put(styles, "color.tokens.json", json.dumps({key: invalid, "radius.md": 35}))
+    styles.theme.apply()
+    problems = []
+    styles.theme.snippet_problem.connect(lambda name, reason: problems.append((name, reason)))
+    dialog.select(path.name)
+    dialog.table.item(0, COL_ON).setCheckState(Qt.CheckState.Checked)
+    snippet = styles.theme.snippets[0]
+    assert snippet.error and not snippet.applied and key in dialog.detail.text()
+    assert problems == [(path.name, snippet.error)]
+    assert styles.theme.tokens["radius.md"] == before
+    path.write_text('{"gate.pauli":"red","radius.md":8}', encoding="utf-8")
+    styles.theme.apply()
+    assert styles.theme.snippets[0].applied and styles.theme.tokens["radius.md"] == 8
+
+
+def test_snippet_supports_qt_colors_and_transparency(styles) -> None:
+    name = "colors.tokens.json"
+    put(styles, name, '{"gate.pauli":"#abc","glass.fill":"rgba(10, 20, 30, 0.5)"}')
+    enable(styles, name)
+    assert styles.theme.snippets[0].applied
+
+
+def test_sanitized_name_is_explained_to_the_user(dialog) -> None:
+    path = dialog.create("a:b?", "tokens")
+    assert path.name == "a-b.tokens.json"
+    assert "a:b?" in dialog.message.text() and path.name in dialog.message.text()
+
+
 def test_token_snippet_overrides_tokens_everywhere(gui) -> None:
     default = gui.theme.tokens["gate.pauli"]
     put(gui, "gates.tokens.json", '{"gate.pauli": "#e05a47", "radius.gate": 11}')

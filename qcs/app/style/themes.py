@@ -178,13 +178,21 @@ def _default_tokens() -> dict[str, Any]:
     return build_tokens()
 
 
-def _check_token_type(key: str, value: Any) -> None:
+def is_color_token(key: str) -> bool:
+    """只檢查已知色彩權杖。自訂的字串權杖可以有自己的語法。"""
+    default = _default_tokens().get(key)
+    return key == "color.phase0" or (
+        isinstance(default, str) and default.startswith(("#", "rgba("))
+    )
+
+
+def check_token_type(key: str, value: Any) -> None:
     """已知字型、顏色與尺寸須能直接交給 Qt；保留自訂鍵、合法數字字串和字型候選清單。"""
     default = _default_tokens().get(key)
     if isinstance(default, str) and not isinstance(value, str):
         if key.startswith("font."):
             raise ThemeError(lmsg("app.style.themes.font", key=key))
-        if default.startswith("#"):  # 圖示會對色碼做字串處理，不限制 Qt 可用的顏色寫法。
+        if is_color_token(key):
             raise ThemeError(lmsg("app.style.themes.color", key=key))
     if isinstance(default, (float, int)):
         try:
@@ -197,7 +205,7 @@ def _check_token_type(key: str, value: Any) -> None:
             raise ThemeError(lmsg("app.style.themes.metric", key=key)) from exc
 
 
-def _check_derived_colors(base: ThemeSpec, tokens: dict[str, Any]) -> None:
+def check_derived_colors(base: ThemeSpec, tokens: dict[str, Any]) -> None:
     """Qt 能用色名和短色碼，但部分顏色還要參與混色；只試算不能直接判定的色碼。"""
     unusual = [
         key
@@ -212,7 +220,7 @@ def _check_derived_colors(base: ThemeSpec, tokens: dict[str, Any]) -> None:
 
     try:
         build_tokens(mode=base.mode, contrast=base.contrast, surface=base.surface, overrides=tokens)
-    except (ValueError, OverflowError) as exc:
+    except (ValueError, OverflowError, IndexError) as exc:
         keys = lmsg("app.style.themes.05").join(unusual)
         raise ThemeError(lmsg("app.style.themes.color", key=keys)) from exc
 
@@ -247,8 +255,8 @@ def parse_theme(data: Any, *, fallback_id: str, source: Path | None = None) -> T
     for key, value in tokens.items():
         if not isinstance(value, (str, int, float)) or isinstance(value, bool):
             raise ThemeError(lmsg("app.style.themes.09", key=key))
-        _check_token_type(key, value)
-    _check_derived_colors(base, tokens)
+        check_token_type(key, value)
+    check_derived_colors(base, tokens)
 
     return ThemeSpec(
         id=theme_id,

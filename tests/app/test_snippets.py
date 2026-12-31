@@ -65,6 +65,30 @@ def test_token_snippet_accepts_strings_and_numbers() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("radius.md", '"abc"'),
+        ("font.size.base", "0"),
+        ("space.2", '"12px"'),
+        ("font.ui", "32"),
+        ("gate.pauli", "23"),
+        ("glass.hover", "1"),
+        ("font.tracking", "1e999"),
+        ("radius.lg", "999999999999"),
+    ],
+)
+def test_wrong_token_type_identifies_the_key(key: str, value: str) -> None:
+    with pytest.raises(SnippetError) as raised:
+        parse_token_snippet(f'{{"{key}": {value}}}')
+    assert key in str(raised.value)
+
+
+def test_numeric_strings_and_custom_token_names_still_work() -> None:
+    parsed = parse_token_snippet('{"radius.md":"9","_color.text":"hint","custom.key":1.5}')
+    assert parsed == {"radius.md": "9", "custom.key": 1.5}
+
+
 def test_empty_token_snippet_is_an_empty_object() -> None:
     assert parse_token_snippet("") == {} and parse_token_snippet("  \n ") == {}
 
