@@ -19,7 +19,7 @@ from qcs.core.gates.custom import custom_name, is_custom
 from qcs.core.messages import lmsg
 from qcs.core.model.circuit import CircuitModel, Operation
 from qcs.core.model.experiment import Experiment
-from qcs.core.model.registers import DEFAULT_QNAME, is_default
+from qcs.core.model.registers import DEFAULT_CNAME, DEFAULT_QNAME, is_default
 from qcs.core.noise.build import basis_gate_names, noisy_gate_names
 from qcs.core.sim.backends import SAMPLING_BACKENDS
 from qcs.core.sim.service import MAX_STATEVECTOR_QUBITS
@@ -147,15 +147,25 @@ def _spec_line(spec, gate: str, params: list[str], qubits: list[int]) -> str:
     return spec.code_line(params, qubits)
 
 
+def _declared_cregs(model: CircuitModel) -> list[tuple[str, int]]:
+    """使用者自己取名或多宣告的古典暫存器；沒有這種情況回傳空的（沿用簡短寫法）。"""
+    cregs = model.effective_cregs() if model.cregs else []
+    plain = [(DEFAULT_CNAME, model.num_clbits)]
+    return [] if cregs == plain else cregs
+
+
 def _circuit_lines(model: CircuitModel, var: str, mode: str) -> list[str]:
     """產生建立電路的程式碼。mode：z（一般）、x（結尾的測量前加 H）、state（拿掉結尾的測量）。"""
+    cregs = _declared_cregs(model) if mode != "state" else []
     classical = model.uses_classical and mode != "state"
-    named = not is_default(model.qregs, DEFAULT_QNAME)
-    if named:  # 有自訂的量子暫存器：名稱保留（古典位元維持單一暫存器 c，計數字串才不會多出空格）
+    named = bool(cregs) or not is_default(model.qregs, DEFAULT_QNAME)
+    if named:  # 有自訂的暫存器：名稱與沒用到的位元都保留
         args = ", ".join(
             f"QuantumRegister({size}, {name!r})" for name, size in model.effective_qregs()
         )
-        if classical:
+        if cregs:
+            args += "".join(f", ClassicalRegister({size}, {name!r})" for name, size in cregs)
+        elif classical:
             args += f", ClassicalRegister({model.num_clbits}, 'c')"
         head = f"{var} = QuantumCircuit({args})"
     elif classical:
@@ -333,6 +343,22 @@ def _sampler_parts(
     return parts
 
 
+def _measure_all_lines(model: CircuitModel) -> str:
+    """measure_all 會加一個叫 meas 的暫存器；使用者已經用了這個名稱時改用別的名稱。"""
+    taken = model.register_names()
+    if "meas" not in taken:
+        return "    out.measure_all()"
+    name = "meas_all"
+    while name in taken:
+        name += "_"
+    return (
+        f"    bits = ClassicalRegister(out.num_qubits, {name!r})\n"
+        "    out.add_register(bits)\n"
+        "    out.barrier()\n"
+        "    out.measure(out.qubits, bits)"
+    )
+
+
 def generate_qiskit_code(
     model: CircuitModel, experiment: Experiment, *, backend_title: str | None = None
 ) -> str:
@@ -383,7 +409,13 @@ def generate_qiskit_code(
         ideal_expr=ideal_expr,
         noisy_expr=noisy_expr,
         state_circuit=state_circuit,
+        # 有放測量：結果是最前面的古典位元（後面可能還有沒用到的暫存器）；
+        # 沒放測量：是 measure_all 最後加上去的那幾個
+        result_range=f"range({model.num_clbits})"
+        if explicit
+        else f"range(circuit.num_clbits - {model.num_qubits}, circuit.num_clbits)",
         result_bits=model.num_clbits if explicit else model.num_qubits,
+        measure_lines=_measure_all_lines(model),
         variable_lines=_variable_lines(model),
         one_qubit_names=one,
         two_qubit_names=two,

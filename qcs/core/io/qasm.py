@@ -212,6 +212,8 @@ def to_qasm2(model: CircuitModel) -> str:
     try:
         return _dump_qasm2(_qasm_circuit(model))[0]
     except Exception as exc:
+        if "register-equality conditions" in str(exc):
+            raise QasmError(lmsg("core.io.qasm.11")) from exc
         raise QasmError(lmsg("core.io.qasm.02", exc=_short(exc))) from exc
 
 
@@ -357,7 +359,10 @@ def from_qasm(
         else:
             qc, written = _load_qasm3(text)
     except Exception as exc:
-        raise QasmError(lmsg("core.io.qasm.05", version=version, exc=_short(exc))) from exc
+        reason = _qasm3_problem(exc) if version == 3 else None
+        raise QasmError(
+            lmsg("core.io.qasm.05", version=version, exc=reason or _short(exc))
+        ) from exc
     original = _original_names((p.name for p in qc.parameters), written, names or {})
     for registers in (qc.qregs, qc.cregs):  # 兩種暫存器分開換：可以都叫 c
         original |= _original_names((r.name for r in registers), written, register_names or {})
@@ -365,6 +370,32 @@ def from_qasm(
         return from_qiskit(qc, original)
     except ValueError as exc:  # ImportFailure，或電路模型不收的內容（例如 ExprError）
         raise QasmError(str(exc)) from exc
+
+
+def _qasm3_problem(exc: Exception) -> str | None:
+    """常見的 QASM 3 錯誤改成看得懂的說明（行號從 1 起算）；認不得就回傳 None。"""
+    condition = re.match(r"(\d+),\d+: conditions must be .*'bit == const int'", str(exc))
+    if condition:
+        return lmsg("core.io.qasm.06", line=condition[1])
+    lexer = re.match(r"L(\d+):C(\d+): token recognition error at: (.*)", str(exc))
+    if lexer:
+        return lmsg("core.io.qasm.07", line=lexer[1], column=int(lexer[2]) + 1, text=lexer[3])
+    # 語法錯誤的例外訊息只有 parse failed，出錯的位置藏在它包住的 ANTLR 例外裡
+    cause = exc.__cause__
+    inner = cause.args[0] if cause is not None and cause.args else None
+    token = getattr(inner, "offendingToken", None)
+    if token is None:
+        return None
+    stream = inner.recognizer.getTokenStream()
+    previous = next(
+        (t for t in reversed(stream.tokens[: token.tokenIndex]) if t.channel == 0), None
+    )
+    at_end = token.text == "<EOF>"
+    if previous is not None and previous.text not in ";{}" and token.line > previous.line:
+        return lmsg("core.io.qasm.08", line=previous.line)
+    if at_end:
+        return lmsg("core.io.qasm.09")
+    return lmsg("core.io.qasm.10", line=token.line, column=token.column + 1, text=token.text)
 
 
 def _strip_comments(text: str) -> str:

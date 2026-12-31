@@ -501,6 +501,10 @@ def export_figures(
         raise ValueError(lmsg("gui.export.03", fmt=options.fmt))
     folder = options.folder or ctx.export_start_dir()
     _check_sources(ctx, options.figures)
+    try:  # 名稱不合法、同名的是檔案、沒有權限：原始的系統訊息（[WinError 123]）看不懂
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ValueError(ctx.tr("export.bad_folder", path=str(folder))) from exc
     preset = resolve_preset(ctx, options)
     tokens = export_tokens(ctx, options.theme, preset=preset)
     size = (preset.width_in, preset.height_in)

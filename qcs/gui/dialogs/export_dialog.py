@@ -43,6 +43,8 @@ from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets.progress_ring import ProgressRing
 from qcs.gui.widgets.strict_spin import StrictDoubleSpinBox, StrictSpinBox
 
+CROWDED_PT_PER_INCH = 4.5  # 圖的短邊每一吋放得下幾點的字級（內建預設組都在這以下）
+
 
 class ExportDialog(MotionDialog):
     def __init__(self, ctx: AppContext, parent: QWidget | None = None) -> None:
@@ -219,6 +221,12 @@ class ExportDialog(MotionDialog):
         self.destination.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         root.addWidget(self.destination)
 
+        self.crowded = QLabel(ctx.tr("export.crowded"))
+        self.crowded.setObjectName("ExportCrowded")
+        self.crowded.setProperty("qcsRole", "muted")
+        self.crowded.setWordWrap(True)
+        root.addWidget(self.crowded)
+
         # 同名檔案預設另存（-2、-3…）：直接覆寫會把上一批圖蓋掉，而且一旦蓋掉就回不來
         self.overwrite = QCheckBox(ctx.tr("export.overwrite"))
         self.overwrite.setObjectName("ExportOverwrite")
@@ -252,6 +260,8 @@ class ExportDialog(MotionDialog):
         go_row.addWidget(self.ring)
         root.addLayout(go_row)
 
+        for spin in (self.width_spin, self.height_spin, self.font_size):
+            spin.valueChanged.connect(self._check_crowding)
         self.folder.textChanged.connect(self._show_destination)
         self._show_destination()
         self.preset.currentIndexChanged.connect(self._on_preset_changed)
@@ -260,6 +270,12 @@ class ExportDialog(MotionDialog):
         if s.is_customized("export.dpi"):
             self.dpi.setValue(int(s.get("export.dpi")))
         self._sync_toggle_button()
+        self._check_crowding()
+
+    def _check_crowding(self) -> None:
+        """字級相對於圖的短邊太大時，提醒文字可能重疊（不擋匯出）。"""
+        short = min(self.width_spin.value(), self.height_spin.value())
+        self.crowded.setVisible(self.font_size.value() > short * CROWDED_PT_PER_INCH)
 
     def _reload_presets(self, select_key: str | None = None) -> None:
         presets = all_presets(self.ctx)

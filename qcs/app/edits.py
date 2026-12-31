@@ -502,9 +502,10 @@ class ReplaceCircuit(SnapshotEdit):
 
     label_key = "edit.replace_circuit"
 
-    def __init__(self, snapshot: dict) -> None:
+    def __init__(self, snapshot: dict, *, drop_unused: bool = False) -> None:
         super().__init__()
         self.snapshot = snapshot
+        self.drop_unused = drop_unused  # 換成別的檔案：舊電路留下、新電路沒用到的參數不帶過來
 
     def _mutate(self, model: CircuitModel) -> None:
         new = CircuitModel.from_snapshot(self.snapshot)
@@ -519,6 +520,10 @@ class ReplaceCircuit(SnapshotEdit):
                 "definitions": definitions,
             }
         )
+        if self.drop_unused:
+            for name in list(model.variables):
+                if name not in new.variables and not model.variable_in_use(name):
+                    del model.variables[name]
 
 
 class SetParams(SnapshotEdit):

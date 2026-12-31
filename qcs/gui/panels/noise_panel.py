@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
 
 from qcs.app.context import AppContext
 from qcs.app.experiment import apply_noise_profile, experiment_from_settings
+from qcs.app.noise_profiles import read_profile
 from qcs.core.messages import lmsg
 from qcs.core.mitigation import MAX_MITIGATION_QUBITS
 from qcs.core.model.experiment import ALL_1Q, ALL_2Q, NoiseProfile, NoiseRule
@@ -54,7 +55,11 @@ from qcs.core.noise.fake import (
     prewarm,
     source_for,
 )
-from qcs.core.noise.profile_io import NoiseFormatError, rules_from_list, rules_to_list
+from qcs.core.noise.profile_io import (
+    NoiseFormatError,
+    rules_from_list,
+    rules_to_list,
+)
 from qcs.gui.metrics import NOISE_QUICK_SLIDER_MIN_WIDTH
 from qcs.gui.motion import MotionDialog
 from qcs.gui.widgets import hold_confirm
@@ -172,6 +177,14 @@ class RuleDialog(MotionDialog):
         self.qubits.setObjectName("NoiseRuleQubits")
         self.qubits.setPlaceholderText(tr("noise.rule.qubits.placeholder"))
         form.addRow(tr("noise.rule.qubits"), self.qubits)
+        self.missing = QLabel("")
+        self.missing.setObjectName("NoiseRuleMissing")
+        self.missing.setWordWrap(True)
+        self.missing.setProperty("qcsRole", "muted")
+        self.missing.hide()
+        form.addRow(self.missing)
+        self.qubits.textChanged.connect(lambda _t: self._check_qubits())
+        self._form = form
 
         self.params_form = QFormLayout()
         self.param_edits: dict[str, QLineEdit] = {}
@@ -230,6 +243,39 @@ class RuleDialog(MotionDialog):
         self._rebuild_params(rule_params(rule))
         self._sync_gate_row()
 
+    def _check_qubits(self) -> None:
+        """指定了電路裡沒有的量子位元：規則存得起來，但不會作用，要講清楚。"""
+        count = self.ctx.document.model.num_qubits
+        try:
+            chosen = parse_qubits(self.qubits.text()) or ()
+        except ValueError:
+            chosen = ()  # 打到一半；按確定時另外報錯
+        absent = [str(q) for q in chosen if q >= count]
+        if absent:
+            self.missing.setText(
+                self.ctx.tr(
+                    "noise.rule.missing_qubits",
+                    names=", ".join(absent),
+                    count=count,
+                    last=count - 1,
+                )
+            )
+        self.missing.setVisible(bool(absent))
+
+    def _align_labels(self) -> None:
+        """上下兩個表單的標籤同寬，輸入欄才對得齊。"""
+        labels = [
+            item.widget()
+            for form in (self._form, self.params_form)
+            for row in range(form.rowCount())
+            if (item := form.itemAt(row, QFormLayout.ItemRole.LabelRole)) is not None
+        ]
+        for label in labels:
+            label.setMinimumWidth(0)
+        width = max((label.sizeHint().width() for label in labels), default=0)
+        for label in labels:
+            label.setMinimumWidth(width)
+
     def _rebuild_params(self, values: dict[str, float]) -> None:
         tr = self.ctx.tr
         while self.params_form.rowCount():
@@ -240,14 +286,16 @@ class RuleDialog(MotionDialog):
             edit = QLineEdit(repr(values.get(p.name, p.default)))
             edit.setObjectName(f"NoiseParam_{p.name}")
             unit = f" {p.unit}" if p.unit else ""
+            label = tr(f"noise.param.{p.name}") + (f" ({p.unit})" if p.unit else "")
             edit.setToolTip(
                 tr("noise.param.range", lo=fmt_value(p.minimum), hi=fmt_value(p.maximum), unit=unit)
             )
             self.param_edits[p.name] = edit
-            self.params_form.addRow(tr(f"noise.param.{p.name}") + unit, edit)
+            self.params_form.addRow(label, edit)
         key = f"noise.channel.{spec.id}.hint"
         self.hint.setText(tr(key) if self.ctx.catalog.has(key) else "")
         self._sync_gate_row()
+        self._align_labels()
 
     def _sync_gate_row(self) -> None:
         readout = self._spec().id == READOUT
@@ -802,7 +850,7 @@ class NoisePanel(QWidget):
         profile_actions.addWidget(self.load_button)
         profile_actions.addWidget(self.delete_profile_button)
         for key, handler in (
-            ("save", lambda: save_profile(ctx, self.window())),
+            ("save", self._save_profile),
             ("import", lambda: import_profile_file(ctx, self.window())),
             ("export", lambda: export_profile_file(ctx, self.window())),
         ):
@@ -1015,6 +1063,14 @@ class NoisePanel(QWidget):
         self.profile_warnings.setText(
             "\n".join(self.ctx.tr("noise.profile.skipped", reason=w) for w in warnings)
         )
+
+    def _save_profile(self) -> None:
+        path = save_profile(self.ctx, self.window())
+        if path is None:
+            return
+        name = read_profile(path).name  # 剛存的那一份直接選起來，接著載入的才不是舊的
+        self.profiles.setCurrentIndex(self.profiles.findText(name))
+        self._show_profile_name(name)
 
     # ── 規則的操作 ─────────────────────────────────────
     def selected_index(self) -> int | None:
