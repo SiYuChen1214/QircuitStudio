@@ -497,6 +497,7 @@ class ModelPanel(QWidget):
             self.kind.currentData() in ("cluster", "longitudinal")
             or self.g in self._precision_errors,
         )
+        self.ctx.services.get("refresh_commands", lambda: None)()
 
     def start(self, action: str) -> None:
         if action == "cancel":

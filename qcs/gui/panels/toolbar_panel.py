@@ -10,7 +10,7 @@ from qcs.app.context import AppContext
 from qcs.gui.metrics import space
 from qcs.gui.ribbon_layout import hidden_setting_key
 from qcs.gui.widgets.controls import SegmentedControl
-from qcs.gui.widgets.ribbon import ITEM_HEIGHT, Ribbon
+from qcs.gui.widgets.ribbon import ITEM_HEIGHT, Ribbon, font_extra
 from qcs.gui.widgets.ribbon_icons import command_icon, glyph_icon
 from qcs.gui.widgets.styling import repolish
 
@@ -23,7 +23,6 @@ MODE_WORKSPACES = {
     "analysis": "builtin.analysis",
     "code": "builtin.code",
 }
-MODE_HEIGHT = ITEM_HEIGHT
 # 這些設定一改，功能區就要重建（ui.mode 換了，要用另一份隱藏清單、膠囊也要跟著亮）
 RIBBON_SETTINGS = (
     "ribbon.custom",
@@ -125,19 +124,20 @@ class ToolbarPanel(QWidget):
             button.setDefaultAction(action)
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
             button.setIconSize(QSize(20, 20))
-            button.setFixedHeight(ITEM_HEIGHT)
+            button.setFixedHeight(ITEM_HEIGHT + font_extra(self.ctx))
             button.setObjectName("ToolbarButton")
             if command_id == "sim.run":
                 button.setProperty("qcsVariant", "primary")
             quick.append(button)
         # 工作區切換：全面、編輯、看結果、看程式碼，一鍵可達（不用記快捷鍵、不用開命令面板）
+        height = ITEM_HEIGHT + font_extra(self.ctx)
         modes = [(key, self.ctx.tr(f"toolbar.mode.{key}")) for key in MODE_WORKSPACES]
         self.mode_control = SegmentedControl(modes, chip_gap=2)
         self.mode_control.setObjectName("ToolbarModes")
         # 分頁列裡放得下，下緣不會被切掉；每顆鈕也要明確給高度，不然會縮成一小條、圓角就變方的
-        self.mode_control.setFixedHeight(MODE_HEIGHT)
+        self.mode_control.setFixedHeight(height)
         for segment in self.mode_control._buttons.values():
-            segment.setFixedHeight(MODE_HEIGHT)
+            segment.setFixedHeight(height)
         self.mode_control.setToolTip(self.ctx.tr("toolbar.mode.tip"))
         self.mode_control.changed.connect(lambda key: self.ctx.run_command(f"view.workspace.{key}"))
         # 入門｜完整 膠囊：介面模式（功能區顯示什麼、結果怎麼呈現），不是面板版面，所以放在工作區切換旁邊
@@ -148,9 +148,9 @@ class ToolbarPanel(QWidget):
             chip_gap=2,
         )
         self.ui_mode_control.setObjectName("ToolbarUiMode")
-        self.ui_mode_control.setFixedHeight(MODE_HEIGHT)
+        self.ui_mode_control.setFixedHeight(height)
         for segment in self.ui_mode_control._buttons.values():
-            segment.setFixedHeight(MODE_HEIGHT)
+            segment.setFixedHeight(height)
         self.ui_mode_control.setToolTip(self.ctx.tr("toolbar.ui_mode.tip"))
         self.ui_mode_control.changed.connect(lambda key: self.ctx.run_command(f"ui.mode.{key}"))
         self.ribbon = Ribbon(

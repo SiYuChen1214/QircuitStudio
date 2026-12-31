@@ -70,6 +70,7 @@ LARGE_HEIGHT = 42  # 完整模式的大按鈕（執行模擬、取消計算…�
 SMALL_ICON = QSize(18, 18)  # 小按鈕一列 24 px：18 放得下
 COMPACT_ICON = QSize(20, 20)  # 精簡模式一列 28 px
 MODES = ("full", "compact")
+DEFAULT_FONT_SIZE = 14  # 上面這些高度是照這個字級定的
 # 標籤超過 7 個中文字（或 14 個英數字）而且有專屬圖示，才只顯示圖示（命令標題太長的，先在 i18n 的
 # ribbon.short.<命令 ID> 給簡短說法，盡量每個圖示旁邊都有文字）
 MAX_LABEL_UNITS = 14
@@ -412,6 +413,11 @@ class _HScroll(QScrollArea):
         event.accept()
 
 
+def font_extra(ctx) -> int:
+    """介面字級比預設大多少像素。固定高度要跟著加，不然大字級的字上下被切掉。"""
+    return max(0, tokens_of(ctx)["font.size.base"] - DEFAULT_FONT_SIZE)
+
+
 class RibbonButton(FocusRingToolButton):
     focus_received = Signal()
 
@@ -446,7 +452,7 @@ class RibbonButton(FocusRingToolButton):
         )
         painter.end()
 
-    def __init__(self, *, large: bool = False, compact: bool = False) -> None:
+    def __init__(self, *, large: bool = False, compact: bool = False, extra: int = 0) -> None:
         super().__init__()
         self.setObjectName("RibbonButton")
         self.setProperty("qcsLarge", large)
@@ -455,12 +461,12 @@ class RibbonButton(FocusRingToolButton):
             self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
             self.setIconSize(LARGE_ICON)
             self.setMinimumWidth(RIBBON_LARGE_BUTTON_MIN_WIDTH)
-            self.setMaximumHeight(LARGE_HEIGHT)
+            self.setMaximumHeight(LARGE_HEIGHT + extra)
             self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         else:
             self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             self.setIconSize(COMPACT_ICON if compact else SMALL_ICON)
-            self.setFixedHeight(COMPACT_ROW if compact else ROW_HEIGHT)
+            self.setFixedHeight((COMPACT_ROW if compact else ROW_HEIGHT) + extra)
             self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
 
@@ -513,7 +519,7 @@ class Ribbon(QWidget):
         # ── 分頁列 ──
         self.tab_row = _DragRow()
         self.tab_row.setObjectName("RibbonTabRow")
-        self.tab_row.setFixedHeight(TAB_CONTENT)
+        self.tab_row.setFixedHeight(TAB_CONTENT + font_extra(self.ctx))
         row = QHBoxLayout(self.tab_row)
         row.setContentsMargins(space(self.ctx, 2), 0, space(self.ctx, 2), 0)
         row.setSpacing(space(self.ctx, 1))
@@ -535,7 +541,9 @@ class Ribbon(QWidget):
         for tab in self._tabs:
             button = FocusRingToolButton()
             button.setObjectName("RibbonTab")
-            button.setFixedHeight(TAB_CONTENT)  # 分頁撐滿分頁列：文字就在凸起的正中間
+            button.setFixedHeight(
+                TAB_CONTENT + font_extra(self.ctx)
+            )  # 分頁撐滿分頁列：文字就在凸起的正中間
             button.setText(self.ctx.tr(f"ribbon.tab.{tab.key}"))
             button.setCheckable(True)
             button.setAutoExclusive(True)
@@ -545,7 +553,7 @@ class Ribbon(QWidget):
             self._tab_buttons[tab.key] = button
         self.more_button = FocusRingToolButton()
         self.more_button.setObjectName("RibbonTab")
-        self.more_button.setFixedHeight(TAB_CONTENT)
+        self.more_button.setFixedHeight(TAB_CONTENT + font_extra(self.ctx))
         self.more_button.setText(self.ctx.tr("ribbon.more"))
         self.more_button.setCheckable(True)
         self.more_button.setToolTip(self.ctx.tr("ribbon.more"))
@@ -570,7 +578,7 @@ class Ribbon(QWidget):
             row.addSpacing(6)
         self.collapse_button = FocusRingToolButton()
         self.collapse_button.setObjectName("RibbonCollapse")
-        self.collapse_button.setFixedHeight(ITEM_HEIGHT)
+        self.collapse_button.setFixedHeight(ITEM_HEIGHT + font_extra(self.ctx))
         self.collapse_button.clicked.connect(
             lambda _c=False: self.set_collapsed(not self.collapsed)
         )
@@ -619,8 +627,9 @@ class Ribbon(QWidget):
 
     def _strip_height(self) -> int:
         if self.mode == "compact":
-            return STRIP_COMPACT
-        return STRIP_FULL + self._label_height() - LABEL_HEIGHT
+            return STRIP_COMPACT + font_extra(self.ctx)
+        rows = SMALL_ROWS * font_extra(self.ctx)
+        return STRIP_FULL + rows + self._label_height() - LABEL_HEIGHT
 
     def _group_title(self, key: str) -> str:
         title = self.ctx.tr(f"ribbon.group.{key}")
@@ -732,7 +741,7 @@ class Ribbon(QWidget):
 
     def _make_button(self, item: Item | MenuItem, *, large: bool) -> RibbonButton:
         compact = self.mode == "compact"
-        button = RibbonButton(large=large, compact=compact)
+        button = RibbonButton(large=large, compact=compact, extra=font_extra(self.ctx))
         button.focus_received.connect(self.strip.reveal_focus)
         if isinstance(item, MenuItem):
             icon = self._glyph_for(item.glyph)
@@ -789,7 +798,7 @@ class Ribbon(QWidget):
         else:
             button.setText(self.ctx.tr(tip_key))
         button.setIconSize(QSize(20, 20))
-        button.setFixedHeight(ITEM_HEIGHT)
+        button.setFixedHeight(ITEM_HEIGHT + font_extra(self.ctx))
         button.setToolTip(self.ctx.tr(tip_key))
         button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(button)
@@ -921,7 +930,7 @@ class Ribbon(QWidget):
         """放進一個和分頁列一樣高的盒子，底下留 TAB_BOTTOM_PAD：東西的垂直中線在整條
         （視窗上緣到卡片線）正中間，不會貼著下緣。收合時沒有卡片，底下的留白跟著拿掉（_layout_row）。"""
         box = QWidget()
-        box.setFixedHeight(TAB_CONTENT)
+        box.setFixedHeight(TAB_CONTENT + font_extra(self.ctx))
         layout = QHBoxLayout(box)
         layout.setContentsMargins(0, 0, 0, TAB_BOTTOM_PAD)
         layout.setSpacing(0)
@@ -933,9 +942,9 @@ class Ribbon(QWidget):
         """最上面那一列（快速存取鈕、分頁、齒輪…）展開和收合時位置完全一樣：用同一組留白，
         收合只是把下面的展開區藏起來。"""
         self._pad.setFixedHeight(TAB_TOP_PAD)
-        self.tab_row.setFixedHeight(TAB_CONTENT)
+        self.tab_row.setFixedHeight(TAB_CONTENT + font_extra(self.ctx))
         for box in self._lifts:
-            box.setFixedHeight(TAB_CONTENT)
+            box.setFixedHeight(TAB_CONTENT + font_extra(self.ctx))
             box.layout().setContentsMargins(0, 0, 0, TAB_BOTTOM_PAD)
 
     def item_center_offset(self) -> int:
@@ -987,7 +996,8 @@ class Ribbon(QWidget):
 
         if self.collapsed or not self.strip.isVisible():
             # 收合：只有一列，外框就是這一列的圓角框（上下留白一樣，裡面的東西置中）
-            return QRect(0, 0, self.width(), TAB_ROW_HEIGHT + COLLAPSED_EXTRA), None
+            height = TAB_ROW_HEIGHT + font_extra(self.ctx) + COLLAPSED_EXTRA
+            return QRect(0, 0, self.width(), height), None
         origin = self.strip.mapTo(self, QPoint(0, 0))
         card = QRect(origin, self.strip.size())
         tab = None
@@ -1005,7 +1015,8 @@ class Ribbon(QWidget):
         self._reserve.setFixedWidth(max(0, width))
 
     def needed_height(self) -> int:
-        return TAB_ROW_HEIGHT + (0 if self.collapsed else STRIP_GAP + self._strip_height())
+        strip = 0 if self.collapsed else STRIP_GAP + self._strip_height()
+        return TAB_ROW_HEIGHT + font_extra(self.ctx) + strip
 
     def eventFilter(self, obj, event) -> bool:
         # 雙擊分頁＝收合／展開（Word 的習慣）
