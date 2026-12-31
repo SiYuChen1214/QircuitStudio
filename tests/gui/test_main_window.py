@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QApplication
 
 from qcs.gui.canvas.view import CircuitView
 from qcs.gui.commands.palette import CommandPalette, rank_commands
@@ -162,8 +163,8 @@ def test_ctrl_p_command_opens_palette_and_enter_runs_selection(gui, qtbot) -> No
     before = gui.ctx.settings.get("appearance.theme")
     assert before == "studio-light"  # 預設主題
     qtbot.keyClick(palette.input, Qt.Key.Key_Return)
-    assert gui.ctx.settings.get("appearance.theme") == "dark"
     assert not palette.isVisible()
+    qtbot.waitUntil(lambda: gui.ctx.settings.get("appearance.theme") == "dark")
 
 
 def test_recent_commands_float_to_top_on_empty_query(gui) -> None:
@@ -210,6 +211,7 @@ def _run_via_palette(gui, qtbot, text: str) -> str:
     palette.input.setText(text)  # 不用 keyClicks：QTest 輸入中文會讓離屏模式崩潰
     chosen = palette.visible_command_ids()[0]
     qtbot.keyClick(palette.input, Qt.Key.Key_Return)
+    QApplication.processEvents()  # 命令排到按鍵事件處理完才執行
     return chosen
 
 

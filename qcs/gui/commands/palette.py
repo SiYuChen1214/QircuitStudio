@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -107,6 +107,7 @@ class CommandPalette(MotionDialog):
         self.list.currentRowChanged.connect(self._sync_selection)
         self.list.verticalScrollBar().valueChanged.connect(self._fill_rows)
         self._selected = -1
+        self._chosen = False  # 單擊和 activated 可能為同一次操作各送一次
         self.refresh()
 
     # ── 內容 ───────────────────────────────────────────
@@ -185,11 +186,23 @@ class CommandPalette(MotionDialog):
     # ── 操作 ───────────────────────────────────────────
     def _run_item(self, item: QListWidgetItem) -> None:
         command_id = item.data(_ID_ROLE)
-        if command_id:
-            self.accept()
+        window = self.parentWidget()
+        if not command_id or window is None or self._chosen:
+            return
+        self._chosen = True
+        ctx = self.ctx
+
+        def run() -> None:
+            if not window.isVisible():  # 排到之前主視窗就關了
+                return
             # 先執行、再記錄：順序很重要（見 qcs/app/recent.py 的說明與回歸測試）
-            self.ctx.run_command(command_id)
-            remember_recent(self.ctx, command_id)
+            ctx.run_command(command_id)
+            remember_recent(ctx, command_id)
+
+        # 等這次滑鼠或按鍵事件處理完再執行：命令開的子視窗會跑巢狀事件迴圈，面板在裡面被釋放，
+        # 回到清單的滑鼠事件時就閃退。排在主視窗名下，視窗銷毀了就不會執行
+        QTimer.singleShot(0, window, run)
+        self.accept()
 
     def run_current(self) -> None:
         item = self.list.currentItem()
