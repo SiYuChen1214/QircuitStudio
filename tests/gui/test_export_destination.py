@@ -78,3 +78,109 @@ def test_an_unwritable_circuit_file_is_reported(gui, tmp_path, fmt) -> None:
     options = ExportOptions(("circuit_own",), fmt=fmt, dpi=72, folder=tmp_path, overwrite=True)
     with pytest.raises(OSError, match="circuit_own"):
         export_figures(gui.ctx, options)
+
+
+@pytest.mark.parametrize("spelling", ["home", "relative", "absolute"])
+def test_preview_write_notification_and_next_dialog_use_the_same_folder(
+    gui, tmp_path, monkeypatch, spelling
+) -> None:
+    home, work = tmp_path / "home", tmp_path / "work"
+    home.mkdir()
+    work.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.chdir(work)
+    folder_text, target = {
+        "home": ("~/reports", home / "reports"),
+        "relative": ("my figures", work / "my figures"),
+        "absolute": (str(tmp_path / "absolute"), tmp_path / "absolute"),
+    }[spelling]
+    notifications = []
+    monkeypatch.setitem(
+        gui.ctx.services, "notify_status", lambda key, **data: notifications.append((key, data))
+    )
+    gui.ctx.run_command("template.load.bell.phi_plus")
+    dialog = ExportDialog(gui.ctx, gui.window)
+    for key, box in dialog.checks.items():
+        box.setChecked(key == "circuit_own")
+    dialog.dpi.setValue(72)
+    dialog.folder.setText(folder_text)
+    assert dialog.folder.toolTip() == str(target)
+    assert str(target) in dialog.destination.text()
+    dialog.go.click()
+    output = target / "circuit_own.png"
+    assert dialog.written == [output]
+    assert output.read_bytes().startswith(b"\x89PNG")
+    assert not (work / "~").exists()
+    assert notifications[-1] == ("status.figures_saved", {"count": 1, "folder": str(target)})
+    assert ExportDialog(gui.ctx, gui.window).folder.text() == str(target)
+
+
+@pytest.mark.parametrize("text", ["", "  "])
+def test_blank_destination_cannot_write_or_replace_the_remembered_folder(
+    gui, tmp_path, monkeypatch, text
+) -> None:
+    previous, work = tmp_path / "previous", tmp_path / "work"
+    previous.mkdir()
+    work.mkdir()
+    monkeypatch.chdir(work)
+    gui.ctx.remember_export_folder(previous)
+    dialog = ExportDialog(gui.ctx, gui.window)
+    for key, box in dialog.checks.items():
+        box.setChecked(key == "circuit_own")
+    dialog.folder.setText(text)
+    assert not dialog.go.isEnabled()
+    assert dialog.destination.text() == gui.ctx.tr("export.folder_required")
+    dialog.do_export()  # Toolbar/automatic rerun can also enter the handler directly.
+    assert dialog.written == [] and list(work.iterdir()) == []
+    assert gui.ctx.export_start_dir() == previous
+    dialog.folder.setText(str(previous))
+    assert dialog.go.isEnabled()
+
+
+def test_unresolvable_home_does_not_reuse_previous_preview(gui, tmp_path, monkeypatch) -> None:
+    from pathlib import Path
+
+    dialog = ExportDialog(gui.ctx, gui.window)
+    dialog.folder.setText(str(tmp_path))
+    assert dialog.go.isEnabled()
+    with monkeypatch.context() as m:
+
+        def no_home(path):
+            raise RuntimeError("home directory unavailable")
+
+        m.setattr(Path, "expanduser", no_home)
+        dialog.folder.setText("~/plots")
+        assert not dialog.go.isEnabled()
+        assert dialog.folder.toolTip() == ""
+        assert dialog.destination.text() == gui.ctx.tr("export.folder_required")
+        with pytest.raises(ValueError, match=gui.ctx.tr("export.folder_required")):
+            dialog.options()
+    dialog.folder.setText(str(tmp_path / "out"))
+    assert dialog.go.isEnabled()
+
+
+def test_editing_folder_during_export_keeps_current_batch_destination(
+    gui, tmp_path, monkeypatch
+) -> None:
+    from qcs.gui.dialogs import export_dialog
+
+    dialog = ExportDialog(gui.ctx, gui.window)
+    original = tmp_path / "original"
+    dialog.folder.setText(str(original))
+    for key, box in dialog.checks.items():
+        box.setChecked(key == "circuit_own")
+    dialog.dpi.setValue(72)
+    real_export = export_dialog.export_figures
+
+    def change_folder_after_start(ctx, options, progress):
+        dialog.folder.setText(str(tmp_path / "changed"))
+        assert not dialog.go.isEnabled()
+        dialog.folder.clear()
+        return real_export(ctx, options, progress)
+
+    monkeypatch.setattr(export_dialog, "export_figures", change_folder_after_start)
+    dialog.go.click()
+    assert dialog.written == [original / "circuit_own.png"]
+    assert gui.ctx.export_start_dir() == original
+    assert not (tmp_path / "changed").exists()

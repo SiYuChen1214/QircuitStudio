@@ -554,6 +554,7 @@
   "export.theme.follow": "跟隨介面",
   "export.destination": "完整位置：{path}（下次會從這裡開始）",
   "export.folder": "存到",
+  "export.folder_required": "請輸入或選擇有效的輸出資料夾。",
   "export.choose_folder": "選擇資料夾…",
   "export.go": "匯出",
   "export.need_result": "直方圖與狀態向量需要先執行模擬。",

@@ -51,6 +51,8 @@ class ExportDialog(MotionDialog):
         self.setObjectName("ExportDialog")
         self.setWindowTitle(ctx.tr("export.title"))
         self.written: list[Path] = []
+        self._destination_folder: Path | None = None
+        self._exporting = False
         s = ctx.settings
 
         root = QVBoxLayout(self)
@@ -200,7 +202,6 @@ class ExportDialog(MotionDialog):
         # ── 底部通欄（固定在視窗底部、不捲動） ────────────────────────
         self.folder = QLineEdit(str(ctx.export_start_dir()))
         self.folder.setObjectName("ExportFolder")
-        self.folder.textChanged.connect(self._show_destination)
         choose = QPushButton(ctx.tr("export.choose_folder"))
         choose.clicked.connect(self._choose_folder)
         folder_row = QHBoxLayout()
@@ -217,7 +218,6 @@ class ExportDialog(MotionDialog):
         self.destination.setWordWrap(True)
         self.destination.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         root.addWidget(self.destination)
-        self._show_destination()
 
         # 同名檔案預設另存（-2、-3…）：直接覆寫會把上一批圖蓋掉，而且一旦蓋掉就回不來
         self.overwrite = QCheckBox(ctx.tr("export.overwrite"))
@@ -252,6 +252,8 @@ class ExportDialog(MotionDialog):
         go_row.addWidget(self.ring)
         root.addLayout(go_row)
 
+        self.folder.textChanged.connect(self._show_destination)
+        self._show_destination()
         self.preset.currentIndexChanged.connect(self._on_preset_changed)
         self._reload_presets(select_key=str(s.get("export.preset")))
         # 使用者在設定頁改過 DPI 才優先；沒改過就用預設組的，不能讓設定的原始預設值蓋掉
@@ -338,13 +340,15 @@ class ExportDialog(MotionDialog):
         self._sync_toggle_button()
 
     def options(self) -> ExportOptions:
+        if self._destination_folder is None:
+            raise ValueError(self.ctx.tr("export.folder_required"))
         return ExportOptions(
             figures=tuple(k for k, box in self.checks.items() if box.isChecked()),
             fmt=self.fmt.currentText().lower(),
             preset=self.preset.currentData(),
             dpi=self.dpi.value(),
             theme=self.theme.currentData(),
-            folder=Path(self.folder.text()),
+            folder=self._destination_folder,
             overwrite=self.overwrite.isChecked(),
             width_in=self.width_spin.value(),
             height_in=self.height_spin.value(),
@@ -354,12 +358,24 @@ class ExportDialog(MotionDialog):
         )
 
     def _show_destination(self) -> None:
-        full = str(Path(self.folder.text()).expanduser().resolve()) if self.folder.text() else ""
-        self.folder.setToolTip(full)
-        self.destination.setText(self.ctx.tr("export.destination", path=full) if full else "")
+        raw = self.folder.text()
+        try:
+            self._destination_folder = Path(raw).expanduser().resolve() if raw.strip() else None
+        except (OSError, RuntimeError, ValueError):
+            # 例如輸入中的 ~帳號不存在；不要誤用上一次有效的目的地。
+            self._destination_folder = None
+        folder = self._destination_folder
+        self.folder.setToolTip(str(folder) if folder is not None else "")
+        self.destination.setText(
+            self.ctx.tr("export.destination", path=str(folder))
+            if folder is not None
+            else self.ctx.tr("export.folder_required")
+        )
+        self.go.setEnabled(folder is not None and not self._exporting)
 
     def _export_failed(self) -> None:
-        self.go.setEnabled(True)
+        self._exporting = False
+        self.go.setEnabled(self._destination_folder is not None)
         self.ring.hide()
 
     def _progress(self, done: int, total: int) -> None:
@@ -374,12 +390,16 @@ class ExportDialog(MotionDialog):
             self.folder.setText(folder)
 
     def do_export(self) -> None:
+        if self._exporting or self._destination_folder is None:
+            return
+        options = self.options()
+        self._exporting = True
         self.rerun.setVisible(False)
         self.ring.setValue(0.0)
         self.ring.show()
         self.go.setEnabled(False)  # 進度環更新時會處理事件：不讓使用者在匯出途中又按一次
         try:
-            self.written = export_figures(self.ctx, self.options(), self._progress)
+            self.written = export_figures(self.ctx, options, self._progress)
         except StaleResultError as exc:
             self.message.setText(str(exc))
             self.rerun.setVisible(True)
@@ -393,8 +413,8 @@ class ExportDialog(MotionDialog):
         except Exception:
             self._export_failed()  # 沒料到的錯誤照樣往外傳、照樣記錄，但視窗要能再按一次
             raise
-        self.go.setEnabled(True)
-        options = self.options()
+        self._exporting = False
+        self.go.setEnabled(self._destination_folder is not None)
         self.ctx.remember_export_folder(self.written[0].parent)
         renamed = any(
             path.name != f"{key}.{options.fmt}"

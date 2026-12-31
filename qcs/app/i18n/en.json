@@ -554,6 +554,7 @@
   "export.theme.follow": "Follow the interface",
   "export.destination": "Full path: {path} (the next export starts here)",
   "export.folder": "Save to",
+  "export.folder_required": "Enter or choose a valid output folder.",
   "export.choose_folder": "Choose folder…",
   "export.go": "Export",
   "export.need_result": "The histogram and state vector need a simulation run first.",
