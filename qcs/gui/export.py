@@ -43,6 +43,7 @@ from qcs.gui.panels.results import (
     histogram_for,
     statevector_for,
 )
+from qcs.gui.pyplot_figure import close_figure
 
 FORMATS = ("png", "svg", "pdf")
 
@@ -343,7 +344,6 @@ def render_circuit_qiskit(
 ) -> None:
     """Qiskit 原生的 draw("mpl") 樣式，等比例縮放到不超過預設組的寬與高，並套用字型、字級與線寬。"""
     import matplotlib
-    import matplotlib.pyplot as plt
 
     eff = preset or BUILTIN_PRESETS["a4"]
     rc = mpl_rc(tokens) if tokens is not None else {}
@@ -368,7 +368,7 @@ def render_circuit_qiskit(
         )
         _save_with_tokens(fig, path, dpi, tokens)
     finally:
-        plt.close(fig)
+        close_figure(fig)
 
 
 def bloch_for_export(
