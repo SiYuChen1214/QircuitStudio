@@ -284,7 +284,7 @@
   "core.io.project.06": "電路中的操作 ID 重複",
   "core.io.project.07": "參數 {name} 必須是有限數值",
   "core.io.project.08": "{field} 必須是整數",
-  "core.io.project.09": "專案檔的內容不完整或格式不對，可能已經損毀。請改開備份或自動復原的版本。",
+  "core.io.project.09": "專案檔的內容有問題：資料不完整或格式不對，可能已經損毀。請改開備份或自動復原的版本。",
   "app.recovery.01": "自動儲存的檔案內容有問題：{exc}",
   "app.recovery.02": "自動儲存的檔案版本（{version}）這個版本的程式讀不懂",
   "core.io.qasm.01": "這個電路無法輸出成 OpenQASM 3：{exc}",
