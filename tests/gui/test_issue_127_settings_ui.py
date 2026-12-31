@@ -91,7 +91,7 @@ def test_qtads_tab_context_menu_translated_in_zh_tw(qapp) -> None:
     labels = [a.text() for a in menu.actions() if not a.isSeparator()]
     assert labels == ["分離視窗", "關閉", "關閉其他分頁"]
     # 未翻譯的字串維持原文，不變成空字串
-    assert qapp.translate("QObject", "List All Tabs") == "List All Tabs"
+    assert qapp.translate("ads::CDockManager", "Show View") == "Show View"
     win.close()
 
 
