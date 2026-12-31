@@ -52,6 +52,7 @@ from qcs.gui.jobs.lifetime import keep_until_finished
 from qcs.gui.metrics import TRANSPILE_LEFT_WIDTH, space
 from qcs.gui.motion import MotionStackedLayout
 from qcs.gui.panels.results import current_tokens
+from qcs.gui.pyplot_figure import close_figure
 from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.column_scroll import ColumnScroll
 from qcs.gui.widgets.controls import SegmentedControl
@@ -584,8 +585,6 @@ class TranspilePanel(QWidget):
         """Qiskit 的 mpl 電路圖（文字、線條用主題的顏色）→ 透明背景的圖片。"""
         import io
 
-        import matplotlib.pyplot as plt
-
         tokens = current_tokens(self.ctx)
         text, muted = tokens["color.text"], tokens["color.text-muted"]
         fig = circuit.draw(
@@ -607,7 +606,7 @@ class TranspilePanel(QWidget):
             dpi = 110 * scale
             fig.savefig(buffer, format="png", dpi=dpi, transparent=True, bbox_inches="tight")
         finally:
-            plt.close(fig)  # pyplot 不要留著它（不然每換一次圖就多一張，記憶體一直漲）
+            close_figure(fig)
         pixmap = QPixmap()
         pixmap.loadFromData(buffer.getvalue(), "PNG")
         pixmap.setDevicePixelRatio(scale)
