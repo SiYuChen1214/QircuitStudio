@@ -83,7 +83,11 @@ def main() -> None:
     def report() -> None:
         result["after"] = len(ctx.document.model.operations)
         print(json.dumps(result), flush=True)
-        os._exit(0)  # 只驗命令面板，不走關閉視窗的流程
+        # 要正常關閉、停掉背景執行緒：直接 os._exit 在 Windows 上偶爾會以 0xC0000005 結束
+        window.files.prompt_unsaved = lambda: "discard"
+        watching.stop()
+        window.close()
+        app.quit()
 
     QTimer.singleShot(0, run)
     QTimer.singleShot(3000, report)
