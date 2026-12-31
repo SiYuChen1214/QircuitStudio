@@ -18,8 +18,9 @@ import re
 from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QLinearGradient, QPainter, QPainterPath
+from PySide6.QtGui import QAction, QColor, QFontMetrics, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -413,9 +414,19 @@ class _HScroll(QScrollArea):
         event.accept()
 
 
+def line_height(size: int) -> int:
+    """介面字型在這個字級的行高。同樣的字級，各平台、各字型的行高不一樣。"""
+    font = QApplication.font()
+    font.setPixelSize(size)
+    return QFontMetrics(font).height()
+
+
 def font_extra(ctx) -> int:
-    """介面字級比預設大多少像素。固定高度要跟著加，不然大字級的字上下被切掉。"""
-    return max(0, tokens_of(ctx)["font.size.base"] - DEFAULT_FONT_SIZE)
+    """大字級時固定高度要加幾像素，不然字的上下被切掉；不超過預設字級時是 0。"""
+    size = tokens_of(ctx)["font.size.base"]
+    if size <= DEFAULT_FONT_SIZE:
+        return 0
+    return max(size - DEFAULT_FONT_SIZE, line_height(size) - ITEM_HEIGHT)
 
 
 class RibbonButton(FocusRingToolButton):
