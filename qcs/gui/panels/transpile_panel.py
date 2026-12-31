@@ -32,6 +32,7 @@ from shiboken6 import isValid
 from qcs.app.context import AppContext
 from qcs.app.paths import free_path
 from qcs.core.io.exports import write_csv
+from qcs.core.io.qiskit_draw import draw_source
 from qcs.core.sim import SimCancelled
 from qcs.core.sim.transpile_view import (
     BASIS_PRESETS,
@@ -74,19 +75,8 @@ def wait_for_jobs() -> None:
 
 
 def text_drawing(circuit) -> str:
-    """Qiskit 文字版電路圖：不折行（水平捲動），沒用到的線不畫（假後端有 127 條線）。
-
-    用 pythonw（桌面捷徑）啟動時 `sys.stdout` 是 None，而 Qiskit 的文字繪圖會去讀
-    `sys.stdout.encoding`（`draw()` 沒有參數可以改），所以畫的這一瞬間換上一個記憶體裡的替身。
-    """
-    import contextlib
-    import io
-    import sys
-
-    with contextlib.ExitStack() as stack:
-        if sys.stdout is None:
-            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-        return str(circuit.draw("text", fold=-1, idle_wires=False))
+    """Qiskit 文字版電路圖：不折行（水平捲動），沒用到的線不畫（假後端有 127 條線）。"""
+    return draw_source(circuit, "text", fold=-1, idle_wires=False)
 
 
 class TranspileJob(QThread):

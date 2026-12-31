@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
-from qcs.core.io.latex import to_latex
+from qcs.core.io.latex import LatexError, to_latex
 from qcs.core.model import CircuitModel
 from qcs.core.templates import TEMPLATES
 from qcs.core.templates.user import (
@@ -33,6 +34,49 @@ def test_latex_handles_measure_barrier_and_conditions() -> None:
         text = to_latex(TEMPLATES.get(template_id).build())
         assert r"\Qcircuit" in text
     assert r"\meter" in to_latex(TEMPLATES.get("teleport").build())
+
+
+@pytest.mark.parametrize("missing", [("stdout",), ("stderr",), ("stdout", "stderr")])
+def test_conditional_latex_without_console_is_the_same(monkeypatch, missing) -> None:
+    model = TEMPLATES.get("teleport").build()
+    assert any(op.condition for op in model.operations)
+    expected = to_latex(model)
+    with monkeypatch.context() as patch:
+        for stream in missing:
+            patch.setattr(sys, stream, None)
+        before = sys.stdout, sys.stderr
+        actual = to_latex(model)
+        assert (sys.stdout, sys.stderr) == before
+    assert actual == expected and r"\meter" in actual and "If_else" in actual
+
+
+def test_drawing_restores_missing_streams_if_qiskit_raises(monkeypatch) -> None:
+    from qiskit import QuantumCircuit
+
+    def fail(self, output):
+        assert output == "latex_source"
+        assert sys.stdout.encoding == sys.stderr.encoding == "utf-8"
+        raise ValueError("draw failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(QuantumCircuit, "draw", fail)
+        patch.setattr(sys, "stdout", None)
+        patch.setattr(sys, "stderr", None)
+        with pytest.raises(LatexError, match="draw failed"):
+            to_latex(bell())
+        assert sys.stdout is None and sys.stderr is None
+
+
+def test_unsupported_drawing_explains_the_image_alternative(monkeypatch) -> None:
+    from qiskit import QuantumCircuit
+
+    def unsupported(self, output):
+        raise NotImplementedError("internal")
+
+    monkeypatch.setattr(QuantumCircuit, "draw", unsupported)
+    with pytest.raises(LatexError, match="圖片") as failure:
+        to_latex(bell())
+    assert isinstance(failure.value.__cause__, NotImplementedError)
 
 
 def test_latex_of_an_empty_circuit_still_works() -> None:

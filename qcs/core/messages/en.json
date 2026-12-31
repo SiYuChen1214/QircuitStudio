@@ -271,6 +271,7 @@
   "core.io.exports.16": "{label} {basis} basis counts {state}",
   "core.io.exports.17": "The bit string's leftmost bit is {v}; probability {shots:.5f}",
   "core.io.latex.01": "This circuit cannot be converted to LaTeX right now: {exc}",
+  "core.io.latex.unsupported": "Qiskit cannot draw one or more operations in this circuit as LaTeX. Try exporting the circuit diagram as an image.",
   "core.io.migrations.01": "This is not a Qircuit Studio project file (no format version found)",
   "core.io.migrations.02": "This file was saved by a newer version of the program (format {version}); the current program only understands format {current}. Update the program and open it again.",
   "core.io.migrations.03": "There is no way to upgrade from format {version}, so this file cannot be opened",
