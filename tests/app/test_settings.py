@@ -145,6 +145,51 @@ def test_corrupt_file_does_not_crash(tmp_path) -> None:
     assert s.get("n") == 5
 
 
+@pytest.mark.parametrize("data", [b"{", b"\xff\xfe\xff", b'{"values": []}', b"null"])
+def test_broken_settings_are_preserved_before_a_later_save(tmp_path, data) -> None:
+    path = tmp_path / "settings.json"
+    path.write_bytes(data)
+    settings = make(path)
+    warnings = settings.load()
+    assert len(warnings) == 1 and "settings.bad.json" in warnings[0]
+    assert not path.exists()
+    settings.save()
+    assert json.loads(path.read_text(encoding="utf-8"))["values"] == {}
+    assert (tmp_path / "settings.bad.json").read_bytes() == data
+
+
+def test_repeated_corruption_does_not_destroy_an_earlier_backup(tmp_path) -> None:
+    path = tmp_path / "settings.json"
+    old = tmp_path / "settings.bad.json"
+    old.write_bytes(b"first")
+    path.write_bytes(b"second")
+    settings = make(path)
+    (warning,) = settings.load()
+    assert old.read_bytes() == b"first"
+    assert "settings.bad-2.json" in warning
+    assert (tmp_path / "settings.bad-2.json").read_bytes() == b"second"
+
+
+def test_failed_backup_prevents_saving_over_original(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "settings.json"
+    path.write_bytes(b"broken")
+
+    def locked(*args):
+        raise PermissionError("locked")
+
+    settings = make(path)
+    with monkeypatch.context() as patch:
+        patch.setattr(type(path), "rename", locked)
+        (warning,) = settings.load()
+        assert "locked" in warning
+        with pytest.raises(OSError):
+            settings.save()
+    assert path.read_bytes() == b"broken"
+    path.write_text('{"values":{"n":7}}', encoding="utf-8")
+    assert settings.load() == [] and settings.get("n") == 7
+    settings.save()
+
+
 def test_unknown_keys_survive_a_save(tmp_path) -> None:
     path = tmp_path / "s.json"
     path.write_text(json.dumps({"values": {"plugin.x.opt": 3, "n": 4}}), encoding="utf-8")

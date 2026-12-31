@@ -102,6 +102,7 @@ class Settings:
 
     def __init__(self, path: Path | None, specs: Registry[SettingSpec] | None = None) -> None:
         self.path = path
+        self._save_blocked = ""
         # 注意：空的註冊表長度為 0，會被當成 False，所以要明確比對 None
         self.specs: Registry[SettingSpec] = specs if specs is not None else Registry("kind.setting")
         self._values: dict[str, Any] = {}
@@ -181,9 +182,9 @@ class Settings:
     # ── 檔案 ───────────────────────────────────────────
     def load(self) -> list[str]:
         """從檔案載入。回傳警告訊息清單（給介面顯示）。"""
-        warnings: list[str] = []
+        self._save_blocked = ""
         if self.path is None or not self.path.exists():
-            return warnings
+            return []
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
@@ -191,10 +192,27 @@ class Settings:
             values = data.get("values", {})
             if not isinstance(values, dict):
                 raise ValueError(lmsg("app.settings.03"))
-        except (OSError, ValueError) as exc:
-            msg = lmsg("app.settings.04", exc=exc)
-            log.warning(msg)
+        except ValueError as exc:
+            # 只搬走確定讀到但無法解析的檔案。連讀取都失敗時，不能判定原檔損毀。
+            backup = self.path.with_suffix(".bad.json")
+            number = 2
+            while backup.exists():
+                backup = self.path.with_suffix(f".bad-{number}.json")
+                number += 1
+            try:
+                self.path.rename(backup)
+            except OSError as error:
+                self._save_blocked = lmsg("app.settings.backup_failed", exc=error)
+                log.warning(self._save_blocked)
+                return [self._save_blocked]
+            msg = lmsg("app.settings.backed_up", name=backup.name)
+            log.warning("%s %s", msg, exc)
+            self.replace_values({})
             return [msg]
+        except OSError as exc:
+            self._save_blocked = lmsg("app.settings.backup_failed", exc=exc)
+            log.warning(self._save_blocked)
+            return [self._save_blocked]
 
         return self.replace_values(values)
 
@@ -240,6 +258,9 @@ class Settings:
     def save(self) -> None:
         if self.path is None:
             return
+        if self._save_blocked:
+            # 包含啟動時的自動儲存及關閉視窗時的最後一次寫入。
+            raise OSError(self._save_blocked)
         payload = {
             "format_version": SETTINGS_FORMAT_VERSION,
             "values": {**self._unknown, **self._values},
