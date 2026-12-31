@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import pytest
 
-from qcs.core.model import Experiment, NoiseProfile
+from qcs.core.model import CircuitModel, Experiment, NoiseProfile
 from qcs.core.model.experiment import NoiseRule
 from qcs.core.noise.fake import source_for
 from qcs.core.sim import SimRequest, run_simulation
+from qcs.core.sim.backends import BackendError
 from qcs.core.sim.compare import (
     MAX_COMPARE_PROFILES,
     CompareEntry,
     SimCancelled,
+    check_comparison,
+    compare_backend,
     run_comparison,
 )
 from qcs.core.templates import TEMPLATES
@@ -90,3 +93,38 @@ def test_a_disabled_profile_is_still_compared_with_its_noise_on() -> None:
     off = NoiseProfile(False, 0.05, 0.1, 0.1)
     row = compare([CompareEntry("關著的", off)]).rows[1]
     assert row.tvd["Z"] > 0.02
+
+
+def _request(backend: str, num_qubits: int = 2) -> SimRequest:
+    model = CircuitModel(num_qubits=num_qubits)
+    return SimRequest(model.snapshot(), Experiment(shots=64, seed=1, backend=backend))
+
+
+@pytest.mark.parametrize("backend", ["aer", "aer_mps"])
+def test_builtin_backends_are_kept(backend) -> None:
+    """以前一律換成 aer，選 Aer MPS 的人拿到的是另一種模擬法的結果。"""
+    assert compare_backend(backend) == backend
+
+
+def test_unknown_or_plugin_backend_falls_back_to_aer() -> None:
+    assert compare_backend("plugin.not_loaded") == "aer"
+
+
+def test_mps_compares_a_circuit_too_wide_for_the_default_backend() -> None:
+    entry = CompareEntry("x", NoiseProfile(True, 0.01, 0.02, 0.0))
+    result = run_comparison(_request("aer_mps", 40), [entry])
+    assert result.num_qubits == 40 and len(result.rows) == 2
+
+
+def test_too_wide_for_the_backend_is_refused_with_a_plain_message() -> None:
+    entry = CompareEntry("x", NoiseProfile(True, 0.01, 0.02, 0.0))
+    with pytest.raises(BackendError, match="40"):
+        check_comparison("aer", [entry], 40, title="Aer")
+    check_comparison("aer_mps", [entry], 40)
+
+
+def test_a_fake_backend_smaller_than_the_circuit_is_refused() -> None:
+    entry = CompareEntry("m", NoiseProfile(True, source=source_for("FakeManilaV2")))
+    check_comparison("aer", [entry], 5)
+    with pytest.raises(BackendError, match="FakeManilaV2"):
+        check_comparison("aer", [entry], 6)

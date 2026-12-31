@@ -343,6 +343,7 @@
   "core.sim.channel.03": "The circuit has mid-circuit measurement, reset or conditions (if), so it is not a plain unitary operation and has no unitary matrix.",
   "core.sim.compare.01": "Choose at least one noise setting to compare",
   "core.sim.compare.02": "At most {MAX_COMPARE_PROFILES} noise settings can be compared at once",
+  "core.sim.compare.03": "Fake backend {name} has only {limit} qubits (the circuit has {n}). Uncheck it, or use a larger fake backend.",
   "core.sim.scan.01": "Unknown noise strength \"{name}\"",
   "core.sim.scan.02": "There are only {rules} noise rules, so there is no rule number {v}",
   "core.sim.scan.03": "Rule {v} has no parameter \"{param}\"",

@@ -1253,7 +1253,7 @@
   "compare.progress": "比較中（{i}／{n}）：{label}",
   "compare.cancelled": "已取消。",
   "compare.discarded": "算的時候電路改了，這次的結果已丟棄。請再按一次「執行比較」。",
-  "compare.stale": "電路或設定（shots、seed、基底）改了，目前顯示的是舊的結果。按「執行比較」更新。",
+  "compare.stale": "電路或設定（shots、seed、基底、後端）改了，目前顯示的是舊的結果。按「執行比較」更新。",
   "compare.empty.title": "還沒有比較結果",
   "compare.empty.body": "勾選要比較的雜訊設定，按「執行比較」。理想那一組永遠都有。",
   "compare.col.setting": "設定",

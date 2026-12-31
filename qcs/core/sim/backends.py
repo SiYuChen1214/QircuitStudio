@@ -12,7 +12,7 @@
 - 不支援的電路（例如含條件）丟 `ValueError`，訊息要是白話。
 
 外掛的模組在工作行程（spawn）裡沒有載入，所以選了外掛後端時，模擬一律在主行程的背景執行緒裡跑
-（見 `qcs.gui.jobs.runner`）；比較模式固定用內建的 Aer。
+（見 `qcs.gui.jobs.runner`）；比較模式只用內建的後端。
 """
 
 from __future__ import annotations

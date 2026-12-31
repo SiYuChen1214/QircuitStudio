@@ -14,7 +14,8 @@ from typing import Any
 from qcs.core.analysis import parity_expectation, total_variation_distance
 from qcs.core.messages import lmsg
 from qcs.core.model.experiment import Experiment, NoiseProfile
-from qcs.core.sim.backends import DEFAULT_BACKEND
+from qcs.core.noise.fake import fake_backend_name, load_fake_backend
+from qcs.core.sim.backends import DEFAULT_BACKEND, SAMPLING_BACKENDS, BackendError
 from qcs.core.sim.service import ProgressFn, SimCancelled, SimRequest, run_simulation
 
 MAX_COMPARE_PROFILES = 3  # 直方圖的系列色只有 4 種（理想＋3 種雜訊）
@@ -47,6 +48,30 @@ class CompareResult:
     measure_bits: int = 0  # 電路有測量元件時，計數字串的位元數（古典位元）
 
 
+def compare_backend(backend_id: str) -> str:
+    """比較實際會用的取樣後端。比較在工作行程裡算，那裡沒有載入外掛：內建的照用，其餘退回 Aer。"""
+    backend = SAMPLING_BACKENDS.get(backend_id)
+    return backend_id if backend is not None and backend.owner == "builtin" else DEFAULT_BACKEND
+
+
+def check_comparison(
+    backend_id: str, entries: list[CompareEntry], num_qubits: int, title: str | None = None
+) -> None:
+    """工作開始前檢查位元數；放不下就丟 `BackendError`（白話），不要讓底層的 Qiskit 報錯。"""
+    from qiskit_aer import AerSimulator
+
+    backend = SAMPLING_BACKENDS.get(compare_backend(backend_id))
+    limit = AerSimulator(**dict(backend.aer_options or ())).num_qubits
+    if num_qubits > limit:
+        raise BackendError(
+            lmsg("core.sim.backends.03", backend=title or backend.id, limit=limit, n=num_qubits)
+        )
+    for entry in entries:
+        name = fake_backend_name(entry.noise.source)
+        if name is not None and num_qubits > (size := load_fake_backend(name).num_qubits):
+            raise BackendError(lmsg("core.sim.compare.03", name=name, limit=size, n=num_qubits))
+
+
 def run_comparison(
     request: SimRequest,
     entries: list[CompareEntry],
@@ -59,8 +84,7 @@ def run_comparison(
         raise ValueError(lmsg("core.sim.compare.01"))
     if len(entries) > MAX_COMPARE_PROFILES:
         raise ValueError(lmsg("core.sim.compare.02", MAX_COMPARE_PROFILES=MAX_COMPARE_PROFILES))
-    # 比較模式在工作行程裡算，那裡沒有載入外掛：固定用內建的 Aer（外掛後端只用在主要的「執行」）
-    exp = replace(request.experiment, backend=DEFAULT_BACKEND)
+    exp = replace(request.experiment, backend=compare_backend(request.experiment.backend))
     results: list[tuple[CompareEntry, Any]] = []
     for i, entry in enumerate(entries):
         if cancelled is not None and cancelled():
