@@ -343,6 +343,7 @@
   "core.sim.channel.03": "電路裡有中途測量、重置或條件（if），不是單純的么正運算，沒有么正矩陣。",
   "core.sim.compare.01": "至少要選一種雜訊設定才能比較",
   "core.sim.compare.02": "最多同時比較 {MAX_COMPARE_PROFILES} 種雜訊設定",
+  "core.sim.compare.03": "假後端 {name} 只有 {limit} 個量子位元（目前 {n} 個）。請取消勾選它，或改用比較大的假後端。",
   "core.sim.scan.01": "不認得的雜訊強度「{name}」",
   "core.sim.scan.02": "雜訊規則只有 {rules} 條，沒有第 {v} 條",
   "core.sim.scan.03": "第 {v} 條規則沒有參數「{param}」",

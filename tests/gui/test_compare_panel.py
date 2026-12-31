@@ -10,7 +10,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
-from qcs.app.edits import AddOperation
+from qcs.app.edits import AddOperation, AddQubit
 from qcs.app.settings import SETTINGS_FORMAT_VERSION
 from qcs.core.model import NoiseProfile
 from qcs.gui.metrics import RESULTS_FIGURE_MIN_HEIGHT
@@ -317,3 +317,21 @@ def test_if_the_worker_cannot_start_the_comparison_still_runs_in_a_thread(
     panel = panel_of(gui)
     run_and_wait(panel, qtbot)
     assert [r.label for r in panel._result.rows] == ["理想", "目前的雜訊設定"]
+
+
+def test_a_circuit_too_wide_is_refused_before_the_job_starts(gui) -> None:
+    for _ in range(4):
+        gui.ctx.document.execute(AddQubit())
+    panel = panel_of(gui)
+    panel.add_fake_backend("FakeManilaV2")  # 5 位元，電路 6 位元
+    assert not panel.run()
+    assert panel._job is None and "FakeManilaV2" in panel.note.text()
+
+
+def test_changing_the_backend_marks_the_result_stale(gui, qtbot) -> None:
+    bell(gui)
+    panel = panel_of(gui)
+    run_and_wait(panel, qtbot)
+    assert not panel.is_stale()
+    gui.ctx.settings.set("sim.backend", "aer_mps")
+    assert panel.is_stale()

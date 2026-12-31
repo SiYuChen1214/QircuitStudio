@@ -28,10 +28,13 @@ from qcs.app.experiment import experiment_from_settings
 from qcs.core.model.experiment import NoiseProfile
 from qcs.core.noise.fake import source_for
 from qcs.core.sim import SimCancelled, SimRequest
+from qcs.core.sim.backends import BackendError, resolve_backend
 from qcs.core.sim.compare import (
     MAX_COMPARE_PROFILES,
     CompareEntry,
     CompareResult,
+    check_comparison,
+    compare_backend,
     run_comparison,
 )
 from qcs.core.sim.worker import WorkerProcess
@@ -144,7 +147,7 @@ class ComparePanel(QWidget):
         self._mode = "prob"
         self._backends: list[str] = []
         self._result: CompareResult | None = None
-        self._result_key: tuple | None = None  # 算這份結果時的（shots, seed, 基底）
+        self._result_key: tuple | None = None  # 算這份結果時的（shots, seed, 基底, 後端）
         self._job: CompareJob | None = None
         self._dirty = False  # 看不到的時候有新資料：等切換出來再重畫
 
@@ -372,6 +375,17 @@ class ComparePanel(QWidget):
             self.note.setText(tr("compare.none_checked"))
             return False
         experiment = experiment_from_settings(ctx.settings)
+        backend = compare_backend(experiment.backend)
+        try:
+            check_comparison(
+                backend,
+                entries,
+                ctx.document.model.num_qubits,
+                title=ctx.backend_title(resolve_backend(backend)),
+            )
+        except BackendError as exc:
+            self.note.setText(str(exc))
+            return False
         request = SimRequest(ctx.document.model.snapshot(), experiment, ctx.document.revision)
         job = CompareJob(request, entries, tr("results.ideal"), self._get_worker())
         job.progressed.connect(lambda f, label: self._on_progress(f, label, len(entries)))
@@ -414,7 +428,8 @@ class ComparePanel(QWidget):
 
     @staticmethod
     def _key(experiment: Any) -> tuple:
-        return (experiment.shots, experiment.seed, experiment.bases)
+        backend = compare_backend(experiment.backend)
+        return (experiment.shots, experiment.seed, experiment.bases, backend)
 
     def _on_progress(self, fraction: float, label: str, total: int) -> None:
         if label != "done":

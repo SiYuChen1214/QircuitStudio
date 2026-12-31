@@ -1253,7 +1253,7 @@
   "compare.progress": "Comparing ({i}/{n}): {label}",
   "compare.cancelled": "Cancelled.",
   "compare.discarded": "The circuit changed during the computation, so this result was discarded. Press \"Compare\" again.",
-  "compare.stale": "The circuit or settings (shots, seed, basis) changed, so an old result is shown. Press \"Compare\" to update.",
+  "compare.stale": "The circuit or settings (shots, seed, basis, backend) changed, so an old result is shown. Press \"Compare\" to update.",
   "compare.empty.title": "No comparison results yet",
   "compare.empty.body": "Tick the noise settings to compare and press \"Compare\". The ideal one is always included.",
   "compare.col.setting": "Setting",
