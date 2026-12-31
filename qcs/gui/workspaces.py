@@ -43,6 +43,7 @@ from qcs.gui.dialogs import release_when_closed
 from qcs.gui.docking.host import DockingHost
 from qcs.gui.motion import MotionDialog, workspace_transition
 from qcs.gui.widgets import hold_confirm
+from qcs.gui.widgets.scroll_fade import sync_dock_fades
 
 log = logging.getLogger(__name__)
 
@@ -92,7 +93,11 @@ class WorkspaceManager:
         with workspace_transition(
             self.window, self.ctx, self.docking.docks, saved=entry_id.startswith("user.")
         ):
-            return self._switch(entry_id)
+            switched = self._switch(entry_id)
+            if switched:
+                # 在過場取得新畫面之前對齊；後續的尺寸變動仍由各捲動區自行處理。
+                sync_dock_fades(self.window)
+            return switched
 
     def _on_setting_changed(self, key: str) -> None:
         if key == "ui.mode":
