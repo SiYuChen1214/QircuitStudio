@@ -54,7 +54,7 @@ class ScrollFade(QWidget):
         edge: str = "bottom",
     ) -> None:
         super().__init__(area)
-        self.area, self.ctx = area, ctx
+        self.ctx = ctx
         self.edge = edge
         key = id(self)
         _ALIVE[key] = self
@@ -65,7 +65,7 @@ class ScrollFade(QWidget):
         self._sampling = False
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-        bar = self._bar()
+        bar = self._bar(area)
         bar.valueChanged.connect(self.sync)
         bar.rangeChanged.connect(self.sync)
         watcher = self._watcher = _ResizeWatcher(self)  # 留 Python 端參照，否則會被回收成空殼
@@ -78,19 +78,27 @@ class ScrollFade(QWidget):
             theme.changed.connect(self._on_theme_changed)
         self.sync()
 
-    def _bar(self):
+    @property
+    def area(self) -> QAbstractScrollArea:
+        # QtAds 還原版面後，原先的 Python 包裝物件可能已失效，淡出帶則仍在原生捲動區上。
+        return self.parentWidget()
+
+    def _bar(self, area: QAbstractScrollArea):
         if self.edge == "right":
-            return self.area.horizontalScrollBar()
-        return self.area.verticalScrollBar()
+            return area.horizontalScrollBar()
+        return area.verticalScrollBar()
 
     def more_below(self) -> bool:
         """淡出的那一邊還有內容（右緣模式就是「右邊還有」）。"""
-        bar = self._bar()
+        area = self.area
+        bar = self._bar(area)
         return bar.maximum() > 0 and bar.value() < bar.maximum() - 2
 
     def _band(self) -> QRect:
         """淡出蓋住的範圍（捲動區座標）：內容區（viewport）的最下面（或最右邊）FADE_HEIGHT 像素。"""
-        view = self.area.viewport().geometry()
+        # PySide 會在臨時父物件被回收時一併讓 viewport、捲軸的包裝物件失效。
+        area = self.area
+        view = area.viewport().geometry()
         if self.edge == "right":
             width = min(FADE_HEIGHT, view.width())
             return QRect(view.right() + 1 - width, view.y(), width, view.height())
@@ -234,6 +242,14 @@ class _DockFadeInstaller(QObject):
             obj.setProperty("qcsFade", True)
             ScrollFade(obj, self.ctx)  # 參照由 _ALIVE 保管
         return False
+
+
+def sync_dock_fades(window: QWidget) -> None:
+    """還原工作區時可能沿用同尺寸的面板，沒有 Resize 或 Show 可重新對齊淡出帶。"""
+    for fade in window.findChildren(ScrollFade):
+        area = fade.area
+        if area.objectName() == DOCK_SCROLL_AREA and area.isVisible():
+            fade.sync()
 
 
 def install_dock_fades(window: QObject, ctx: AppContext) -> QObject | None:

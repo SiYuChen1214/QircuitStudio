@@ -286,6 +286,78 @@ def test_switching_workspaces_keeps_plugin_panels_that_are_open(gui) -> None:
         gui.ctx.panels.unregister("test.plugin_panel")
 
 
+def test_a_runtime_plugin_tab_keeps_the_builtin_fast_path(gui, monkeypatch) -> None:
+    ws = gui.window.workspaces
+    host = gui.window.docking
+    _plugin_panel(gui)
+
+    def unexpected_rebuild(*_args):
+        pytest.fail("Adding a registered tab must not force a layout rebuild on each switch")
+
+    monkeypatch.setattr(host.manager, "restoreState", unexpected_rebuild)
+    try:
+        assert ws.switch("builtin.edit")
+        assert ws.switch("builtin.all")
+        dock = host.docks["test.plugin_panel"]
+        assert dock.dockAreaWidget() is host.docks["code.view"].dockAreaWidget()
+    finally:
+        gui.ctx.panels.unregister("test.plugin_panel")
+
+
+@pytest.mark.parametrize("already_moved", [False, True])
+def test_reset_redocks_a_plugin_registered_after_startup(gui, qapp, already_moved) -> None:
+    host = gui.window.docking
+    ws = gui.window.workspaces
+    if already_moved:
+        host.docks["results.histogram"].setFloating()
+        qapp.processEvents()
+    spec = _plugin_panel(gui)
+    dock = host.docks[spec.id]
+    try:
+        assert host.show_panel(spec.id)
+        dock.setFloating()
+        qapp.processEvents()
+        assert dock.isInFloatingContainer()
+        ws.save_current("plugin")
+        assert ws.reset_to_default()
+        qapp.processEvents()
+        assert not dock.isInFloatingContainer()
+        assert dock.dockAreaWidget() is host.docks["code.view"].dockAreaWidget()
+        assert host.show_panel(spec.id)
+        assert dock.isVisible() and dock.window() is gui.window
+        assert ws.switch("user.plugin")
+        qapp.processEvents()
+        assert dock.isInFloatingContainer()
+        assert ws.switch("builtin.code")
+        qapp.processEvents()
+        assert not dock.isInFloatingContainer()
+        assert dock.dockAreaWidget() is host.docks["code.view"].dockAreaWidget()
+        host.manager.addDockWidgetTabToArea(dock, host.docks["gates.palette"].dockAreaWidget())
+        qapp.processEvents()
+        assert dock.dockAreaWidget() is host.docks["gates.palette"].dockAreaWidget()
+        for workspace_id in ("builtin.edit", "builtin.all"):
+            assert ws.switch(workspace_id)
+            qapp.processEvents()
+            assert host.is_panel_open(spec.id)
+            assert dock.dockAreaWidget() is host.docks["code.view"].dockAreaWidget()
+            assert host._has_default_topology()
+        host.hide_panel(spec.id)
+        host.docks["results.histogram"].setFloating()
+        qapp.processEvents()
+        assert ws.switch("builtin.edit")
+        qapp.processEvents()
+        assert dock.isClosed() and not dock.isInFloatingContainer()
+        assert dock.dockAreaWidget() is host.docks["code.view"].dockAreaWidget()
+        # 全面工作區會打開所有面板，包含使用者曾關閉的外掛。
+        assert ws.reset_to_default()
+        qapp.processEvents()
+        assert host.is_panel_open(spec.id) and not dock.isInFloatingContainer()
+        assert dock.dockAreaWidget() is host.docks["code.view"].dockAreaWidget()
+    finally:
+        gui.ctx.panels.unregister(spec.id)
+    assert host._has_default_topology()
+
+
 def test_the_report_workspace_stays_clean_without_plugin_panels(gui) -> None:
     _plugin_panel(gui)
     try:

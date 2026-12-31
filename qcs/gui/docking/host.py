@@ -1404,6 +1404,7 @@ class DockingHost:
         self._center_area = None
         self.areas: dict[str, object] = {}
         self._default_state: QByteArray | None = None
+        self._startup_panels: frozenset[str] = frozenset()
         self._default_topology: tuple | None = None
         # 內建工作區的版面快取：{打開的面板集合: QtAds 狀態}。第一次切過去才慢（要全開再關），
         # 之後直接還原那份狀態，不必每次把二十幾個面板全部開了又關
@@ -1472,6 +1473,7 @@ class DockingHost:
         self.apply_default_sizes()
         self.tidy_title_bars()
         self._default_state = self.manager.saveState()  # 「重設版面」直接還原這份
+        self._startup_panels = frozenset(self.docks)
         self._default_topology = self._dock_topology()
         self._pristine = True  # 剛建好的就是預設結構，第一次切換不必再還原一次
         if not self._panels_connected:  # 之後外掛啟用或停用，面板跟著長出或收掉
@@ -1504,6 +1506,12 @@ class DockingHost:
             return tree if panels == set(self.docks) else None
         except (RuntimeError, ValueError):
             return None
+
+    def _has_default_topology(self) -> bool:
+        # QtAds 的拖曳和浮動不會經過 restore_state，不能只相信上次切換留下的旗標。
+        return (
+            self._default_topology is not None and self._dock_topology() == self._default_topology
+        )
 
     @staticmethod
     def _find_column_splitter(splitter) -> QSplitter | None:
@@ -1711,25 +1719,26 @@ class DockingHost:
 
     # ── 存取版面 ───────────────────────────────────────
     # ── 外掛面板：執行中加入、移除 ─────────────────────
-    def add_panel(self, spec: PanelSpec) -> bool:
-        """在執行中加入一個面板（外掛啟用時）。位置的決定和預設版面一樣：relative_to 指的面板
-        所在的區域，default_area 是「center」就疊成分頁，否則在那個區域旁邊分割。
-        每次都向 QtAds 要目標區域的最新狀態，不存參照。回傳是否成功。"""
-        if spec.id in self.docks:
-            return False
-        dock = self._make_dock(spec)
+    def _place_panel(self, spec: PanelSpec, dock: ads.CDockWidget):
+        """依註冊位置停靠，還原後一律重新取得目標分區。"""
         if spec.relative_to == "root":
             target = None
         else:
             target = _area_of(self.docks.get(spec.relative_to or CENTER_PANEL_ID))
             if target is None:
                 target = _area_of(self.docks.get(CENTER_PANEL_ID))
+        if spec.default_area == "center" and target is not None:
+            return self.manager.addDockWidgetTabToArea(dock, target)
+        direction = _AREAS.get(spec.default_area, ads.RightDockWidgetArea)
+        return self.manager.addDockWidget(direction, dock, target)
+
+    def add_panel(self, spec: PanelSpec) -> bool:
+        """在執行中加入一個面板（外掛啟用時）。回傳是否成功。"""
+        if spec.id in self.docks:
+            return False
+        dock = self._make_dock(spec)
         try:
-            if spec.default_area == "center" and target is not None:
-                area = self.manager.addDockWidgetTabToArea(dock, target)
-            else:
-                direction = _AREAS.get(spec.default_area, ads.RightDockWidgetArea)
-                area = self.manager.addDockWidget(direction, dock, target)
+            area = self._place_panel(spec, dock)
         except RuntimeError:
             log.exception("面板 %s 無法加入", spec.id)
             self.docks.pop(spec.id, None)
@@ -1757,6 +1766,9 @@ class DockingHost:
         """面板註冊表有變動（外掛啟用或停用）：讓停靠區的面板和註冊表一致，
         並為新的外掛面板加上「顯示面板：…」命令（命令的擁有者是外掛，停用時一起移除）。"""
         specs = {s.id: s for s in self.ctx.panels}
+        # 依註冊規格新增或移除外掛面板，不算使用者拖動版面。只更新原本符合預設的結構。
+        was_default = self._pristine and self._has_default_topology()
+        self._workspace_states.clear()
         for panel_id in [p for p in self.docks if p not in specs]:
             self.remove_panel(panel_id)
         for spec in specs.values():
@@ -1764,6 +1776,8 @@ class DockingHost:
                 continue
             if self.add_panel(spec):
                 self._register_show_command(spec)
+        if was_default:
+            self._default_topology = self._dock_topology()
 
     def _register_show_command(self, spec: PanelSpec) -> None:
         command_id = f"view.show_panel.{spec.id}"
@@ -2179,7 +2193,11 @@ class DockingHost:
         was_enabled = self.window.updatesEnabled()  # 外層（切換工作區）可能已經停止重繪了
         self.window.setUpdatesEnabled(False)
         try:
-            if self._pristine and self._toggle_only(wanted, results_tab):
+            if (
+                self._pristine
+                and self._has_default_topology()
+                and self._toggle_only(wanted, results_tab)
+            ):
                 return
             cached = self._workspace_states.get(key)
             if cached is not None and self._restore_cached(cached, wanted):
@@ -2190,8 +2208,9 @@ class DockingHost:
                 if dock.isClosed() == (pid in wanted):  # 狀態不同才切換
                     dock.toggleView(pid in wanted)
             self.tidy_title_bars()
-            self._workspace_states[key] = self.manager.saveState()
-            self._pristine = True
+            self._pristine = self._has_default_topology()
+            if self._pristine:
+                self._workspace_states[key] = self.manager.saveState()
         finally:
             if not self.window.isVisible():
                 self._hide_empty_splitters()
@@ -2246,8 +2265,13 @@ class DockingHost:
         self.tidy_title_bars()
         if selected is None:
             self.show_primary_result()
-        elif area.currentDockWidget() is not selected:
-            area.setCurrentDockWidget(selected)  # 完整路徑可能改變目前的分頁
+        else:
+            # 開關面板和調整分隔器都可能重建停靠區，舊的 C++ 物件此時可能已被釋放。
+            area = _area_of(selected)
+            if not isinstance(area, ads.CDockAreaWidget) or area is not _area_of(primary):
+                return False
+            if area.currentDockWidget() is not selected:
+                area.setCurrentDockWidget(selected)
         return True
 
     def _open_result_in_background(
@@ -2296,7 +2320,7 @@ class DockingHost:
         if not self.manager.restoreState(state):
             return False
         opened = {pid for pid, dock in self.docks.items() if not dock.isClosed()}
-        if opened != wanted:
+        if opened != wanted or not self._has_default_topology():
             return False
         self.apply_default_sizes()
         self.tidy_title_bars()
@@ -2414,11 +2438,7 @@ class DockingHost:
                 # 舊版沒有記是誰設的：上次關閉時的版面當作程式設的，自己另存的工作區當作使用者要的
                 self._ratio_is_auto = bool(data.get("canvas_ratio_auto", restore_window_geometry))
             # last.json 常只改了欄寬或開著的頁籤；結構相同就不用在第一次切換重建全部面板。
-            self._pristine = (
-                ok
-                and self._default_topology is not None
-                and self._dock_topology() == self._default_topology
-            )
+            self._pristine = ok and self._has_default_topology()
             return ok
         except (KeyError, ValueError, TypeError):
             log.exception("版面資料不完整")
@@ -2488,7 +2508,13 @@ class DockingHost:
             return
         for dock in self.docks.values():
             dock.toggleView(True)  # 先全部打開，再還原位置
-        self.manager.restoreState(self._default_state)
+        if self.manager.restoreState(self._default_state):
+            # 啟動後才加入的面板不在快照裡，QtAds 會解除停靠。先依註冊順序放回去，
+            # 否則接下來的 toggleView(True) 會為它們另開浮動視窗。
+            for spec in self.ctx.panels:
+                if spec.id not in self._startup_panels and spec.id in self.docks:
+                    self.areas[spec.id] = self._place_panel(spec, self.docks[spec.id])
+            self._default_topology = self._dock_topology()
         if (
             reopen
         ):  # 預設版面存的是「全部打開」，通常不必再開一遍（切換工作區馬上要關掉一半，更不必）

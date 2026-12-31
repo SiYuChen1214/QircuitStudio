@@ -402,6 +402,32 @@ def test_noise_and_compare_panels_have_their_own_fade(gui) -> None:
     assert isinstance(panel_of(gui, "results.compare").entries_fade, ScrollFade)
 
 
+@pytest.mark.parametrize("panel_id", ["results.info", "results.scan", "results.histogram"])
+def test_same_size_workspace_restores_the_result_fade_to_the_viewport_edge(
+    gui, qapp, panel_id
+) -> None:
+    # QtAds 還原同尺寸面板時，內容區未必再收到 Resize 或 Show。
+    ws = gui.window.workspaces
+    panel = panel_of(gui, panel_id)
+    panel.setMinimumHeight(gui.window.height() + 200)
+    qapp.processEvents()
+    dock = gui.window.docking.docks[panel_id]
+    area = dock.findChild(QScrollArea, DOCK_SCROLL_AREA)
+    fade = area.findChild(ScrollFade)
+    assert fade.isVisible() and fade.more_below()
+    ws.save_current("same")
+    # 重現上一個版面殘留在中央的淡出帶。沒有再捲動，也要在這次切換自動校正。
+    fade.move(0, area.viewport().height() // 2)
+    assert fade.geometry().bottom() != area.viewport().geometry().bottom()
+    assert ws.switch("user.same")
+    qapp.processEvents()
+    assert fade.isVisible()
+    assert fade.geometry().bottom() == area.viewport().geometry().bottom()
+    assert fade.width() == area.viewport().width()
+    area.verticalScrollBar().setValue(area.verticalScrollBar().maximum())
+    assert not fade.isVisible()
+
+
 def test_the_fade_never_blocks_the_mouse(gui) -> None:
     from PySide6.QtCore import Qt
 
