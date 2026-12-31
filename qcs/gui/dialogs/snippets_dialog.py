@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from qcs.app.context import AppContext
-from qcs.app.style.snippets import Kind, Snippet, SnippetError
+from qcs.app.style.snippets import QSS_SUFFIX, TOKENS_SUFFIX, Kind, Snippet, SnippetError
 from qcs.core.messages import lmsg
 from qcs.gui.dialogs import release_when_closed
 from qcs.gui.metrics import SNIPPETS_DETAIL_MIN_HEIGHT
@@ -126,6 +126,7 @@ class SnippetsDialog(MotionDialog):
 
         self.message = QLabel("")
         self.message.setObjectName("SnippetsMessage")
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setProperty("qcsRole", "muted")
         self.message.setWordWrap(True)
         layout.addWidget(self.message)
@@ -247,7 +248,13 @@ class SnippetsDialog(MotionDialog):
             )
             return None
         self.select(path.name)
-        self.message.setText(self.ctx.tr("snippets.new.done", name=path.name))
+        name = raw_name.strip()
+        suffix = TOKENS_SUFFIX if kind == "tokens" else QSS_SUFFIX
+        if path.name in (name, name + suffix):
+            message = self.ctx.tr("snippets.new.done", name=path.name)
+        else:
+            message = self.ctx.tr("snippets.new.renamed", original=name, name=path.name)
+        self.message.setText(message)
         if open_editor:
             open_in_editor(path)
         return path

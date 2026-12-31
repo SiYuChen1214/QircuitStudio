@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from qcs.app.style.render import render_qss
+from qcs.app.style.themes import BASE_THEMES, ThemeError, check_derived_colors, check_token_type
 from qcs.app.style.tokens import Tokens
 from qcs.core.messages import lmsg
 
@@ -83,7 +84,15 @@ def parse_token_snippet(text: str) -> dict[str, Any]:
         if isinstance(value, bool) or not isinstance(value, (str, int, float)):
             raise SnippetError(lmsg("app.style.snippets.04", key=key))
     # JSON 沒有註解語法，所以名稱以底線開頭的項目當作註解，不套用（範例檔就是這樣寫的）
-    return {key: value for key, value in data.items() if not key.startswith("_")}
+    tokens = {key: value for key, value in data.items() if not key.startswith("_")}
+    # 在合併前整份驗證，才不會讓壞片段蓋掉前一份可用的設定。
+    try:
+        for key, value in tokens.items():
+            check_token_type(key, value)
+        check_derived_colors(BASE_THEMES["light"], tokens)
+    except ThemeError as exc:
+        raise SnippetError(str(exc)) from exc
+    return tokens
 
 
 def read_snippet(path: Path) -> Snippet:

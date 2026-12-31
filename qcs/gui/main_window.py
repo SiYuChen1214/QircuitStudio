@@ -136,11 +136,19 @@ class MainWindow(QMainWindow):
         if (
             theme is not None
         ):  # 已開啟的樣式片段出問題：不要跳對話框（存檔時每次都會跳），顯示在狀態列
-            theme.snippet_problem.connect(
-                lambda name, message: self.statusBar().showMessage(
+
+            def show_snippet_problem(name: str, message: str) -> None:
+                self.statusBar().showMessage(
                     ctx.tr("status.snippet_problem", name=name, message=message), 20000
                 )
-            )
+
+            theme.snippet_problem.connect(show_snippet_problem)
+            # 第一次套用早於主視窗，當時發出的訊號還沒有接收者。
+            if not theme.safe_mode:
+                for snippet in theme.snippets:
+                    if snippet.enabled and snippet.error:
+                        show_snippet_problem(snippet.name, snippet.error)
+                        break
         ctx.document.changed.connect(lambda _rev: self._update_status())
         # 收到取樣結果時也會發出 run_state_changed。一般的 changed 還包含
         # 逐步檢視的切換，這時摘要沒變，重設文字只會讓狀態列重新排版。

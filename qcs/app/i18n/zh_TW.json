@@ -48,6 +48,7 @@
   "snippets.new.prompt": "片段名稱（英文、數字、中文、減號、底線）：",
   "snippets.new.failed": "無法建立片段",
   "snippets.new.done": "已建立 {name} 並開啟。用記事本編輯，存檔後 1 秒內套用。",
+  "snippets.new.renamed": "「{original}」已改用檔名「{name}」建立並開啟。存檔後 1 秒內套用。",
   "snippets.open_folder": "開啟片段資料夾",
   "snippets.reload": "重新載入",
   "snippets.disable_all": "停用全部",

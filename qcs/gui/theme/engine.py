@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,7 @@ from qcs.app.style.themes import (
     BUILTIN_THEMES,
     ThemeSpec,
     import_theme,
+    is_color_token,
     load_user_themes,
     resolve_accent,
     resolve_theme,
@@ -636,6 +638,26 @@ class RoundedPopupFilter(QObject):
         return False
 
 
+def _valid_snippet_color(value: str) -> bool:
+    """QColor 接受色名與十六進位值，樣式表另支援 rgb 和 rgba。"""
+    if QColor.isValidColorName(value):
+        return True
+    match = re.fullmatch(r"(rgba?)\(([^()]+)\)", value.strip(), re.IGNORECASE)
+    if not match:
+        return False
+    parts = [part.strip() for part in match[2].split(",")]
+    if len(parts) != len(match[1]):
+        return False
+    for index, part in enumerate(parts):
+        if index == 3 and re.fullmatch(r"(?:0?\.\d+|1\.0+)", part):
+            continue
+        if not re.fullmatch(r"\d{1,3}%?", part):
+            return False
+        if int(part.rstrip("%")) > (100 if part.endswith("%") else 255):
+            return False
+    return True
+
+
 class ThemeEngine(QObject):
     """設定的 appearance.* 一改，就重新產生並套用整個介面。也負責使用者的樣式片段。
 
@@ -762,6 +784,13 @@ class ThemeEngine(QObject):
     def _rescan_snippets(self) -> None:
         enabled = self._ctx.settings.get(SETTING_ENABLED)
         self.snippets = scan_snippets(self.snippets_dir, enabled)
+        for snippet in self.snippets:
+            for key, value in snippet.tokens.items():
+                if key == "color.phase0" and value == "":
+                    continue
+                if is_color_token(key) and not _valid_snippet_color(value):
+                    snippet.error = lmsg("app.style.themes.color", key=key)
+                    break
 
     def set_snippet_enabled(self, name: str, enabled: bool) -> None:
         names = [n for n in self._ctx.settings.get(SETTING_ENABLED) if n != name]
