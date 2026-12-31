@@ -14,10 +14,10 @@ def runtime_versions(experiment: Experiment) -> dict[str, str]:
     import qiskit
     import qiskit_aer
 
-    from qcs import __version__
+    from qcs.build_info import display_version
 
     versions = {
-        "Qircuit Studio": __version__,
+        "Qircuit Studio": display_version(),
         "Python": platform.python_version(),
         "qiskit": qiskit.__version__,
         "qiskit-aer": qiskit_aer.__version__,

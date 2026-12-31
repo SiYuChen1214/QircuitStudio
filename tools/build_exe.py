@@ -17,6 +17,7 @@ r"""把 Qircuit Studio 打包成 dist\QircuitStudio\QircuitStudio.exe（資料�
 from __future__ import annotations
 
 import argparse
+import os
 import posixpath
 import re
 import shutil
@@ -52,6 +53,16 @@ def source_ref() -> str:
         if re.fullmatch(r"[a-f0-9]{40}", ref):
             return ref
     return "main"
+
+
+def stamp_commit(app: Path, ref: str) -> None:
+    """非正式發佈的打包版記下 commit，執行紀錄才分得出來（見 qcs/build_info.py）。
+    發佈流程設 QCS_OFFICIAL_BUILD=1，只顯示版本號；問不到 commit 時寫空的，一樣只顯示版本號。"""
+    official = os.environ.get("QCS_OFFICIAL_BUILD") == "1"
+    commit = "" if official or ref == "main" else ref[:7]
+    folder = app / "_internal" / "qcs"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "build_commit.txt").write_text(commit, encoding="utf-8")
 
 
 def copy_side_files(app: Path) -> None:
@@ -154,7 +165,9 @@ def _build() -> None:
         check=True,
     )
     copy_side_files(APP)
-    link_source_files(APP, source_ref())
+    ref = source_ref()
+    link_source_files(APP, ref)
+    stamp_commit(APP, ref)
     # 別台電腦用：放在 exe 旁邊，雙擊就能在桌面建立捷徑
     shutil.copy2(ROOT / "tools" / "建立捷徑_打包版.bat", APP / "建立桌面捷徑.bat")
     size = folder_size(APP) / 1024**3

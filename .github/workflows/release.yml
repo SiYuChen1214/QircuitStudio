@@ -22,6 +22,7 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       QT_QPA_FONTDIR: C:/Windows/Fonts
       PYTHONIOENCODING: utf-8
+      QCS_OFFICIAL_BUILD: "1" # 執行紀錄只顯示版本號，不加 commit
     steps:
       - uses: actions/checkout@v4
 
