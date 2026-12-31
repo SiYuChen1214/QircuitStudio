@@ -559,6 +559,8 @@
   "export.go": "Export",
   "export.need_result": "The histogram and state vector need a simulation run first.",
   "export.state_pending": "The statevector for this circuit is still updating. Wait for it to appear and export again. No files were written.",
+  "export.bloch_truncated": "Showing the first {shown} of {total} qubits",
+  "export.no_single_state": "This circuit has mid-circuit measurement, reset or conditions (if), so it has no single state vector. State figures cannot be exported.",
   "export.nothing": "Tick at least one figure.",
   "memory.title": "Memory warning",
   "memory.warn": "This computation needs about {needed}, and {available} is currently available. The computer may slow down. Continue?",
