@@ -387,6 +387,7 @@
   "core.viz.figures.03": "不支援的格式：{suffix}（只支援 png、svg、pdf）",
   "core.viz.quantum_plots.01": "{what}最多畫 {limit} 個量子位元（目前 {n} 個）：元素太多，畫出來看不清楚。",
   "core.viz.quantum_plots.02": "只顯示前 {LATEX_MAX_TERMS} 項",
+  "core.viz.quantum_plots.omitted": "已省略 {omitted} 項",
   "core.viz.quantum_plots.03": "相位",
   "core.viz.quantum_plots.04": "需要密度矩陣（方陣）或狀態向量。",
   "core.viz.quantum_plots.05": "城市圖",

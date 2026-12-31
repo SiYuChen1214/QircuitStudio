@@ -387,6 +387,7 @@
   "core.viz.figures.03": "Unsupported format: {suffix} (only png, svg and pdf are supported)",
   "core.viz.quantum_plots.01": "{what} draws at most {limit} qubits (currently {n}): there would be too many elements to read.",
   "core.viz.quantum_plots.02": "Showing only the first {LATEX_MAX_TERMS} terms",
+  "core.viz.quantum_plots.omitted": "Terms omitted: {omitted}",
   "core.viz.quantum_plots.03": "Phase",
   "core.viz.quantum_plots.04": "A density matrix (square) or a state vector is needed.",
   "core.viz.quantum_plots.05": "City plot",

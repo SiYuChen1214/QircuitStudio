@@ -236,6 +236,23 @@ def test_the_state_latex_is_copied_for_the_ket_view(gui, qtbot) -> None:
     )
 
 
+def test_dense_state_limits_only_the_ket_preview(gui, qtbot) -> None:
+    from qcs.core.viz import quantum_plots as plots
+
+    for _ in range(4):
+        gui.ctx.document.execute(AddQubit())
+    for qubit in range(6):
+        gui.ctx.document.execute(AddOperation("h", (qubit,)))
+    wait_state(gui, qtbot)
+    panel = panel_of(gui)
+    panel.set_kind("ket")
+    panel.figure.canvas.draw()
+    fig = panel.figure.figure
+    assert panel._latex.count("|") == 65
+    assert fig._qcs_ket_note.get_visible()
+    assert sum(t.get_text().count("|") for t in fig.axes[0].texts) <= 1 + plots.KET_PREVIEW_TERMS
+
+
 def test_a_big_unitary_is_drawn_without_latex_and_the_copy_button_is_disabled(gui, qtbot) -> None:
     for _ in range(2):  # 4 位元
         gui.ctx.document.execute(AddQubit())

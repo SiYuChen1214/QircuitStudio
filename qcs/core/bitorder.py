@@ -54,10 +54,13 @@ def index_of(text: str) -> int:
 
 @cache
 def _order(n: int) -> np.ndarray:
-    indices = np.arange(2**n)
-    out = np.zeros_like(indices)
+    # 顯示順序每多一個高位，後半段就是前半段加上對應的 Qiskit 位元。
+    # 逐段填入，不必為 22 位元的算式預覽反覆掃過 419 萬個索引。
+    out = np.empty(1 << n, dtype=np.intp)
+    out[0] = 0
     for bit in range(n):
-        out |= ((indices >> bit) & 1) << (n - 1 - bit)
+        half = 1 << bit
+        np.add(out[:half], 1 << (n - 1 - bit), out=out[half : 2 * half])
     out.setflags(write=False)
     return out
 

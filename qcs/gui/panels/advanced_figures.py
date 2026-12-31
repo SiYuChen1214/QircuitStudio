@@ -198,7 +198,7 @@ class AdvancedFiguresPanel(_ResultPanel):
     def _build(self, kind: str, state, tokens: dict, title: str):
         if kind == "ket":
             self._latex = plots.ket_latex(state)
-            return plots.ket_figure(state, tokens)
+            return plots.ket_figure(state, tokens, preview=True)
         self._latex = ""
         if kind == "qsphere":
             return plots.qsphere_figure(state, tokens, title=title)

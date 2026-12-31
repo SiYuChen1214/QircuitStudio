@@ -133,6 +133,58 @@ def test_ket_latex_lines_split_long_states_and_mark_truncation() -> None:
     assert truncated and lines[-1].endswith(r"\cdots")
 
 
+def test_ket_copy_formats_only_the_visible_prefix(monkeypatch) -> None:
+    formatted = []
+    original = Q.amplitude_latex
+
+    def track(value):
+        formatted.append(value)
+        return original(value)
+
+    monkeypatch.setattr(Q, "amplitude_latex", track)
+    vec = np.full(4096, 1 / 64, dtype=complex)
+    text = Q.ket_latex(vec)
+    assert text.count("|") == 1 + Q.LATEX_MAX_TERMS
+    assert text.endswith(r"\cdots")
+    assert len(formatted) == Q.LATEX_MAX_TERMS
+
+
+def test_ket_preview_selects_largest_and_breaks_ties_in_display_order(monkeypatch) -> None:
+    formatted = []
+    original = Q.amplitude_latex
+
+    def track(value):
+        formatted.append(value)
+        return original(value)
+
+    monkeypatch.setattr(Q, "amplitude_latex", track)
+    vec = np.ones(4096, dtype=complex)
+    vec[0] = 0
+    vec[1] = -3j
+    vec[3] = 2
+    vec /= np.linalg.norm(vec)
+    fig = Q.ket_figure(vec, build_tokens(), preview=True)
+    FigureCanvasAgg(fig).draw()
+    text = "".join(t.get_text() for t in fig.axes[0].texts)
+    shown = text.count("|") - 1
+    assert 3 <= shown <= Q.KET_PREVIEW_TERMS
+    assert len(formatted) == Q.KET_PREVIEW_TERMS
+    assert text.index("|100000000000") < text.index("|110000000000") < text.index("|000000000001")
+    assert "|000000000000" not in text
+    assert str(4095 - shown) in fig._qcs_ket_note.get_text()
+    assert fig._qcs_ket_note.get_visible() and r"\cdots" in text
+
+
+def test_ket_preview_keeps_sparse_states_in_display_order() -> None:
+    vec = np.zeros(64, dtype=complex)
+    vec[2], vec[1] = np.sqrt(0.1), np.sqrt(0.9)
+    fig = Q.ket_figure(Statevector(vec), build_tokens(), preview=True)
+    FigureCanvasAgg(fig).draw()
+    text = "".join(t.get_text() for t in fig.axes[0].texts)
+    assert text.index("|010000") < text.index("|100000")
+    assert not fig._qcs_ket_note.get_visible()
+
+
 def test_every_generated_amplitude_evaluates_back_to_the_number() -> None:
     """用獨立的小算式讀回來：隨機組合「常見的大小」與「π/8 的倍數的相位」，產生的 LaTeX 必須等於原來的複數。"""
     moduli = [
