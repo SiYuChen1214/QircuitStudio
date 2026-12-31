@@ -106,6 +106,8 @@ def test_collapse_and_expand_change_the_height_and_notify(gui) -> None:
 
 
 def test_the_strip_grows_with_the_font_so_group_names_are_not_cut(gui) -> None:
+    from qcs.gui.widgets import ribbon as ribbon_module
+
     def label_room() -> tuple[int, int]:
         label = next(
             w
@@ -122,7 +124,9 @@ def test_the_strip_grows_with_the_font_so_group_names_are_not_cut(gui) -> None:
     large_height, large_size = label_room()
     assert large_size > size
     assert large_height / large_size == pytest.approx(height / size, abs=0.05)  # 和字一起變大
-    assert ribbon(gui).needed_height() == strip + large_height - height
+    # 分頁列和兩排小按鈕也跟著字級加高（各多 6 px），名稱那一行另外算
+    rows = (1 + ribbon_module.SMALL_ROWS) * (20 - ribbon_module.DEFAULT_FONT_SIZE)
+    assert ribbon(gui).needed_height() == strip + large_height - height + rows
     assert gui.window.toolbar.height() == ribbon(gui).needed_height()
 
 
