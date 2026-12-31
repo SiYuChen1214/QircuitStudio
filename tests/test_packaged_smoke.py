@@ -70,6 +70,8 @@ def test_runs_frozen_without_python(report: dict) -> None:
 def test_every_check_passes(report: dict) -> None:
     failed = {c["name"]: c["detail"] for c in report["checks"] if not c["ok"]}
     assert not failed, failed
+    formats = next(c["detail"] for c in report["checks"] if c["name"] == "圖片匯出格式")
+    assert "LaTeX" in formats
     assert report["ok"] is True
     assert [c["name"] for c in report["checks"]][:2] == ["版本", "啟動與引擎載入"]
     detail = next(c["detail"] for c in report["checks"] if c["name"] == "主視窗與面板")

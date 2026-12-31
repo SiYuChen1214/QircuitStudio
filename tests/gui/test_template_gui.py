@@ -111,6 +111,21 @@ def test_export_latex_writes_a_tex_file(gui, tmp_path) -> None:
     assert r"\Qcircuit" in Path(target).read_text(encoding="utf-8")
 
 
+def test_export_conditional_latex_without_console(gui, tmp_path, monkeypatch) -> None:
+    import sys
+
+    gui.ctx.load_template("teleport")
+    target = tmp_path / "量子遙傳.tex"
+    gui.window.files.pick_save_path = lambda *a, **k: target
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", None)
+        patch.setattr(sys, "stderr", None)
+        assert gui.ctx.run_command("file.export_latex")
+        assert sys.stdout is sys.stderr is None
+    text = target.read_text(encoding="utf-8")
+    assert r"\Qcircuit" in text and r"\meter" in text and "If_else" in text
+
+
 def test_save_template_confirms_only_exact_name_and_preserves_other_files(
     gui, monkeypatch, tmp_path
 ):

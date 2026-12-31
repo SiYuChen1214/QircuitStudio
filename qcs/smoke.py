@@ -222,6 +222,8 @@ def check_figure_formats() -> str:
     """matplotlib 存檔時才依格式載入輸出模組，打包時最容易漏掉：每種格式都真的存一張。"""
     from matplotlib.figure import Figure
 
+    from qcs.core.io.latex import to_latex
+    from qcs.core.templates import TEMPLATES
     from qcs.core.viz.figures import save_figure
 
     headers = {"png": b"\x89PNG", "svg": b"<?xml", "pdf": b"%PDF"}
@@ -233,7 +235,13 @@ def check_figure_formats() -> str:
             save_figure(fig, path, 100)
             if not path.read_bytes().startswith(header):
                 raise AssertionError(f"{fmt.upper()} 檔案的內容不對")
-    return "圖片可以存成 PNG、SVG、PDF"
+        # 需要真的跑無主控台 exe，才能檢查含條件閘的 LaTeX 會不會因缺少標準輸出失敗。
+        tex = Path(tmp) / "teleport.tex"
+        tex.write_text(to_latex(TEMPLATES.get("teleport").build()), encoding="utf-8")
+        source = tex.read_text(encoding="utf-8")
+        if not all(token in source for token in (r"\Qcircuit", r"\meter", "If_else")):
+            raise AssertionError("量子遙傳電路的 LaTeX 匯出缺少測量或條件操作")
+    return "圖片可以存成 PNG、SVG、PDF，含條件操作的電路可以匯出 LaTeX"
 
 
 def check_plugins(temp_data: Path) -> str:

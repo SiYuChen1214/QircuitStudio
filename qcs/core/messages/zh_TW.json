@@ -271,6 +271,7 @@
   "core.io.exports.16": "{label} {basis} 基底 計數 {state}",
   "core.io.exports.17": "位元字串最左邊是 {v}；機率 {shots:.5f}",
   "core.io.latex.01": "這個電路目前無法轉成 LaTeX：{exc}",
+  "core.io.latex.unsupported": "Qiskit 不支援將這個電路中的部分操作畫成 LaTeX。可以改用圖片匯出電路圖。",
   "core.io.migrations.01": "這不是 Qircuit Studio 的專案檔（找不到格式版本）",
   "core.io.migrations.02": "這個檔案是較新版本的程式存的（格式 {version}），目前的程式只認得到格式 {current}。請更新程式再開啟。",
   "core.io.migrations.03": "沒有從格式 {version} 升級的方法，無法開啟這個檔案",
