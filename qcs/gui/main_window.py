@@ -168,7 +168,9 @@ class MainWindow(QMainWindow):
         notes = load_notes(self.ctx.catalog.language)
         if has_unseen(notes, __version__, str(self.ctx.settings.get("whatsnew.seen"))):
             self.whatsnew_button.show()
-            self.notify_status("whatsnew.updated", version=__version__)
+            # 啟動時設定備份、安全模式或片段警告還沒顯示第一幀；保留它，更新按鈕仍可使用。
+            if not self.statusBar().currentMessage():
+                self.notify_status("whatsnew.updated", version=__version__)
 
     def show_whats_new(self) -> None:
         from qcs.gui.dialogs.whats_new_dialog import WhatsNewDialog
@@ -218,7 +220,8 @@ class MainWindow(QMainWindow):
             self.update_button.setText(self.ctx.tr("update.button", count=len(updates)))
             self.update_button.setToolTip(self.ctx.tr("update.button.tip"))
             self.update_button.show()
-            self.notify_status("update.found", count=len(updates))
+            if forced or not self.statusBar().currentMessage():
+                self.notify_status("update.found", count=len(updates))
             if forced:
                 self.show_updates()
         else:
@@ -452,6 +455,7 @@ class MainWindow(QMainWindow):
         self.busy = BusyIndicator(self.ctx)  # 背景在算的時候起伏的小長條（動態不是「開」就靜止）
         self.busy.hide()
         # 三段：左＝電路結構、中＝模擬設定與最近一次執行、右＝版本與程式狀態
+        self._running_summary: tuple[str, str] | None = None
         self.run_label = ElidedLabel(alignment=Qt.AlignmentFlag.AlignHCenter)
         self.run_label.setObjectName("RunSummary")
         self.qubits_label = QLabel()
@@ -510,15 +514,26 @@ class MainWindow(QMainWindow):
             self.ready_label,
         ):
             right_row.addWidget(w)
-        # 三段放在同一個容器裡（QStatusBar 的普通項目遇到訊息會被暫時藏起來，永久項目又靠右）
+        # 臨時訊息只借用中間的摘要欄位，保留電路數字、進度和通知按鈕。
+        self.status_message = ElidedLabel()
+        self.status_message.setObjectName("StatusMessage")
+        self.status_message.hide()
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(space(self.ctx, 2), 0, space(self.ctx, 2), 0)
         layout.setSpacing(space(self.ctx, 3))
         layout.addWidget(left, 0)
         layout.addWidget(self.run_label, 1)
+        layout.addWidget(self.status_message, 1)
         layout.addWidget(right, 0)
         bar.addPermanentWidget(row, 1)
+
+        def display_message(text: str) -> None:
+            self.run_label.setVisible(not text)
+            self.status_message.setText(text)
+            self.status_message.setVisible(bool(text))
+
+        bar.messageChanged.connect(display_message)
         if self.ctx.paths.used_fallback:
             bar.showMessage(
                 self.ctx.tr("status.data_fallback", path=str(self.ctx.paths.data)), 10000
@@ -549,11 +564,31 @@ class MainWindow(QMainWindow):
         """底部狀態列：位元數 · 深度 · shots · 理想／雜訊 · seed · 完成時間 · 狀態（過期時顯示「已過期」）。"""
         ctx = self.ctx
         state = ctx.result_state()
+        beginner = ctx.settings.get("ui.mode") == "beginner"
+        if state == "running":
+            # 開始時記一次。進度事件不應重算電路深度，執行中編輯也不改變送出的工作。
+            if self._running_summary is None:
+                model = ctx.document.model
+                noisy = ctx.settings.get("sim.noise_enabled")
+                mode = ctx.tr("status.run_summary.noisy" if noisy else "status.run_summary.ideal")
+                summary = ctx.tr(
+                    "status.run_summary.active",
+                    qubits=model.num_qubits,
+                    depth=model.depth(),
+                    shots=ctx.settings.get("sim.shots"),
+                    mode=mode,
+                )
+                self._running_summary = summary, mode
+            summary, mode = self._running_summary
+            self.run_label.setText(mode if beginner else summary)
+            self.run_label.setToolTip(summary)
+            return
+        self._running_summary = None
         result = ctx.results.result
         if result is None:
             self.run_label.setText("")
             return
-        label = {"running": "running", "stale": "stale"}.get(state, "completed")
+        label = "stale" if state == "stale" else "completed"
         mode = ctx.tr(
             "status.run_summary.noisy" if result.noise_enabled else "status.run_summary.ideal"
         )
@@ -568,7 +603,6 @@ class MainWindow(QMainWindow):
             time=time.strftime("%H:%M:%S", time.localtime(result.finished_at)),
             state=state_text,
         )
-        beginner = ctx.settings.get("ui.mode") == "beginner"
         self.run_label.setText(
             ctx.tr("status.run_summary.beginner", mode=mode, state=state_text)
             if beginner
@@ -581,6 +615,9 @@ class MainWindow(QMainWindow):
     def _update_run_state(self) -> None:
         r = self.ctx.results
         self._update_run_summary()
+        self.ready_label.setText(
+            self.ctx.tr("status.run_summary.running" if r.running else "status.ready")
+        )
         self.progress.setVisible(r.running)
         self.busy.setVisible(r.running)
         self.busy.set_active(r.running)
