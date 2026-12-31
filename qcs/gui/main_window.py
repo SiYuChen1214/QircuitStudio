@@ -656,6 +656,7 @@ class MainWindow(QMainWindow):
         s["toggle_fullscreen"] = self.toggle_fullscreen
         s["restart"] = self.restart
         s["open_palette"] = self.open_palette
+        s["refresh_commands"] = self.actions.refresh_enabled
         s["reset_layout"] = self.workspaces.reset_to_default
         s["show_panel"] = self.docking.show_panel
         s["set_layout_preset"] = lambda key: self.docking.set_canvas_ratio(

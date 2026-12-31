@@ -575,6 +575,16 @@ def _model_command(action: str) -> Callable[[CommandContext], None]:
     return run
 
 
+def _model_enabled(action: str) -> Callable[[CommandContext], bool]:
+    """功能區、命令面板和物理模型面板的按鈕同一個啟用狀態；不能用時不要點了沒反應。"""
+
+    def when(cc: CommandContext) -> bool:
+        panel = cc.app.services.get("phase8_model_panel")
+        return panel is None or panel.buttons[action].isEnabled()
+
+    return when
+
+
 def register(api: PluginAPI) -> None:
     assert api.gui is not None, "GUI 內建功能只能在有介面的環境註冊"
     for panel_id, title_key, factory, area, relative_to in PANELS:
@@ -592,7 +602,7 @@ def register(api: PluginAPI) -> None:
     for action in ("ground", "scan", "entropy", "circuit", "export", "cancel"):
         c.register(Command(
             id=f"physics.{action}", title_key=f"physics.action.{action}", category="cat.model",
-            handler=_model_command(action),
+            handler=_model_command(action), when=_model_enabled(action),
         ))  # fmt: skip
     for cid, service, keys, words in (
         ("file.new", "file_new", ("Ctrl+N",), ("new", "新增", "新檔", "專案")),

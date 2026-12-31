@@ -180,8 +180,11 @@ def from_dict(data: dict[str, Any]) -> Project:
             if "hamiltonian" in data
             else None
         )
-    except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
+    except ValueError as exc:  # 我們自己檢查出來的問題，訊息本來就寫給人看
         raise FormatError(lmsg("core.io.project.01", exc=exc)) from exc
+    except (KeyError, TypeError, AttributeError, OverflowError) as exc:
+        # Python 的原始訊息（'NoneType' object is not iterable）看不懂，只留在詳細資料
+        raise FormatError(lmsg("core.io.project.09")) from exc
     return Project(checked, experiment, inspector, hamiltonian)
 
 

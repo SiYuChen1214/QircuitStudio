@@ -354,11 +354,12 @@ class WorkspaceManager:
             self.changed.emit()
 
     def reset_to_default(self) -> bool:
-        """「重設版面」：回到預設的「全面」工作區（同時還原報告模式的主題覆寫），
-        而且忘掉各個內建工作區記下的樣子，下次切過去也是預設的樣子。"""
+        """「重設版面」：回到目前介面模式的預設工作區（入門模式是入門版面，完整模式是「全面」；
+        同時還原報告模式的主題覆寫），而且忘掉各個內建工作區記下的樣子，下次切過去也是預設的樣子。"""
         self.forget_memory()
+        beginner = self.ctx.settings.get("ui.mode") == "beginner"
         try:
-            return self.switch(DEFAULT_WORKSPACE)
+            return self.switch("builtin.beginner" if beginner else DEFAULT_WORKSPACE)
         finally:
             self.forget_memory()  # 離開目前的工作區時又記了一次，也要忘掉
 

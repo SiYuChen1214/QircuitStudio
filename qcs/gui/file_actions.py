@@ -179,7 +179,12 @@ class FileController:
         try:
             text = path.read_text(encoding="utf-8")
             warnings = import_qasm_text(self.ctx, text)
-        except (QasmError, OSError, UnicodeDecodeError) as exc:
+        except UnicodeDecodeError as exc:
+            error = ValueError(lmsg("gui.file_actions.02"))
+            error.__cause__ = exc
+            self.ctx.report_error("file.import_qasm", error)
+            return
+        except (QasmError, OSError) as exc:
             self.ctx.report_error("file.import_qasm", exc)
             return
         self._notify("status.qasm_imported", path=str(path))

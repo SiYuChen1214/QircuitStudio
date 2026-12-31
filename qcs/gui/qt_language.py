@@ -20,6 +20,11 @@ _ADS_TRANSLATIONS: dict[str, dict[tuple[str, str], str]] = {
         ("ads::CDockWidgetTab", "Detach"): "分離視窗",
         ("ads::CDockWidgetTab", "Close"): "關閉",
         ("ads::CDockWidgetTab", "Close Others"): "關閉其他分頁",
+        ("QObject", "List All Tabs"): "列出所有分頁",
+        ("QObject", "Close Tab"): "關閉分頁",
+        ("QObject", "Close Active Tab"): "關閉目前分頁",
+        ("QObject", "Detach Group"): "分離整組視窗",
+        ("ads::CDockAreaTitleBar", "Close Group"): "關閉整組",
     },
 }
 

@@ -394,6 +394,13 @@ class IBMPanel(QWidget):
                 ),
                 info.name,
             )
+        # 直接選好第一個放得下目前電路的後端；清單有東西卻停在提示字上，送出會被擋
+        needed = self.ctx.document.model.num_qubits
+        usable = (
+            i for i, info in enumerate(infos) if info.operational and info.num_qubits >= needed
+        )
+        fits = next(usable, 0)
+        self.backend.setCurrentIndex(fits if infos else -1)
         self._info(self._t("loaded", n=len(infos)) if infos else self._t("loaded_none"))
         self._sync()
 
