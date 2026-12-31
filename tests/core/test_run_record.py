@@ -13,7 +13,7 @@ import pytest
 import qiskit
 import qiskit_aer
 
-from qcs import __version__
+from qcs.build_info import display_version
 from qcs.core import messages
 from qcs.core.io.run_record import RunRecord, record_rows, record_text, script_with_record
 from qcs.core.model.experiment import Experiment, NoiseProfile, NoiseRule, homework_experiment
@@ -53,7 +53,7 @@ def test_result_carries_the_experiment_and_versions_it_was_computed_with() -> No
     result = run(exp)
     assert result.experiment == exp
     assert result.versions == {
-        "Qircuit Studio": __version__,
+        "Qircuit Studio": display_version(),
         "Python": platform.python_version(),
         "qiskit": qiskit.__version__,
         "qiskit-aer": qiskit_aer.__version__,
@@ -69,7 +69,7 @@ def test_record_lists_every_setting_that_affects_the_counts() -> None:
     text = record_text(rows)
     for expected in (
         *("321", "77", "X", "0.011", "0.052", "0.033", "optimization_level=0"),
-        *(qiskit.__version__, qiskit_aer.__version__, __version__, platform.python_version()),
+        *(qiskit.__version__, qiskit_aer.__version__, display_version(), platform.python_version()),
         *("amplitude_damping", "gamma=0.02", "x, h", "q0", "bit_flip", "p=0.125"),
     ):
         assert expected in text, expected
