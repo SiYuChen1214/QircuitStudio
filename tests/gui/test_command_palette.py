@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel
 
 pytestmark = pytest.mark.gui
+
+ROOT = Path(__file__).resolve().parents[2]
+HELPER = Path(__file__).with_name("_palette_helper.py")
 
 
 @pytest.fixture
@@ -80,3 +89,35 @@ def test_a_taller_palette_fills_the_extra_rows(palette) -> None:
     palette.resize(palette.width(), palette.height() + 200)
     QApplication.processEvents()
     assert len(titles(palette)) > before
+
+
+@pytest.mark.parametrize("answer", ["cancel", "save", "discard"])
+@pytest.mark.parametrize("how", ["click", "double", "enter"])
+def test_a_command_that_opens_a_dialog_runs_once_without_crashing(tmp_path, how, answer) -> None:
+    """用滑鼠點「新增專案」，詢問視窗開著時面板就被刪掉，回到滑鼠事件後整個程式閃退。"""
+    (tmp_path / "plugins").mkdir()
+    done = subprocess.run(
+        [sys.executable, "-B", str(HELPER), how, answer, str(tmp_path)],
+        cwd=ROOT,
+        env={**os.environ, "PYTHONPATH": str(ROOT), "QT_QPA_PLATFORM": "offscreen"},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert done.returncode == 0, (done.returncode, done.stderr[-2000:])
+    result = json.loads(done.stdout.strip().splitlines()[-1])
+    assert result["prompts"] == 1
+    assert result["saves"] == (1 if answer == "save" else 0)
+    assert result["before"] > 0
+    assert result["after"] == (result["before"] if answer == "cancel" else 0)
+
+
+def test_a_command_queued_before_the_window_closes_does_not_run(gui, palette, qtbot) -> None:
+    palette.input.setText(gui.ctx.command_title(gui.ctx.commands.get("view.theme_dark")))
+    qtbot.keyClick(palette.input, Qt.Key.Key_Return)
+    gui.window.close()
+    QApplication.processEvents()
+    assert gui.ctx.settings.get("appearance.theme") != "dark"
+    assert "view.theme_dark" not in gui.ctx.recent_commands.items
