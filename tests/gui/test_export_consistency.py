@@ -6,6 +6,9 @@
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from shiboken6 import isValid
 
 from qcs.app.edits import AddOperation, AddQubit
 from qcs.gui.dialogs.export_dialog import ExportDialog
@@ -208,3 +211,62 @@ def test_dialog_overwrite_checkbox_is_off_by_default_and_reports_the_new_names(
         dialog.do_export()
     assert [k for k, _p in notes] == ["status.figures_saved", "status.figures_saved_renamed"]
     assert len(list(tmp_path.glob("*.png"))) == 6
+
+
+# ── 匯出途中的操作 ───────────────────────────────────────
+def open_dialog(gui, folder, keys=("circuit_own", "circuit_qiskit")):
+    dialog = ExportDialog(gui.ctx, gui.window)  # 關掉會自己釋放，不交給 qtbot 收
+    dialog.folder.setText(str(folder))
+    dialog.dpi.setValue(72)
+    for key, box in dialog.checks.items():
+        box.setChecked(key in keys)
+    dialog.show()
+    return dialog
+
+
+@pytest.mark.parametrize("motion", ["on", "off"])
+@pytest.mark.parametrize("how", ["escape", "close"])
+def test_closing_during_an_export_is_ignored_until_it_finishes(
+    gui, qtbot, tmp_path, monkeypatch, motion, how
+) -> None:
+    gui.ctx.settings.set("appearance.motion", motion)
+    dialog = open_dialog(gui, tmp_path)
+    notes: list = []
+    gui.ctx.services["notify_status"] = lambda key, **p: notes.append(p["count"])
+    progress = dialog._progress
+
+    def interfere(done: int, total: int) -> None:
+        progress(done, total)
+        if how == "escape":
+            QTest.keyClick(dialog, Qt.Key.Key_Escape)
+        else:
+            dialog.close()
+        assert dialog.isVisible()
+
+    monkeypatch.setattr(dialog, "_progress", interfere)
+    dialog.do_export()
+    assert notes == [2] and len(dialog.written) == 2
+    qtbot.waitUntil(lambda: not isValid(dialog) or not dialog.isVisible())
+
+
+def test_the_batch_cannot_be_changed_while_it_is_written(gui, qtbot, tmp_path, monkeypatch) -> None:
+    dialog = open_dialog(gui, tmp_path)
+    progress = dialog._progress
+    last = dialog.checks["circuit_qiskit"]
+    seen: list = []
+
+    def interfere(done: int, total: int) -> None:
+        progress(done, total)
+        last.click()
+        seen.append((last.isChecked(), dialog.folder.isEnabled(), dialog.go.isEnabled()))
+        if done == 1:
+            raise ValueError("boom")  # 失敗後控制項要恢復原狀
+
+    monkeypatch.setattr(dialog, "_progress", interfere)
+    deletable = dialog.delete_preset_btn.isEnabled()
+    dialog.do_export()
+    assert seen == [(True, False, False)] * 2
+    assert last.isEnabled() and dialog.folder.isEnabled() and dialog.go.isEnabled()
+    assert dialog.delete_preset_btn.isEnabled() is deletable  # 原本停用的不會被打開
+    dialog.reject()
+    qtbot.waitUntil(lambda: not isValid(dialog) or not dialog.isVisible())

@@ -378,6 +378,14 @@ class ExportDialog(MotionDialog):
         self.go.setEnabled(self._destination_folder is not None)
         self.ring.hide()
 
+    def _lock_controls(self) -> list[QWidget]:
+        """停用進度環以外的控制項，回傳這次停用的（原本就停用的不算，解鎖時才不會誤開）。"""
+        children = self.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly)
+        locked = [w for w in children if w is not self.ring and w.isEnabled()]
+        for widget in locked:
+            widget.setEnabled(False)
+        return locked
+
     def _progress(self, done: int, total: int) -> None:
         self.ring.setValue(done / total if total else 1.0)
         QApplication.processEvents()  # 一張圖要幾百毫秒：讓進度環真的畫出來
@@ -397,7 +405,8 @@ class ExportDialog(MotionDialog):
         self.rerun.setVisible(False)
         self.ring.setValue(0.0)
         self.ring.show()
-        self.go.setEnabled(False)  # 進度環更新時會處理事件：不讓使用者在匯出途中又按一次
+        # 進度環更新時會處理事件：匯出途中不能再按一次，也不能改這批的內容
+        locked = self._lock_controls()
         try:
             self.written = export_figures(self.ctx, options, self._progress)
         except StaleResultError as exc:
@@ -413,6 +422,9 @@ class ExportDialog(MotionDialog):
         except Exception:
             self._export_failed()  # 沒料到的錯誤照樣往外傳、照樣記錄，但視窗要能再按一次
             raise
+        finally:
+            for widget in locked:
+                widget.setEnabled(True)
         self._exporting = False
         self.go.setEnabled(self._destination_folder is not None)
         self.ctx.remember_export_folder(self.written[0].parent)
@@ -464,5 +476,7 @@ class ExportDialog(MotionDialog):
             self._stop_waiting = None
 
     def done(self, result: int) -> None:
+        if self._exporting:
+            return  # 匯出途中按 Esc 或關閉：關掉會釋放元件，寫完還要用到
         self._cancel_waiting()  # 對話框關掉了就不要再接收「執行結束」
         super().done(result)
