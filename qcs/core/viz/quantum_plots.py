@@ -41,6 +41,7 @@ QSPHERE_MAX_QUBITS = 6  # 2⁶ = 64 個點
 UNITARY_TEXT_MAX_QUBITS = 3  # 8×8：每格寫得下數字
 UNITARY_MAX_QUBITS = 5  # 32×32：只畫顏色
 LATEX_MAX_TERMS = 64
+KET_PREVIEW_TERMS = 6  # 進階圖表即時預覽的上限，複製與匯出仍用 LATEX_MAX_TERMS
 LABEL_MAX_QUBITS = 4  # Q-sphere 上最多標到幾個位元的基底態名稱（再多就擠成一團）
 KET_LEFT, KET_INDENT, KET_RIGHT = 0.04, 0.1, 0.97  # 算式第一行、後面各行的起點，與最右邊的界線
 KET_SCALES = (1.0, 0.9, 0.8, 0.7, 0.6, 0.5)  # 放不下時字級依序縮小
@@ -142,15 +143,32 @@ def ket_terms(vector: Any, *, tol: float = AMP_TOL) -> list[KetTerm]:
     KetTerm.index 是 Qiskit 狀態向量的索引；KetTerm.ket 是介面上的字串。"""
     vec = np.asarray(getattr(vector, "data", vector), dtype=complex)
     n = num_qubits_of(vec)
-    terms = []
-    for index in bitorder.order(n):
-        if abs(vec[index]) <= tol:
-            continue
-        sign, body = amplitude_latex(complex(vec[index]))
-        terms.append(
-            KetTerm(int(index), bitorder.label(int(index), n), complex(vec[index]), sign, body)
-        )
+    terms, _ = _ket_selection(vec, n, limit=None, tol=tol)
     return terms
+
+
+def _ket_selection(
+    vec: np.ndarray, n: int, *, limit: int | None, strongest: bool = False, tol: float = AMP_TOL
+) -> tuple[list[KetTerm], int]:
+    """先挑出要顯示的項再辨認分數和相位，避免替整個向量排算式。另回傳非零項總數。"""
+    order = bitorder.order(n)
+    magnitudes = np.abs(vec)[order]
+    total = int(np.count_nonzero(magnitudes > tol))
+    if strongest and limit and total > limit:
+        # 只排序入選的少數項。分界上的等大振幅按介面位元順序取，結果不隨分割演算法改變。
+        cutoff = np.partition(magnitudes, -limit)[-limit]
+        larger = np.flatnonzero(magnitudes > cutoff)
+        larger = larger[np.argsort(-magnitudes[larger], kind="stable")]
+        tied = np.flatnonzero(magnitudes == cutoff)[: limit - len(larger)]
+        selected = np.concatenate((larger, tied))
+    else:
+        selected = np.flatnonzero(magnitudes > tol)[:limit]
+    terms = []
+    for index in order[selected]:
+        value = complex(vec[index])
+        sign, body = amplitude_latex(value)
+        terms.append(KetTerm(int(index), bitorder.label(int(index), n), value, sign, body))
+    return terms, total
 
 
 def _term_latex(term: KetTerm, first: bool) -> str:
@@ -168,9 +186,9 @@ def ket_latex_lines(
 
     回傳（各行, 是否因為項數太多而截斷）。第一行以「|ψ⟩ = 」開頭，之後的行以「+」或「−」開頭。
     """
-    terms = ket_terms(vector)
-    truncated = len(terms) > max_terms
-    shown = terms[:max_terms]
+    vec = np.asarray(getattr(vector, "data", vector), dtype=complex)
+    shown, total = _ket_selection(vec, num_qubits_of(vec), limit=max_terms)
+    truncated = total > max_terms
     if not shown:
         return [f"|{name}\\rangle = 0"], False
     pieces = []
@@ -211,8 +229,11 @@ class _KetLayout(LayoutEngine):
     _adjust_compatible = True
     _colorbar_gridspec = False
 
-    def __init__(self, ax, pieces: list[str], head: str, per_line: int, total: int) -> None:
+    def __init__(
+        self, ax, pieces: list[str], head: str, per_line: int, total: int, *, preview: bool
+    ) -> None:
         super().__init__()
+        self._preview = preview
         self._ax, self._pieces, self._head = ax, pieces, head
         self._per_line, self._total = per_line, total
         self._applied: float | None = None
@@ -239,8 +260,8 @@ class _KetLayout(LayoutEngine):
 
     def _fits(self, renderer, bottom: float) -> bool:
         width, height = self._ax.bbox.width, self._ax.bbox.height
-        boxes = [text.get_window_extent(renderer) for text in self._ax.texts]
-        row = height * (0.95 - bottom) / len(boxes)
+        boxes = (text.get_window_extent(renderer) for text in self._ax.texts)
+        row = height * (0.95 - bottom) / len(self._ax.texts)
         left = self._ax.bbox.x0
         return all(b.x1 - left <= width * KET_RIGHT and b.height <= row for b in boxes)
 
@@ -256,7 +277,11 @@ class _KetLayout(LayoutEngine):
             hidden = count < self._total
             note.set_visible(hidden)
             if hidden:
-                note.set_text(lmsg("core.viz.quantum_plots.02", LATEX_MAX_TERMS=count))
+                note.set_text(
+                    lmsg("core.viz.quantum_plots.omitted", omitted=self._total - count)
+                    if self._preview
+                    else lmsg("core.viz.quantum_plots.02", LATEX_MAX_TERMS=count)
+                )
             noted = hidden or hasattr(fig, "_qcs_order_note")
             bottom = KET_NOTE_ROOM if noted else 0.05
             for size in sizes or [self._base]:
@@ -277,19 +302,17 @@ def ket_figure(
     *,
     size: tuple[float, float] = (6.0, 2.4),
     name: str = "\\psi",
+    preview: bool = False,
 ) -> Figure:
-    """把狀態向量寫成算式的圖（matplotlib 的 mathtext，不需要安裝 LaTeX）。"""
+    """把狀態向量寫成算式的圖。面板預覽限制排版工作量，匯出仍保留原來的項數與順序。"""
     vec = np.asarray(getattr(vector, "data", vector), dtype=complex)
     n = num_qubits_of(vec)
     per_line = max(1, min(4, int(size[0] * 0.45 / max(n * 0.12, 0.5))))
-    pieces, truncated = ket_latex_lines(vec, per_line=1, name="")
+    limit = KET_PREVIEW_TERMS if preview and n >= 6 else LATEX_MAX_TERMS
+    terms, total = _ket_selection(vec, n, limit=limit, strongest=preview)
+    pieces = [_term_latex(term, first=i == 0) for i, term in enumerate(terms)]
     head = f"|{name}\\rangle = "
-    total = len(ket_terms(vec))
-    if total:
-        pieces[0] = pieces[0].removeprefix("|\\rangle = ")
-        if truncated:
-            pieces[-1] = pieces[-1].removesuffix(" + \\cdots")
-    else:
+    if not pieces:
         pieces, total = ["0"], 1
     with matplotlib.rc_context(mpl_rc(tokens)):
         fig = Figure(figsize=size)
@@ -300,7 +323,7 @@ def ket_figure(
         fig._qcs_ket_note = fig.text(
             0.96, 0.02, "", ha="right", va="bottom", fontsize=8, color=tokens["color.text-muted"]
         )
-        fig.set_layout_engine(_KetLayout(ax, pieces, head, per_line, total))
+        fig.set_layout_engine(_KetLayout(ax, pieces, head, per_line, total, preview=preview))
     return fig
 
 

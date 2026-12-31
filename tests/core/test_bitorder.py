@@ -46,6 +46,17 @@ def test_order_is_its_own_inverse() -> None:
         assert np.array_equal(o[o], np.arange(2**n))
 
 
+@pytest.mark.parametrize("n", [0, 1, 3, 6, 9, 12, 22])
+def test_preview_order_matches_bit_labels_without_changing_the_cached_array(n) -> None:
+    order = bitorder.order(n)
+    assert order.shape == (1 << n,) and not order.flags.writeable
+    # 小向量逐項比，最大向量則跨越低位和高位的分界。
+    sample = range(1 << n) if n <= 12 else (0, 1, 2, 63, 64, 1 << 21, (1 << 22) - 1, 1234567)
+    for i in sample:
+        expected = int(format(i, f"0{n}b")[::-1], 2)
+        assert order[i] == expected and order[expected] == i
+
+
 def test_vector_and_matrix_follow_the_display_order() -> None:
     qc = QuantumCircuit(2)
     qc.x(0)  # q0=1、q1=0：介面寫成 |10⟩
