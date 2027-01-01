@@ -23,7 +23,7 @@
 這個程式還沒有數位簽章，Windows 可能會跳出「未知的發行者」。請確認是從這裡下載的，也要遵守學校或單位的規定。想確認檔案沒被改過，就在下載資料夾開 PowerShell 執行下面的指令（檔名換成你下載的版本），結果和同一版附的 `SHA256SUMS.txt` 一樣，就代表拿到的是發佈的那個檔案。
 
 ```powershell
-Get-FileHash .\QircuitStudio-v1.0.5-Windows-x64.zip -Algorithm SHA256
+Get-FileHash .\QircuitStudio-v1.0.6-Windows-x64.zip -Algorithm SHA256
 ```
 
 - `QircuitStudio.exe` 旁邊的檔案都要留著。設定通常存在 `data\`，那裡不能寫入時會改存到 `%APPDATA%\QCircuitStudio`。更新前先備份設定和專案檔。

@@ -4,7 +4,7 @@
 
 ## 目前重點
 
-公開版是 [v1.0.5](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.5)（2026-12-29），之後的發佈狀態看 [Releases](https://github.com/SiYuChen1214/QircuitStudio/releases)。下一步是驗收可重跑的腳本。
+公開版是 [v1.0.6](https://github.com/SiYuChen1214/QircuitStudio/releases/tag/v1.0.6)（2027-01-01），之後的發佈狀態看 [Releases](https://github.com/SiYuChen1214/QircuitStudio/releases)。下一步是驗收可重跑的腳本。
 
 | 狀態 | 階段 | 預期成果 | 下一個判斷點 |
 | --- | --- | --- | --- |
