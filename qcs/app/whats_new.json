@@ -1,5 +1,43 @@
 [
   {
+    "version": "1.0.6",
+    "date": "2027-01-01",
+    "zh_TW": {
+      "new": [
+        "功能區右邊還有放不下的命令時，右緣會顯示漸層提示。",
+        "入門模式的「重設版面」回到入門版面；IBM Quantum 面板載入後端後自動選好放得下目前電路的後端。",
+        "匯出的 Qiskit 腳本保留古典暫存器名稱；匯入 QASM 時清掉新電路沒用到的具名參數。"
+      ],
+      "fixed": [
+        "命令面板用滑鼠開啟子視窗不再閃退。",
+        "匯出圖片前先檢查整批，不再留下半批檔案；寫檔中按 Esc 或關閉視窗不再出錯；重複匯出或重畫 Qiskit 樣式電路圖不再讓記憶體一直增加。",
+        "打包版與 pythonw 可以匯出含條件閘電路的 LaTeX。",
+        "比較面板改用設定的取樣後端，位元數超過上限時先說明原因。",
+        "數字欄不再悄悄丟掉字元，全域變數保留 π/3 這類精確值。",
+        "IBM Quantum、掃描、結果與分析面板不再停在舊結果或遮住失敗原因。",
+        "視窗縮放、鍵盤焦點、版面重設、工作區還原與大字級顯示的多項問題。",
+        "損毀的專案檔、QASM 錯誤與介面翻譯改用看得懂的說明。"
+      ]
+    },
+    "en": {
+      "new": [
+        "The ribbon shows a fade on its right edge when more commands are off screen.",
+        "Reset layout in beginner mode returns to the beginner layout, and the IBM Quantum panel preselects a backend that fits the current circuit.",
+        "Exported Qiskit scripts keep classical register names, and importing QASM removes named parameters the new circuit does not use."
+      ],
+      "fixed": [
+        "Opening a dialog from the command palette with the mouse no longer crashes the app.",
+        "Figure export checks the whole batch before writing, ignores Esc and close while writing, and repeated Qiskit-style circuit drawing no longer keeps growing memory.",
+        "The packaged app and pythonw can export LaTeX for circuits with conditional gates.",
+        "The Compare panel uses the configured sampling backend and explains qubit limits before running.",
+        "Number fields no longer silently drop characters, and global variables keep exact values such as π/3.",
+        "IBM Quantum, scan, results and analysis panels no longer keep stale results or hide failure reasons.",
+        "Several fixes for window resizing, keyboard focus, layout reset, workspace restore and large font sizes.",
+        "Clearer messages for damaged project files and QASM errors, and more of the interface is translated."
+      ]
+    }
+  },
+  {
     "version": "1.0.5",
     "date": "2026-12-29",
     "zh_TW": {
