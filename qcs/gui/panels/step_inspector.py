@@ -274,6 +274,7 @@ class StepInspectorPanel(QWidget):
         self._view = INITIAL_BLOCH_VIEW
         self._roll = 0.0
         self._springs: list[ArrowSpring] = []
+        self._sphere_layout: tuple = ()  # 上次整張重畫時球的版面
         self._needle: AngleSpring | None = None  # 相位轉盤的指針；和箭頭走同一種彈簧
         self._area: QWidget | None = None
         self._curve_host: QWidget | None = None
@@ -983,9 +984,28 @@ class StepInspectorPanel(QWidget):
             for spring in springs:
                 spring.snap()
         self._springs = springs
-        self.figure.canvas.draw_idle()  # 這一步的文字也換了：整張重畫
+        self._draw_spheres()
         self._apply_springs()
         self._sync_spring_timer()
+
+    def _draw_spheres(self) -> None:
+        """球的版面沒變就只重畫箭頭與文字。3D 球面每步整張重畫會讓 Windows 的堆積區越來越碎（issue #73）。"""
+        fig = self.figure.figure
+        layout = (
+            fig,
+            tuple(
+                (
+                    *sphere.ax.get_position(original=True).bounds,
+                    getattr(sphere.ax, "_qcs_fade", 1.0),
+                )
+                for sphere in getattr(fig, "_qcs_bloch", ())
+            ),
+        )
+        if layout == self._sphere_layout:
+            self.figure.canvas.draw_moving(lambda: bloch_moving_artists(fig))
+        else:
+            self._sphere_layout = layout
+            self.figure.canvas.draw_idle()
 
     def _sync_spring_timer(self) -> None:
         """箭頭或指針有一個還沒到位就要跑；都停了才關掉。"""
@@ -1001,7 +1021,7 @@ class StepInspectorPanel(QWidget):
         fig = self.figure.figure
         if fig is None or self.figure.canvas is None:
             return
-        only_arrows = not all(spring.settled for spring in self._springs)  # 停下來那一格完整重畫
+        only_arrows = True
         # 新球淡入的同時，讓兩顆球從原本的位置滑到各自的欄位。
         if getattr(fig, "_qcs_split_from", None) is not None and len(self._springs) == 2:
             self._position_split(fig, self._springs[0].fade)
@@ -1021,7 +1041,7 @@ class StepInspectorPanel(QWidget):
         if only_arrows:
             self.figure.canvas.draw_moving(lambda: bloch_moving_artists(fig))
         else:
-            self.figure.canvas.draw_idle()
+            self._draw_spheres()
 
     def _spring_tick(self) -> None:
         now = time.perf_counter()

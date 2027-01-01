@@ -576,3 +576,35 @@ def test_step_change_cost_is_reasonable_at_large_n(gui, qtbot) -> None:
         QApplication.processEvents()
     per_step = (time.perf_counter() - started) / 4
     assert per_step < 2.0, per_step
+
+
+def test_stepping_between_two_spheres_keeps_the_drawn_sphere_bodies(
+    gui, qtbot, monkeypatch
+) -> None:
+    """換步驟只重畫箭頭與文字：3D 球面每步重畫會讓 Windows 的記憶體越用越多（issue #73）。"""
+    bell(gui)
+    panel = panel_of(gui)
+    wait_ready(panel, qtbot)
+    insp = panel.insp
+    gui.ctx.settings.set("appearance.motion", "off")
+    insp.set_step(1)  # 一顆球變兩顆：換一張圖
+    canvas = panel.figure.canvas
+    qtbot.waitExposed(canvas)
+    qtbot.wait(100)
+    insp.set_step(2)  # 版面沒變的第一步：順便留下底圖
+    qtbot.waitUntil(lambda: canvas._backdrop is not None)
+    assert len(panel.figure.figure._qcs_bloch) == 2
+    body = panel.figure.figure.axes[0].collections[0]
+    drawn: list[int] = []
+    draw = body.draw
+    monkeypatch.setattr(body, "draw", lambda renderer: drawn.append(1) or draw(renderer))
+
+    insp.set_step(1)
+    qtbot.wait(100)
+
+    assert panel.figure.canvas is canvas
+    assert not drawn
+    shown = np.asarray(canvas.buffer_rgba()).copy()
+    canvas.draw()
+    full = np.asarray(canvas.buffer_rgba())
+    np.testing.assert_array_equal(shown, full)
