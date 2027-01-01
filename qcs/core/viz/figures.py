@@ -1544,13 +1544,11 @@ def set_bloch_arrow(fig: Figure, index: int, vector: tuple[float, float, float])
 
 
 def bloch_moving_artists(fig: Figure) -> list[Artist]:
-    """換箭頭或換步驟時需要重畫的東西，依繪製順序：每顆球的箭頭、疊在箭頭上面的座標軸標籤，
-    以及跟著步驟變的文字（名稱、|r|、θ、φ）。球面與經緯線沿用底圖。"""
+    """只換箭頭（set_bloch_arrow）時需要重畫的東西，依繪製順序：每顆球的箭頭，以及疊在箭頭上面的座標軸標籤。"""
     moving: list[Artist] = []
     for sphere in getattr(fig, "_qcs_bloch", ()):
         moving += sphere.arrow.parts if sphere.arrow is not None else []
         moving += sphere.ax.texts
-        moving += [sphere.name, sphere.radius, sphere.theta, sphere.phi]
     return moving
 
 

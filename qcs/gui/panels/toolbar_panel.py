@@ -10,6 +10,7 @@ from qcs.app.context import AppContext
 from qcs.gui.metrics import space
 from qcs.gui.ribbon_layout import hidden_setting_key
 from qcs.gui.widgets.controls import SegmentedControl
+from qcs.gui.widgets.layouts import discard_item
 from qcs.gui.widgets.ribbon import ITEM_HEIGHT, Ribbon, font_extra
 from qcs.gui.widgets.ribbon_icons import command_icon, glyph_icon
 from qcs.gui.widgets.styling import repolish
@@ -103,11 +104,11 @@ class ToolbarPanel(QWidget):
             self._current_tab = self.ribbon.current
             self._collapsed = self.ribbon.collapsed
         while self._column.count():
-            item = self._column.takeAt(0)
-            if item.widget() is not None:
-                # takeAt 只移出版面。下一輪才 deleteLater，期間不能讓舊按鈕擋住新功能區。
-                item.widget().hide()
-                item.widget().deleteLater()
+            widget = discard_item(self._column, 0)
+            if widget is not None:
+                # 這裡只移出版面。下一輪才 deleteLater，期間不能讓舊按鈕擋住新功能區。
+                widget.hide()
+                widget.deleteLater()
         for act in list(super().actions()):
             self.removeAction(act)
         quick: list[QWidget] = []

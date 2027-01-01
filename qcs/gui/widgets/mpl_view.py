@@ -259,8 +259,6 @@ class _PanelCanvas(FigureCanvasQTAgg):
 
     def _draw_over(self, artists: Sequence[Artist]) -> None:
         renderer = self.get_renderer()
-        for ax in self.figure.axes:
-            ax.apply_aspect()  # set_position 會把框還原成沒套比例的大小，平常由整張重畫改回來
         for artist in artists:
             project = getattr(artist, "do_3d_projection", None)
             if project is not None:

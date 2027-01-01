@@ -55,6 +55,7 @@ from qcs.gui.widgets.column_scroll import ColumnScroll
 from qcs.gui.widgets.controls import SegmentedControl
 from qcs.gui.widgets.data_table import NAME, NUMBER, DataTable
 from qcs.gui.widgets.flow_layout import FlowRow
+from qcs.gui.widgets.layouts import discard_item
 from qcs.gui.widgets.mpl_view import FigureView
 from qcs.gui.widgets.result_status import set_stale_opacity
 from qcs.gui.widgets.scroll_fade import ScrollFade
@@ -275,9 +276,9 @@ class ComparePanel(QWidget):
     def _refresh_entries(self) -> None:
         checked = self.checked_keys() if self.entry_boxes else {"current"}
         while self.entries_layout.count():
-            item = self.entries_layout.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+            widget = discard_item(self.entries_layout, 0)
+            if widget is not None:
+                widget.deleteLater()
         self.entry_boxes = {}
         metrics = self.entries_box.fontMetrics()
         longest = metrics.horizontalAdvance("國" * COMPARE_NAME_CHARS)

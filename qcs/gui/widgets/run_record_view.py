@@ -23,6 +23,7 @@ from qcs.app.run_record import result_rows
 from qcs.core.io.run_record import Rows
 from qcs.gui.metrics import space
 from qcs.gui.widgets.copy_feedback import flash_copied
+from qcs.gui.widgets.layouts import discard_item
 
 
 class RunRecordView(QWidget):
@@ -96,9 +97,10 @@ class RunRecordView(QWidget):
         self.refreshed.emit()
 
     def _fill(self) -> None:
-        while (item := self._grid.takeAt(0)) is not None:
-            item.widget().hide()  # deleteLater 之前就不能再露出來
-            item.widget().deleteLater()
+        while self._grid.count():
+            widget = discard_item(self._grid, 0)
+            widget.hide()  # deleteLater 之前就不能再露出來
+            widget.deleteLater()
         for row, (label, value) in enumerate(self._rows):
             for column, text in enumerate((label, value)):
                 cell = QLabel(text)
