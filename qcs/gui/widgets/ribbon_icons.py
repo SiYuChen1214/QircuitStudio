@@ -292,7 +292,8 @@ def _render(glyph: str, color: QColor) -> QPixmap:
     return _drawn(glyph, color.name())
 
 
-@lru_cache(maxsize=384)  # 一個主題約三百張，每張 36 KB
+# 一個主題約三百張，每張 36 KB。要裝得下兩個主題：裝不下時，在兩個主題間來回切換每次都整批重畫
+@lru_cache(maxsize=768)
 def _drawn(glyph: str, color: str) -> QPixmap:
     """功能區有兩百多個圖示，換模式、換主題、開始與停止執行都要重新拿一次；同一張不重畫。"""
     body = GLYPHS.get(glyph, GLYPHS["dot"])

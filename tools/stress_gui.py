@@ -9,6 +9,7 @@ import math
 import os
 import sys
 import time
+from functools import lru_cache
 from pathlib import Path
 
 import psutil
@@ -25,13 +26,21 @@ from qcs.app.step_inspector import READY
 from tools.screenshot_docs import Env, boot
 
 
-def process_events(ms: int) -> None:
-    """用事件迴圈等待，讓計時器、繪圖和 deleteLater 都能完成。"""
+@lru_cache(maxsize=1)
+def _waiter() -> tuple[QEventLoop, QTimer]:
+    """整個測試共用一組事件迴圈與計時器。PySide6 在新物件上每 connect 一次就留下一塊不會釋放的
+    配置；每次等待都新建的話，量到的記憶體成長有一部分是這支腳本自己的。"""
     loop = QEventLoop()
-    timer = QTimer(loop)
+    timer = QTimer()
     timer.setTimerType(Qt.TimerType.PreciseTimer)
     timer.setSingleShot(True)
     timer.timeout.connect(loop.quit)
+    return loop, timer
+
+
+def process_events(ms: int) -> None:
+    """用事件迴圈等待，讓計時器、繪圖和 deleteLater 都能完成。不可巢狀呼叫。"""
+    loop, timer = _waiter()
     timer.start(ms)
     loop.exec()
 
