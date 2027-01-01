@@ -16,7 +16,8 @@
         "數字欄不再悄悄丟掉字元，全域變數保留 π/3 這類精確值。",
         "IBM Quantum、掃描、結果與分析面板不再停在舊結果或遮住失敗原因。",
         "視窗縮放、鍵盤焦點、版面重設、工作區還原與大字級顯示的多項問題。",
-        "損毀的專案檔、QASM 錯誤與介面翻譯改用看得懂的說明。"
+        "損毀的專案檔、QASM 錯誤與介面翻譯改用看得懂的說明。",
+        "在兩個主題間來回切換時沿用畫過的功能區圖示。長時間操作時記憶體緩慢上升的問題仍在追查（#73）。"
       ]
     },
     "en": {
@@ -33,7 +34,8 @@
         "Number fields no longer silently drop characters, and global variables keep exact values such as π/3.",
         "IBM Quantum, scan, results and analysis panels no longer keep stale results or hide failure reasons.",
         "Several fixes for window resizing, keyboard focus, layout reset, workspace restore and large font sizes.",
-        "Clearer messages for damaged project files and QASM errors, and more of the interface is translated."
+        "Clearer messages for damaged project files and QASM errors, and more of the interface is translated.",
+        "Switching back and forth between two themes reuses the ribbon icons. The slow memory growth over long sessions is still being investigated (#73)."
       ]
     }
   },
