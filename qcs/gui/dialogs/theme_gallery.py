@@ -23,6 +23,7 @@ from qcs.gui.corners import inset_radius
 from qcs.gui.metrics import THEME_CARD_SIZE, THEME_PREVIEW_WIDTH, control_height, space
 from qcs.gui.theme.fonts import first_installed
 from qcs.gui.theme.system import resolve_pair_mode
+from qcs.gui.widgets.layouts import discard_item
 
 GROUPS = ("paired", "single", "base", "imported")
 PALETTE_DETAILS = ("color.accent", "color.error", "notice.info.icon", "color.success")
@@ -497,7 +498,7 @@ class ThemeGallery(QWidget):
         if self.columns == count and self._row_height == height:
             return
         while self.grid.count():
-            self.grid.takeAt(0)
+            discard_item(self.grid, 0)
         for col in range(max(count, self.columns)):
             self.grid.setColumnStretch(col, int(col < count))
         self.columns, self._row_height = count, height

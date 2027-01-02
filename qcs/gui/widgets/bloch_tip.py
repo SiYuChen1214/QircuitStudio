@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLay
 
 from qcs.gui.metrics import space
 from qcs.gui.widgets.interaction import fade_popup, reset_interaction
+from qcs.gui.widgets.layouts import discard_item
 from qcs.gui.widgets.styling import repolish
 
 TIP_GAP = 16  # 卡片離滑鼠的距離（像素）
@@ -146,8 +147,7 @@ class BlochTip(QFrame):
     @staticmethod
     def _clear(layout) -> None:
         while layout.count():
-            item = layout.takeAt(0)
-            widget = item.widget()
+            widget = discard_item(layout, 0)
             if widget is not None:
                 widget.setParent(None)
                 widget.deleteLater()

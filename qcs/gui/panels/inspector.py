@@ -47,6 +47,7 @@ from qcs.gui.widgets.cards import Card
 from qcs.gui.widgets.elided_label import ElidedLabel
 from qcs.gui.widgets.field_state import set_field_state
 from qcs.gui.widgets.flow_layout import FlowLayout
+from qcs.gui.widgets.layouts import discard_item
 from qcs.gui.widgets.notch_slider import NotchSlider, angle_domain
 from qcs.gui.widgets.scroll_fade import ScrollFade
 from qcs.gui.widgets.strict_spin import StrictSpinBox
@@ -412,8 +413,10 @@ class InspectorPanel(QWidget):
     # ── 測量目標、位元數、條件 ──────────────────────────
     def _clear_fields(self, layout) -> None:
         for i in reversed(range(layout.count())):
-            item = layout.takeAt(i)
-            if (widget := item.widget()) is not None:
+            child = layout.itemAt(i).layout()
+            if child is not None:
+                self._clear_fields(child)
+            if (widget := discard_item(layout, i)) is not None:
                 # 選取已經改變。舊輸入框失焦時不能把 editingFinished 送到新閘。
                 for field in (widget, *widget.findChildren(QWidget)):
                     field.blockSignals(True)
@@ -422,8 +425,6 @@ class InspectorPanel(QWidget):
                         field.setObjectName("")
                 widget.hide()
                 widget.deleteLater()
-            elif item.layout() is not None:
-                self._clear_fields(item.layout())
 
     def _spin(self, low: int, high: int, value: int, name: str) -> QSpinBox:
         spin = StrictSpinBox()

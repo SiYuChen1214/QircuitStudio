@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.font_manager import fontManager
+from matplotlib.ft2font import FT2Font
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QSplitter, QVBoxLayout, QWidget
@@ -306,3 +309,21 @@ def test_a_chart_squeezed_out_of_sight_does_not_keep_a_timer_running(gliding, qt
     qtbot.waitUntil(gliding.finished, timeout=3000)
     assert gliding.canvas.height() > 300
     assert gliding.canvas.height() == round(gliding.view.figure.bbox.height)
+
+
+def test_a_new_canvas_does_not_load_the_math_glyphs_again(qtbot, monkeypatch) -> None:
+    """換一張圖就重新解析 |0⟩ 標籤的話，字形會一直堆在字型物件上（issue #73）。"""
+    first = shown_spheres(qtbot)
+    first.canvas.draw()
+    loaded: list[int] = []
+    load = FT2Font.load_glyph
+
+    def counted(font, *args, **kwargs):
+        if sys._getframe(1).f_code.co_filename.endswith("_mathtext.py"):
+            loaded.append(1)
+        return load(font, *args, **kwargs)
+
+    monkeypatch.setattr(FT2Font, "load_glyph", counted)
+    second = shown_spheres(qtbot)
+    second.canvas.draw()
+    assert not loaded

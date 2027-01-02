@@ -30,6 +30,7 @@ from qcs.core.messages import lmsg
 from qcs.gui.canvas.view import MIME_GATE, MIME_MOVE, default_qubits
 from qcs.gui.corners import inset_radius
 from qcs.gui.metrics import GATE_TILE_MIN_SIZE, space
+from qcs.gui.widgets.layouts import discard_item
 from qcs.gui.widgets.scroll_fade import ScrollFade
 from qcs.gui.widgets.styling import repolish
 
@@ -336,7 +337,7 @@ class GatePalette(QWidget):
     def _layout_tiles(self, visible: list[GateTile], *, show_recent: bool = True) -> None:
         """依類別分組排列；搜尋時只顯示符合的方塊（空的分組不顯示標題）。"""
         for i in reversed(range(self.grid.count())):
-            self.grid.takeAt(i)
+            discard_item(self.grid, i)
         for w in (*self._headings, *self._recent_tiles):
             # 剛放進版面的元件，Qt 稍後才讓它顯示。連續重排時還沒輪到就拆下來，要先明確隱藏，
             # 不然輪到時它已經沒有父元件，會開成獨立的視窗
