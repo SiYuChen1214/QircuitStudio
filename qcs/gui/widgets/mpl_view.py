@@ -14,6 +14,7 @@ from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties, fontManager, get_font
+from matplotlib.mathtext import MathTextParser
 from mpl_toolkits.mplot3d import proj3d
 from mpl_toolkits.mplot3d.axes3d import _Quaternion
 from PySide6.QtCore import QRectF, QSize, Qt
@@ -85,6 +86,11 @@ def sphere_on_screen(ax) -> tuple[tuple[float, float], float]:
     )
 
 
+# Matplotlib 的數學文字快取是每個繪圖器一份：畫布一換就重新解析 |0⟩ 這類標籤，
+# 每次載入的字形都留在共用的字型物件上，不會清掉（issue #73）。所有畫布共用一個解析器就只解析一次
+_MATH_PARSER = MathTextParser("path")  # 和 RendererAgg 自己建的同一種
+
+
 class _Renderer(RendererAgg):
     """記住每種字型的上下高度。
 
@@ -94,6 +100,7 @@ class _Renderer(RendererAgg):
 
     def __init__(self, width: float, height: float, dpi: float) -> None:
         super().__init__(width, height, dpi)
+        self.mathtext_parser = _MATH_PARSER
         self._heights: dict[FontProperties, tuple[float | None, float | None, float | None]] = {}
 
     def _get_font_height_metrics(self, prop: FontProperties):
